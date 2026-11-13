@@ -34,6 +34,8 @@ import {
 } from "@/lib/catalog/picker";
 import { useCatalogSnapshotLive } from "@/lib/hooks/use-catalog-snapshot";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
+import { laneHeadroom, useQuota } from "@/lib/hooks/use-quota";
+import type { ProviderId } from "@/lib/catalog/types";
 import { useKeysStore } from "@/lib/store/keys-store";
 import { useUIStore } from "@/lib/store/ui-store";
 import { cn, formatContext } from "@/lib/utils";
@@ -390,6 +392,16 @@ const ModelRow = React.memo(function ModelRow({
  * convention. `needs_key` and `your_key` are the same tier and differ only in
  * whether the key exists yet, so they differ only by icon.
  */
+/** The remaining free allowance, shown only when it is running out. */
+function FreeHeadroom({ provider }: { provider: ProviderId }) {
+  const { lanes } = useQuota();
+  const head = laneHeadroom(lanes, provider);
+  if (!head || !head.low) return null;
+  return (
+    <span className="tabular-nums opacity-80">· {head.remaining.toLocaleString("en-US")} left</span>
+  );
+}
+
 function AccessPill({ availability }: { availability: Availability }) {
   if (availability.kind === "free") {
     const via = PROVIDERS[availability.route.provider]?.short ?? availability.route.provider;
@@ -397,6 +409,7 @@ function AccessPill({ availability }: { availability: Availability }) {
       <Badge variant="accent" className="hidden gap-1 sm:inline-flex">
         <Sparkles className="size-3" aria-hidden />
         {via}
+        <FreeHeadroom provider={availability.route.provider} />
       </Badge>
     );
   }
