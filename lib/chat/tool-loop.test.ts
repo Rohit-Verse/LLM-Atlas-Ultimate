@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { runToolLoop, type LoopMessage, type WireEvent } from "./tool-loop";
+import { NO_MORE_TOOLS_NOTE, runToolLoop, type LoopMessage, type WireEvent } from "./tool-loop";
 import type { ToolDef } from "@/lib/router";
 import type { ToolResult } from "./tools";
 import { DEFAULT_TRIM, isStub, trimToolTranscript } from "./transcript-trim";
@@ -644,5 +644,87 @@ describe("a stalled stream", () => {
     const s = scriptedStream([[{ type: "delta", text: "done" }, { type: "done", finishReason: "stop" }]]);
     const r = await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: DEFS });
     expect(r.stalled).toBe(false);
+  });
+});
+
+describe("the round with no tools left", () => {
+  const call: WireEvent[] = [{ type: "tool_call", id: "1", name: "web_search", arguments: "{}" }];
+
+  it("tells the model its tools are gone, on the request only", async () => {
+    const s = scriptedStream([call, [{ type: "delta", text: "final" }]]);
+    const r = await runToolLoop(
+      START,
+      { stream: s.stream, runTool: async () => ok("result"), toolDefs: DEFS, maxRounds: 1 },
+    );
+    const last = s.seen[1];
+    expect(last.tools).toBeUndefined();
+    expect(last.messages.at(-1)).toEqual({ role: "user", content: NO_MORE_TOOLS_NOTE });
+    // The note sits after the tool result it follows, never between a call and its result.
+    expect(last.messages.at(-2)).toMatchObject({ role: "tool", tool_call_id: "1" });
+    expect(r.content).toBe("final");
+  });
+
+  it("does not add the note while tools are still on offer", async () => {
+    const s = scriptedStream([call, [{ type: "delta", text: "final" }]]);
+    await runToolLoop(START, { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS, maxRounds: 3 });
+    expect(s.seen[1].tools).toBeDefined();
+    expect(s.seen[1].messages.some((m) => m.content === NO_MORE_TOOLS_NOTE)).toBe(false);
+  });
+
+  it("does not add it to a turn that never had tools", async () => {
+    const s = scriptedStream([[{ type: "delta", text: "x" }]]);
+    await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
+    expect(s.seen[0].messages).toEqual(START);
+  });
+});
+
+describe("tool calls as they stream", () => {
+  it("reports a call from its announcement and again as arguments arrive", async () => {
+    const s = scriptedStream([
+      [
+        { type: "tool_call_start", id: "c1", index: 0, name: "web_search" },
+        { type: "tool_call_delta", id: "c1", argsDelta: '{"q":' },
+        { type: "tool_call_delta", id: "c1", argsDelta: '"x"}' },
+        { type: "tool_call", id: "c1", name: "web_search", arguments: '{"q":"x"}' },
+      ],
+      [{ type: "delta", text: "done" }],
+    ]);
+    const progress: string[] = [];
+    await runToolLoop(
+      START,
+      { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS },
+      { onToolCallProgress: (c) => progress.push(`${c.name}:${c.args}`) },
+    );
+    expect(progress).toEqual(["web_search:", 'web_search:{"q":', 'web_search:{"q":"x"}']);
+  });
+
+  it("gives blank ids distinct fallbacks so results cannot collide", async () => {
+    const s = scriptedStream([
+      [
+        { type: "tool_call", id: "", name: "web_search", arguments: "{}" },
+        { type: "tool_call", id: "", name: "web_search", arguments: "{}" },
+      ],
+      [{ type: "delta", text: "done" }],
+    ]);
+    const r = await runToolLoop(START, { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS });
+    const ids = r.toolCalls.map((c) => c.id);
+    expect(ids.every(Boolean)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("reports the text protocol once, and who answered", async () => {
+    const s = scriptedStream([
+      [
+        { type: "meta", provider: "nvidia", model: "real-model" },
+        { type: "tool_protocol", protocol: "text" },
+        { type: "tool_protocol", protocol: "text" },
+        { type: "delta", text: "hi" },
+      ],
+    ]);
+    const onToolProtocol = vi.fn();
+    const onMeta = vi.fn();
+    await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: DEFS }, { onToolProtocol, onMeta });
+    expect(onToolProtocol).toHaveBeenCalledTimes(1);
+    expect(onMeta).toHaveBeenCalledWith({ provider: "nvidia", model: "real-model" });
   });
 });

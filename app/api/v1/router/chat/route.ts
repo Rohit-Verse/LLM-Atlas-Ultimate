@@ -67,6 +67,7 @@ interface Body {
   responseFormat?: StreamParams["responseFormat"];
   tools?: StreamParams["tools"];
   toolChoice?: StreamParams["toolChoice"];
+  toolProtocol?: StreamParams["toolProtocol"];
 }
 
 export async function POST(req: NextRequest) {
@@ -161,6 +162,14 @@ export async function POST(req: NextRequest) {
           responseFormat: body.responseFormat,
           tools: body.tools,
           toolChoice: body.toolChoice,
+          // Every agent surface reaches models through this route, so the
+          // default lives here: a route that rejects native `tools` gets them
+          // through the prompt instead of silently losing them. A caller that
+          // wants the old drop-and-report behaviour asks for `"native"`.
+          toolProtocol:
+            body.toolProtocol === "native" || body.toolProtocol === "text"
+              ? body.toolProtocol
+              : "auto",
           signal: req.signal,
           userKeys,
         })) {
@@ -172,15 +181,21 @@ export async function POST(req: NextRequest) {
           // the route only forwards them.
           else if (ev.type === "image")
             send({ type: "image", url: ev.image.url, mime: ev.image.mime });
+          else if (ev.type === "tool_call_start")
+            send({ type: "tool_call_start", id: ev.id, index: ev.index, name: ev.name });
+          else if (ev.type === "tool_call_delta")
+            send({ type: "tool_call_delta", id: ev.id, argsDelta: ev.argsDelta });
           else if (ev.type === "tool_call")
             send({ type: "tool_call", ...ev.call });
+          else if (ev.type === "tool_protocol")
+            send({ type: "tool_protocol", protocol: ev.protocol });
           else if (ev.type === "usage") send({ type: "usage", ...ev.usage });
           else if (ev.type === "done")
             send({ type: "done", finishReason: ev.finishReason });
           // Free models can fall through to a backup provider mid-request
           // (first choice 429/5xx) — correct the earlier optimistic meta.
           else if (ev.type === "provider")
-            send({ type: "meta", provider: ev.provider });
+            send({ type: "meta", provider: ev.provider, ...(ev.model ? { model: ev.model } : {}) });
           // The route rejected `tools` and the request was retried without them.
           // Forwarded so the client can tell the user AND remember it, rather
           // than paying for the same rejection on every subsequent turn.

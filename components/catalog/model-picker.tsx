@@ -214,7 +214,10 @@ export function ModelSections({
   const chosen = React.useMemo(() => new Set(selected), [selected]);
   const searching = query.trim().length > 0;
   const empty =
-    sections.recent.length === 0 && sections.free.length === 0 && sections.byok.length === 0;
+    !sections.auto &&
+    sections.recent.length === 0 &&
+    sections.free.length === 0 &&
+    sections.byok.length === 0;
 
   const row = (r: BrowseRow) => (
     <ModelRow key={r.model.id} row={r} active={chosen.has(r.model.id)} onPick={pick} />
@@ -248,9 +251,10 @@ export function ModelSections({
           />
         }
       >
+        {sections.auto && row(sections.auto)}
         {sections.free.length > 0 ? (
           sections.free.map(row)
-        ) : (
+        ) : sections.auto ? null : (
           <CommandItem disabled>
             <Sparkles />
             <span className="text-muted-foreground">

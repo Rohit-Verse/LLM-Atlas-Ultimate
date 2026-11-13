@@ -29,7 +29,12 @@
 
 import type { CatalogModel } from "@/lib/catalog/types";
 
-export type ToolSupport = "yes" | "no" | "unknown";
+/**
+ * `text` is the fourth state: the route would not take native `tools`, but the
+ * model called them through the prompt (`lib/agent-core/protocol/text-tools.ts`).
+ * Like `no` it is only ever learned, from a turn that actually ran that way.
+ */
+export type ToolSupport = "yes" | "no" | "unknown" | "text";
 
 /**
  * How long a learned negative is trusted.
@@ -52,8 +57,11 @@ export function toolSupportFor(
   model: CatalogModel | undefined,
   negatives: Record<string, number> = {},
   now: number = Date.now(),
+  viaText: Record<string, number> = {},
 ): ToolSupport {
   if (!model) return "unknown";
+  const text = viaText[model.id];
+  if (typeof text === "number" && now - text < NEGATIVE_TTL_MS) return "text";
   const learned = negatives[model.id];
   if (typeof learned === "number" && now - learned < NEGATIVE_TTL_MS) return "no";
   return model.capabilities.toolUse ? "yes" : "unknown";
@@ -81,6 +89,19 @@ export function rejectsTools(status: number, body: string): boolean {
   return /(not\s+support|unsupported|does\s+not\s+accept|no\s+support|unrecogni[sz]|unknown\s+(field|parameter|argument)|extra\s+inputs?\s+are\s+not\s+permitted|not\s+(allowed|permitted|available)|invalid[_ ]?(request[_ ]?)?(error)?.{0,40}\btools?\b)/i.test(
     body,
   );
+}
+
+/**
+ * What to ask the router for.
+ *
+ * A model known to need the text protocol is sent there directly, which saves
+ * the rejected native attempt on every round. A legacy `no` is treated the same
+ * way: it was recorded when a rejection meant losing tools altogether, and the
+ * text protocol is exactly what that model should now get. Everything else is
+ * left to the router's own default.
+ */
+export function toolProtocolFor(support: ToolSupport): "text" | undefined {
+  return support === "text" || support === "no" ? "text" : undefined;
 }
 
 /** Drop negatives past their TTL. Returns the same object when nothing expired. */

@@ -2,6 +2,7 @@ import { getModelById, intelligenceIndex, modelAccess, routableModels } from "./
 import { modelAvailability, type RouteEnv } from "./availability";
 import { resolveModelIds, type FallbackPreference } from "./resolve";
 import type { CatalogModel } from "./types";
+import { AGENT_GRADE_FREE } from "./agent-tier";
 
 // Default model selections, in one place.
 //
@@ -113,9 +114,15 @@ export function defaultFlowModel(): string {
   return pick(["llama-3-3-70b", "gpt-oss-120b"], 1, { free: true, tools: true })[0] ?? "";
 }
 
-/** Atlas Code's agent. Tool calling is mandatory there. */
+/**
+ * Atlas Code's agent. Tool calling is mandatory there.
+ *
+ * Led by the probed tier (`./agent-tier`) rather than a hand-kept list: those
+ * are the free models that have actually been seen to call a tool and use the
+ * result on this kind of deployment.
+ */
 export function defaultAgentModel(): string {
-  return pick(["gpt-oss-120b", "qwen3-coder", "deepseek-v4-pro"], 1, { free: true, tools: true })[0] ?? "";
+  return pick([...AGENT_GRADE_FREE, "gpt-oss-120b", "qwen3-coder"], 1, { free: true, tools: true })[0] ?? "";
 }
 
 /* ------------------------------------------------------------------ */

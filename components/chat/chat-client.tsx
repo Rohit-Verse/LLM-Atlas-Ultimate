@@ -82,7 +82,12 @@ import type { CatalogModel } from "@/lib/catalog/types";
 import { useUIStore } from "@/lib/store/ui-store";
 import { useKeysStore } from "@/lib/store/keys-store";
 import { useToolSupportStore } from "@/lib/store/tool-support-store";
-import { shouldOfferTools, toolSupportFor, TOOL_DOWNGRADE_NOTE } from "@/lib/chat/tool-support";
+import {
+  shouldOfferTools,
+  toolProtocolFor,
+  toolSupportFor,
+  TOOL_DOWNGRADE_NOTE,
+} from "@/lib/chat/tool-support";
 import { useProviders } from "@/lib/hooks/use-providers";
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
 import { useChatStore } from "@/lib/store/chat-store";
@@ -342,6 +347,8 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
   const githubKey = useKeysStore((s) => s.githubKey);
   const toolNegatives = useToolSupportStore((s) => s.negatives);
   const recordToolsUnsupported = useToolSupportStore((s) => s.recordToolsUnsupported);
+  const toolsViaText = useToolSupportStore((s) => s.viaText);
+  const recordToolsViaText = useToolSupportStore((s) => s.recordToolsViaText);
 
   const {
     conversations,
@@ -1878,9 +1885,14 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     // that ran every NIM-served model as a single-shot completion with the agent
     // loop switched off, which is the default path for the free catalog. Only a
     // provider's own rejection, learned and remembered, withholds tools now.
-    const toolsEnabled =
-      shouldOfferTools(toolSupportFor(getModelById(modelId), toolNegatives)) &&
-      offeredDefs.length > 0;
+    //
+    // And a rejection no longer withholds them either: the router carries tools
+    // through the prompt for a route that will not take them natively, so the
+    // learned state now only decides which protocol to ask for first.
+    const toolsEnabled = offeredDefs.length > 0;
+    const toolProtocol = toolProtocolFor(
+      toolSupportFor(getModelById(modelId), toolNegatives, Date.now(), toolsViaText),
+    );
 
     // Assembled here rather than with the rest of the prompt above, because
     // it is the one part that depends on which tools this turn offers.
@@ -2077,6 +2089,26 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     };
 
     try {
+      // Calls that have been announced but whose arguments are still arriving.
+      // Shown alongside the finished ones so a tool appears the moment the model
+      // starts writing it, rather than after a long silent pause.
+      const liveTools = {
+        settled: [] as StoredToolCall[],
+        pending: new Map<string, StoredToolCall>(),
+        painted: 0,
+      };
+      const paintLiveTools = (force: boolean) => {
+        const now = Date.now();
+        if (!force && now - liveTools.painted < 150) return;
+        liveTools.painted = now;
+        const done = new Set(liveTools.settled.map((c) => c.id));
+        patchMessage(asstId, {
+          toolCalls: [
+            ...liveTools.settled,
+            ...[...liveTools.pending.values()].filter((c) => !done.has(c.id)),
+          ],
+        });
+      };
       const outcome = await runToolLoop(
         routerMessages as LoopMessage[],
         {
@@ -2095,6 +2127,7 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
                   budget.limits.outputCeiling,
                 ),
                 ...(toolDefs ? { tools: toolDefs } : {}),
+                ...(toolDefs && toolProtocol ? { toolProtocol } : {}),
               },
               ctrl.signal,
               keyHeaders,
@@ -2319,7 +2352,21 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
             reasoning = r;
             schedule();
           },
-          onToolCalls: (calls) => patchMessage(asstId, { toolCalls: calls }),
+          onToolCalls: (calls) => {
+            liveTools.settled = calls;
+            for (const c of calls) liveTools.pending.delete(c.id);
+            paintLiveTools(true);
+          },
+          onToolCallProgress: (call) => {
+            const first = !liveTools.pending.has(call.id);
+            liveTools.pending.set(call.id, { id: call.id, name: call.name, arguments: call.args });
+            paintLiveTools(first);
+          },
+          // A routed alias (Auto) is answered by a real model. Recorded on the
+          // message so the label and the cost belong to whoever did the work.
+          onMeta: (meta) => {
+            if (meta.model && meta.model !== modelId) patchMessage(asstId, { model: meta.model });
+          },
           onSources: (s) => patchMessage(asstId, { sources: s }),
           onUsage: (u) => {
             // Charged from reported usage rather than estimated up front: the
@@ -2368,6 +2415,10 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
             recordToolsUnsupported(modelId);
             patchMessage(asstId, { capabilityNote: TOOL_DOWNGRADE_NOTE });
           },
+          // The route took its tools through the prompt. Nothing to tell the
+          // user — the tools worked — but worth remembering, so the next round
+          // skips the native attempt this route is known to reject.
+          onToolProtocol: () => recordToolsViaText(modelId),
           onError: (e) => {
             errored = true;
             errorCode = e.code;

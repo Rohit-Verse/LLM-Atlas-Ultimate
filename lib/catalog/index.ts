@@ -9,6 +9,9 @@ import {
 } from "./snapshot";
 import { computeCatalogStats, isFree, isSelectable, modelAccess } from "./stats";
 import type { CatalogModel, ProviderId } from "./types";
+// A cycle with `./agent-tier`, which reads this module's selectors. Safe: each
+// side only calls the other from inside a function, never at module load.
+import { AUTO_FREE_MODEL_ID, autoFreeModel } from "./agent-tier";
 
 export { BENCHMARKS, BENCHMARK_MAP, benchmarkLabel, PROVIDERS, PROVIDER_LIST };
 export { isFree, isSelectable, modelAccess, computeCatalogStats };
@@ -53,6 +56,8 @@ function freezeInDev<T>(arr: T[]): T[] {
 
 interface Derivations {
   index?: Map<string, CatalogModel>;
+  /** `null` once computed and absent, so it is not rebuilt on every lookup. */
+  autoFree?: CatalogModel | null;
   routable?: CatalogModel[];
   free?: CatalogModel[];
   byok?: CatalogModel[];
@@ -103,6 +108,12 @@ export function getModelById(id: string): CatalogModel | undefined {
   const d = of(s);
   if (!d.index) {
     d.index = new Map(s.models.map((m) => [m.id, m]));
+  }
+  // The routed alias is not a catalog row, so it appears in no list, count or
+  // leaderboard — only here, where a selection is turned back into a model.
+  if (id === AUTO_FREE_MODEL_ID) {
+    if (d.autoFree === undefined) d.autoFree = autoFreeModel() ?? null;
+    return d.autoFree ?? undefined;
   }
   return d.index.get(id);
 }

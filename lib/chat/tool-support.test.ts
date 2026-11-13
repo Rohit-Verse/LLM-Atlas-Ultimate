@@ -4,6 +4,7 @@ import {
   NEGATIVE_TTL_MS,
   rejectsTools,
   shouldOfferTools,
+  toolProtocolFor,
   toolSupportFor,
 } from "./tool-support";
 import type { CatalogModel } from "@/lib/catalog/types";
@@ -129,5 +130,30 @@ describe("expireNegatives", () => {
   it("handles an empty map", () => {
     const input = {};
     expect(expireNegatives(input)).toBe(input);
+  });
+});
+
+describe("text protocol state", () => {
+  const m = model("m", true);
+  const NOW = 1_700_000_000_000;
+
+  it("a model seen taking tools through the prompt is `text`", () => {
+    expect(toolSupportFor(m, {}, NOW, { m: NOW - 1000 })).toBe("text");
+  });
+
+  it("wins over a legacy rejection, which described the same route", () => {
+    expect(toolSupportFor(m, { m: NOW - 5 }, NOW, { m: NOW - 1000 })).toBe("text");
+  });
+
+  it("expires on the same clock as a learned rejection", () => {
+    expect(toolSupportFor(m, {}, NOW, { m: NOW - NEGATIVE_TTL_MS - 1 })).toBe("yes");
+  });
+
+  it("asks the router for text when the model needs it, and otherwise leaves the default", () => {
+    expect(toolProtocolFor("text")).toBe("text");
+    // A rejection recorded before the text protocol existed means the same thing now.
+    expect(toolProtocolFor("no")).toBe("text");
+    expect(toolProtocolFor("yes")).toBeUndefined();
+    expect(toolProtocolFor("unknown")).toBeUndefined();
   });
 });

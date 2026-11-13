@@ -23,10 +23,15 @@ export type WireEvent =
   | { type: "delta"; text: string }
   | { type: "reasoning"; text: string }
   | { type: "image"; url: string; mime?: string }
+  /** A call has been announced; its arguments are still streaming. */
+  | { type: "tool_call_start"; id: string; index: number; name: string }
+  | { type: "tool_call_delta"; id: string; argsDelta: string }
   | { type: "tool_call"; id: string; name: string; arguments?: string }
+  /** Tools are travelling through the prompt on this route, not the native field. */
+  | { type: "tool_protocol"; protocol: "text" }
   | { type: "usage"; promptTokens?: number; completionTokens?: number; imageTokens?: number }
   | { type: "error"; message: string; code?: string }
-  | { type: "meta"; provider?: string }
+  | { type: "meta"; provider?: string; model?: string }
   /** The route refused something and the request was retried without it. */
   | { type: "capability"; capability: "tools"; supported: false }
   | { type: "done"; finishReason?: string };
@@ -131,6 +136,19 @@ export interface ToolLoopCallbacks {
    * round trip each time.
    */
   onCapability?: (capability: "tools", supported: false) => void;
+  /**
+   * The route took its tools through the prompt. Fired at most once per turn.
+   * Worth remembering: asking natively first costs a rejected round trip.
+   */
+  onToolProtocol?: (protocol: "text") => void;
+  /**
+   * A tool call is being written. `args` is everything received so far, so the
+   * UI can show a file taking shape instead of a spinner. The complete call
+   * still arrives through `onToolCalls`.
+   */
+  onToolCallProgress?: (call: { id: string; name: string; args: string }) => void;
+  /** The provider, and for a routed alias the model, that actually answered. */
+  onMeta?: (meta: { provider?: string; model?: string }) => void;
 }
 
 export interface ToolLoopResult {
@@ -181,6 +199,19 @@ export interface ToolLoopResult {
 
 export const DEFAULT_MAX_TOOL_ROUNDS = 4;
 
+/**
+ * Said to the model on a round where it has tools in its history but is not
+ * being offered any.
+ *
+ * Without it the model does not know the tools are gone. Seen live: on its
+ * final round a model kept "calling" them, writing tool-call markup into what
+ * became the user-facing answer. Sent with the request only — never stored, so
+ * it cannot leak into the next turn's history.
+ */
+export const NO_MORE_TOOLS_NOTE =
+  "You have no more tool calls available for this turn. Do not attempt another tool call. " +
+  "Answer the user now, using what the tools have already returned, and say plainly if that is not enough.";
+
 /** Whole-request size, for the context meter. Counts what the wire will carry. */
 function charsOfConvo(convo: LoopMessage[]): number {
   let n = 0;
@@ -228,6 +259,7 @@ export async function runToolLoop(
   let truncated = false;
   let stalled = false;
   let toolsRejected = false;
+  let textProtocol = false;
   const toolCalls: StoredToolCall[] = [];
   const sources: WebSource[] = [];
   const images: { url: string; mime?: string }[] = [];
@@ -248,6 +280,8 @@ export async function runToolLoop(
     // reason — the model gets one last round to answer with what it has.
     const offerThisRound = offersTools && round < maxRounds && !stoppedBy && !toolsRejected;
     const roundCalls: StoredToolCall[] = [];
+    /** Calls announced but not yet complete, by id. */
+    const pending = new Map<string, { id: string; name: string; args: string }>();
     // Only the final round's text survives (a tool round discards its preamble),
     // so only the final round's truncation is the one worth reporting.
     truncated = false;
@@ -280,7 +314,11 @@ export async function runToolLoop(
     // The resume request carries the partial answer back as context, so it
     // cannot be appended to `convo` — that would make it part of the permanent
     // history the next tool round builds on.
-    let streamMessages: LoopMessage[] = convo;
+    let streamMessages: LoopMessage[] =
+      offersTools && !offerThisRound && round > 0 && !toolsRejected
+        ? [...convo, { role: "user", content: NO_MORE_TOOLS_NOTE }]
+        : convo;
+    const roundBase = streamMessages;
 
     for (;;) {
       let finishReason: string | undefined;
@@ -299,9 +337,35 @@ export async function runToolLoop(
             reasoning += ev.text;
             cb.onReasoning?.(reasoning);
             break;
+          case "tool_call_start": {
+            const p = { id: ev.id, name: ev.name, args: "" };
+            pending.set(ev.id, p);
+            cb.onToolCallProgress?.(p);
+            break;
+          }
+          case "tool_call_delta": {
+            const p = pending.get(ev.id);
+            if (p) {
+              p.args += ev.argsDelta;
+              cb.onToolCallProgress?.({ ...p });
+            }
+            break;
+          }
+          case "tool_protocol":
+            if (!textProtocol) {
+              textProtocol = true;
+              cb.onToolProtocol?.("text");
+            }
+            break;
+          case "meta":
+            cb.onMeta?.({ provider: ev.provider, model: ev.model });
+            break;
           case "tool_call": {
             const call: StoredToolCall = {
-              id: ev.id,
+              // The router generates an id when a provider sends none, but an
+              // older deployment may not: two blank ids would make the second
+              // result overwrite the first when they are sent back.
+              id: ev.id || `call_${toolCalls.length + 1}_${Date.now().toString(36)}`,
               name: ev.name,
               arguments: ev.arguments ?? "",
             };
@@ -351,7 +415,7 @@ export async function runToolLoop(
             finishReason = ev.finishReason;
             break;
           default:
-            break; // meta carries no state the loop needs
+            break;
         }
       }
 
@@ -379,7 +443,7 @@ export async function runToolLoop(
       continuations++;
       cb.onContinue?.(resumes, maxContinuations);
       streamMessages = [
-        ...convo,
+        ...roundBase,
         { role: "assistant", content: committed },
         { role: "user", content: RESUME_INSTRUCTION },
       ];
