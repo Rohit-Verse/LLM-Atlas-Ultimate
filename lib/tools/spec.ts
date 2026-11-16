@@ -168,6 +168,29 @@ export function classify(name: string): ToolClass {
  * again would ask them to re-consent to a choice they just made. `write` and
  * `spend` do, because neither is undone by saying no afterwards.
  */
+/**
+ * Tools that read, yet still must not run alongside their neighbours.
+ *
+ * `skill` is classed as a read because loading one changes nothing outside the
+ * turn — but it changes the turn itself: it narrows which tools the calls after
+ * it may use. Run beside a sibling, that sibling would be judged against
+ * whichever restriction happened to land first.
+ */
+const SERIAL_READS = new Set(["skill"]);
+
+/**
+ * Whether a call may run at the same time as the calls next to it.
+ *
+ * True only for tools that neither write shared state nor depend on a sibling's
+ * write: reads and network lookups. Anything unknown — including every
+ * connector tool — is treated as a write, so the default is to wait.
+ */
+export function isConcurrencySafeTool(name: string): boolean {
+  if (SERIAL_READS.has(name)) return false;
+  const { sideEffect } = classify(name);
+  return sideEffect === "read" || sideEffect === "network";
+}
+
 export function needsApproval(name: string): boolean {
   const { sideEffect } = classify(name);
   return sideEffect === "write" || sideEffect === "spend";

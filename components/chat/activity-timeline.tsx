@@ -19,6 +19,8 @@ import { ToolCall } from "@/components/tool-call";
 import { Collapsible } from "@/components/ui/collapsible";
 import { buildActivity, type ActivityEntry, type ActivityInput } from "@/lib/chat/activity";
 import type { StoredToolCall } from "@/lib/chat/types";
+import type { MessagePart } from "@/lib/agent-core/types";
+import { processParts } from "@/lib/chat/parts";
 import { cn } from "@/lib/utils";
 
 /**
@@ -49,8 +51,15 @@ export function ActivityTimeline({
   capabilityDowngrade,
   streaming,
   defaultOpen = false,
+  parts,
 }: ActivityInput & {
   toolCalls?: StoredToolCall[];
+  /**
+   * The turn in order, when it was recorded that way. With it the expanded list
+   * reads as the turn actually went — thought, said, did, said — instead of all
+   * the thinking followed by all the tools.
+   */
+  parts?: MessagePart[];
   /** The user's "show detailed activity" preference. */
   defaultOpen?: boolean;
 }) {
@@ -85,6 +94,8 @@ export function ActivityTimeline({
     if (fold.hasError && !wasError.current) setOpen(true);
     wasError.current = fold.hasError;
   }, [fold.hasError]);
+
+  const ordered = React.useMemo(() => (parts?.length ? processParts(parts) : []), [parts]);
 
   if (!fold.summary) return null;
 
@@ -133,14 +144,20 @@ export function ActivityTimeline({
           {/* The full trace and each tool's input/output keep their own
               components — they were already good; they were just never
               behind anything. */}
-          {(reasoning || (streaming && !toolCalls?.length)) && (
-            <ReasoningBlock
-              text={reasoning ?? ""}
-              streaming={!!streaming && !reasoning}
-              variant="row"
-            />
+          {ordered.length > 0 ? (
+            ordered.map((p, i) => <PartRow key={p.type === "tool" ? p.id : `${p.type}-${i}`} part={p} />)
+          ) : (
+            <>
+              {(reasoning || (streaming && !toolCalls?.length)) && (
+                <ReasoningBlock
+                  text={reasoning ?? ""}
+                  streaming={!!streaming && !reasoning}
+                  variant="row"
+                />
+              )}
+              {toolCalls?.map((t) => <ToolCall key={t.id} call={t} variant="row" />)}
+            </>
           )}
-          {toolCalls?.map((t) => <ToolCall key={t.id} call={t} variant="row" />)}
           {notes.map((e) => (
             <NoteRow key={e.id} entry={e} />
           ))}
@@ -148,6 +165,38 @@ export function ActivityTimeline({
       </Collapsible>
     </div>
   );
+}
+
+/** One step of the turn, in the place it happened. */
+function PartRow({ part }: { part: MessagePart }) {
+  if (part.type === "thinking") {
+    return <ReasoningBlock text={part.text} elapsedMs={part.ms} variant="row" />;
+  }
+  if (part.type === "tool") {
+    return (
+      <ToolCall
+        variant="row"
+        call={{
+          id: part.id,
+          name: part.name,
+          arguments: part.arguments,
+          result: part.result,
+          status: part.status === "writing" ? "calling" : part.status,
+        }}
+      />
+    );
+  }
+  if (part.type === "text") {
+    // What the model said on its way to the answer. Plain text on purpose: it is
+    // narration between steps, and rendering it as markdown would give a passing
+    // remark the visual weight of the answer below.
+    return (
+      <p className="whitespace-pre-wrap break-words px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
+        {part.text.trim()}
+      </p>
+    );
+  }
+  return null;
 }
 
 /** A step with no panel of its own — a resume, a retry, a cut-off answer, a runtime error. */

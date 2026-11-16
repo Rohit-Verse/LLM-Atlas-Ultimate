@@ -12,6 +12,7 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Code2,
+  AlertTriangle,
   Copy,
   Download,
   GitFork,
@@ -210,6 +211,7 @@ export const MessageBubble = React.memo(function MessageBubble({
           <ActivityTimeline
             reasoning={message.reasoning}
             toolCalls={message.toolCalls}
+            parts={message.parts}
             continuations={message.continuations}
             truncated={message.truncated}
             artifactErrors={message.artifactErrors}
@@ -303,6 +305,16 @@ export const MessageBubble = React.memo(function MessageBubble({
         {!isUser && conversationId && message.producedFiles?.length ? (
           <FileChips conversationId={conversationId} files={message.producedFiles} />
         ) : null}
+
+        {/* Saved mid-reply and never finished: the tab was closed or the page
+            reloaded while it was being written. Said plainly, so a partial
+            answer is not read as a complete one. */}
+        {!isUser && message.streamState === "streaming" && !streaming && (
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-warning">
+            <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+            This reply was interrupted before it finished. Retry to run it again.
+          </p>
+        )}
 
         {/* The turn ran out of budget before it ran out of work. A control, not
             a sentence: "ask again to continue" made carrying on something the

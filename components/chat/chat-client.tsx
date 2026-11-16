@@ -82,6 +82,9 @@ import type { CatalogModel } from "@/lib/catalog/types";
 import { useUIStore } from "@/lib/store/ui-store";
 import { useKeysStore } from "@/lib/store/keys-store";
 import { useToolSupportStore } from "@/lib/store/tool-support-store";
+import { settleParts, snapshotParts } from "@/lib/chat/parts";
+import { isConcurrencySafeTool } from "@/lib/tools/spec";
+import type { MessagePart } from "@/lib/agent-core/types";
 import {
   shouldOfferTools,
   toolProtocolFor,
@@ -1974,10 +1977,25 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     const tools: StoredToolCall[] = [];
     // Sources accumulate across tool rounds so every search in a turn is cited.
     const collectedSources: WebSource[] = sources ? [...sources] : [];
+    // The turn as it happened, filled in place by the loop. Rendered and saved
+    // from here while the run is still going.
+    const liveParts: MessagePart[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastSaved = Date.now();
     const flush = () => {
       flushTimer = null;
-      patchMessage(asstId, { content: acc, reasoning: reasoning || undefined });
+      patchMessage(asstId, {
+        content: acc,
+        reasoning: reasoning || undefined,
+        ...(liveParts.length ? { parts: snapshotParts(liveParts) } : {}),
+      });
+      // Saved as it goes, not only at the end. A long build used to exist
+      // nowhere but this closure until its last token, so closing the tab — or
+      // a crash, or a reload — lost all of it.
+      if (Date.now() - lastSaved > 2_000) {
+        lastSaved = Date.now();
+        void persistMessage(asstId);
+      }
     };
     const schedule = () => {
       if (flushTimer == null) flushTimer = setTimeout(flush, 48);
@@ -1990,6 +2008,11 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     };
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    patchMessage(asstId, { streamState: "streaming" });
+    // Saved before the first token, not after it. A slow route can sit silent
+    // for half a minute, and a reload in that window used to leave a question
+    // with no trace that it had ever been asked of anything.
+    void persistMessage(asstId);
 
     /**
      * The fan-out counter, one per turn.
@@ -2107,6 +2130,7 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
             ...liveTools.settled,
             ...[...liveTools.pending.values()].filter((c) => !done.has(c.id)),
           ],
+          parts: snapshotParts(liveParts),
         });
       };
       const outcome = await runToolLoop(
@@ -2342,8 +2366,17 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
               (convo, boundary) =>
                 trimToolTranscript(convo, boundary, trimPolicyFor(getModelById(modelId)))
             : undefined,
+          parts: liveParts,
+          // Three searches in one reply used to run one after another. Only
+          // reads and lookups qualify; see `isConcurrencySafeTool`.
+          isConcurrencySafe: (name) => isConcurrencySafeTool(name),
         },
         {
+          // A tool starting or finishing changes the parts without changing
+          // the text, so it needs its own nudge to reach the screen.
+          onEvent: (ev) => {
+            if (ev.type === "tool_start" || ev.type === "tool_result") schedule();
+          },
           onText: (t) => {
             acc = t;
             schedule();
@@ -2635,6 +2668,13 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
         summary: summarizeRun(tools, budget.elapsedMs, budget.spentUsd) || undefined,
       }));
       setRunClock((c) => ({ ...c, elapsedMs: budget.elapsedMs }));
+      // The turn is over however it ended. Whatever was still "running" was cut
+      // short, and the message is no longer in flight.
+      clearFlush();
+      patchMessage(asstId, {
+        streamState: undefined,
+        ...(liveParts.length ? { parts: settleParts(liveParts) } : {}),
+      });
       await persistMessage(asstId);
 
       // The conversation this turn belongs to, captured at the top rather than

@@ -35,6 +35,8 @@ export interface Attachment {
   generated?: boolean;
 }
 
+import type { MessagePart } from "@/lib/agent-core/types";
+
 export interface StoredToolCall {
   id: string;
   name: string;
@@ -55,6 +57,23 @@ export interface ChatMessage {
   content: string;
   reasoning?: string;
   toolCalls?: StoredToolCall[];
+  /**
+   * The turn in the order it happened: thinking, text, tool, text.
+   *
+   * Additive. `content` is still the answer and `reasoning` / `toolCalls` are
+   * still written, so everything that reads those keeps working and a store
+   * that drops this field loses the ordering, not the message. Read through
+   * `partsOf` in `./parts`, which reconstructs it for older messages.
+   */
+  parts?: MessagePart[];
+  /**
+   * Set while the reply is being written, and cleared when it finishes.
+   *
+   * A message is now saved as it streams, so one found with this still set on
+   * load was cut off — the tab closed, or the page was reloaded — and should
+   * say so rather than pass for a complete answer.
+   */
+  streamState?: "streaming";
   attachments?: Attachment[];
   /** Web-search results attached to this turn (rendered as a Sources strip). */
   sources?: WebSource[];
