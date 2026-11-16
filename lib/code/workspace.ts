@@ -240,9 +240,18 @@ class WebContainerWorkspace implements Workspace {
 
 // ── In-memory fallback backend ───────────────────────────────────────────────
 
+/** A workspace with no runtime behind it: the fallback, and what tests run on. */
+export function createMemoryWorkspace(files: Record<string, string> = STARTER_FILES): Workspace {
+  return new MemoryWorkspace(files);
+}
+
 class MemoryWorkspace implements Workspace {
   readonly kind = "memory" as const;
-  private files = new Map<string, string>(Object.entries(STARTER_FILES));
+  private files: Map<string, string>;
+
+  constructor(files: Record<string, string> = STARTER_FILES) {
+    this.files = new Map(Object.entries(files));
+  }
 
   async listFiles(): Promise<FileEntry[]> {
     return [...this.files.entries()]

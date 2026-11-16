@@ -656,6 +656,27 @@ export const useCodeStore = create<CodeState>()(
                     status: "running",
                   });
                   break;
+                case "usage":
+                  // A subagent's tokens: no row of their own, but the same
+                  // meters and the same ceiling as the main agent's.
+                  if (ev.promptTokens || ev.completionTokens) {
+                    set((st) => ({
+                      runTokens: st.runTokens + (ev.promptTokens ?? 0) + (ev.completionTokens ?? 0),
+                      runCostUsd:
+                        st.runCostUsd +
+                        messageCostUsd(get().modelId, ev.promptTokens, ev.completionTokens),
+                    }));
+                    const ceiling = get().costCeilingUsd;
+                    if (ceiling > 0 && get().runCostUsd > ceiling && !ceilingTripped) {
+                      ceilingTripped = true;
+                      systemNote(
+                        "Cost ceiling exceeded by a subagent — stopping the run.",
+                        "error",
+                      );
+                      abortCtrl?.abort();
+                    }
+                  }
+                  break;
                 case "tool_progress":
                   setTrace((t) =>
                     patchTraceEvent(t, ev.id, (e) =>

@@ -17,7 +17,7 @@
 //  - projectMemory: ATLAS.md content injected into the system prompt.
 
 import { postSSE, SSEHttpError } from "@/lib/sse-client";
-import type { ChatMessage as RouterMsg, ToolCallRequest, ToolDef } from "@/lib/router";
+import type { ChatMessage as RouterMsg, ToolDef } from "@/lib/router";
 import {
   executeTool,
   AGENT_TOOLS,
@@ -35,6 +35,11 @@ import {
 } from "./policy";
 import type { Workspace } from "./workspace";
 import type { AgentRole } from "@/lib/engine/orchestrator";
+import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
+import { withGate } from "@/lib/agent-core/gate";
+import type { AgentToolResult } from "@/lib/agent-core/types";
+import { trimPolicyFor, trimToolTranscript } from "@/lib/chat/transcript-trim";
+import { getModelById } from "@/lib/catalog";
 
 export const MAX_ITERATIONS = 12;
 const PLAN_ITERATIONS = 8;
@@ -93,6 +98,12 @@ export type AgentUiEvent =
       display?: string;
       change?: ChangeRecord;
     }
+  /**
+   * Tokens a subagent spent. Reported apart from `assistant_done` because a
+   * subagent's turns are not rows in the parent's transcript — but its spend is
+   * the parent's spend, and the cost ceiling has to see it.
+   */
+  | { type: "usage"; promptTokens?: number; completionTokens?: number }
   | { type: "done"; summary?: string }
   | { type: "error"; message: string; code?: string };
 
@@ -176,42 +187,15 @@ function toolset(opts: AgentRunOptions): ToolDef[] {
   return [...base, SUBAGENT_TOOL, ...extra];
 }
 
-/** Run one gated tool call (policy → pre-hooks → approval → execute → post-hooks). */
+/**
+ * Run one tool call, ungated: a custom tool, a subagent, or the workspace
+ * executor. Policy, hooks and approval are applied around this by `gateFor`.
+ */
 async function runToolCall(
   opts: AgentRunOptions,
   tc: { id: string; name: string; arguments: string },
 ): Promise<{ result: string; isError?: boolean; display?: string; change?: ChangeRecord }> {
   const { workspace, onTerminal } = opts;
-
-  const decision = policyFor(opts.policy, tc.name);
-  if (decision === "deny") {
-    return {
-      result: `Tool "${tc.name}" is disabled by the user's tool policy. Use another approach.`,
-      isError: true,
-      display: "denied by policy",
-    };
-  }
-
-  const blocked = matchPreHook(opts.hooks, tc.name, tc.arguments);
-  if (blocked) {
-    return {
-      result: `Blocked by a user hook (pattern /${blocked.pattern}/ on ${blocked.toolMatch}). Do not retry this exact call; choose a safer approach or ask the user.`,
-      isError: true,
-      display: "blocked by hook",
-    };
-  }
-
-  if (decision === "ask") {
-    const ok = (await opts.requestApproval?.(tc.name, tc.arguments)) ?? false;
-    if (opts.signal.aborted) throw new DOMException("aborted", "AbortError");
-    if (!ok) {
-      return {
-        result: `The user declined this ${tc.name} call. Do not retry it verbatim — adjust your approach or finish with what you have.`,
-        isError: true,
-        display: "declined by user",
-      };
-    }
-  }
 
   // Custom (task-loop) tools run before the workspace executor.
   if (opts.onCustomTool) {
@@ -271,6 +255,14 @@ async function runToolCall(
         } else if (ev.type === "tool_done" && ev.change) {
           // Mutating roles: bubble FS changes so diffs/reverts keep working.
           opts.onEvent(ev);
+        } else if (ev.type === "assistant_done" && (ev.promptTokens || ev.completionTokens)) {
+          // Its spend is the parent's spend. Without this the cost ceiling
+          // never saw a token a subagent used.
+          opts.onEvent({
+            type: "usage",
+            promptTokens: ev.promptTokens,
+            completionTokens: ev.completionTokens,
+          });
         } else if (ev.type === "done") {
           summary = ev.summary ?? "";
         } else if (ev.type === "error") {
@@ -284,28 +276,71 @@ async function runToolCall(
     };
   }
 
-  const res = await executeTool(workspace, tc.name, tc.arguments, onTerminal);
+  return executeTool(workspace, tc.name, tc.arguments, onTerminal);
+}
 
-  // Post-hooks (main agent only): run configured commands and let the model
-  // see their output alongside the tool result.
-  if (!res.isError && (opts.depth ?? 0) === 0) {
-    let extra = "";
-    for (const h of matchPostHooks(opts.hooks, tc.name)) {
-      if (opts.signal.aborted) throw new DOMException("aborted", "AbortError");
-      onTerminal?.(`$ ${h.run}  [hook]\n`);
-      const hookRes = await workspace.exec(h.run!, onTerminal);
-      const status = hookRes.timedOut ? "timed out" : `exit ${hookRes.code}`;
-      extra += `\n\n[hook "${h.run}" → ${status}]\n${hookRes.output.slice(-MAX_HOOK_OUTPUT).trim()}`;
-    }
-    if (extra) return { ...res, result: res.result + extra };
+/** Calls that only read, and so may run alongside each other. */
+const PARALLEL_SAFE = new Set(READONLY_TOOLS.map((t) => t.function.name));
+
+function isConcurrencySafe(opts: AgentRunOptions, name: string, args: string): boolean {
+  if (PARALLEL_SAFE.has(name)) return true;
+  if (name !== "spawn_subagent") return false;
+  // A subagent is as safe as its role: read-only ones can fan out, a role that
+  // may edit files must not race another.
+  try {
+    const roleId = String(JSON.parse(args || "{}").role ?? "").trim();
+    return roleId ? opts.roles?.[roleId]?.readonly === true : true;
+  } catch {
+    return false;
   }
+}
 
-  return res;
+/** The tool runner the loop calls: `runToolCall` behind the shared gate. */
+function gatedRunner(opts: AgentRunOptions) {
+  const { workspace, onTerminal } = opts;
+  return withGate(
+    async (name, args, callId): Promise<AgentToolResult> => {
+      const res = await runToolCall(opts, { id: callId, name, arguments: args });
+      return { content: res.result, isError: res.isError, display: res.display, meta: res.change };
+    },
+    {
+      decide: (name) => policyFor(opts.policy, name),
+      preHook: (name, args) => {
+        const blocked = matchPreHook(opts.hooks, name, args);
+        return blocked ? { reason: `pattern /${blocked.pattern}/ on ${blocked.toolMatch}` } : null;
+      },
+      requestApproval: opts.requestApproval
+        ? (name, args) => opts.requestApproval!(name, args)
+        : undefined,
+      // Post-hooks (main agent only): run configured commands and let the model
+      // see their output alongside the tool result.
+      postHook:
+        (opts.depth ?? 0) === 0
+          ? async (name) => {
+              let extra = "";
+              for (const h of matchPostHooks(opts.hooks, name)) {
+                if (opts.signal.aborted) throw new DOMException("aborted", "AbortError");
+                onTerminal?.(`$ ${h.run}  [hook]\n`);
+                const hookRes = await workspace.exec(h.run!, onTerminal);
+                const status = hookRes.timedOut ? "timed out" : `exit ${hookRes.code}`;
+                extra += `\n\n[hook "${h.run}" → ${status}]\n${hookRes.output.slice(-MAX_HOOK_OUTPUT).trim()}`;
+              }
+              return extra || undefined;
+            }
+          : undefined,
+      signal: opts.signal,
+    },
+  );
 }
 
 /**
  * Run one agent task to completion. Returns the updated conversation history
  * (WITHOUT the system prompt) so the next task keeps context.
+ *
+ * The loop is `lib/agent-core/loop.ts` — the same one chat runs on. This
+ * function is what is specific to Code: the prompt, the toolset, the gate, and
+ * the translation of core events into the flat `AgentUiEvent` stream the Code
+ * store was written against.
  */
 export async function runAgent(opts: AgentRunOptions): Promise<RouterMsg[]> {
   const { goal, modelId, keyHeaders, signal, onEvent } = opts;
@@ -313,104 +348,124 @@ export async function runAgent(opts: AgentRunOptions): Promise<RouterMsg[]> {
     opts.maxIterations ?? (opts.mode === "plan" ? PLAN_ITERATIONS : MAX_ITERATIONS);
   const tools = toolset(opts);
 
-  const history: RouterMsg[] = [...opts.history, { role: "user", content: goal }];
-  const messages = (): RouterMsg[] => [
-    { role: "system", content: systemPrompt(opts) },
-    ...history,
+  const history: RouterMsg[] = [
+    ...opts.history,
+    { role: "user", content: goal },
+    // Anything queued before the run began joins straight away.
+    ...(opts.injectMessages?.() ?? []),
   ];
 
+  let asstId = "";
+  let usage: { promptTokens?: number; completionTokens?: number } = {};
+  let failed = false;
+  const started = new Set<string>();
+  const trimPolicy = trimPolicyFor(getModelById(modelId));
+
   try {
-    for (let iter = 0; iter < cap; iter++) {
-      // Steering seam: queued user messages join at the loop boundary.
-      const injected = opts.injectMessages?.() ?? [];
-      for (const m of injected) history.push(m);
-
-      const asstId = uid();
-      onEvent({ type: "assistant_start", id: asstId });
-
-      let text = "";
-      let usage: { promptTokens?: number; completionTokens?: number } = {};
-      const toolCalls: { id: string; name: string; arguments: string }[] = [];
-
-      for await (const ev of postSSE<any>(
-        "/api/v1/router/chat",
-        {
-          modelId,
-          messages: messages(),
-          temperature: 0.2,
-          maxTokens: 4096,
-          tools,
-          toolChoice: "auto",
-        },
+    const result = await runAgentLoop(
+      [{ role: "system", content: systemPrompt(opts) }, ...history] as LoopMessage[],
+      {
+        stream: (messages, toolDefs) =>
+          postSSE<WireEvent>(
+            "/api/v1/router/chat",
+            {
+              modelId,
+              messages,
+              temperature: 0.2,
+              maxTokens: 4096,
+              ...(toolDefs?.length ? { tools: toolDefs, toolChoice: "auto" } : {}),
+            },
+            signal,
+            keyHeaders,
+          ),
+        runTool: gatedRunner(opts),
+        toolDefs: tools,
+        maxRounds: cap,
+        isConcurrencySafe: (name, args) => isConcurrencySafe(opts, name, args),
+        // WebContainer-safe ceiling for read-only work; see `fanOut`.
+        maxParallel: 3,
+        drainSteering: opts.injectMessages ? () => opts.injectMessages!() as LoopMessage[] : undefined,
+        // The transcript is re-sent every round; without this a long task ends
+        // at the context window rather than at the iteration cap.
+        trimTranscript: (convo, boundary) => trimToolTranscript(convo, boundary, trimPolicy),
         signal,
-        keyHeaders,
-      )) {
-        if (ev.type === "delta") {
-          text += ev.text;
-          onEvent({ type: "text", id: asstId, delta: ev.text });
-        } else if (ev.type === "reasoning") {
-          onEvent({ type: "reasoning", id: asstId, delta: ev.text });
-        } else if (ev.type === "tool_call") {
-          toolCalls.push({
-            id: ev.id || `call_${iter}_${toolCalls.length}`,
-            name: ev.name,
-            arguments: ev.arguments ?? "",
-          });
-        } else if (ev.type === "usage") {
-          usage = { promptTokens: ev.promptTokens, completionTokens: ev.completionTokens };
-        } else if (ev.type === "error") {
-          onEvent({ type: "error", message: ev.message, code: ev.code });
-          return history;
+      },
+      (ev) => {
+        switch (ev.type) {
+          case "round_start":
+            // A resumed answer continues the same message.
+            if (ev.resume > 0) break;
+            asstId = uid();
+            usage = {};
+            onEvent({ type: "assistant_start", id: asstId });
+            break;
+          case "text":
+            onEvent({ type: "text", id: asstId, delta: ev.delta });
+            break;
+          case "thinking":
+            onEvent({ type: "reasoning", id: asstId, delta: ev.delta });
+            break;
+          case "usage":
+            usage = { promptTokens: ev.promptTokens, completionTokens: ev.completionTokens };
+            break;
+          case "model_done":
+            // After an error the error is the last word, as it always was.
+            if (failed) break;
+            onEvent({ type: "assistant_done", id: asstId, ...usage });
+            break;
+          case "tool_start":
+            started.add(ev.id);
+            onEvent({ type: "tool_start", id: ev.id, name: ev.name, args: ev.arguments });
+            break;
+          case "tool_result":
+            // A call refused before it ran (cut off mid-arguments) still needs
+            // a row to hang its result on.
+            if (!started.has(ev.id)) {
+              onEvent({ type: "tool_start", id: ev.id, name: ev.name, args: "" });
+            }
+            onEvent({
+              type: "tool_done",
+              id: ev.id,
+              result: ev.result.content,
+              isError: ev.result.isError,
+              display: ev.result.display,
+              change: ev.result.meta as ChangeRecord | undefined,
+            });
+            break;
+          case "error":
+            failed = true;
+            onEvent({ type: "error", message: ev.message, code: ev.code });
+            break;
+          default:
+            break;
         }
-      }
+      },
+    );
 
-      onEvent({ type: "assistant_done", id: asstId, ...usage });
+    history.push(...(result.transcript as RouterMsg[]));
+    if (failed) return history;
 
-      // Record the assistant turn (content may be empty when it went straight
-      // to tools; OpenAI-compatible providers accept "").
-      const asstMsg: RouterMsg = { role: "assistant", content: text };
-      if (toolCalls.length) {
-        asstMsg.tool_calls = toolCalls.map<ToolCallRequest>((t) => ({
-          id: t.id,
-          type: "function",
-          function: { name: t.name, arguments: t.arguments },
-        }));
-      }
-      history.push(asstMsg);
-
-      // Plain text answer → the task is finished.
-      if (toolCalls.length === 0) {
-        onEvent({ type: "done", summary: text });
-        return history;
-      }
-
-      // Execute tools sequentially (FS ops must not interleave).
-      for (const tc of toolCalls) {
-        if (signal.aborted) throw new DOMException("aborted", "AbortError");
-        onEvent({ type: "tool_start", id: tc.id, name: tc.name, args: tc.arguments });
-        const res = await runToolCall(opts, tc);
-        onEvent({
-          type: "tool_done",
-          id: tc.id,
-          result: res.result,
-          isError: res.isError,
-          display: res.display,
-          change: res.change,
-        });
-        history.push({
-          role: "tool",
-          tool_call_id: tc.id,
-          name: tc.name,
-          content: res.result,
-        });
-      }
+    if (result.hitRoundCap) {
+      onEvent({
+        type: "error",
+        message: `Stopped after ${cap} iterations — the task may be incomplete. Ask me to continue if needed.`,
+        code: "iteration_cap",
+      });
+      return history;
     }
 
-    onEvent({
-      type: "error",
-      message: `Stopped after ${cap} iterations — the task may be incomplete. Ask me to continue if needed.`,
-      code: "iteration_cap",
-    });
+    history.push({ role: "assistant", content: result.content });
+    if (result.stalled || result.truncated) {
+      onEvent({
+        type: "error",
+        message: result.stalled
+          ? "The model stopped responding mid-answer. Ask me to continue."
+          : "The answer was cut off at the output limit. Ask me to continue.",
+        code: result.stalled ? "stalled" : "truncated",
+      });
+      return history;
+    }
+    onEvent({ type: "done", summary: result.content });
     return history;
   } catch (e) {
     if ((e as Error).name === "AbortError") {

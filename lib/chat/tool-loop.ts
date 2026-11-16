@@ -1,48 +1,27 @@
 import type { ToolDef } from "@/lib/router";
-import { normalizeImageUrl } from "@/lib/router/images";
 import type { StoredToolCall, WebSource } from "./types";
 import type { ToolResult } from "./tools";
-import { MAX_CONTINUATIONS, RESUME_INSTRUCTION, shouldContinue, stitch } from "./continuation";
+import {
+  runAgentLoop,
+  type AgentLoopDeps,
+  type AgentLoopResult,
+  type LoopMessage,
+  type WireEvent,
+} from "@/lib/agent-core/loop";
+import type { AgentEvent, MessagePart } from "@/lib/agent-core/types";
 
 /**
- * The agentic tool loop: stream → if the model asked for tools, run them, feed
- * the results back, stream again.
+ * The chat tool loop, as a callback-shaped view of the agent core.
  *
- * Extracted from the chat client and given injected dependencies so it can be
- * tested. It has enough edge cases — multi-round, preamble text, partial
- * failure, abort mid-tool, the round cap — that leaving it inside a React
- * component (which this repo's node-only vitest setup cannot render) would mean
- * shipping the most intricate new logic in the phase untested.
- *
- * Knows nothing about React, the DOM, or fetch. Progress is reported through
- * callbacks; the caller decides how to coalesce it into renders.
+ * The loop itself lives in `lib/agent-core/loop.ts`, where Code runs on it too.
+ * This module keeps the interface chat was written against — accumulated
+ * snapshots handed to callbacks — so its callers and its tests did not have to
+ * move in the same change. The tests here are therefore the regression harness
+ * for the core: every behaviour they pin is exercised through the real loop.
  */
 
-/** Wire events as the chat SSE endpoint emits them. */
-export type WireEvent =
-  | { type: "delta"; text: string }
-  | { type: "reasoning"; text: string }
-  | { type: "image"; url: string; mime?: string }
-  /** A call has been announced; its arguments are still streaming. */
-  | { type: "tool_call_start"; id: string; index: number; name: string }
-  | { type: "tool_call_delta"; id: string; argsDelta: string }
-  | { type: "tool_call"; id: string; name: string; arguments?: string }
-  /** Tools are travelling through the prompt on this route, not the native field. */
-  | { type: "tool_protocol"; protocol: "text" }
-  | { type: "usage"; promptTokens?: number; completionTokens?: number; imageTokens?: number }
-  | { type: "error"; message: string; code?: string }
-  | { type: "meta"; provider?: string; model?: string }
-  /** The route refused something and the request was retried without it. */
-  | { type: "capability"; capability: "tools"; supported: false }
-  | { type: "done"; finishReason?: string };
-
-/** Minimal message shape the loop appends to. Mirrors the OpenAI wire format. */
-export interface LoopMessage {
-  role: "system" | "user" | "assistant" | "tool";
-  content: unknown;
-  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
-  tool_call_id?: string;
-}
+export type { LoopMessage, WireEvent };
+export { DEFAULT_MAX_TOOL_ROUNDS, NO_MORE_TOOLS_NOTE } from "@/lib/agent-core/loop";
 
 export interface ToolLoopDeps {
   /** One streaming round. `tools` is undefined when none are offered. */
@@ -51,9 +30,7 @@ export interface ToolLoopDeps {
    * Run a single tool. Should not throw except on abort.
    *
    * `callId` identifies which call is running, so a tool that streams — today
-   * `run_python` — can route its output to the right step in the UI. Without it
-   * a live terminal would be a post-hoc dump, which is the wrong shape for the
-   * long analyses that make execution worth having.
+   * `run_python` — can route its output to the right step in the UI.
    */
   runTool: (name: string, args: string, callId: string) => Promise<ToolResult>;
   /** Tools to offer. Empty disables the loop entirely. */
@@ -68,31 +45,19 @@ export interface ToolLoopDeps {
   maxContinuations?: number;
   /**
    * Consulted before every round. A non-null result ends the loop and is
-   * reported as `stoppedBy` / `stopReason`.
-   *
-   * A hook rather than more caps here because the interesting limits are not
-   * countable by this module: wall-clock, money, and "has this build actually
-   * produced anything in the last few rounds". `lib/chat/build-budget.ts` owns
-   * those; the loop only needs to ask.
-   *
-   * The machine-readable `reason` travels with the message because the UI has to
-   * offer a different control for each — a round cap is a Continue button, a
-   * cost ceiling is a settings link, a detected loop is neither.
+   * reported as `stoppedBy` / `stopReason`. `lib/chat/build-budget.ts` owns the
+   * limits; the loop only needs to ask.
    */
   shouldStop?: () => { reason: string; message: string } | null;
-  /**
-   * Shrink the loop's own transcript before each round.
-   *
-   * The loop re-sends every prior round's tool calls and results on every
-   * round, so round fifteen carries rounds one to fourteen in full — which is
-   * the real ceiling on how long a build can run. `boundary` is where the
-   * caller's history ends and the loop's own messages begin; nothing below it
-   * may be touched.
-   *
-   * Optional and absent by default, so an unconfigured loop behaves exactly as
-   * it did. `lib/chat/transcript-trim.ts` owns the rules.
-   */
+  /** Shrink the loop's own transcript before each round. See `transcript-trim.ts`. */
   trimTranscript?: (convo: LoopMessage[], boundary: number) => LoopMessage[];
+  /** Which calls may run alongside their neighbours. Absent: none, as before. */
+  isConcurrencySafe?: AgentLoopDeps["isConcurrencySafe"];
+  /** Messages the user queued mid-run; joined at a round boundary. */
+  drainSteering?: AgentLoopDeps["drainSteering"];
+  signal?: AbortSignal;
+  /** Filled in place with the turn's parts as it proceeds. See the core. */
+  parts?: MessagePart[];
 }
 
 export interface ToolLoopCallbacks {
@@ -115,25 +80,14 @@ export interface ToolLoopCallbacks {
   onImages?: (images: { url: string; mime?: string }[]) => void;
   /**
    * A round of tool execution finished. Carries the calls it made, so the caller
-   * can judge whether the round accomplished anything — the loop cannot, because
-   * "productive" depends on what the tools mean.
+   * can judge whether the round accomplished anything.
    */
   onRoundComplete?: (calls: StoredToolCall[]) => void;
-  /**
-   * How large the request has grown, in characters, after any trimming.
-   *
-   * The number that actually stops a long build. Reported every round so the
-   * run panel can show it filling rather than the user discovering it as a
-   * provider error on round eighteen.
-   */
+  /** How large the request has grown, in characters, after any trimming. */
   onContextGrowth?: (chars: number) => void;
   /**
    * The route rejected a capability and the request was retried without it.
-   *
-   * Fired at most once per turn per capability. The caller is expected to both
-   * tell the user and persist the fact — a rejection is the only trustworthy
-   * evidence about a route, and re-offering tools every turn costs a wasted
-   * round trip each time.
+   * Fired at most once per turn per capability.
    */
   onCapability?: (capability: "tools", supported: false) => void;
   /**
@@ -149,86 +103,15 @@ export interface ToolLoopCallbacks {
   onToolCallProgress?: (call: { id: string; name: string; args: string }) => void;
   /** The provider, and for a routed alias the model, that actually answered. */
   onMeta?: (meta: { provider?: string; model?: string }) => void;
+  /** The raw event stream, for a caller that wants more than the callbacks carry. */
+  onEvent?: (ev: AgentEvent) => void;
 }
 
-export interface ToolLoopResult {
-  /** The final answer, with any pre-tool preamble discarded. */
-  content: string;
-  reasoning: string;
+export interface ToolLoopResult extends Omit<AgentLoopResult, "toolCalls" | "sources" | "parts"> {
   toolCalls: StoredToolCall[];
   sources: WebSource[];
-  errored: boolean;
-  /** Rounds of tool execution actually performed. */
-  rounds: number;
-  /** True when the cap stopped the loop rather than the model finishing. */
-  hitRoundCap: boolean;
-  /** Set when `shouldStop` ended the run; the reason, in words for the user. */
-  stoppedBy?: string;
-  /** The same stop, machine-readable, so the UI can offer the right control. */
-  stopReason?: string;
-  /** Resume requests made after a truncated answer, across all rounds. */
-  continuations: number;
-  /** Images the model produced, de-duplicated across rounds. */
-  images: { url: string; mime?: string }[];
-  /**
-   * True when the answer is still short of what the model wanted to say: it was
-   * truncated and the continuation cap was reached. The caller should say so
-   * rather than present the fragment as finished.
-   */
-  truncated: boolean;
-  /**
-   * The provider stopped sending, mid-answer, without saying why.
-   *
-   * A different failure from `truncated`, and it must not be silent. Truncation
-   * is the model reaching its output limit, which `stitch` and the resume loop
-   * recover from. A stall is the connection going quiet past the idle timeout —
-   * `shouldContinue` declines to resume it, correctly, because retrying a hung
-   * connection is not this loop's job. But nothing else retried it either, so
-   * the observed result was an empty assistant message and no explanation, after
-   * two rounds and a written plan. Recorded here so the caller can at least say
-   * what happened.
-   */
-  stalled: boolean;
-  /**
-   * The route refused the tools it was offered and the turn ran without them.
-   * The answer is real, but it was produced with no tool access — which the
-   * caller must say, and must remember for the next turn.
-   */
-  toolsRejected: boolean;
-}
-
-export const DEFAULT_MAX_TOOL_ROUNDS = 4;
-
-/**
- * Said to the model on a round where it has tools in its history but is not
- * being offered any.
- *
- * Without it the model does not know the tools are gone. Seen live: on its
- * final round a model kept "calling" them, writing tool-call markup into what
- * became the user-facing answer. Sent with the request only — never stored, so
- * it cannot leak into the next turn's history.
- */
-export const NO_MORE_TOOLS_NOTE =
-  "You have no more tool calls available for this turn. Do not attempt another tool call. " +
-  "Answer the user now, using what the tools have already returned, and say plainly if that is not enough.";
-
-/** Whole-request size, for the context meter. Counts what the wire will carry. */
-function charsOfConvo(convo: LoopMessage[]): number {
-  let n = 0;
-  for (const m of convo) {
-    n += typeof m.content === "string" ? m.content.length : charsOfUnknown(m.content);
-    for (const c of m.tool_calls ?? []) n += c.function.name.length + c.function.arguments.length;
-  }
-  return n;
-}
-
-function charsOfUnknown(v: unknown): number {
-  if (v == null) return 0;
-  try {
-    return JSON.stringify(v).length;
-  } catch {
-    return 0;
-  }
+  /** The whole turn, in the order it happened. */
+  parts: MessagePart[];
 }
 
 export async function runToolLoop(
@@ -236,276 +119,75 @@ export async function runToolLoop(
   deps: ToolLoopDeps,
   cb: ToolLoopCallbacks = {},
 ): Promise<ToolLoopResult> {
-  const maxRounds = deps.maxRounds ?? DEFAULT_MAX_TOOL_ROUNDS;
-  const maxContinuations = deps.maxContinuations ?? MAX_CONTINUATIONS;
-  const convo: LoopMessage[] = [...initialMessages];
-  /**
-   * Where the caller's messages end and the loop's own begin.
-   *
-   * Everything below this — the system prompt, the conversation history, the
-   * search block — belongs to the caller and is never trimmed. Everything above
-   * it the loop appended itself, and is fair game.
-   */
-  const boundary = convo.length;
-
-  let content = "";
+  // The callbacks speak in snapshots; the core speaks in deltas. These are the
+  // running totals that turn one into the other.
   let reasoning = "";
-  let errored = false;
-  let rounds = 0;
-  let hitRoundCap = false;
-  let stoppedBy: string | undefined;
-  let stopReason: string | undefined;
-  let continuations = 0;
-  let truncated = false;
-  let stalled = false;
-  let toolsRejected = false;
-  let textProtocol = false;
-  const toolCalls: StoredToolCall[] = [];
-  const sources: WebSource[] = [];
+  const calls: StoredToolCall[] = [];
   const images: { url: string; mime?: string }[] = [];
 
-  const offersTools = deps.toolDefs.length > 0;
-
-  for (let round = 0; ; round++) {
-    // A budget stop is checked here rather than after the round, so the run ends
-    // before spending on a request whose result it would refuse to act on.
-    const stop = round > 0 ? deps.shouldStop?.() : null;
-    if (stop) {
-      stoppedBy = stop.message;
-      stopReason = stop.reason;
-    }
-    // Withhold tools on the final permitted round: otherwise the model can end
-    // the turn having asked for a call we then refuse to run, leaving the user
-    // with a request and no answer. A budget stop withholds them for the same
-    // reason — the model gets one last round to answer with what it has.
-    const offerThisRound = offersTools && round < maxRounds && !stoppedBy && !toolsRejected;
-    const roundCalls: StoredToolCall[] = [];
-    /** Calls announced but not yet complete, by id. */
-    const pending = new Map<string, { id: string; name: string; args: string }>();
-    // Only the final round's text survives (a tool round discards its preamble),
-    // so only the final round's truncation is the one worth reporting.
-    truncated = false;
-
-    // Text for this round, split into what earlier resume attempts already
-    // produced and what the current stream is producing. They are kept apart so
-    // the seam between them can be de-duplicated by `stitch` — concatenating
-    // blind would restate whatever line the model repeated for context.
-    let committed = "";
-    let segment = "";
-    let resumes = 0;
-    const merged = () => (resumes > 0 ? stitch(committed, segment) : committed + segment);
-
-    // Shrink what the loop has accumulated, in place.
-    //
-    // In place, not on a copy: trimming a copy would leave the real transcript
-    // growing underneath, so round twenty would trim from twenty rounds of raw
-    // material every time and the saving would never compound. Safe because
-    // `trimToolTranscript` is idempotent and returns its input by identity when
-    // nothing changed.
-    if (deps.trimTranscript) {
-      const next = deps.trimTranscript(convo, boundary);
-      if (next !== convo) {
-        convo.length = 0;
-        convo.push(...next);
-      }
-    }
-    cb.onContextGrowth?.(charsOfConvo(convo));
-
-    // The resume request carries the partial answer back as context, so it
-    // cannot be appended to `convo` — that would make it part of the permanent
-    // history the next tool round builds on.
-    let streamMessages: LoopMessage[] =
-      offersTools && !offerThisRound && round > 0 && !toolsRejected
-        ? [...convo, { role: "user", content: NO_MORE_TOOLS_NOTE }]
-        : convo;
-    const roundBase = streamMessages;
-
-    for (;;) {
-      let finishReason: string | undefined;
-
-      for await (const ev of deps.stream(
-        streamMessages,
-        offerThisRound ? deps.toolDefs : undefined,
-      )) {
-        switch (ev.type) {
-          case "delta":
-            segment += ev.text;
-            content = merged();
-            cb.onText?.(content);
-            break;
-          case "reasoning":
-            reasoning += ev.text;
-            cb.onReasoning?.(reasoning);
-            break;
-          case "tool_call_start": {
-            const p = { id: ev.id, name: ev.name, args: "" };
-            pending.set(ev.id, p);
-            cb.onToolCallProgress?.(p);
-            break;
-          }
-          case "tool_call_delta": {
-            const p = pending.get(ev.id);
-            if (p) {
-              p.args += ev.argsDelta;
-              cb.onToolCallProgress?.({ ...p });
-            }
-            break;
-          }
-          case "tool_protocol":
-            if (!textProtocol) {
-              textProtocol = true;
-              cb.onToolProtocol?.("text");
-            }
-            break;
-          case "meta":
-            cb.onMeta?.({ provider: ev.provider, model: ev.model });
-            break;
-          case "tool_call": {
-            const call: StoredToolCall = {
-              // The router generates an id when a provider sends none, but an
-              // older deployment may not: two blank ids would make the second
-              // result overwrite the first when they are sent back.
-              id: ev.id || `call_${toolCalls.length + 1}_${Date.now().toString(36)}`,
-              name: ev.name,
-              arguments: ev.arguments ?? "",
-            };
-            roundCalls.push(call);
-            toolCalls.push(call);
-            cb.onToolCalls?.([...toolCalls]);
-            break;
-          }
-          case "image": {
-            // Re-validated on the client, not only in the router that emitted
-            // it. The URL ends up in an `<img src>` *and* in the download
-            // button's `<a href>`, and a `javascript:` href executes — so
-            // trusting the wire event because "it came from our own route"
-            // would put the whole scheme allowlist behind a single hop. Found
-            // live: an unvalidated `javascript:` URL rendered.
-            const safe = normalizeImageUrl(ev.url, ev.mime);
-            if (!safe) break;
-            // De-duplicated here as well as in the router: a resumed turn
-            // re-sends the whole message, images included.
-            if (!images.some((i) => i.url === safe.url)) {
-              images.push({ url: safe.url, mime: safe.mime || ev.mime });
-              cb.onImages?.([...images]);
-            }
-            break;
-          }
-          case "usage":
-            cb.onUsage?.({
-              promptTokens: ev.promptTokens,
-              completionTokens: ev.completionTokens,
-              imageTokens: ev.imageTokens,
-            });
-            break;
-          case "capability":
-            // Reported once per turn. Also latched, so a resumed or subsequent
-            // round does not re-send the tools this route has already refused
-            // and pay for the downgrade round trip again.
-            if (ev.capability === "tools" && !toolsRejected) {
-              toolsRejected = true;
-              cb.onCapability?.("tools", false);
-            }
-            break;
-          case "error":
-            errored = true;
-            cb.onError?.({ message: ev.message, code: ev.code });
-            break;
-          case "done":
-            finishReason = ev.finishReason;
-            break;
-          default:
-            break;
-        }
-      }
-
-      content = merged();
-
-      // The provider went quiet past the idle timeout. Not resumable here — see
-      // `shouldContinue` — but it must not pass for a finished answer, which is
-      // exactly what it did: an empty message with nothing to explain it.
-      if (finishReason === "stalled") stalled = true;
-
-      // A truncated tool call is unusable — the arguments are half a JSON
-      // object — so resuming is only meaningful for a plain answer.
-      if (errored || roundCalls.length > 0) break;
-      if (finishReason !== "length") break;
-      if (!shouldContinue(finishReason, resumes, maxContinuations)) {
-        // Out of resume attempts with the answer still unfinished. Recorded so
-        // the caller can say so instead of presenting a fragment as complete.
-        truncated = true;
+  return runAgentLoop(initialMessages, deps, (ev) => {
+    cb.onEvent?.(ev);
+    switch (ev.type) {
+      case "text":
+        cb.onText?.(ev.content);
+        break;
+      case "text_reset":
+        cb.onText?.("");
+        break;
+      case "thinking":
+        reasoning += ev.delta;
+        cb.onReasoning?.(reasoning);
+        break;
+      case "tool_writing":
+        cb.onToolCallProgress?.({ id: ev.id, name: ev.name, args: ev.args });
+        break;
+      case "tool_call":
+        calls.push({ id: ev.id, name: ev.name, arguments: ev.arguments });
+        cb.onToolCalls?.([...calls]);
+        break;
+      case "tool_result": {
+        const call = calls.find((c) => c.id === ev.id);
+        if (call) call.result = ev.result.content;
+        cb.onToolCalls?.([...calls]);
         break;
       }
-
-      committed = merged();
-      segment = "";
-      resumes++;
-      continuations++;
-      cb.onContinue?.(resumes, maxContinuations);
-      streamMessages = [
-        ...roundBase,
-        { role: "assistant", content: committed },
-        { role: "user", content: RESUME_INSTRUCTION },
-      ];
+      case "sources":
+        cb.onSources?.(ev.sources);
+        break;
+      case "round_end":
+        cb.onRoundComplete?.(ev.calls);
+        break;
+      case "image":
+        images.push({ url: ev.url, mime: ev.mime });
+        cb.onImages?.([...images]);
+        break;
+      case "usage":
+        cb.onUsage?.({
+          promptTokens: ev.promptTokens,
+          completionTokens: ev.completionTokens,
+          imageTokens: ev.imageTokens,
+        });
+        break;
+      case "continue":
+        cb.onContinue?.(ev.attempt, ev.max);
+        break;
+      case "context":
+        cb.onContextGrowth?.(ev.chars);
+        break;
+      case "capability":
+        cb.onCapability?.("tools", false);
+        break;
+      case "tool_protocol":
+        cb.onToolProtocol?.("text");
+        break;
+      case "meta":
+        cb.onMeta?.({ provider: ev.provider, model: ev.model });
+        break;
+      case "error":
+        cb.onError?.({ message: ev.message, code: ev.code });
+        break;
+      default:
+        break;
     }
-
-    if (errored || roundCalls.length === 0) break;
-
-    if (!offerThisRound) {
-      // The model asked for a tool on a round where none were offered. Nothing
-      // sane to do but stop; running it would exceed the cap we just enforced.
-      hitRoundCap = true;
-      break;
-    }
-
-    // Echo the model's own request before the results, or providers reject the
-    // tool messages as unsolicited.
-    convo.push({
-      role: "assistant",
-      content: content || null,
-      tool_calls: roundCalls.map((c) => ({
-        id: c.id,
-        type: "function" as const,
-        function: { name: c.name, arguments: c.arguments ?? "" },
-      })),
-    });
-
-    for (const call of roundCalls) {
-      const result = await deps.runTool(call.name, call.arguments ?? "", call.id);
-      call.result = result.content;
-      cb.onToolCalls?.([...toolCalls]);
-      if (result.sources?.length) {
-        for (const s of result.sources) {
-          if (!sources.some((x) => x.url === s.url)) sources.push(s);
-        }
-        cb.onSources?.([...sources]);
-      }
-      convo.push({ role: "tool", tool_call_id: call.id, content: result.content });
-    }
-
-    rounds++;
-    cb.onRoundComplete?.(roundCalls);
-
-    // Text emitted before a tool call is preamble ("let me look that up"). Drop
-    // it so the final answer isn't prefixed by narration of its own research.
-    content = "";
-    cb.onText?.(content);
-  }
-
-  return {
-    content,
-    reasoning,
-    toolCalls,
-    sources,
-    errored,
-    rounds,
-    hitRoundCap,
-    stoppedBy,
-    stopReason,
-    continuations,
-    truncated,
-    stalled,
-    toolsRejected,
-    images,
-  };
+  });
 }
