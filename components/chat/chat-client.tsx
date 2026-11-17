@@ -113,8 +113,6 @@ import { summarizeRun } from "@/lib/chat/run-model";
 import { ConnectorsDialog } from "@/components/chat/connectors-dialog";
 import { ApprovalDialog } from "@/components/chat/approval-dialog";
 import { listEnabledConnectors, updateConnector, type Connector } from "@/lib/mcp/registry";
-import { runMcpTool } from "@/lib/mcp/bridge";
-import { callConnectorTool } from "@/lib/mcp/client";
 import { setRule, type ApprovalRule, type PendingApproval } from "@/lib/mcp/approval";
 import { runResearch, describeRun, type RoundReport } from "@/lib/research/run";
 import { localPlanner } from "@/lib/research/planner";
@@ -168,7 +166,6 @@ import {
   bindWorkspace,
   toRelativePath,
   toWorkspacePath,
-  type BuildStores,
 } from "@/lib/chat/workspace/fs";
 import { EMPTY_SNAPSHOT, type WorkspaceSnapshot } from "@/lib/chat/workspace/types";
 import { entryPathOf, mirrorInputs } from "@/lib/chat/workspace/mirror";
@@ -184,7 +181,7 @@ import {
   type StopReason,
 } from "@/lib/chat/build-budget";
 import { resumeInstruction, shouldAutoResume } from "@/lib/chat/resume";
-import { listBlobs, mimeForPath, writeBlob, type BlobInfo } from "@/lib/chat/files/blob-repo";
+import { listBlobs, type BlobInfo } from "@/lib/chat/files/blob-repo";
 import { callSignature, classifyRound } from "@/lib/chat/progress";
 import { trimPolicyFor, trimToolTranscript } from "@/lib/chat/transcript-trim";
 import { detectBuildIntent } from "@/lib/chat/agentic";
@@ -218,13 +215,6 @@ import { atlasGraph } from "@/lib/graph/atlas-graph";
 import { cachedNewsCorpus, primeNewsCorpus } from "@/lib/news/client-corpus";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
 import { latest as latestPromptVersion, usePromptStore } from "@/lib/store/prompt-store";
-import {
-  decideToolApproval,
-  deniedToolResult,
-  describePending,
-  gatedInChat,
-} from "@/lib/tools/policy";
-import { formatArgsForReview } from "@/lib/mcp/approval";
 import { useMediaQueryLayout } from "@/lib/hooks/use-media-query";
 import { useResizableSurface, type PanelSpec } from "@/lib/hooks/use-panel-resize";
 import { useLayoutStore } from "@/lib/store/layout-store";
@@ -253,19 +243,10 @@ import {
 import { loadFoldSummary, saveFoldSummary } from "@/lib/chat/fold-repo";
 import { runFoldSummary } from "@/lib/chat/summarize-run";
 import { indexFoldedTurns } from "@/lib/chat/recall";
-import {
-  encodeSubagentProgress,
-  isSubagentTool,
-  runSubagents,
-  subagentPrompt,
-  SUBAGENT_LIMITS,
-  type SubagentOutcome,
-  type SubagentTask,
-  type SubagentTurnState,
-} from "@/lib/chat/subagent";
 import { isEnabled } from "@/lib/store/flags-store";
 import { buildRequest, prepareTurn } from "@/lib/chat/session/prepare-turn";
 import { browserTurnPorts } from "@/lib/chat/session/browser-ports";
+import { makeChatToolRunner, type ChatPost } from "@/lib/chat/session/tool-runner";
 import type { ReasoningEffort } from "@/lib/store/settings-store";
 
 /**
@@ -1684,10 +1665,7 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
       buildMode,
       buildStores,
       budget,
-      exec,
-      foldedContext,
       offeredDefs,
-      openArtifactFiles,
       routerMessages,
       sources,
       toolProtocol,
@@ -1703,11 +1681,6 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     // The artifact as it stands when the turn starts, typed as the panel has it.
     const openArtifact = openArtifactRef?.artifact ?? null;
     const openArtifactPath = openArtifactRef?.path;
-
-    // A skill's `allowed-tools` applies from the moment it is loaded until the
-    // end of the turn. A plain local, because the very next tool call has to see
-    // it and a state update would not have landed yet.
-    let activeSkillTools: string[] | undefined;
 
     setStreaming(true);
     setAtBottom(true);
@@ -1778,102 +1751,102 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     // with no trace that it had ever been asked of anything.
     void persistMessage(asstId);
 
-    /**
-     * The fan-out counter, one per turn.
-     *
-     * A plain object shared by reference with every `executeTool` call this
-     * turn. The tool mutates it, so three sequential `spawn_subagents` calls see
-     * the count the first one left behind — which is the only place that limit
-     * can live, since the schema can only bound one call's arguments.
-     */
-    const subagentTurn: SubagentTurnState = { calls: 0, agents: 0 };
-
-    /**
-     * Run one read-only sub-agent: a `runToolLoop` over the restricted toolset.
-     *
-     * The nesting is thin on purpose. Everything hard — rounds, continuations,
-     * abort, tool-call pairing — is machinery the parent loop already has and
-     * that is already tested. What is new here is only *which* tools are on the
-     * table and *whose* budget pays.
-     */
-    const runOneSubagent = async (task: SubagentTask): Promise<SubagentOutcome> => {
-      const agentBudget = new BuildBudget({
-        ...budget.limits,
-        maxRounds: SUBAGENT_LIMITS.maxRounds,
-        maxUsd: SUBAGENT_LIMITS.maxUsd,
-        maxMs: SUBAGENT_LIMITS.maxMs,
-        maxContinuations: 0,
-      });
-      let spent = 0;
-      const result = await runToolLoop(
-        [
-          { role: "system", content: subagentPrompt(task) },
-          { role: "user", content: task.instruction },
-        ],
-        {
-          stream: (messages, toolDefs) =>
-            postSSE<WireEvent>(
-              "/api/v1/router/chat",
-              {
-                modelId,
-                messages,
-                maxTokens: outputBudget(getModelById(modelId)?.maxOutput, 4_000),
-                ...(toolDefs?.length ? { tools: toolDefs } : {}),
-              },
-              // The parent's signal, not a fresh one: Stop has to kill all three.
-              ctrl.signal,
-              keyHeaders,
-            ),
-          runTool: (name, rawArgs) =>
-            executeTool(name, rawArgs, {
-              signal: ctrl.signal,
-              search: runSearch,
-              projectFiles: activeProject?.files.map((f) => ({ name: f.name, text: f.text })),
-              conversationId: useChatStore.getState().activeId ?? undefined,
-              embed: lexicalEmbedder,
-              githubToken: githubKey || undefined,
-              // Read-only by omission, which is most of the guarantee: there is
-              // no `writeArtifact`, no `moveArtifact`, no `onProduceFile`, no
-              // exec runtime, no memory store and no `runMcpTool` here, so a
-              // sub-agent cannot reach them however it is prompted. The
-              // workspace is the one exception — reading the build is most of
-              // what an investigation is — so it comes with `readOnly`, which
-              // the tool itself enforces.
-              workspace: buildStores?.files,
-              readOnly: true,
-            }),
-          toolDefs: toolDefsFor({
-            webSearch: settings.webSearch,
-            hasProject: !!activeProject,
-            memory: settings.memory,
-            hasSkills: false,
-            github: settings.github,
-            hasArtifact: false,
-            buildMode,
-            codeExecution: false,
-            hasFoldedContext: foldedContext,
-            // Absent from its own toolset: depth is structurally 1.
-            subagents: false,
-          }).filter((d) => isSubagentTool(d.function.name)),
-          maxRounds: SUBAGENT_LIMITS.maxRounds,
-          maxContinuations: 0,
-          shouldStop: () => agentBudget.stop(),
+    // How this turn runs a tool: the gate, sub-agents, produced files, skill
+    // restrictions and connectors. See `lib/chat/session/tool-runner.ts`; what
+    // stays here is only what the screen has to repaint.
+    const post: ChatPost = (body) =>
+      postSSE<WireEvent>("/api/v1/router/chat", body, ctrl.signal, keyHeaders);
+    const toolRunner = makeChatToolRunner({
+      modelId,
+      conversationId,
+      signal: ctrl.signal,
+      turn,
+      openArtifact: openArtifact
+        ? {
+            code: openArtifact.code,
+            title: openArtifact.title,
+            lang: openArtifact.lang,
+            path: openArtifactPath ?? DEFAULT_PATH,
+          }
+        : null,
+      settings,
+      project: activeProject
+        ? {
+            id: activeProject.id,
+            instructions: activeProject.instructions,
+            files: activeProject.files.map((f) => ({ name: f.name, text: f.text })),
+          }
+        : null,
+      githubToken: githubKey || undefined,
+      connectors,
+      // Read at call time, so a turn that starts before `/api/v1/providers`
+      // resolves still gets real availability once it does.
+      atlas: () => atlasPortsRef.current,
+      search: runSearch,
+      post,
+      costOf: (u) => messageCostUsd(modelId, u.promptTokens, u.completionTokens, u.imageTokens),
+      toolPolicy: () => useSettingsStore.getState().toolPolicy,
+      requestApproval,
+      host: {
+        onToolProgress: appendToolProgress,
+        onWorkspaceChanged: () => setWorkspaceTick((t) => t + 1),
+        // Pinned to the turn that made it, so the deliverable is offered where
+        // the user is looking rather than only in a panel they may not have open.
+        onBlobWritten: (file) => {
+          setBlobTick((t) => t + 1);
+          patchMessage(asstId, {
+            producedFiles: [
+              ...(useChatStore.getState().tree.nodes[asstId]?.producedFiles ?? []).filter(
+                (f) => f.path !== file.path,
+              ),
+              file,
+            ],
+          });
         },
-        {
-          onUsage: (u) => {
-            const cost = messageCostUsd(modelId, u.promptTokens, u.completionTokens, u.imageTokens);
-            spent += cost;
-            agentBudget.chargeUsd(cost);
-          },
+        writeArtifact: async (code, path) => {
+          const convId = useChatStore.getState().activeId;
+          if (!convId || !openArtifact) return;
+          // A named path may be a file this build already has, or a new
+          // one. `kind`/`lang`/`title` come from the sibling when there is
+          // one, and from the open file otherwise — a new `styles.css`
+          // next to an HTML page should not inherit "html".
+          const target = path ?? openArtifactPath;
+          const sibling = target
+            ? artifactFiles.find((f) => f.path === target)
+            : undefined;
+          const from = sibling?.versions[sibling.versions.length - 1];
+          await recordVersion({
+            conversationId: convId,
+            path: target,
+            kind: from?.type ?? (path ? kindAndLangForPath(path).kind : openArtifact.type),
+            lang: from?.lang ?? (path ? kindAndLangForPath(path).lang : openArtifact.lang),
+            title: from?.title ?? path ?? openArtifact.title,
+            code,
+          });
+          setArtifactTick((t) => t + 1);
+          setArtifactOpen(true);
         },
-      );
-      return {
-        report: result.content,
-        spentUsd: spent,
-        rounds: result.rounds,
-        stopReason: result.stoppedBy,
-      };
-    };
+        // Delete and rename go through their own seam rather than through
+        // `writeArtifact`, because neither produces a version and the
+        // panel has to re-read the file list rather than a new version of
+        // one file.
+        moveArtifact: async (from, to) => {
+          const convId = useChatStore.getState().activeId;
+          if (!convId) return { ok: false as const, reason: "unavailable" as const };
+          const result = to
+            ? await renameArtifact(convId, from, to)
+            : await softDeleteArtifact(convId, from);
+          if (result.ok) {
+            // A removed or moved file may be the one on screen; clearing
+            // the selection lets the panel fall back to whatever remains
+            // rather than showing an empty pane.
+            setSelectedPath(to ?? null);
+            setArtifactTick((t) => t + 1);
+          }
+          return result.ok ? { ok: true as const } : { ok: false as const, reason: result.reason };
+        },
+      },
+    });
 
     try {
       // Calls that have been announced but whose arguments are still arriving.
@@ -1920,199 +1893,7 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
               ctrl.signal,
               keyHeaders,
             ),
-          runTool: async (name, args, callId) => {
-            // The gate for Atlas's own write tools.
-            //
-            // Connector tools are excluded (`runMcpTool` owns theirs) and so is
-            // everything already behind a composer switch - see `gatedInChat`
-            // for why prompting on top of a toggle the person just set is a
-            // gate people learn to click through rather than a gate.
-            if (gatedInChat(name)) {
-              const decision = decideToolApproval(
-                useSettingsStore.getState().toolPolicy,
-                name,
-              );
-              if (decision === "deny") return deniedToolResult(name);
-              if (decision === "ask") {
-                const info = describePending(name, args);
-                const approved = await requestApproval({
-                  surface: "atlas",
-                  toolName: name,
-                  // The connector fields are what the shared prompt renders;
-                  // for an Atlas tool they name Atlas, and `surface` is what
-                  // actually decides the wording.
-                  connectorId: "atlas",
-                  connectorName: "Atlas",
-                  tool: name,
-                  description: `${info.title} — this ${info.sideEffect}s something you own.`,
-                  args: formatArgsForReview(args),
-                });
-                if (!approved) return deniedToolResult(name);
-              }
-            }
-            return executeTool(name, args, {
-              signal: ctrl.signal,
-              // Atlas's own modules. Read at call time through the ref, so a
-              // turn that starts before `/api/v1/providers` resolves still gets
-              // a real answer out of `atlas_catalog availability` once it does.
-              atlas: atlasPortsRef.current,
-              // The same keyed, provider-aware caller the pre-search path uses.
-              // Passing the function rather than the key keeps the secret out of
-              // the tool module and keeps the two callers from drifting apart.
-              search: runSearch,
-              exec,
-              // Read at call time, not captured: a build that wrote three files
-              // in the previous round should find them in the interpreter's
-              // working directory.
-              execMount: async () => {
-                if (!conversationId) return [];
-                const snap = await workspaceSnapshot(conversationId);
-                return snap.files.map((f) => ({
-                  path: toRelativePath(f.path) ?? f.path,
-                  text: f.content,
-                }));
-              },
-              // Where a produced file lands depends on what it is. Text goes to
-              // the workspace, so it inherits the preview, version history and
-              // bundler every other build file has; bytes go to their own store,
-              // because a .xlsx cannot survive a UTF-8 round trip.
-              onExecFile: async (file) => {
-                if (!conversationId) return;
-                if (file.bytes) {
-                  const buf = file.bytes.buffer.slice(
-                    file.bytes.byteOffset,
-                    file.bytes.byteOffset + file.bytes.byteLength,
-                  ) as ArrayBuffer;
-                  const written = await writeBlob(conversationId, file.path, buf);
-                  // Refused rather than saved — the caps in `blob-repo.ts` are a
-                  // refusal, not an eviction, so throw and let the tool report
-                  // it. A file that quietly failed to save is the failure this
-                  // whole path exists to prevent.
-                  if (!written.ok) throw new Error(written.reason ?? "not saved");
-                  setBlobTick((t) => t + 1);
-                  // Pinned to the turn that made it, so the deliverable is
-                  // offered where the user is looking rather than only in a
-                  // panel they may not have open.
-                  patchMessage(asstId, {
-                    producedFiles: [
-                      ...(useChatStore.getState().tree.nodes[asstId]?.producedFiles ?? []).filter(
-                        (f) => f.path !== file.path,
-                      ),
-                      { path: file.path, size: buf.byteLength, mime: mimeForPath(file.path) },
-                    ],
-                  });
-                  return;
-                }
-                const stores = buildStores ?? (await bindWorkspace(conversationId));
-                const abs = toWorkspacePath(file.path);
-                if (abs) {
-                  await stores.files.write(abs, file.text ?? "");
-                  setWorkspaceTick((t) => t + 1);
-                }
-              },
-              onToolProgress: (chunk) => appendToolProgress(callId, chunk),
-              subagentTurn,
-              // What the build has left, so a fan-out it could not afford to
-              // finish is refused rather than started.
-              subagentHeadroomUsd: budget.limits.maxUsd - budget.spentUsd,
-              spawnSubagents: async (tasks) => {
-                const out = await runSubagents(tasks, {
-                  signal: ctrl.signal,
-                  runOne: runOneSubagent,
-                  // Charged as each agent settles, not when the merged report
-                  // returns — otherwise the meter reads $0.30 while $1.05 has
-                  // already gone, and the user watching it has no other signal.
-                  charge: (usd) => budget.chargeUsd(usd),
-                  // Rides the same progress channel `run_python`'s terminal
-                  // uses, so the Run panel gets live nested state with no new
-                  // plumbing between the tool, the loop and the UI.
-                  onProgress: (agents) =>
-                    appendToolProgress(callId, encodeSubagentProgress(agents)),
-                });
-                return { content: out.content };
-              },
-              projectFiles: activeProject?.files.map((f) => ({ name: f.name, text: f.text })),
-              conversationId: useChatStore.getState().activeId ?? undefined,
-              embed: lexicalEmbedder,
-              githubToken: githubKey || undefined,
-              artifact: openArtifact
-                ? {
-                    code: openArtifact.code,
-                    title: openArtifact.title,
-                    lang: openArtifact.lang,
-                    path: openArtifactPath ?? DEFAULT_PATH,
-                    files: openArtifactFiles,
-                  }
-                : undefined,
-              // A patched version is committed straight to the store. It never
-              // appears in the transcript — that is the point, the model paid
-              // for the fragment rather than the whole document — so the panel
-              // reads its history from the store rather than from message text.
-              writeArtifact: async (code, path) => {
-                const convId = useChatStore.getState().activeId;
-                if (!convId || !openArtifact) return;
-                // A named path may be a file this build already has, or a new
-                // one. `kind`/`lang`/`title` come from the sibling when there is
-                // one, and from the open file otherwise — a new `styles.css`
-                // next to an HTML page should not inherit "html".
-                const target = path ?? openArtifactPath;
-                const sibling = target
-                  ? artifactFiles.find((f) => f.path === target)
-                  : undefined;
-                const from = sibling?.versions[sibling.versions.length - 1];
-                await recordVersion({
-                  conversationId: convId,
-                  path: target,
-                  kind: from?.type ?? (path ? kindAndLangForPath(path).kind : openArtifact.type),
-                  lang: from?.lang ?? (path ? kindAndLangForPath(path).lang : openArtifact.lang),
-                  title: from?.title ?? path ?? openArtifact.title,
-                  code,
-                });
-                setArtifactTick((t) => t + 1);
-                setArtifactOpen(true);
-              },
-              // Delete and rename go through their own seam rather than through
-              // `writeArtifact`, because neither produces a version and the
-              // panel has to re-read the file list rather than a new version of
-              // one file.
-              moveArtifact: async (from, to) => {
-                const convId = useChatStore.getState().activeId;
-                if (!convId) return { ok: false as const, reason: "unavailable" as const };
-                const result = to
-                  ? await renameArtifact(convId, from, to)
-                  : await softDeleteArtifact(convId, from);
-                if (result.ok) {
-                  // A removed or moved file may be the one on screen; clearing
-                  // the selection lets the panel fall back to whatever remains
-                  // rather than showing an empty pane.
-                  setSelectedPath(to ?? null);
-                  setArtifactTick((t) => t + 1);
-                }
-                return result.ok ? { ok: true as const } : { ok: false as const, reason: result.reason };
-              },
-              // Bound to this conversation before the tool ever sees it, so the
-              // tool has no way to address another conversation's build. Both
-              // are undefined outside build mode, and the tools refuse rather
-              // than writing somewhere unexpected.
-              workspace: buildStores?.files,
-              tasks: buildStores?.ledger,
-              onWorkspaceChanged: () => setWorkspaceTick((t) => t + 1),
-              allowedTools: activeSkillTools,
-              onSkillLoaded: (s) => {
-                activeSkillTools = s.allowedTools;
-              },
-              runMcpTool: (name, args) =>
-                runMcpTool(name, args, {
-                  connectors,
-                  requestApproval,
-                  invoke: async (c, toolName, toolArgs) => {
-                    const full = connectors.find((x) => x.id === c.id);
-                    if (!full) return { content: "Connector is no longer available.", isError: true };
-                    return callConnectorTool(full, toolName, toolArgs, { signal: ctrl.signal });
-                  },
-                }),
-            });
-          },
+          runTool: toolRunner.runTool,
           toolDefs: toolsEnabled ? offeredDefs : [],
           maxRounds: budget.limits.maxRounds,
           maxContinuations: budget.limits.maxContinuations,
