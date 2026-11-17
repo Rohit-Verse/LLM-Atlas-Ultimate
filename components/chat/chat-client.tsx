@@ -309,6 +309,8 @@ import { makeChatToolRunner, type ChatPost } from "@/lib/chat/session/tool-runne
 
 import { runChatTurn } from "@/lib/chat/session/run-turn";
 import { createTurnSink } from "@/lib/chat/session/turn-sink";
+import { generateTitle } from "@/lib/chat/session/title";
+import { useConversationUrl } from "@/components/chat/use-conversation-url";
 
 import {
   EMPTY_RUN_CLOCK,
@@ -343,7 +345,7 @@ const editArtifactPrompt = (instruction: string) =>
 // `lib/chat/request.ts`, and the per-turn request assembly to
 // `lib/chat/session/prepare-turn.ts`.
 
-export function ChatClient({ initialModelId }: { initialModelId?: string }) {
+export function ChatClient() {
   const providers = useProviders();
   const activeModelId = useUIStore((s) => s.activeModelId);
   const setActiveModel = useUIStore((s) => s.setActiveModel);
@@ -611,7 +613,10 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     init();
   }, [init]);
 
+  // A shared `/chat?model=…` link picks the model. Read once on mount: the
+  // component lives in the route's layout, so it has no page props to read.
   React.useEffect(() => {
+    const initialModelId = new URLSearchParams(window.location.search).get("model");
     if (initialModelId && getModelById(initialModelId)) setActiveModel(initialModelId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1524,6 +1529,8 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     setArtifactOpen(false);
     void latest.current.select(id);
   }, []);
+  // Each conversation has an address, `/chat/<id>`, kept in step both ways.
+  useConversationUrl(switchConversation);
 
   const handleContinueRun = React.useCallback(() => {
     // Read the leaf from the store rather than from a captured value: this
@@ -1659,6 +1666,11 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     // conversation switch has already landed, so it must not re-read it.
     const conversationId = useChatStore.getState().activeId ?? "";
     const turnConversationId = conversationId;
+    // What the conversation was called when the turn began. A generated title
+    // replaces it only if nobody renamed it meanwhile.
+    const titleAtStart = useChatStore
+      .getState()
+      .conversations.find((c) => c.id === conversationId)?.title;
 
     // Prompt, tools, protocol and budget. Plain data in, plain data out; see
     // `lib/chat/session/prepare-turn.ts`.
@@ -1881,6 +1893,28 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
       // mirrors its workspace where they belong.
       const convId = turnConversationId;
       const finalText = sink.current()?.content ?? "";
+
+      // The first exchange names the conversation. After the turn, never during
+      // it, and through its own request so Stop on the next turn cannot cut it.
+      if (convId && turn.history.length === 1 && finalText.trim() && !sink.current()?.error) {
+        void generateTitle(
+          (body) =>
+            postSSE<WireEvent>(
+              "/api/v1/router/chat",
+              body,
+              AbortSignal.timeout(45_000),
+              keyHeaders,
+            ),
+          modelId,
+          turn.lastUser?.content ?? "",
+          finalText,
+        ).then((title) => {
+          const now = useChatStore.getState().conversations.find((c) => c.id === convId);
+          if (title && now && now.title === titleAtStart) {
+            void useChatStore.getState().rename(convId, title);
+          }
+        });
+      }
       // Every artifact in the reply, not just the best one.
       //
       // This used to be `extractArtifact` — singular — so a reply containing
