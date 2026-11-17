@@ -40,13 +40,6 @@ import {
   TooltipContent,
 } from "@/components/ui/tooltip";
 
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 
 import {
   DropdownMenu,
@@ -313,6 +306,8 @@ import { createTurnSink } from "@/lib/chat/session/turn-sink";
 import { generateTitle } from "@/lib/chat/session/title";
 import { useConversationUrl } from "@/components/chat/use-conversation-url";
 import { RunStatusBar } from "@/components/chat/run-status-bar";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Toaster } from "@/components/ui/toast";
 
 import {
   EMPTY_RUN_CLOCK,
@@ -374,7 +369,6 @@ export function ChatClient() {
     setProject,
     addMessage,
     patchMessage,
-    persistMessage,
     selectSibling,
     foldMessages,
     setPinned,
@@ -456,6 +450,7 @@ export function ChatClient() {
   }, [settings.atlasTools]);
 
   const [input, setInput] = React.useState("");
+  const [historySheet, setHistorySheet] = React.useState(false);
   /** Files being dragged over the transcript; a counter because children fire enter/leave. */
   const [pageDrag, setPageDrag] = React.useState(0);
   /** The user message the composer is editing (↑), or null when writing a new one. */
@@ -497,11 +492,6 @@ export function ChatClient() {
    * the transcript — the tool's own `result` is the durable record.
    */
   const toolProgress = useChatRunStore((s) => s.progress[runKey] ?? NO_PROGRESS);
-  const appendToolProgress = React.useCallback(
-    (callId: string, chunk: string) =>
-      useChatRunStore.getState().appendProgress(runKey, callId, chunk),
-    [runKey],
-  );
   /**
    * The numbers that make an agent's spending legible. Read from the live
    * `BuildBudget` by the turn, so the meter shows the figure being enforced.
@@ -1753,17 +1743,7 @@ export function ChatClient() {
       },
       browserTurnPorts,
     );
-    const {
-      buildMode,
-      buildStores,
-      budget,
-      offeredDefs,
-      routerMessages,
-      sources,
-      toolProtocol,
-    } = turn;
-    const reasoningParam = turn.reasoningEffort;
-    const toolsEnabled = offeredDefs.length > 0;
+    const { buildMode, buildStores, budget } = turn;
     buildModeRef.current = buildMode;
     // Shown for the whole turn when detection made the call, so a mode the user
     // did not ask for never runs unannounced.
@@ -2945,27 +2925,34 @@ export function ChatClient() {
               <PanelLeftClose className="size-4" />
             )}
           </Button>
-          <Dialog>
-            <DialogTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className="lg:hidden">
+          {/* Below `lg` the history is a sheet from the left, the way a phone
+              expects it, and it closes once a conversation is chosen. It was a
+              centred dialog that stayed open over the conversation it opened. */}
+          <Sheet open={historySheet} onOpenChange={setHistorySheet}>
+            <SheetTrigger asChild>
+              <Button variant="ghost" size="icon-sm" className="lg:hidden" aria-label="Chats">
                 <History className="size-4" />
               </Button>
-            </DialogTrigger>
-            <DialogContent className="max-w-xs p-0">
-              <DialogHeader className="p-4 pb-0">
-                <DialogTitle>Chats</DialogTitle>
-              </DialogHeader>
-              <div className="h-[60vh]">
+            </SheetTrigger>
+            <SheetContent side="left" className="p-0 pt-3">
+              <SheetTitle className="px-4 font-display text-lg">Chats</SheetTitle>
+              <div className="min-h-0 flex-1">
                 <HistoryRail
                   activeId={activeId}
-                  onNew={start}
-                  onSelect={switchConversation}
+                  onNew={() => {
+                    start();
+                    setHistorySheet(false);
+                  }}
+                  onSelect={(id) => {
+                    switchConversation(id);
+                    setHistorySheet(false);
+                  }}
                   onOpenProjects={() => setProjectsOpen(true)}
                   onOpenMemory={() => setMemoryOpen(true)}
                 />
               </div>
-            </DialogContent>
-          </Dialog>
+            </SheetContent>
+          </Sheet>
 
           <span className="truncate text-sm font-medium">
             {model?.name ?? "Select a model"}
@@ -3459,6 +3446,7 @@ export function ChatClient() {
       />
       <GithubDialog open={githubOpen} onOpenChange={setGithubOpen} />
       <ApprovalDialog pending={pendingApproval?.pending ?? null} onDecide={decideApprovalPrompt} />
+      <Toaster />
       <AutoBuildDialog open={!!consentPrompt} onDecide={decideAutoBuild} />
       <ProjectsDialog
         open={projectsOpen}
