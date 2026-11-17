@@ -143,3 +143,16 @@ export function runSignal(conversationId: string | null | undefined): AbortSigna
 export function isRunning(conversationId: string | null | undefined): boolean {
   return !!conversationId && controllers.has(conversationId);
 }
+
+/** Resolves once a conversation has no running turn. */
+export function waitForRunEnd(conversationId: string): Promise<void> {
+  return new Promise((resolve) => {
+    if (!(conversationId in useChatRunStore.getState().running)) return resolve();
+    const unsubscribe = useChatRunStore.subscribe((s) => {
+      if (!(conversationId in s.running)) {
+        unsubscribe();
+        resolve();
+      }
+    });
+  });
+}

@@ -103,7 +103,7 @@ function CodeBlock({ children }: { children: React.ReactNode }) {
  * line — from widening the whole transcript.
  */
 const PROSE = cn(
-  "prose prose-sm max-w-none break-words prose-invert",
+  "prose prose-sm max-w-none break-words dark:prose-invert",
   "prose-headings:font-display prose-headings:tracking-tight",
   "prose-p:text-foreground/90 prose-li:text-foreground/90",
   "prose-a:text-action prose-a:no-underline hover:prose-a:underline",

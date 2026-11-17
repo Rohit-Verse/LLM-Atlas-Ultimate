@@ -76,10 +76,11 @@ describe("autoOpen", () => {
     expect(autoOpen(signals(), user({ open: false }), { buildStarting: true })).toBe("build-start");
   });
 
-  it("opens for a turn that turns out agentic without being a build", () => {
+  // Its steps are inline in the reply now; the rail would only repeat them.
+  it("stays shut for a turn that only calls tools", () => {
     expect(
       autoOpen(signals({ streaming: true, toolCallCount: 1 }), user({ open: false }), {}),
-    ).toBe("tools");
+    ).toBeNull();
   });
 
   it("opens when an artifact or a file appears", () => {

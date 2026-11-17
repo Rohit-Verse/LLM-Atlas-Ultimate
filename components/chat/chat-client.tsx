@@ -23,6 +23,7 @@ import {
   MessageSquare,
   Table2,
   Telescope,
+  Paperclip,
 } from "lucide-react";
 
 import { useRouter } from "next/navigation";
@@ -311,6 +312,7 @@ import { runChatTurn } from "@/lib/chat/session/run-turn";
 import { createTurnSink } from "@/lib/chat/session/turn-sink";
 import { generateTitle } from "@/lib/chat/session/title";
 import { useConversationUrl } from "@/components/chat/use-conversation-url";
+import { RunStatusBar } from "@/components/chat/run-status-bar";
 
 import {
   EMPTY_RUN_CLOCK,
@@ -318,6 +320,7 @@ import {
   NO_CONVERSATION,
   stopRun,
   useChatRunStore,
+  waitForRunEnd,
 } from "@/lib/chat/session/run-store";
 
 /** Stable, so a selector reading an absent entry does not re-render forever. */
@@ -453,6 +456,10 @@ export function ChatClient() {
   }, [settings.atlasTools]);
 
   const [input, setInput] = React.useState("");
+  /** Files being dragged over the transcript; a counter because children fire enter/leave. */
+  const [pageDrag, setPageDrag] = React.useState(0);
+  /** The user message the composer is editing (↑), or null when writing a new one. */
+  const [editingId, setEditingId] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState<Attachment[]>([]);
   const [parsing, setParsing] = React.useState(false);
   // Side jobs that are not a turn (drafting a plan, the repair round) still
@@ -1284,6 +1291,7 @@ export function ChatClient() {
     setClosedThisTurn(false);
     setSelectedPath(null);
     setFoldNotice(null);
+    setEditingId(null);
     setFoldSummary(null);
     setResearchProgress(null);
     setAutoBuildTurn(null);
@@ -1932,7 +1940,18 @@ export function ChatClient() {
 
       // The first exchange names the conversation. After the turn, never during
       // it, and through its own request so Stop on the next turn cannot cut it.
-      if (convId && turn.history.length === 1 && finalText.trim() && !sink.current()?.error) {
+      // Only a fresh conversation's first exchange: an edit or a regenerate of
+      // that first turn leaves a second node behind, and re-titling then would
+      // overwrite a name the user may have chosen in between.
+      const nodes = Object.values(useChatStore.getState().tree.nodes);
+      // The tree is the on-screen conversation's, so a turn that ended in the
+      // background is not titled (its first-line title stays).
+      const firstExchange =
+        useChatStore.getState().activeId === convId &&
+        turn.history.length === 1 &&
+        nodes.filter((n) => n.role === "user").length === 1 &&
+        nodes.filter((n) => n.role === "assistant").length === 1;
+      if (convId && firstExchange && finalText.trim() && !sink.current()?.error) {
         void generateTitle(
           (body) =>
             postSSE<WireEvent>(
@@ -3013,8 +3032,41 @@ export function ChatClient() {
           </div>
         </div>
 
-        {/* Messages */}
-        <div className="relative min-h-0 flex-1">
+        {/* Messages. The whole transcript takes dropped files, not only the
+            composer: a file dragged from the desktop lands wherever the pointer
+            happens to be. */}
+        <div
+          className="relative min-h-0 flex-1"
+          onDragEnter={(e) => {
+            if (!e.dataTransfer.types.includes("Files")) return;
+            e.preventDefault();
+            setPageDrag((n) => n + 1);
+          }}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+          }}
+          onDragLeave={() => setPageDrag((n) => Math.max(0, n - 1))}
+          onDrop={(e) => {
+            if (!e.dataTransfer.files.length) return;
+            e.preventDefault();
+            setPageDrag(0);
+            void handleFiles(e.dataTransfer.files);
+          }}
+        >
+          {pageDrag > 0 && (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-3 z-30 grid place-items-center rounded-2xl border-2 border-dashed border-action/50 bg-background/80 backdrop-blur-sm"
+            >
+              <div className="text-center">
+                <Paperclip className="mx-auto mb-2 size-6 text-action" />
+                <p className="text-sm font-medium text-foreground">Drop files to attach</p>
+                <p className="text-xs text-muted-foreground">
+                  Images, PDF, Word, spreadsheets, code
+                </p>
+              </div>
+            </div>
+          )}
           {/* `overflow-x-hidden` is load-bearing, not tidying: setting only one
               axis to a non-`visible` value makes the other compute to `auto`, so
               `overflow-y-auto` alone gave the whole transcript a horizontal
@@ -3186,6 +3238,9 @@ export function ChatClient() {
             timeline inside each bubble — what has Atlas made — and having three
             answers in three places is why a build was hard to follow. */}
 
+        {/* What the running turn is costing, while it runs. */}
+        <RunStatusBar runKey={runKey} contextWindow={model?.contextWindow} />
+
         {/* Composer */}
         <Composer
           input={input}
@@ -3239,8 +3294,16 @@ export function ChatClient() {
             // build and an empty bubble.
             if (streaming) {
               const last = useChatStore.getState().messages.at(-1);
+              const key = activeId ?? NO_CONVERSATION;
               stop();
-              if (last?.role === "assistant") void regenerate(last.id);
+              // Regenerate only once the stopped run has actually ended and the
+              // screen has caught up: called straight away, it saw the run as
+              // still going and silently did nothing.
+              if (last?.role === "assistant") {
+                void waitForRunEnd(key).then(() =>
+                  setTimeout(() => void latest.current.regenerate(last.id), 30),
+                );
+              }
             }
           }}
           onToggleWeb={() => settings.toggle("webSearch")}
@@ -3260,7 +3323,40 @@ export function ChatClient() {
           onRemoveAttachment={(id) => setPending((p) => p.filter((a) => a.id !== id))}
           onPickFiles={() => fileRef.current?.click()}
           onFiles={handleFiles}
-          onSend={() => send(input, pending)}
+          onSend={() => {
+            if (editingId) {
+              // ↑ brought the last message back; Enter resends it as a new
+              // version, exactly as editing it in place would.
+              const id = editingId;
+              const text = input;
+              setEditingId(null);
+              setInput("");
+              void editUser(id, text);
+            } else void send(input, pending);
+          }}
+          onModeChange={(mode) => {
+            settings.set({
+              agenticMode: mode === "build" ? "always" : mode === "auto" ? "auto" : "off",
+              research: mode === "research",
+              seenAutoBuild: true,
+            });
+            // A deliberate choice of mode overrides an earlier per-turn "just
+            // answer" in this conversation.
+            if (activeId) setAgenticOverride(activeId, null);
+            setAutoBuildTurn(null);
+          }}
+          researchAvailable={isEnabled("deepResearch")}
+          editingLast={!!editingId}
+          onEditLast={() => {
+            const last = [...messages].reverse().find((m) => m.role === "user");
+            if (!last) return;
+            setEditingId(last.id);
+            setInput(last.content);
+          }}
+          onCancelEdit={() => {
+            setEditingId(null);
+            setInput("");
+          }}
           onStop={stop}
         />
         <input
