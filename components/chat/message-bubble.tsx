@@ -69,6 +69,7 @@ export const MessageBubble = React.memo(function MessageBubble({
   onFork,
   onContinue,
   onOpenSettings,
+  onResume,
   conversationId,
   toolOutput,
 }: {
@@ -88,6 +89,11 @@ export const MessageBubble = React.memo(function MessageBubble({
   /** Resume a build that stopped at a budget. */
   onContinue?: (id: string) => void;
   onOpenSettings?: () => void;
+  /**
+   * Pick up a reply that was cut off (tab closed, page reloaded). Only passed
+   * for the newest reply, where carrying on still makes sense.
+   */
+  onResume?: (id: string) => void;
   /** Needed to read produced files back out of the blob store. */
   conversationId?: string | null;
   /** Live output of this turn's streaming tools, by call id. */
@@ -317,10 +323,22 @@ export const MessageBubble = React.memo(function MessageBubble({
             reloaded while it was being written. Said plainly, so a partial
             answer is not read as a complete one. */}
         {!isUser && message.streamState === "streaming" && !streaming && (
-          <p className="mt-2 flex items-center gap-1.5 text-xs text-warning">
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-warning">
             <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
-            This reply was interrupted before it finished. Retry to run it again.
-          </p>
+            <span>This reply was interrupted before it finished.</span>
+            {onResume ? (
+              <button
+                type="button"
+                disabled={!canAct}
+                onClick={() => onResume(message.id)}
+                className="rounded-md border border-border px-2 py-0.5 font-medium text-foreground transition-colors hover:border-action/50 hover:text-action disabled:opacity-50"
+              >
+                Resume
+              </button>
+            ) : (
+              <span className="text-muted-foreground">Retry to run it again.</span>
+            )}
+          </div>
         )}
 
         {/* The turn ran out of budget before it ran out of work. A control, not

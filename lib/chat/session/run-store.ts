@@ -19,6 +19,8 @@ export interface RunMeters {
   contextChars: number;
   /** One sentence about the finished run, for the panel footer. */
   summary?: string;
+  /** Waiting to try again after a transient failure. */
+  retry?: { attempt: number; max: number; until: number };
 }
 
 export interface RunClock {

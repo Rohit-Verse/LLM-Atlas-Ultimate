@@ -5,7 +5,13 @@ import { EMPTY_SNAPSHOT } from "@/lib/chat/workspace/types";
 import { SSEHttpError } from "@/lib/sse-client";
 import { prepareTurn, type PrepareTurnInput } from "./prepare-turn";
 import { EMPTY_RUN_METERS, type RunMeters } from "./run-store";
-import { runChatTurn, type TurnCallbacks, type TurnSink } from "./run-turn";
+import {
+  INTERRUPTED_INSTRUCTION,
+  runChatTurn,
+  runChatTurnWithRetry,
+  type TurnCallbacks,
+  type TurnSink,
+} from "./run-turn";
 
 const MODEL = "nemotron-3-ultra-550b";
 
@@ -263,5 +269,95 @@ describe("runChatTurn", () => {
       callbacks: cb,
     });
     expect(cb.onToolsViaText).toHaveBeenCalled();
+  });
+});
+
+describe("runChatTurnWithRetry", () => {
+  const base = async (post: ReturnType<typeof scripted>["post"], s = recordingSink()) => ({
+    asstId: "a1",
+    modelId: MODEL,
+    conversationId: "c1",
+    turn: await preparedTurn(),
+    resumeCount: 0,
+    ctrl: new AbortController(),
+    post,
+    runTool: async () => ({ content: "" }),
+    trimTranscript: false,
+    sink: s.sink,
+    callbacks: callbacks().cb,
+  });
+
+  it("tries again after a transient failure that showed nothing, in the same bubble", async () => {
+    const { post, bodies } = scripted(
+      [{ type: "error", message: "Upstream error", code: "upstream_error" }],
+      [
+        { type: "delta", text: "Second time lucky." },
+        { type: "done", finishReason: "stop" },
+      ],
+    );
+    const s = recordingSink();
+    const waits: number[] = [];
+    const result = await runChatTurnWithRetry(await base(post, s), {
+      onRetry: (attempt, _max, until) => {
+        if (attempt) waits.push(attempt);
+        void until;
+      },
+      random: () => 0,
+      // Keep the test fast: one retry, and a real (short) backoff is fine.
+    });
+    expect(bodies).toHaveLength(2);
+    expect(waits).toEqual([2]);
+    expect(result.failure).toBeUndefined();
+    expect(s.node().content).toBe("Second time lucky.");
+    expect(s.node().error).toBeFalsy();
+  }, 10_000);
+
+  it("does not retry a failure that will repeat", async () => {
+    const { post, bodies } = scripted([
+      { type: "error", message: "Add a key", code: "key_required" },
+    ]);
+    const s = recordingSink();
+    const result = await runChatTurnWithRetry(await base(post, s));
+    expect(bodies).toHaveLength(1);
+    expect(result.failure?.code).toBe("key_required");
+    expect(s.node().error).toBe(true);
+  });
+
+  it("leaves the error in place when stopped during the wait", async () => {
+    const { post } = scripted([{ type: "error", message: "Rate limited", code: "rate_limited" }]);
+    const s = recordingSink();
+    const o = await base(post, s);
+    const result = await runChatTurnWithRetry(o, { onRetry: (a) => a && o.ctrl.abort() });
+    expect(result.failure?.code).toBe("rate_limited");
+    expect(s.node().content).toBe("Rate limited");
+    expect(s.node().error).toBe(true);
+  });
+});
+
+describe("runChatTurn continuing a cut-off reply", () => {
+  it("asks for the rest and stitches it onto what was there", async () => {
+    const { post, bodies } = scripted([
+      { type: "delta", text: "and that is the answer." },
+      { type: "done", finishReason: "stop" },
+    ]);
+    const s = recordingSink();
+    await runChatTurn({
+      asstId: "a1",
+      modelId: MODEL,
+      conversationId: "c1",
+      turn: await preparedTurn(),
+      resumeCount: 0,
+      ctrl: new AbortController(),
+      post,
+      runTool: async () => ({ content: "" }),
+      trimTranscript: false,
+      sink: s.sink,
+      callbacks: callbacks().cb,
+      continueFrom: "The first half, ",
+    });
+    const sent = bodies[0].messages as { role: string; content: string }[];
+    expect(sent.at(-2)).toEqual({ role: "assistant", content: "The first half, " });
+    expect(sent.at(-1)?.content).toBe(INTERRUPTED_INSTRUCTION);
+    expect(s.node().content).toBe("The first half, and that is the answer.");
   });
 });

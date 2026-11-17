@@ -16,6 +16,7 @@ import {
   Bookmark,
 } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { defaultFilter } from "cmdk";
 import {
   Command,
   CommandInput,
@@ -45,10 +46,27 @@ const ActiveModelName = dynamic(
 // Same reasoning as the model page: the static News items below keep ⌘K useful
 // immediately, and only the live-headline fetch is deferred — so opening the
 // palette on /chat never costs a request to the news API.
+// Conversations, searched in full. Split out for the same reason: it pulls in
+// the chat store, which a page that never opens ⌘K should not pay for.
+const ChatCommandItems = dynamic(
+  () => import("./chat/chat-command-items").then((m) => m.ChatCommandItems),
+  { ssr: false, loading: () => null },
+);
 const NewsCommandItems = dynamic(
   () => import("./news/news-command-items").then((m) => m.NewsCommandItems),
   { ssr: false, loading: () => null },
 );
+
+/**
+ * cmdk's own fuzzy match, except for chat search hits: those were ranked by a
+ * full-text search of the conversations (a match inside a reply, which the
+ * title alone would never fuzzy-match), so they are always kept.
+ */
+const CHAT_HIT_PREFIX = "chat-hit:";
+function paletteFilter(value: string, search: string, keywords?: string[]): number {
+  if (value.startsWith(CHAT_HIT_PREFIX)) return 1;
+  return defaultFilter(value, search, keywords);
+}
 
 export function CommandPalette() {
   const router = useRouter();
@@ -61,6 +79,19 @@ export function CommandPalette() {
   // Controlled so the models page can run its own scored search over the full
   // catalog instead of relying on cmdk filtering every mounted item.
   const [query, setQuery] = React.useState("");
+  // Controlled so results that arrive after the keystroke (chat search) take
+  // the top spot the way cmdk does on every keystroke: otherwise the highlight
+  // stays on whatever was first a moment earlier — or on nothing — and Enter
+  // opens the wrong thing.
+  const [selected, setSelected] = React.useState("");
+  const listRef = React.useRef<HTMLDivElement>(null);
+  const selectFirst = React.useCallback(() => {
+    requestAnimationFrame(() => {
+      const first = listRef.current?.querySelector("[cmdk-item]");
+      const value = first?.getAttribute("data-value");
+      if (value) setSelected(value);
+    });
+  }, []);
 
   // Switching pages starts a new search; carrying the old text over would show
   // a filtered model list the moment the page opens.
@@ -118,17 +149,23 @@ export function CommandPalette() {
             catalog is ~400 entries, so it renders a capped result set rather than
             handing every model to cmdk to re-score on each keystroke. The root
             page is small and keeps cmdk's built-in filtering. */}
-        <Command loop shouldFilter={page !== "models"}>
+        <Command
+          loop
+          shouldFilter={page !== "models"}
+          filter={paletteFilter}
+          value={selected}
+          onValueChange={setSelected}
+        >
           <CommandInput
             value={query}
             onValueChange={setQuery}
             placeholder={
               page === "models"
                 ? "Switch active model…"
-                : "Search modules, models, actions…"
+                : "Search chats, models, modules, actions…"
             }
           />
-          <CommandList>
+          <CommandList ref={listRef}>
             <CommandEmpty>No results found.</CommandEmpty>
 
             {page === "root" && (
@@ -165,6 +202,8 @@ export function CommandPalette() {
                     Toggle theme
                   </CommandItem>
                 </CommandGroup>
+
+                <ChatCommandItems query={query} onSelect={run} onResults={selectFirst} />
 
                 <CommandGroup heading="News">
                   <CommandItem onSelect={() => run(() => router.push("/news"))}>

@@ -66,6 +66,13 @@ export function useConversationUrl(open: (id: string) => void) {
   // too: the router writes the route's own metadata title when it navigates.
   const title = useChatStore((s) => s.conversations.find((c) => c.id === s.activeId)?.title);
   React.useEffect(() => {
-    document.title = title ? `${title} · LLM Atlas` : "Chat · LLM Atlas";
+    const apply = () => {
+      document.title = title ? `${title} · LLM Atlas` : "Chat · LLM Atlas";
+    };
+    apply();
+    // Again after the router has written the route's metadata title, which on
+    // a router navigation (⌘K, a link) lands after this effect.
+    const t = setTimeout(apply, 100);
+    return () => clearTimeout(t);
   }, [title, pathname]);
 }

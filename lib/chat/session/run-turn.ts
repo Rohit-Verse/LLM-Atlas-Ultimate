@@ -37,6 +37,7 @@ import { reconcileCitations, groundingWarning } from "@/lib/research/citations";
 import { SSEHttpError } from "@/lib/sse-client";
 import { isConcurrencySafeTool } from "@/lib/tools/spec";
 import type { PreparedTurn } from "./prepare-turn";
+import { planRetry, sleep, MAX_TURN_ATTEMPTS, type TurnFailure } from "./retry";
 import type { RunClock, RunMeters } from "./run-store";
 import type { ChatPost, ChatToolRunner } from "./tool-runner";
 
@@ -79,6 +80,21 @@ export interface RunChatTurnOptions {
   trimTranscript: boolean;
   sink: TurnSink;
   callbacks: TurnCallbacks;
+  /**
+   * Text of an earlier, interrupted attempt at this same reply. The model is
+   * asked to continue it, and what it writes is stitched on, so the bubble
+   * reads as one answer rather than two.
+   */
+  continueFrom?: string;
+}
+
+/** How a turn ended, for the caller deciding whether to try again. */
+export interface TurnResult {
+  tools: StoredToolCall[];
+  /** Set when the turn ended in an error the user would see. */
+  failure?: TurnFailure;
+  /** Anything reached the screen: text, or a tool that ran. */
+  produced: boolean;
 }
 
 /**
@@ -101,16 +117,24 @@ export function toGeneratedAttachments(images: { url: string; mime?: string }[])
   }));
 }
 
-export async function runChatTurn(o: RunChatTurnOptions): Promise<{ tools: StoredToolCall[] }> {
+/** Sent after the text of a reply that was cut off, to have it carried on. */
+export const INTERRUPTED_INSTRUCTION =
+  "Your previous message was cut off before it finished. Continue it from exactly where it " +
+  "stopped. Output only the continuation: do not repeat text you already sent, do not re-open " +
+  "a code fence that is already open, and do not add any preamble or apology.";
+
+export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
   const { asstId, modelId, conversationId, ctrl, sink, post, resumeCount, callbacks: cb } = o;
   const { buildMode, buildStores, budget, routerMessages, toolProtocol, offeredDefs, sources } =
     o.turn;
   const reasoningParam = o.turn.reasoningEffort;
   const toolsEnabled = offeredDefs.length > 0;
 
-  let acc = "";
+  const prefix = o.continueFrom ?? "";
+  let acc = prefix;
   let reasoning = "";
   let errored = false;
+  let failure: TurnFailure | undefined;
   let errorCode: string | undefined;
   // Kept so a recovery that comes back empty can put the original sentence
   // back. The bubble's content is overwritten by the retry's own stream, and
@@ -177,7 +201,13 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<{ tools: Store
       });
     };
     const outcome = await runToolLoop(
-      routerMessages as LoopMessage[],
+      (prefix
+        ? [
+            ...routerMessages,
+            { role: "assistant", content: prefix },
+            { role: "user", content: INTERRUPTED_INSTRUCTION },
+          ]
+        : routerMessages) as LoopMessage[],
       {
         stream: (messages, toolDefs) =>
           post({
@@ -224,7 +254,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<{ tools: Store
           if (ev.type === "tool_start" || ev.type === "tool_result") schedule();
         },
         onText: (t) => {
-          acc = t;
+          acc = prefix ? stitch(prefix, t) : t;
           schedule();
         },
         onReasoning: (r) => {
@@ -302,9 +332,16 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<{ tools: Store
           errored = true;
           errorCode = e.code;
           errorMessage = e.message;
+          failure = { message: e.message, code: e.code };
           clearFlush();
           if (e.code === "key_required") cb.onKeyRequired();
-          sink.patch({ content: e.message, error: true });
+          // A resumed reply keeps the text it already had; the failure is a
+          // note under it, not a replacement for it.
+          sink.patch(
+            prefix
+              ? { content: acc, recoveryNote: `Could not finish: ${e.message}` }
+              : { content: e.message, error: true },
+          );
         },
         // Shown live rather than only at the end: a resume costs a full round
         // trip, and the alternative is a stall the user cannot account for.
@@ -316,7 +353,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<{ tools: Store
       },
     );
 
-    acc = outcome.content;
+    acc = prefix ? stitch(prefix, outcome.content) : outcome.content;
     reasoning = outcome.reasoning;
     for (const s of outcome.sources) {
       if (!collectedSources.some((x) => x.url === s.url)) collectedSources.push(s);
@@ -428,6 +465,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<{ tools: Store
 
     clearFlush();
     if (!errored) {
+      failure = undefined;
       // Citation integrity (§4.6): reconcile the answer against the sources it
       // was actually given, so a marker cannot point at a source that was never
       // retrieved, and the list shown is exactly what the answer cites. Only
@@ -491,9 +529,18 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<{ tools: Store
       if (acc) sink.patch({ content: acc, reasoning: reasoning || undefined });
     } else {
       const msg = e instanceof SSEHttpError ? e.message : (e as Error).message;
+      errored = true;
+      failure =
+        e instanceof SSEHttpError
+          ? { message: msg, code: e.code, status: e.status }
+          : { message: msg, network: e instanceof TypeError };
       if (e instanceof SSEHttpError && (e.code === "key_required" || e.status === 402))
         cb.onKeyRequired();
-      sink.patch({ content: acc || msg, error: !acc });
+      sink.patch({
+        content: acc || msg,
+        error: !acc,
+        ...(prefix ? { recoveryNote: `Could not finish: ${msg}` } : {}),
+      });
     }
   } finally {
     // The run, in one sentence, for the panel footer. Written from the calls
@@ -516,5 +563,55 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<{ tools: Store
     await sink.persist();
   }
 
-  return { tools };
+  const produced =
+    acc.trim().length > prefix.trim().length ||
+    tools.length > 0 ||
+    liveParts.some((p) => p.type === "tool");
+  return { tools, failure: errored ? failure : undefined, produced };
+}
+
+/**
+ * `runChatTurn`, tried again after a short wait when the failure was transient
+ * and nothing had reached the screen. See `retry.ts` for the rules.
+ *
+ * The same budget, controller and sink carry across attempts, so a retried turn
+ * is still one turn: one bubble, one spend ceiling, one Stop.
+ */
+export async function runChatTurnWithRetry(
+  o: RunChatTurnOptions,
+  retry: {
+    /** A wait is starting; `until` is when the next attempt begins. */
+    onRetry?: (attempt: number, max: number, until: number) => void;
+    maxAttempts?: number;
+    random?: () => number;
+  } = {},
+): Promise<TurnResult> {
+  const max = retry.maxAttempts ?? MAX_TURN_ATTEMPTS;
+  for (let attempt = 1; ; attempt++) {
+    const result = await runChatTurn(o);
+    const plan = planRetry(
+      { failure: result.failure, produced: result.produced, aborted: o.ctrl.signal.aborted },
+      attempt,
+      max,
+      retry.random,
+    );
+    if (!plan.retry) return result;
+    // Not red while waiting: the error is not the outcome yet.
+    o.sink.patch({ content: o.continueFrom ?? "", error: undefined, streamState: "streaming" });
+    retry.onRetry?.(attempt + 1, max, Date.now() + plan.delayMs);
+    try {
+      await sleep(plan.delayMs, o.ctrl.signal);
+    } catch {
+      // Stopped during the wait: the last failure is the honest outcome.
+      o.sink.patch({
+        content: result.failure?.message ?? "",
+        error: true,
+        streamState: undefined,
+      });
+      await o.sink.persist();
+      return result;
+    } finally {
+      retry.onRetry?.(0, max, 0);
+    }
+  }
 }
