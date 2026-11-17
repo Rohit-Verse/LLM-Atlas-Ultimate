@@ -3059,6 +3059,13 @@ export function ChatClient() {
                       onContinue={handleContinue}
                       onOpenSettings={handleOpenSettings}
                       conversationId={activeId}
+                      // Only the reply being written has live tool output; the
+                      // others get a stable undefined so their memo holds.
+                      toolOutput={
+                        streaming && i === messages.length - 1 && m.role === "assistant"
+                          ? toolProgress
+                          : undefined
+                      }
                     />
                   );
                 })}

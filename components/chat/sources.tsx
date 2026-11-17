@@ -19,7 +19,7 @@ export function Sources({ sources }: { sources: WebSource[] }) {
   const [open, setOpen] = React.useState(false);
   if (!sources.length) return null;
   return (
-    <div className="mb-1.5 rounded-xl border border-border bg-surface-2/40 px-3 py-2">
+    <div className="mt-2 rounded-xl border border-border bg-surface-2/40 px-3 py-2">
       <button
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}

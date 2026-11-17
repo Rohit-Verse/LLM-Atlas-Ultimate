@@ -9,6 +9,9 @@ import { MermaidBlock } from "@/components/mermaid";
 import { useMarkdownPlugins } from "./markdown-plugins";
 import { cn } from "@/lib/utils";
 import { splitMarkdownBlocks } from "@/lib/chat/markdown-blocks";
+import { citationIndex, linkCitations } from "@/lib/chat/citation-links";
+import type { WebSource } from "@/lib/chat/types";
+import { CitationChip, CitationContext } from "./markdown-citations";
 // No highlight.js stylesheet. `github-dark.css` used to be imported here and
 // the `.hljs-*` rules in globals.css then had to out-specify it, which is why
 // code blocks stayed dark on the light theme. The token rules stand alone now.
@@ -118,17 +121,31 @@ interface MarkdownProps {
    * streaming completes.
    */
   streaming?: boolean;
+  /**
+   * Sources the text may cite as `[n]`. With them, each marker becomes a chip
+   * that names its source on hover and opens it on click.
+   */
+  citations?: readonly WebSource[];
+}
+
+/** Rewrite `[n]` markers to `#cite-n` links when there is something to cite. */
+function withCitations(text: string, citations?: readonly WebSource[]): string {
+  return citations?.length ? linkCitations(text, citations.length) : text;
 }
 
 export const Markdown = React.memo(function Markdown({
   children,
   className,
   streaming = false,
+  citations,
 }: MarkdownProps) {
+  const text = React.useMemo(() => withCitations(children, citations), [children, citations]);
   return (
-    <div className={cn(PROSE, className)}>
-      <MarkdownBody streaming={streaming}>{children}</MarkdownBody>
-    </div>
+    <CitationContext.Provider value={citations ?? null}>
+      <div className={cn(PROSE, className)}>
+        <MarkdownBody streaming={streaming}>{text}</MarkdownBody>
+      </div>
+    </CitationContext.Provider>
   );
 });
 
@@ -145,16 +162,22 @@ export const Markdown = React.memo(function Markdown({
 export const StreamingMarkdown = React.memo(function StreamingMarkdown({
   children,
   className,
+  citations,
 }: Omit<MarkdownProps, "streaming">) {
-  const blocks = React.useMemo(() => splitMarkdownBlocks(children), [children]);
+  const blocks = React.useMemo(
+    () => splitMarkdownBlocks(withCitations(children, citations)),
+    [children, citations],
+  );
   return (
-    <div className={cn(PROSE, className)}>
-      {blocks.map((block, i) => (
-        <MarkdownBody key={i} streaming>
-          {block}
-        </MarkdownBody>
-      ))}
-    </div>
+    <CitationContext.Provider value={citations ?? null}>
+      <div className={cn(PROSE, className)}>
+        {blocks.map((block, i) => (
+          <MarkdownBody key={i} streaming>
+            {block}
+          </MarkdownBody>
+        ))}
+      </div>
+    </CitationContext.Provider>
   );
 });
 
@@ -201,11 +224,15 @@ const MarkdownBody = React.memo(function MarkdownBody({
             </code>
           );
         },
-        a: ({ children, ...props }) => (
-          <a target="_blank" rel="noreferrer" {...props}>
-            {children}
-          </a>
-        ),
+        a: ({ children, href, ...props }) => {
+          const cite = citationIndex(href);
+          if (cite) return <CitationChip n={cite} />;
+          return (
+            <a target="_blank" rel="noreferrer" href={href} {...props}>
+              {children}
+            </a>
+          );
+        },
       }}
     >
       {children}

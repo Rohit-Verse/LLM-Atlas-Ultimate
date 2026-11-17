@@ -28,10 +28,9 @@ import {
 } from "lucide-react";
 import { AtlasMark } from "@/components/brand/logo";
 import { Markdown, StreamingMarkdown } from "@/components/markdown";
-import { ActivityTimeline } from "@/components/chat/activity-timeline";
+import { TurnSteps } from "@/components/chat/turn/turn-steps";
 import { BudgetStop } from "@/components/chat/budget-stop";
 import { FileChips } from "@/components/chat/file-chips";
-import { buildRun } from "@/lib/chat/run-model";
 import { Sources } from "@/components/chat/sources";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { extractArtifact, stripArtifactBlock } from "@/components/chat/artifact-panel";
@@ -71,6 +70,7 @@ export const MessageBubble = React.memo(function MessageBubble({
   onContinue,
   onOpenSettings,
   conversationId,
+  toolOutput,
 }: {
   message: ChatMessage;
   modelName: string;
@@ -90,6 +90,8 @@ export const MessageBubble = React.memo(function MessageBubble({
   onOpenSettings?: () => void;
   /** Needed to read produced files back out of the blob store. */
   conversationId?: string | null;
+  /** Live output of this turn's streaming tools, by call id. */
+  toolOutput?: Record<string, string>;
 }) {
   const isUser = message.role === "user";
   // The artifact is shown as a card and previewed in the panel, so its source is
@@ -188,9 +190,6 @@ export const MessageBubble = React.memo(function MessageBubble({
           )}
         </div>
 
-        {/* Sources (web search) */}
-        {message.sources && message.sources.length > 0 && <Sources sources={message.sources} />}
-
         {/* Attachments the user added — chips. */}
         {attachedChips.length > 0 && (
           <div className={cn("mb-1.5 flex flex-wrap gap-1.5", isUser && "justify-end")}>
@@ -204,11 +203,10 @@ export const MessageBubble = React.memo(function MessageBubble({
             at size rather than as a chip the user has to open. */}
         {generatedImages.length > 0 && <GeneratedImages images={generatedImages} />}
 
-        {/* Everything the turn did, folded into one collapsed row: thinking,
-            each tool call, resumed output, and any runtime error the artifact
-            reported. It used to be one bordered card per item, all expanded. */}
+        {/* Everything the turn did before its answer, in order: open while it
+            works, one summary line once the answer starts. */}
         {!isUser && (
-          <ActivityTimeline
+          <TurnSteps
             reasoning={message.reasoning}
             toolCalls={message.toolCalls}
             parts={message.parts}
@@ -217,8 +215,10 @@ export const MessageBubble = React.memo(function MessageBubble({
             artifactErrors={message.artifactErrors}
             capabilityDowngrade={message.capabilityNote}
             recovered={message.recoveryNote}
-            streaming={streaming && !message.content}
+            streaming={streaming}
+            answering={!!body}
             defaultOpen={detailedActivity}
+            toolOutput={toolOutput}
           />
         )}
 
@@ -287,21 +287,23 @@ export const MessageBubble = React.memo(function MessageBubble({
               ) : view.presentation === "answer" ? (
                 // Only the tail re-parses while streaming; see `StreamingMarkdown`.
                 streaming ? (
-                  <StreamingMarkdown>{body}</StreamingMarkdown>
+                  <StreamingMarkdown citations={message.sources}>{body}</StreamingMarkdown>
                 ) : (
-                  <Markdown>{body}</Markdown>
+                  <Markdown citations={message.sources}>{body}</Markdown>
                 )
-              ) : (
-                // Three dots for forty seconds reads as hung. During an agentic
-                // turn the bubble is empty for the whole run, so it says what is
-                // happening instead of implying nothing is.
-                <LiveStatus message={message} />
-              )}
+              ) : // Nothing here while the reply has no text yet: `TurnSteps` above
+              // already says what the turn is doing, step by step.
+              null}
               {view.showsCaret && (
                 <span className="ml-0.5 inline-block h-4 w-1.5 animate-caret-blink bg-action align-text-bottom" />
               )}
             </div>
           )
+        )}
+
+        {/* The references, after the text that cites them. */}
+        {!isUser && message.sources && message.sources.length > 0 && view.showsDeliverables && (
+          <Sources sources={message.sources} />
         )}
 
         {/* What the turn actually produced. A generated spreadsheet that exists
@@ -631,32 +633,5 @@ function FailureNotice({ text }: { text: string }) {
         </div>
       </div>
     </div>
-  );
-}
-
-function LiveStatus({ message }: { message: ChatMessage }) {
-  const headline = React.useMemo(
-    () =>
-      buildRun({
-        toolCalls: message.toolCalls,
-        reasoning: message.reasoning,
-        streaming: true,
-      }).headline,
-    [message.toolCalls, message.reasoning],
-  );
-
-  return (
-    <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-      <span className="inline-flex gap-1">
-        {[0, 1, 2].map((i) => (
-          <span
-            key={i}
-            className="size-1.5 animate-pulse-dot rounded-full bg-muted-foreground/60"
-            style={{ animationDelay: `${i * 0.18}s` }}
-          />
-        ))}
-      </span>
-      {headline && headline !== "Working…" && <span className="min-w-0 truncate">{headline}</span>}
-    </span>
   );
 }

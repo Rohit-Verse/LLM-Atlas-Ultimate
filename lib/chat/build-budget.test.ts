@@ -317,3 +317,13 @@ describe("maxMsFor", () => {
     expect(generous).toBeGreaterThan(naive * GENERATION_SLOWDOWN);
   });
 });
+
+describe("stop wording outside a build", () => {
+  it("does not mention a workspace that plain chat does not have", () => {
+    const b = new BuildBudget(limitsFor(false));
+    for (let i = 0; i < b.limits.maxRounds; i++) b.completeRound("productive" as never);
+    expect(b.describeStop("rounds")).toBe(
+      `Stopped after ${b.limits.maxRounds} tool rounds. Continue to let it keep going.`,
+    );
+  });
+});
