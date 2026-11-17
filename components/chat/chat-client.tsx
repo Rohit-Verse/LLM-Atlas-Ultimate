@@ -87,7 +87,6 @@ import { isConcurrencySafeTool } from "@/lib/tools/spec";
 import type { MessagePart } from "@/lib/agent-core/types";
 import {
   shouldOfferTools,
-  toolProtocolFor,
   toolSupportFor,
   TOOL_DOWNGRADE_NOTE,
 } from "@/lib/chat/tool-support";
@@ -98,12 +97,9 @@ import { useSettingsStore, buildSystemPrompt } from "@/lib/store/settings-store"
 import { useMemoryStore } from "@/lib/store/memory-store";
 import { useProjectsStore } from "@/lib/store/projects-store";
 import { useIncognitoStore } from "@/lib/store/incognito-store";
-import { recallMemories, extractMemory } from "@/lib/chat/memory";
-import { memoryDirectoryBlock } from "@/lib/chat/memory-fs";
-import { listMemoryFiles } from "@/lib/chat/memory-repo";
+import { extractMemory } from "@/lib/chat/memory";
 import { indexConversation } from "@/lib/chat/chat-index";
 import { listEnabledSkills } from "@/lib/skills/registry";
-import { skillsIndexBlock } from "@/lib/skills/disclosure";
 import { SkillsDialog } from "@/components/chat/skills-dialog";
 import { ChatRailMount } from "@/components/chat/chat-rail-mount";
 import {
@@ -117,7 +113,7 @@ import { summarizeRun } from "@/lib/chat/run-model";
 import { ConnectorsDialog } from "@/components/chat/connectors-dialog";
 import { ApprovalDialog } from "@/components/chat/approval-dialog";
 import { listEnabledConnectors, updateConnector, type Connector } from "@/lib/mcp/registry";
-import { connectorToolDefs, connectorsIndexBlock, runMcpTool } from "@/lib/mcp/bridge";
+import { runMcpTool } from "@/lib/mcp/bridge";
 import { callConnectorTool } from "@/lib/mcp/client";
 import { setRule, type ApprovalRule, type PendingApproval } from "@/lib/mcp/approval";
 import { runResearch, describeRun, type RoundReport } from "@/lib/research/run";
@@ -143,7 +139,6 @@ import {
   type ChatPlan,
 } from "@/lib/agent/plan";
 import { runPlanSteps } from "@/lib/agent/run";
-import { resolveProjectContext } from "@/lib/chat/rag";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import { executeTool, toolDefsFor } from "@/lib/chat/tools";
 import {
@@ -168,7 +163,6 @@ import {
   type ProseFile,
 } from "@/lib/chat/prose-fallback";
 import { recoveryNote, recoveryOutcome } from "@/lib/chat/message-state";
-import { buildWorkspaceContext } from "@/lib/chat/workspace/context";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import {
   bindWorkspace,
@@ -186,20 +180,14 @@ import {
 import { sessionCostUsd, formatUsd, messageCostUsd } from "@/lib/chat/cost";
 import {
   BuildBudget,
-  limitsFor,
-  maxMsFor,
   REPAIR_LIMITS,
-  roundsFor,
   type StopReason,
 } from "@/lib/chat/build-budget";
 import { resumeInstruction, shouldAutoResume } from "@/lib/chat/resume";
-import { createExecRuntime } from "@/lib/chat/exec/runtime";
 import { listBlobs, mimeForPath, writeBlob, type BlobInfo } from "@/lib/chat/files/blob-repo";
 import { callSignature, classifyRound } from "@/lib/chat/progress";
 import { trimPolicyFor, trimToolTranscript } from "@/lib/chat/transcript-trim";
-import { toRouterMessages, type RouterMsg } from "@/lib/chat/request";
-import { ACTIONS_BUDGET } from "@/lib/chat/turn-actions";
-import { detectBuildIntent, resolveAgentic } from "@/lib/chat/agentic";
+import { detectBuildIntent } from "@/lib/chat/agentic";
 import { AutoBuildDialog } from "@/components/chat/auto-build-dialog";
 import { verifyEntryOf, type VerifyTarget } from "@/lib/chat/artifact-doc";
 import { verifyArtifactInBrowser } from "@/lib/chat/artifact-verify-browser";
@@ -237,8 +225,6 @@ import {
   gatedInChat,
 } from "@/lib/tools/policy";
 import { formatArgsForReview } from "@/lib/mcp/approval";
-import { toolIndexBlock } from "@/lib/tools/spec";
-import { isMcpToolName } from "@/lib/mcp/protocol";
 import { useMediaQueryLayout } from "@/lib/hooks/use-media-query";
 import { useResizableSurface, type PanelSpec } from "@/lib/hooks/use-panel-resize";
 import { useLayoutStore } from "@/lib/store/layout-store";
@@ -278,6 +264,8 @@ import {
   type SubagentTurnState,
 } from "@/lib/chat/subagent";
 import { isEnabled } from "@/lib/store/flags-store";
+import { buildRequest, prepareTurn } from "@/lib/chat/session/prepare-turn";
+import { browserTurnPorts } from "@/lib/chat/session/browser-ports";
 import type { ReasoningEffort } from "@/lib/store/settings-store";
 
 /**
@@ -320,24 +308,8 @@ const editArtifactPrompt = (instruction: string) =>
 // holds exactly the numbers this constant used to.
 //
 // `toRouterMessages`, `searchContextBlock` and `RouterMsg` moved to
-// `lib/chat/request.ts`. They are the request, and the context meter has to
-// measure the request rather than re-derive an estimate of it — which is how the
-// meter came to count neither the search block nor the tool transcript.
-
-/** Build this turn's wire messages. One helper, so the meter can call it too. */
-function buildRequest(
-  msgs: ChatMessage[],
-  modelId: string,
-  system: string,
-  searchSources?: WebSource[],
-): RouterMsg[] {
-  return toRouterMessages(msgs, {
-    system,
-    vision: !!getModelById(modelId)?.modalities.includes("vision"),
-    searchSources,
-    actions: isEnabled("turnActions") ? ACTIONS_BUDGET : false,
-  });
-}
+// `lib/chat/request.ts`, and the per-turn request assembly to
+// `lib/chat/session/prepare-turn.ts`.
 
 export function ChatClient({ initialModelId }: { initialModelId?: string }) {
   const providers = useProviders();
@@ -1665,285 +1637,77 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
   ) {
     const verify = opts?.verify ?? !stepInstruction;
     const resumeCount = opts?.resume?.count ?? 0;
-    const path = useChatStore.getState().messages;
-    // Folded turns are replaced by one derived summary in their chronological
-    // place. The transcript is unaffected — this only shrinks the request.
-    const history = applyFold(path.filter((m) => m.id !== asstId), foldSummaryRef.current);
-    // Both the prompt sentence and the tool gate hang off this, and both are
-    // wrong if it is derived from `history` — the fold summary is injected as a
-    // plain message there, so by that point nothing is marked folded any more.
-    const foldedContext = isEnabled("longContext") && hasFoldedContext(path);
-    const lastUser = [...history].reverse().find((m) => m.role === "user");
-    const sources = searchSources ?? lastUser?.sources;
-
-    const memories = settings.memory
-      ? recallMemories(memItems, lastUser?.content ?? "", 4).map((m) => m.content)
-      : [];
-
-    // Project knowledge: stuff whole below the RAG threshold, retrieve above it
-    // (§4.5). Retrieval uses the offline lexical embedder by default; a provider
-    // embedding model can be substituted here without touching the call site.
-    let projectInstructions: string | undefined;
-    if (activeProject) {
-      const { context } = await resolveProjectContext(
-        {
-          id: activeProject.id,
-          instructions: activeProject.instructions,
-          files: activeProject.files.map((f) => ({ name: f.name, text: f.text })),
-        },
-        lastUser?.content ?? "",
-        lexicalEmbedder,
-      );
-      projectInstructions = context || undefined;
-    }
-
-    // Advertise memory file PATHS only (§4.7 progressive disclosure). The model
-    // pulls a file with the `memory` tool when a turn calls for it, so a large
-    // memory directory costs an index line each, not its full contents.
-    let memoryDirectory: string | undefined;
-    if (settings.memory) {
-      try {
-        memoryDirectory = memoryDirectoryBlock(await listMemoryFiles()) || undefined;
-      } catch {
-        /* memory files are additive context; never block a send on them */
-      }
-    }
-
-    // Skills index: names and descriptions only. The `skill` tool fetches a body
-    // when the model decides a task matches one (§4 Skills).
-    let skillsIndex: string | undefined;
-    if (settings.skills) {
-      try {
-        skillsIndex = skillsIndexBlock(await listEnabledSkills()) || undefined;
-      } catch {
-        /* skills are additive context; never block a send on them */
-      }
-    }
-
-    // The build workspace: goal, task ledger, file inventory. Re-sent on EVERY
-    // turn, which is the whole point — it is the only context that survives
-    // compaction folding the messages that described the build away.
+    // The conversation this turn belongs to. Named twice on purpose: the
+    // `finally` block runs after an abort, and therefore possibly after a
+    // conversation switch has already landed, so it must not re-read it.
     const conversationId = useChatStore.getState().activeId ?? "";
-    // The same binding, named for the one place that must not re-read it: the
-    // `finally` block, which runs after an abort and therefore possibly after a
-    // conversation switch has already landed.
     const turnConversationId = conversationId;
-    let workspaceContext: string | undefined;
-    let buildStores: BuildStores | null = null;
-    let workspaceFileCount = 0;
-    if (conversationId) {
-      try {
-        // The context is read whenever a workspace exists, NOT only in build
-        // mode. A conversation that built something and then had build mode
-        // switched off kept every file and lost all awareness of them: the model
-        // was asked to continue work it could no longer see, which is exactly
-        // the "it forgot what we were doing" failure the workspace was added to
-        // prevent. `buildWorkspaceContext` returns "" for an empty workspace, so
-        // an ordinary chat pays one indexed read and adds nothing to the prompt.
-        const snapshot = await workspaceSnapshot(conversationId);
-        workspaceFileCount = snapshot.files.length;
-        workspaceContext = buildWorkspaceContext(snapshot) || undefined;
-      } catch {
-        /* additive context; never block a send on it */
-      }
-    }
 
-    // Whether this is a build. Decided here rather than at the composer so that
-    // regenerate and edit-branch inherit the same verdict as the send they came
-    // from, and so a follow-up in a conversation that already has files stays in
-    // build mode — which is the failure users describe as Atlas forgetting what
-    // it was doing.
-    const intent = detectBuildIntent({
-      text: lastUser?.content ?? "",
-      attachments: lastUser?.attachments?.map((a) => ({ kind: a.kind, name: a.name })),
-      workspaceFileCount,
-      hasOpenArtifact: !!openArtifactRef,
-    });
-    const agentic = resolveAgentic(
-      settings.agenticMode,
-      // Read fresh, not from the render-time snapshot: "Just answer" sets the
-      // override and immediately re-runs this turn, and a stale closure would
-      // rebuild exactly the thing the user just declined.
-      conversationId
-        ? (useChatStore.getState().agenticOverrides[conversationId] ?? null)
-        : null,
-      intent,
+    // Prompt, tools, protocol and budget. Plain data in, plain data out; see
+    // `lib/chat/session/prepare-turn.ts`.
+    const turn = await prepareTurn(
+      {
+        asstId,
+        modelId,
+        path: useChatStore.getState().messages,
+        foldSummary: foldSummaryRef.current,
+        searchSources,
+        stepInstruction,
+        resumeInstruction: opts?.resume?.instruction,
+        conversationId,
+        // Read fresh, not from the render-time snapshot: "Just answer" sets the
+        // override and immediately re-runs this turn.
+        agenticOverride: conversationId
+          ? (useChatStore.getState().agenticOverrides[conversationId] ?? null)
+          : null,
+        settings,
+        memItems,
+        memorySummary,
+        incognito,
+        project: activeProject
+          ? {
+              id: activeProject.id,
+              instructions: activeProject.instructions,
+              files: activeProject.files.map((f) => ({ name: f.name, text: f.text })),
+            }
+          : null,
+        connectors,
+        skillCount,
+        openArtifact: openArtifactRef,
+        artifactFiles,
+        toolSupport: { negatives: toolNegatives, viaText: toolsViaText },
+        now: Date.now(),
+      },
+      browserTurnPorts,
     );
-    const buildMode = agentic.build && !!conversationId;
+    const {
+      buildMode,
+      buildStores,
+      budget,
+      exec,
+      foldedContext,
+      offeredDefs,
+      openArtifactFiles,
+      routerMessages,
+      sources,
+      toolProtocol,
+    } = turn;
+    const reasoningParam = turn.reasoningEffort;
+    const toolsEnabled = offeredDefs.length > 0;
     buildModeRef.current = buildMode;
     // Shown for the whole turn when detection made the call, so a mode the user
     // did not ask for never runs unannounced.
-    setAutoBuildTurn(agentic.auto ? { conversationId, reasons: intent.reasons } : null);
-
-    if (buildMode && conversationId) {
-      try {
-        // Binding the stores stays gated: they exist to back the `workspace` and
-        // `tasks` tools, and those are only offered in build mode. Knowing the
-        // build is there is context; being able to write to it is a capability.
-        buildStores = await bindWorkspace(conversationId);
-      } catch {
-        /* the tools refuse rather than writing somewhere unexpected */
-      }
-    }
-
-    const base = buildSystemPrompt({
-      style: settings.style,
-      aboutYou: settings.aboutYou,
-      responseGuidance: settings.responseGuidance,
-      displayName: settings.displayName,
-      projectInstructions,
-      memories,
-      memorySummary: settings.memory ? memorySummary : undefined,
-      memoryDirectory,
-      skillsIndex,
-      // Names what is connected and warns that those tools touch real accounts,
-      // so the model announces intent rather than silently reaching for one.
-      connectorsIndex: connectorsIndexBlock(connectors) || undefined,
-      incognito,
-      buildMode,
-      workspaceContext,
-      // The model cannot ask about turns it does not know were removed. Told
-      // they were, it reaches for `recall_context` instead of filling the gap
-      // with something plausible.
-      hasFoldedContext: foldedContext,
-    });
-    // Both riders go on the SYSTEM prompt rather than into the thread: they are
-    // machinery, and a generated "now continue from step 3" user turn sitting in
-    // the transcript would be both noise and something the user could edit into
-    // an inconsistent state.
-    const rider = stepInstruction ?? opts?.resume?.instruction;
-    const effort = settings.reasoningEffort;
-    const reasoningParam = effort !== "off" ? effort : undefined;
-
-    // Graceful degradation (§1.2): only offer tools to models the capability
-    // registry says can use them. Everything else takes the pre-search path.
-    // Availability mirrors the user's composer toggles, so nothing runs behind
-    // their back — with both off there is nothing to offer and we skip entirely.
-    // The artifact as it stands when the turn starts. Captured here rather than
-    // read from state inside the tool, because the tool runs inside an async
-    // function that closed over this render.
+    setAutoBuildTurn(turn.autoBuild ? { conversationId, reasons: turn.autoBuild.reasons } : null);
+    // Fed back into the health meter, which reads the previous turn's size.
+    setSystemChars(turn.system.length);
+    // The artifact as it stands when the turn starts, typed as the panel has it.
     const openArtifact = openArtifactRef?.artifact ?? null;
     const openArtifactPath = openArtifactRef?.path;
-    // Every file of the build, newest version of each — what `artifact list`
-    // reports and what a `path=`-addressed patch reads from (§P14). Captured
-    // with the rest of the turn's snapshot, for the same reason.
-    const openArtifactFiles = artifactFiles
-      .map((f) => {
-        const latest = f.versions[f.versions.length - 1];
-        return latest ? { path: f.path, code: latest.code, lang: latest.lang } : null;
-      })
-      .filter((f): f is { path: string; code: string; lang: string } => f != null);
-    const toolAvailability = {
-      webSearch: settings.webSearch,
-      hasProject: !!activeProject,
-      memory: settings.memory,
-      hasSkills: settings.skills && skillCount > 0,
-      github: settings.github,
-      hasArtifact: !!openArtifact,
-      buildMode,
-      codeExecution: settings.codeExecution && isEnabled("chatCodeExec") && !!conversationId,
-      hasFoldedContext: foldedContext,
-      // Build mode only. Three parallel model runs is the most expensive thing
-      // one tool call in this app can do, so it is offered only where the user
-      // has already opted into a mode that carries a dollar ceiling and shows a
-      // meter counting against it.
-      subagents: buildMode && isEnabled("chatSubagents"),
-      // On by default, unlike every other item here. These four read the
-      // catalog, the graph, the cost engine and the news corpus - all local,
-      // free and offline - and the alternative to offering them is a model
-      // answering catalog questions from a memory of a catalog that changed
-      // last week. `lib/orchestra/session.ts` already defaults them on for the
-      // Ask Atlas dock; off here would have meant the same question answered
-      // worse on the page built for asking it.
-      //
-      // Backed by the settings-store field and its own composer switch rather
-      // than the `atlasTools` entry in `lib/flags.ts` — that flag predates
-      // this wiring, was never read anywhere but this one call site, and is
-      // retired in the following commit so it doesn't sit in the flags panel
-      // as a second control that does nothing.
-      atlasTools: settings.atlasTools,
-    };
-
-    // The interpreter is created only when the tool is on the table, and its
-    // ~10MB download does not happen until `runPython` is actually called — so a
-    // user who never asks for a calculation pays nothing.
-    const exec = toolAvailability.codeExecution
-      ? await createExecRuntime(isEnabled("chatPyExecWorker"))
-      : undefined;
-    // Connector tools are additive: they carry their own approval gate, so they
-    // are offered whenever a connector is enabled rather than behind a toggle.
-    const mcpDefs = connectorToolDefs(connectors);
-    // Derived from the registry, not restated.
-    //
-    // This was a hand-maintained OR-chain over the same flags `toolDefsFor`
-    // filters on — and it had already drifted: `codeExecution` was added to
-    // `ToolAvailability` and never to the chain, so a user with only Code
-    // execution on was handed no tools at all and answered arithmetic from
-    // memory. Asking the registry what it would offer makes that class of bug
-    // structurally impossible rather than merely fixed.
-    const offeredDefs = [...toolDefsFor(toolAvailability), ...mcpDefs];
-    // Fail open on capability. The catalog's `toolUse` is not evidence —
-    // `lib/catalog/sync/nvidia.ts` reconstructs models from an id and, unable to
-    // confirm tool calling per model, claims `false` for all of them. Gating on
-    // that ran every NIM-served model as a single-shot completion with the agent
-    // loop switched off, which is the default path for the free catalog. Only a
-    // provider's own rejection, learned and remembered, withholds tools now.
-    //
-    // And a rejection no longer withholds them either: the router carries tools
-    // through the prompt for a route that will not take them natively, so the
-    // learned state now only decides which protocol to ask for first.
-    const toolsEnabled = offeredDefs.length > 0;
-    const toolProtocol = toolProtocolFor(
-      toolSupportFor(getModelById(modelId), toolNegatives, Date.now(), toolsViaText),
-    );
-
-    // Assembled here rather than with the rest of the prompt above, because
-    // it is the one part that depends on which tools this turn offers.
-    //
-    // Connector names are excluded: `connectorsIndex` already names the
-    // services and warns that their tools touch real accounts, and saying the
-    // same thing twice in one prompt is how a model learns to skim it. What
-    // this adds that nothing else did is the `(asks first)` marker - a model
-    // that knows `atlas_open` interrupts the person reaches for it when the
-    // answer really is a page, and answers in a sentence when it is not.
-    const toolIndex = toolsEnabled
-      ? toolIndexBlock(
-          offeredDefs.map((d) => d.function.name).filter((n) => !isMcpToolName(n)),
-        )
-      : "";
-    const system = [base, toolIndex, rider].filter(Boolean).join("\n\n");
-    // Fed back into the health meter. The prompt is only assembled here — it
-    // needs memories, the skills index and the workspace, all of which are
-    // async — so the badge reads the previous turn's size rather than rebuilding
-    // it on every render. It is stable between turns, so that is the same number
-    // in practice, and a first turn that reads 0 is only ever an underestimate
-    // of an almost-empty conversation.
-    setSystemChars(system.length);
-    const routerMessages = buildRequest(history, modelId, system, sources);
 
     // A skill's `allowed-tools` applies from the moment it is loaded until the
-    // end of the turn. Held in a plain local rather than React state because the
-    // restriction must be readable by the very next tool call, which happens
-    // inside this async function — a state update would not have landed yet.
+    // end of the turn. A plain local, because the very next tool call has to see
+    // it and a state update would not have landed yet.
     let activeSkillTools: string[] | undefined;
-
-    // One budget per turn. In ordinary chat its limits are exactly the previous
-    // constants (4 rounds, 3 continuations, 16k), so nothing changes; in build
-    // mode it is what keeps 20 rounds from becoming an unbounded bill.
-    // Rounds derived from the model on screen. Twenty was chosen when the
-    // context window was what a long build ran out of first; on a million-token
-    // model the counter would now be the first thing to stop a build that had
-    // room to finish. `maxUsd` is still the ceiling that matters.
-    // The clock is derived from the model too, and for both modes — a 550B model
-    // takes nine minutes to produce one full-length answer, which is longer than
-    // an ordinary chat turn was ever allowed to run.
-    const budgetModel = getModelById(modelId);
-    const budget = new BuildBudget(
-      limitsFor(buildMode, {
-        ...(buildMode ? { maxRounds: roundsFor(budgetModel?.contextWindow) } : {}),
-        maxMs: maxMsFor(budgetModel, limitsFor(buildMode)),
-      }),
-    );
 
     setStreaming(true);
     setAtBottom(true);
@@ -2993,7 +2757,7 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     });
     const history = applyFold(useChatStore.getState().messages, foldSummaryRef.current);
     const messages = [
-      ...buildRequest(history, modelId, system),
+      ...buildRequest(history, modelId, system, undefined, isEnabled("turnActions")),
       { role: "user" as const, content: instruction },
     ];
 
