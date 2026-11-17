@@ -69,6 +69,8 @@ interface ChatState {
    * after the user switches away writes through this instead.
    */
   persistNode: (conversationId: string, node: ChatMessage) => Promise<void>;
+  /** Remember which model a conversation uses, so reopening it restores it. */
+  setConversationModel: (conversationId: string, modelId: string) => Promise<void>;
   /** Read a conversation's messages without opening it. For search. */
   loadMessages: (conversationId: string) => Promise<ChatMessage[]>;
   /**
@@ -344,6 +346,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
       set((s) => ({ conversations: bumpConversation(s.conversations, conversationId) }));
     } catch (e) {
       console.warn("[chat] failed to persist message", e);
+    }
+  },
+
+  async setConversationModel(conversationId, modelId) {
+    const cur = get().conversations.find((c) => c.id === conversationId);
+    if (!cur || cur.modelId === modelId) return;
+    set((s) => ({
+      conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, modelId } : c)),
+    }));
+    try {
+      await (await repo()).updateConversation(conversationId, { modelId });
+    } catch (e) {
+      console.warn("[chat] failed to save the conversation's model", e);
     }
   },
 

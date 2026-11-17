@@ -62,9 +62,10 @@ export function useConversationUrl(open: (id: string) => void) {
     if (window.location.pathname !== target) window.history.pushState(null, "", target);
   }, [activeId, hydrated]);
 
-  // The tab says which conversation it is.
+  // The tab says which conversation it is. Re-applied on every address change
+  // too: the router writes the route's own metadata title when it navigates.
   const title = useChatStore((s) => s.conversations.find((c) => c.id === s.activeId)?.title);
   React.useEffect(() => {
     document.title = title ? `${title} · LLM Atlas` : "Chat · LLM Atlas";
-  }, [title]);
+  }, [title, pathname]);
 }

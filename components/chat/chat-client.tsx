@@ -1532,6 +1532,25 @@ export function ChatClient() {
   // Each conversation has an address, `/chat/<id>`, kept in step both ways.
   useConversationUrl(switchConversation);
 
+  // The model belongs to the conversation. Opening one selects the model it was
+  // using; picking a model inside one records it there. Two effects, and the
+  // second skips the commit in which the conversation changed — otherwise it
+  // would write the previous conversation's model into the one just opened.
+  const conversationModel = conversations.find((c) => c.id === activeId)?.modelId;
+  React.useEffect(() => {
+    if (conversationModel && getModelById(conversationModel)) setActiveModel(conversationModel);
+    // Only when the conversation changes, not when its model is updated.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId]);
+  const modelSyncedFor = React.useRef(activeId);
+  React.useEffect(() => {
+    if (modelSyncedFor.current !== activeId) {
+      modelSyncedFor.current = activeId;
+      return;
+    }
+    if (activeId) void useChatStore.getState().setConversationModel(activeId, activeModelId);
+  }, [activeId, activeModelId]);
+
   // Esc stops a running reply. Not while a dialog or menu is open — Esc closes
   // those first — and not from a text field other than the composer, where Esc
   // means "cancel this edit".
