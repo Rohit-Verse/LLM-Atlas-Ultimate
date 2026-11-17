@@ -18,6 +18,7 @@ import {
 import { clearBranchState, loadBranchState } from "@/lib/chat/branch-state";
 import { isIncognito } from "@/lib/chat/incognito";
 import { messageCostUsd } from "@/lib/chat/cost";
+import { overlayInflight } from "@/lib/chat/session/inflight";
 
 function titleFrom(text: string): string {
   const t = text.trim().replace(/\s+/g, " ");
@@ -61,6 +62,13 @@ interface ChatState {
   addMessage: (msg: ChatMessage, persist?: boolean) => Promise<void>;
   patchMessage: (id: string, patch: Partial<ChatMessage>) => void;
   persistMessage: (id: string) => Promise<void>;
+  /**
+   * Save a message to a conversation that may not be the one on screen.
+   *
+   * `persistMessage` reads both from the active tree. A turn that keeps running
+   * after the user switches away writes through this instead.
+   */
+  persistNode: (conversationId: string, node: ChatMessage) => Promise<void>;
   /**
    * Fold or unfold turns, in memory **and** on disk.
    *
@@ -178,7 +186,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (get().activeId === id) return;
     set({ activeId: id, tree: emptyTree(), messages: [] });
     try {
-      const list = await (await repo()).listMessages(id);
+      // A reply still being written in the background is newer than its last
+      // save, so its live copy wins over the row on disk.
+      const list = overlayInflight(id, await (await repo()).listMessages(id));
       if (get().activeId !== id) return; // switched again mid-load
       const base = treeFromList(list);
       // The persisted leaf is authoritative and syncs across devices. The old
@@ -321,6 +331,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
     try {
       await (await repo()).addMessage(convId, msg);
       set((s) => ({ conversations: bumpConversation(s.conversations, convId) }));
+    } catch (e) {
+      console.warn("[chat] failed to persist message", e);
+    }
+  },
+
+  async persistNode(conversationId, node) {
+    try {
+      await (await repo()).addMessage(conversationId, withCost(node));
+      set((s) => ({ conversations: bumpConversation(s.conversations, conversationId) }));
     } catch (e) {
       console.warn("[chat] failed to persist message", e);
     }

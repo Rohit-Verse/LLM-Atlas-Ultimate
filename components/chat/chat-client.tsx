@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
+
 import {
   Plus,
   FileText,
@@ -23,15 +24,21 @@ import {
   Table2,
   Telescope,
 } from "lucide-react";
+
 import { useRouter } from "next/navigation";
+
 import { AtlasMark } from "@/components/brand/logo";
+
 import { Button } from "@/components/ui/button";
+
 import { ResizeHandle } from "@/components/ui/resizable";
+
 import {
   Tooltip,
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip";
+
 import {
   Dialog,
   DialogContent,
@@ -39,31 +46,22 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+
 import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
-import { Markdown } from "@/components/markdown";
+
 import { ProviderBanner } from "@/components/provider-banner";
+
 import {
   extractArtifact,
   type Artifact,
   type ArtifactType,
   type ArtifactFile,
 } from "@/components/chat/artifact-panel";
-
-/** A run that has not started. Shared by the initial state and every reset. */
-const EMPTY_RUN_METERS = {
-  rounds: 0,
-  maxRounds: 0,
-  spentUsd: 0,
-  maxUsd: 0,
-  /** Characters on the wire this round, after trimming. 0 between turns. */
-  contextChars: 0,
-  summary: undefined as string | undefined,
-};
 
 /** One file's persisted history, plus the record that owns its storage namespace. */
 interface StoredFile {
@@ -72,36 +70,55 @@ interface StoredFile {
   versions: Artifact[];
 }
 import { SettingsDialog } from "@/components/chat/settings-dialog";
+
 import { MemoryDialog } from "@/components/chat/memory-dialog";
+
 import { ProjectsDialog } from "@/components/chat/projects-dialog";
+
 import { HistoryRail } from "@/components/chat/history-rail";
+
 import { MessageBubble } from "@/components/chat/message-bubble";
+
 import { Composer } from "@/components/chat/composer";
+
 import { getModelById, modelAccess } from "@/lib/catalog";
+
 import type { CatalogModel } from "@/lib/catalog/types";
+
 import { useUIStore } from "@/lib/store/ui-store";
+
 import { useKeysStore } from "@/lib/store/keys-store";
+
 import { useToolSupportStore } from "@/lib/store/tool-support-store";
-import { settleParts, snapshotParts } from "@/lib/chat/parts";
-import { isConcurrencySafeTool } from "@/lib/tools/spec";
-import type { MessagePart } from "@/lib/agent-core/types";
+
 import {
   shouldOfferTools,
   toolSupportFor,
-  TOOL_DOWNGRADE_NOTE,
 } from "@/lib/chat/tool-support";
 import { useProviders } from "@/lib/hooks/use-providers";
+
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
+
 import { useChatStore } from "@/lib/store/chat-store";
+
 import { useSettingsStore, buildSystemPrompt } from "@/lib/store/settings-store";
+
 import { useMemoryStore } from "@/lib/store/memory-store";
+
 import { useProjectsStore } from "@/lib/store/projects-store";
+
 import { useIncognitoStore } from "@/lib/store/incognito-store";
+
 import { extractMemory } from "@/lib/chat/memory";
+
 import { indexConversation } from "@/lib/chat/chat-index";
+
 import { listEnabledSkills } from "@/lib/skills/registry";
+
 import { SkillsDialog } from "@/components/chat/skills-dialog";
+
 import { ChatRailMount } from "@/components/chat/chat-rail-mount";
+
 import {
   autoOpen,
   autoTab,
@@ -109,18 +126,27 @@ import {
   type OpenReason,
   type RailTab,
 } from "@/lib/chat/rail-state";
-import { summarizeRun } from "@/lib/chat/run-model";
+
 import { ConnectorsDialog } from "@/components/chat/connectors-dialog";
+
 import { ApprovalDialog } from "@/components/chat/approval-dialog";
+
 import { listEnabledConnectors, updateConnector, type Connector } from "@/lib/mcp/registry";
+
 import { setRule, type ApprovalRule, type PendingApproval } from "@/lib/mcp/approval";
+
 import { runResearch, describeRun, type RoundReport } from "@/lib/research/run";
+
 import { localPlanner } from "@/lib/research/planner";
-import { reconcileCitations, groundingWarning } from "@/lib/research/citations";
+
 import { ResearchProgress } from "@/components/chat/research-progress";
+
 import { PlanPanel } from "@/components/chat/plan-panel";
+
 import { PluginsDialog } from "@/components/chat/plugins-dialog";
+
 import { GithubDialog } from "@/components/chat/github-dialog";
+
 import {
   abortPlan,
   approvePlan,
@@ -136,9 +162,13 @@ import {
   isFinalStep,
   type ChatPlan,
 } from "@/lib/agent/plan";
+
 import { runPlanSteps } from "@/lib/agent/run";
+
 import { lexicalEmbedder } from "@/lib/chat/embed";
+
 import { executeTool, toolDefsFor } from "@/lib/chat/tools";
+
 import {
   DEFAULT_PATH,
   listArtifactsForConversation,
@@ -150,55 +180,66 @@ import {
   softDeleteArtifact,
   type ArtifactRecord,
 } from "@/lib/chat/artifact-repo";
+
 import { formatArtifactErrors } from "@/lib/chat/artifact-bridge";
+
 import { runToolLoop, type LoopMessage, type WireEvent } from "@/lib/chat/tool-loop";
-import { outputBudget, RESUME_INSTRUCTION, shouldContinue, stitch } from "@/lib/chat/continuation";
-import {
-  filesFromProse,
-  proseFallbackNote,
-  PROSE_FALLBACK_INSTRUCTION,
-  shouldFallBackToProse,
-  type ProseFile,
-} from "@/lib/chat/prose-fallback";
-import { recoveryNote, recoveryOutcome } from "@/lib/chat/message-state";
+
+import { outputBudget } from "@/lib/chat/continuation";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
+
 import {
   bindWorkspace,
   toRelativePath,
   toWorkspacePath,
 } from "@/lib/chat/workspace/fs";
+
 import { EMPTY_SNAPSHOT, type WorkspaceSnapshot } from "@/lib/chat/workspace/types";
+
 import { entryPathOf, mirrorInputs } from "@/lib/chat/workspace/mirror";
+
 import {
   artifactsToRecord,
   extractArtifactMatches,
   kindAndLangForPath,
 } from "@/lib/chat/artifact-extract";
+
 import { sessionCostUsd, formatUsd, messageCostUsd } from "@/lib/chat/cost";
+
 import {
   BuildBudget,
   REPAIR_LIMITS,
   type StopReason,
 } from "@/lib/chat/build-budget";
+
 import { resumeInstruction, shouldAutoResume } from "@/lib/chat/resume";
+
 import { listBlobs, type BlobInfo } from "@/lib/chat/files/blob-repo";
+
 import { callSignature, classifyRound } from "@/lib/chat/progress";
-import { trimPolicyFor, trimToolTranscript } from "@/lib/chat/transcript-trim";
+
 import { detectBuildIntent } from "@/lib/chat/agentic";
+
 import { AutoBuildDialog } from "@/components/chat/auto-build-dialog";
+
 import { verifyEntryOf, type VerifyTarget } from "@/lib/chat/artifact-doc";
+
 import { verifyArtifactInBrowser } from "@/lib/chat/artifact-verify-browser";
+
 import { runArtifactRepair } from "@/lib/chat/artifact-repair-run";
+
 import {
   describeGiveUp,
   repairLimitsFor,
   type RepairState,
 } from "@/lib/chat/artifact-repair";
+
 import { toMarkdown, toJSON, downloadText, slugify } from "@/lib/chat/export";
+
 import { siblingsOf, childrenMap, ROOT } from "@/lib/chat/tree";
+
 import {
   admitFiles,
-  attachmentsToPromptText,
   parseAttachment,
   rejectionAttachment,
 } from "@/lib/chat/attachments";
@@ -206,18 +247,26 @@ import {
   uuid,
   type Attachment,
   type ChatMessage,
-  type StoredToolCall,
   type WebSource,
 } from "@/lib/chat/types";
 import { useTTS } from "@/lib/hooks/use-speech";
+
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
+
 import { atlasGraph } from "@/lib/graph/atlas-graph";
+
 import { cachedNewsCorpus, primeNewsCorpus } from "@/lib/news/client-corpus";
+
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
+
 import { latest as latestPromptVersion, usePromptStore } from "@/lib/store/prompt-store";
+
 import { useMediaQueryLayout } from "@/lib/hooks/use-media-query";
+
 import { useResizableSurface, type PanelSpec } from "@/lib/hooks/use-panel-resize";
+
 import { useLayoutStore } from "@/lib/store/layout-store";
+
 import {
   CHAT_ARTIFACT,
   CHAT_CENTER_MIN,
@@ -226,28 +275,51 @@ import {
   SHEET_SNAPS,
   snapFraction,
 } from "@/lib/panels";
+
 import { useAtlasEvent, announce } from "@/lib/atlas-events";
-import { postSSE, SSEHttpError } from "@/lib/sse-client";
+
+import { postSSE } from "@/lib/sse-client";
 import { clamp, cn } from "@/lib/utils";
+
 import { buildEscalationPayload, stashEscalation } from "@/lib/chat/escalate";
+
 import { measureHealth, shouldSuggestSummarize, type ConversationHealth } from "@/lib/chat/health";
+
 import {
   ancestorsOf,
   applyFold,
-  hasFoldedContext,
   keepRecentFor,
   planCompaction,
   shouldAutoCompact,
   type FoldSummary,
 } from "@/lib/chat/compact";
 import { loadFoldSummary, saveFoldSummary } from "@/lib/chat/fold-repo";
+
 import { runFoldSummary } from "@/lib/chat/summarize-run";
+
 import { indexFoldedTurns } from "@/lib/chat/recall";
+
 import { isEnabled } from "@/lib/store/flags-store";
+
 import { buildRequest, prepareTurn } from "@/lib/chat/session/prepare-turn";
+
 import { browserTurnPorts } from "@/lib/chat/session/browser-ports";
+
 import { makeChatToolRunner, type ChatPost } from "@/lib/chat/session/tool-runner";
-import type { ReasoningEffort } from "@/lib/store/settings-store";
+
+import { runChatTurn } from "@/lib/chat/session/run-turn";
+import { createTurnSink } from "@/lib/chat/session/turn-sink";
+
+import {
+  EMPTY_RUN_CLOCK,
+  EMPTY_RUN_METERS,
+  NO_CONVERSATION,
+  stopRun,
+  useChatRunStore,
+} from "@/lib/chat/session/run-store";
+
+/** Stable, so a selector reading an absent entry does not re-render forever. */
+const NO_PROGRESS: Record<string, string> = {};
 
 /**
  * What "Edit this artifact" sends.
@@ -257,27 +329,6 @@ import type { ReasoningEffort } from "@/lib/store/settings-store";
  * output limit that truncates pages in the first place, and gives the model that
  * many chances to change something it was not asked to.
  */
-/**
- * Images a model returned, as attachments on its own message.
- *
- * Deterministic ids, derived from the position rather than a UUID: this runs on
- * every streamed image event, and a fresh id each time would remount the `<img>`
- * and make the picture flicker as later ones arrive.
- */
-function toGeneratedAttachments(images: { url: string; mime?: string }[]): Attachment[] {
-  return images.map((img, i) => ({
-    id: `gen-${i}`,
-    name: `image-${i + 1}.${(img.mime?.split("/")[1] ?? "png").replace("+xml", "")}`,
-    kind: "image" as const,
-    mime: img.mime || "image/png",
-    // A data URL is ~4/3 of the bytes it carries; a remote URL has no size we
-    // can know without fetching it, and fetching it is what §1.4 rules out.
-    size: img.url.startsWith("data:") ? Math.floor((img.url.length * 3) / 4) : 0,
-    dataUrl: img.url,
-    generated: true,
-  }));
-}
-
 const editArtifactPrompt = (instruction: string) =>
   `Update the artifact: ${instruction}. Use the \`artifact\` tool with \`update\` to patch ` +
   `just the part that changes; only fall back to \`rewrite\` if the change is too broad to patch. ` +
@@ -402,7 +453,13 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
   const [input, setInput] = React.useState("");
   const [pending, setPending] = React.useState<Attachment[]>([]);
   const [parsing, setParsing] = React.useState(false);
-  const [streaming, setStreaming] = React.useState(false);
+  // Side jobs that are not a turn (drafting a plan, the repair round) still
+  // mark themselves busy here. A turn's own state lives in the run store, keyed
+  // by conversation, so it survives this component and a conversation switch.
+  const [helperStreaming, setStreaming] = React.useState(false);
+  const runKey = activeId ?? NO_CONVERSATION;
+  const turnRunning = useChatRunStore((s) => runKey in s.running);
+  const streaming = helperStreaming || turnRunning;
   const [artifactOpen, setArtifactOpen] = React.useState(false);
   // Persisted artifact for this conversation. Its id namespaces window.storage,
   // so it must be resolved before the frame can serve storage calls.
@@ -428,54 +485,37 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
    * Live output from tools that stream, keyed by tool-call id.
    *
    * Kept out of the message so a half-written traceback never becomes part of
-   * the transcript — the tool's own `result` is the durable record. This is the
-   * terminal you watch while it runs.
+   * the transcript — the tool's own `result` is the durable record.
    */
+  const toolProgress = useChatRunStore((s) => s.progress[runKey] ?? NO_PROGRESS);
+  const appendToolProgress = React.useCallback(
+    (callId: string, chunk: string) =>
+      useChatRunStore.getState().appendProgress(runKey, callId, chunk),
+    [runKey],
+  );
   /**
-   * The two numbers that make an agent's spending legible, plus the clock.
-   *
-   * Read from the live `BuildBudget` rather than recomputed: the budget is what
-   * actually stops the run, so a meter derived from anything else could show the
-   * user a different figure from the one being enforced.
+   * The numbers that make an agent's spending legible. Read from the live
+   * `BuildBudget` by the turn, so the meter shows the figure being enforced.
    */
-  const [runMeters, setRunMeters] = React.useState<{
-    rounds: number;
-    maxRounds: number;
-    spentUsd: number;
-    maxUsd: number;
-    contextChars: number;
-    summary?: string;
-  }>(EMPTY_RUN_METERS);
-
+  const runMeters = useChatRunStore((s) => s.meters[runKey] ?? EMPTY_RUN_METERS);
   /**
-   * The clock, deliberately separate from the meters.
-   *
-   * It ticks every second and the meters change a handful of times a turn. Held
-   * in one object, the tick alone rebuilt every consumer of the meters once a
-   * second — including the whole rail. Only the header line reads this.
+   * The clock, deliberately separate from the meters: it ticks every second,
+   * and only the header line should re-render for it.
    */
-  const [runClock, setRunClock] = React.useState({ startedAt: 0, elapsedMs: 0 });
+  const runClock = useChatRunStore((s) => s.clocks[runKey] ?? EMPTY_RUN_CLOCK);
 
-  // Only while something is running. The elapsed figure is the cheapest signal
-  // that a long turn is alive rather than wedged, and it is worthless if it only
-  // updates when a round happens to finish.
+  // Only while a turn is running. The elapsed figure is the cheapest signal that
+  // a long turn is alive rather than wedged.
   React.useEffect(() => {
-    if (!streaming) return;
+    if (!turnRunning) return;
     const id = setInterval(() => {
-      setRunClock((c) => (c.startedAt ? { ...c, elapsedMs: Date.now() - c.startedAt } : c));
+      useChatRunStore
+        .getState()
+        .setClock(runKey, (c) => (c.startedAt ? { ...c, elapsedMs: Date.now() - c.startedAt } : c));
     }, 1000);
     return () => clearInterval(id);
-  }, [streaming]);
+  }, [turnRunning, runKey]);
 
-  const [toolProgress, setToolProgress] = React.useState<Record<string, string>>({});
-  const appendToolProgress = React.useCallback((callId: string, chunk: string) => {
-    setToolProgress((p) => {
-      const prior = p[callId] ?? "";
-      // Bounded: a runaway print loop must not put megabytes into React state.
-      if (prior.length > 16_000) return p;
-      return { ...p, [callId]: prior + chunk };
-    });
-  }, []);
   // The last fold, for the notice strip and its undo. Only the `folded` flags
   // are persisted; this is transient UI, so a reload simply stops offering the
   // undo rather than showing a stale one.
@@ -853,7 +893,6 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
       artifactFiles.find((f) => f.path === selectedPath) ?? artifactFiles[artifactFiles.length - 1];
     return file ? { path: file.path, artifact: file.versions[file.versions.length - 1] } : null;
   }, [artifactFiles, selectedPath]);
-
 
   // ── Resizable frames ────────────────────────────────────────────────────────
   const rootRef = React.useRef<HTMLDivElement>(null);
@@ -1236,9 +1275,6 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
   React.useEffect(() => {
     priorArtifactCount.current = 0;
     priorFileCount.current = 0;
-    setRunMeters(EMPTY_RUN_METERS);
-    setRunClock({ startedAt: 0, elapsedMs: 0 });
-    setToolProgress({});
     setPinnedTab(false);
     setClosedThisTurn(false);
     setSelectedPath(null);
@@ -1483,7 +1519,7 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
    * only has to stop what is running.
    */
   const switchConversation = React.useCallback((id: string) => {
-    latest.current.stop();
+    latest.current.stop({ keepTurn: true });
     latest.current.tts.cancel();
     setArtifactOpen(false);
     void latest.current.select(id);
@@ -1682,74 +1718,26 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     const openArtifact = openArtifactRef?.artifact ?? null;
     const openArtifactPath = openArtifactRef?.path;
 
-    setStreaming(true);
-    setAtBottom(true);
+    // The run is registered by conversation, outside this component, so it
+    // keeps its state — and keeps going — if the user switches conversation or
+    // leaves the page. See `lib/chat/session/run-store.ts`.
+    const runKey = conversationId || NO_CONVERSATION;
+    const ctrl = new AbortController();
     // The meters start at zero against this turn's real ceilings, before the
     // first token — which is the whole point of showing them for a mode the user
     // may not have chosen.
-    setRunMeters({
-      rounds: 0,
+    useChatRunStore.getState().begin(runKey, asstId, ctrl, {
+      ...EMPTY_RUN_METERS,
       maxRounds: budget.limits.maxRounds,
-      spentUsd: 0,
       maxUsd: budget.limits.maxUsd,
-      contextChars: 0,
-      summary: undefined,
     });
-    setRunClock({ startedAt: Date.now(), elapsedMs: 0 });
-    setToolProgress({});
-    // Open the rail before the first stream round, not on the first tool call.
-    // The meters above were just initialised against this turn's real ceilings,
-    // and that disclosure is worth nothing if it arrives twenty seconds in —
-    // which, when every opener was artifact-gated, is what happened: never.
+    setAtBottom(true);
+    // Open the rail before the first stream round, not on the first tool call:
+    // the disclosure of the meters is worth nothing twenty seconds in.
     if (buildMode && !closedThisTurn) openRail("build-start");
-
-    let acc = "";
-    let reasoning = "";
-    let errored = false;
-    let errorCode: string | undefined;
-    // Kept so a recovery that comes back empty can put the original sentence
-    // back. The bubble's content is overwritten by the retry's own stream, and
-    // "Retrying without tools…" is not a thing to leave a user looking at.
-    let errorMessage = "";
-    const tools: StoredToolCall[] = [];
-    // Sources accumulate across tool rounds so every search in a turn is cited.
-    const collectedSources: WebSource[] = sources ? [...sources] : [];
-    // The turn as it happened, filled in place by the loop. Rendered and saved
-    // from here while the run is still going.
-    const liveParts: MessagePart[] = [];
-    let flushTimer: ReturnType<typeof setTimeout> | null = null;
-    let lastSaved = Date.now();
-    const flush = () => {
-      flushTimer = null;
-      patchMessage(asstId, {
-        content: acc,
-        reasoning: reasoning || undefined,
-        ...(liveParts.length ? { parts: snapshotParts(liveParts) } : {}),
-      });
-      // Saved as it goes, not only at the end. A long build used to exist
-      // nowhere but this closure until its last token, so closing the tab — or
-      // a crash, or a reload — lost all of it.
-      if (Date.now() - lastSaved > 2_000) {
-        lastSaved = Date.now();
-        void persistMessage(asstId);
-      }
-    };
-    const schedule = () => {
-      if (flushTimer == null) flushTimer = setTimeout(flush, 48);
-    };
-    const clearFlush = () => {
-      if (flushTimer != null) {
-        clearTimeout(flushTimer);
-        flushTimer = null;
-      }
-    };
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    patchMessage(asstId, { streamState: "streaming" });
-    // Saved before the first token, not after it. A slow route can sit silent
-    // for half a minute, and a reload in that window used to leave a question
-    // with no trace that it had ever been asked of anything.
-    void persistMessage(asstId);
+    // The reply's own copy, saved by conversation id rather than through
+    // whichever conversation happens to be on screen.
+    const sink = createTurnSink(conversationId, asstId);
 
     // How this turn runs a tool: the gate, sub-agents, produced files, skill
     // restrictions and connectors. See `lib/chat/session/tool-runner.ts`; what
@@ -1788,15 +1776,16 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
       toolPolicy: () => useSettingsStore.getState().toolPolicy,
       requestApproval,
       host: {
-        onToolProgress: appendToolProgress,
+        onToolProgress: (callId, chunk) =>
+          useChatRunStore.getState().appendProgress(runKey, callId, chunk),
         onWorkspaceChanged: () => setWorkspaceTick((t) => t + 1),
         // Pinned to the turn that made it, so the deliverable is offered where
         // the user is looking rather than only in a panel they may not have open.
         onBlobWritten: (file) => {
           setBlobTick((t) => t + 1);
-          patchMessage(asstId, {
+          sink.patch({
             producedFiles: [
-              ...(useChatStore.getState().tree.nodes[asstId]?.producedFiles ?? []).filter(
+              ...(sink.current()?.producedFiles ?? []).filter(
                 (f) => f.path !== file.path,
               ),
               file,
@@ -1804,7 +1793,9 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
           });
         },
         writeArtifact: async (code, path) => {
-          const convId = useChatStore.getState().activeId;
+          // The turn's conversation, not whichever one is on screen: a run
+          // keeps going after the user switches away.
+          const convId = conversationId;
           if (!convId || !openArtifact) return;
           // A named path may be a file this build already has, or a new
           // one. `kind`/`lang`/`title` come from the sibling when there is
@@ -1831,7 +1822,9 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
         // panel has to re-read the file list rather than a new version of
         // one file.
         moveArtifact: async (from, to) => {
-          const convId = useChatStore.getState().activeId;
+          // The turn's conversation, not whichever one is on screen: a run
+          // keeps going after the user switches away.
+          const convId = conversationId;
           if (!convId) return { ok: false as const, reason: "unavailable" as const };
           const result = to
             ? await renameArtifact(convId, from, to)
@@ -1848,391 +1841,46 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
       },
     });
 
+    const runs = useChatRunStore.getState();
     try {
-      // Calls that have been announced but whose arguments are still arriving.
-      // Shown alongside the finished ones so a tool appears the moment the model
-      // starts writing it, rather than after a long silent pause.
-      const liveTools = {
-        settled: [] as StoredToolCall[],
-        pending: new Map<string, StoredToolCall>(),
-        painted: 0,
-      };
-      const paintLiveTools = (force: boolean) => {
-        const now = Date.now();
-        if (!force && now - liveTools.painted < 150) return;
-        liveTools.painted = now;
-        const done = new Set(liveTools.settled.map((c) => c.id));
-        patchMessage(asstId, {
-          toolCalls: [
-            ...liveTools.settled,
-            ...[...liveTools.pending.values()].filter((c) => !done.has(c.id)),
-          ],
-          parts: snapshotParts(liveParts),
-        });
-      };
-      const outcome = await runToolLoop(
-        routerMessages as LoopMessage[],
-        {
-          stream: (messages, toolDefs) =>
-            postSSE<WireEvent>(
-              "/api/v1/router/chat",
-              {
-                modelId,
-                messages,
-                reasoningEffort: reasoningParam,
-                // Chat used to send no budget at all, so every turn ran at
-                // whatever the route defaulted to — under half a landing page on
-                // many of them, and the truncation was invisible.
-                maxTokens: outputBudget(
-                  getModelById(modelId)?.maxOutput,
-                  budget.limits.outputCeiling,
-                ),
-                ...(toolDefs ? { tools: toolDefs } : {}),
-                ...(toolDefs && toolProtocol ? { toolProtocol } : {}),
-              },
-              ctrl.signal,
-              keyHeaders,
-            ),
-          runTool: toolRunner.runTool,
-          toolDefs: toolsEnabled ? offeredDefs : [],
-          maxRounds: budget.limits.maxRounds,
-          maxContinuations: budget.limits.maxContinuations,
-          shouldStop: () => budget.stop(),
-          // What actually lets a long build finish. The loop re-sends every
-          // prior round's tool results on every round, so round fifteen carries
-          // rounds one to fourteen in full — measuring that honestly does not
-          // raise the ceiling, and this lowers it.
-          trimTranscript: isEnabled("transcriptTrim")
-            ? // Budgeted against THIS model's window, not a constant. A flat 60k
-              // characters is half the window on a 128k model and 1.6% of it on
-              // Nemotron 3 Ultra — and trimming at 1.6% cost the agent files it
-              // had every right to still remember, which it then re-read until
-              // the loop detector killed the build.
-              (convo, boundary) =>
-                trimToolTranscript(convo, boundary, trimPolicyFor(getModelById(modelId)))
-            : undefined,
-          parts: liveParts,
-          // Three searches in one reply used to run one after another. Only
-          // reads and lookups qualify; see `isConcurrencySafeTool`.
-          isConcurrencySafe: (name) => isConcurrencySafeTool(name),
+      await runChatTurn({
+        asstId,
+        modelId,
+        conversationId,
+        turn,
+        resumeCount,
+        ctrl,
+        post,
+        runTool: toolRunner.runTool,
+        trimTranscript: isEnabled("transcriptTrim"),
+        sink,
+        callbacks: {
+          onMeters: (update) => runs.setMeters(runKey, update),
+          onClock: (update) => runs.setClock(runKey, update),
+          onKeyRequired: () => setKeyModalOpen(true),
+          onToolsUnsupported: () => recordToolsUnsupported(modelId),
+          onToolsViaText: () => recordToolsViaText(modelId),
+          onWorkspaceChanged: () => setWorkspaceTick((t) => t + 1),
+          onWarning: (warning) => setResearchProgress((p) => (p ? { ...p, warning } : p)),
+          onComplete: (finalText) => {
+            announce("Response complete");
+            if (settings.voiceAutoRead && finalText) tts.speak(asstId, finalText);
+          },
         },
-        {
-          // A tool starting or finishing changes the parts without changing
-          // the text, so it needs its own nudge to reach the screen.
-          onEvent: (ev) => {
-            if (ev.type === "tool_start" || ev.type === "tool_result") schedule();
-          },
-          onText: (t) => {
-            acc = t;
-            schedule();
-          },
-          onReasoning: (r) => {
-            reasoning = r;
-            schedule();
-          },
-          onToolCalls: (calls) => {
-            liveTools.settled = calls;
-            for (const c of calls) liveTools.pending.delete(c.id);
-            paintLiveTools(true);
-          },
-          onToolCallProgress: (call) => {
-            const first = !liveTools.pending.has(call.id);
-            liveTools.pending.set(call.id, { id: call.id, name: call.name, arguments: call.args });
-            paintLiveTools(first);
-          },
-          // A routed alias (Auto) is answered by a real model. Recorded on the
-          // message so the label and the cost belong to whoever did the work.
-          onMeta: (meta) => {
-            if (meta.model && meta.model !== modelId) patchMessage(asstId, { model: meta.model });
-          },
-          onSources: (s) => patchMessage(asstId, { sources: s }),
-          onUsage: (u) => {
-            // Charged from reported usage rather than estimated up front: the
-            // ceiling should stop a turn that has actually cost that much, not
-            // one predicted to.
-            const spent = messageCostUsd(
-              modelId,
-              u.promptTokens,
-              u.completionTokens,
-              u.imageTokens,
-            );
-            if (spent) {
-              budget.chargeUsd(spent);
-              setRunMeters((s) => ({ ...s, spentUsd: budget.spentUsd }));
-            }
-            patchMessage(asstId, {
-              promptTokens: u.promptTokens,
-              completionTokens: u.completionTokens,
-              ...(u.imageTokens ? { imageTokens: u.imageTokens } : {}),
-            });
-          },
-          // What a round accomplished, and what it asked for. The rules live in
-          // `lib/chat/progress.ts` — they used to be inline here, and counted
-          // only writes as progress, which made two rounds of research look
-          // identical to a stuck model and halted exactly the builds this guard
-          // was meant to protect.
-          onRoundComplete: (calls) => {
-            budget.completeRound(classifyRound(calls));
-            budget.noteCalls(calls.map(callSignature));
-            setRunMeters((s) => ({
-              ...s,
-              rounds: budget.roundsUsed,
-              spentUsd: budget.spentUsd,
-            }));
-            setRunClock((c) => ({ ...c, elapsedMs: budget.elapsedMs }));
-          },
-          // The third meter. A user watching a long build should see the number
-          // that will actually stop it, rather than meeting it as a provider
-          // error on round eighteen.
-          onContextGrowth: (chars) => setRunMeters((s) => ({ ...s, contextChars: chars })),
-          // The route refused the tools it was offered and answered without
-          // them. Said out loud on this turn, and remembered so the next turn
-          // does not pay for the same downgrade round trip.
-          onCapability: (capability) => {
-            if (capability !== "tools") return;
-            recordToolsUnsupported(modelId);
-            patchMessage(asstId, { capabilityNote: TOOL_DOWNGRADE_NOTE });
-          },
-          // The route took its tools through the prompt. Nothing to tell the
-          // user — the tools worked — but worth remembering, so the next round
-          // skips the native attempt this route is known to reject.
-          onToolProtocol: () => recordToolsViaText(modelId),
-          onError: (e) => {
-            errored = true;
-            errorCode = e.code;
-            errorMessage = e.message;
-            clearFlush();
-            if (e.code === "key_required") setKeyModalOpen(true);
-            patchMessage(asstId, { content: e.message, error: true });
-          },
-          // Shown live rather than only at the end: a resume costs a full round
-          // trip, and the alternative is a stall the user cannot account for.
-          onContinue: (attempt) => patchMessage(asstId, { continuations: attempt }),
-          // Painted as they arrive. An image model often sends the picture
-          // before any text, so waiting for the turn to end would leave the
-          // user watching an empty bubble for the whole generation.
-          onImages: (imgs) => patchMessage(asstId, { attachments: toGeneratedAttachments(imgs) }),
-        },
-      );
-
-      acc = outcome.content;
-      reasoning = outcome.reasoning;
-      for (const s of outcome.sources) {
-        if (!collectedSources.some((x) => x.url === s.url)) collectedSources.push(s);
-      }
-      tools.length = 0;
-      tools.push(...outcome.toolCalls);
-
-      // A build that could not get its file through a tool call gets one more
-      // chance, in the one channel the model has already proved it can use.
-      //
-      // Measured on Nemotron 3 Ultra: 48,992 characters of a complete NASA
-      // landing page when asked in prose, and zero tool calls across three runs
-      // and two direct probes when asked to write the same file through
-      // `workspace create`. See `lib/chat/prose-fallback.ts`. Gated hard — the
-      // round must have produced nothing at all, and the turn must still have
-      // budget — so the common case never pays for it.
-      let proseFiles: ProseFile[] = [];
-      if (
-        buildMode &&
-        !ctrl.signal.aborted &&
-        !budget.exhausted &&
-        conversationId &&
-        shouldFallBackToProse({
-          stalled: outcome.stalled,
-          errored,
-          errorCode,
-          content: outcome.content,
-          filesWritten: (await workspaceSnapshot(conversationId)).files.length,
-        })
-      ) {
-        // A recovery is not a failure, and must stop presenting itself as one
-        // for the minute it takes.
-        //
-        // `onError` above set `error: true`; `patchMessage` is a shallow merge,
-        // so it survives every content-only patch the stream below makes; and
-        // this fallback is *gated on that very flag*. Without this line the
-        // whole build streams inside the error style — red, unwrapped, artifact
-        // card suppressed — which is exactly what a user reported seeing. What
-        // actually happened is recorded as a note once the retry ends.
-        patchMessage(asstId, { content: "Retrying without tools…", error: undefined });
-        let text = "";
-        // Resumed exactly like an ordinary answer. Without this the fallback
-        // hands back whatever fitted in one output budget, and a landing page
-        // does not: the first live run of this path produced 939 lines of a page
-        // whose stylesheet stopped mid-rule, which renders as an unstyled
-        // document and reads as a worse failure than none.
-        for (let resume = 0; ; resume++) {
-          const prior = text;
-          let segment = "";
-          let finish: string | undefined;
-          for await (const ev of postSSE<WireEvent>(
-            "/api/v1/router/chat",
-            {
-              modelId,
-              messages: [
-                ...(routerMessages as LoopMessage[]),
-                { role: "user", content: PROSE_FALLBACK_INSTRUCTION },
-                ...(prior
-                  ? [
-                      { role: "assistant", content: prior },
-                      { role: "user", content: RESUME_INSTRUCTION },
-                    ]
-                  : []),
-              ],
-              reasoningEffort: reasoningParam,
-              maxTokens: outputBudget(getModelById(modelId)?.maxOutput, budget.limits.outputCeiling),
-            },
-            ctrl.signal,
-            keyHeaders,
-          )) {
-            if (ev.type === "delta") {
-              segment += ev.text;
-              text = prior ? stitch(prior, segment) : segment;
-              acc = text;
-              schedule();
-            } else if (ev.type === "usage") {
-              const spent = messageCostUsd(modelId, ev.promptTokens, ev.completionTokens);
-              if (spent) budget.chargeUsd(spent);
-            } else if (ev.type === "done") {
-              finish = ev.finishReason;
-            }
-          }
-          patchMessage(asstId, { continuations: resume + 1 });
-          if (!shouldContinue(finish, resume, budget.limits.maxContinuations)) break;
-          if (budget.exhausted || ctrl.signal.aborted) break;
-        }
-        proseFiles = filesFromProse(text);
-        const recovery = recoveryOutcome({ text, files: proseFiles.length });
-        if (recovery === "nothing") {
-          // The retry added nothing, so the sentence the user needs is the one
-          // from before it — not the placeholder above, and not an empty bubble.
-          patchMessage(asstId, { content: errorMessage || acc, error: true });
-        } else {
-          // Text is an answer even when no file parsed out of it. Presenting
-          // several thousand words of a finished page as an error is the bug
-          // this whole path had; saying "no files in the answer" as a note is
-          // the honest version, and it leaves the answer readable.
-          errored = false;
-          patchMessage(asstId, {
-            error: undefined,
-            recoveryNote: recoveryNote(recovery) ?? undefined,
-          });
-          if (proseFiles.length) {
-            const stores = buildStores ?? (await bindWorkspace(conversationId));
-            for (const f of proseFiles) {
-              const abs = toWorkspacePath(f.path);
-              if (abs) await stores.files.write(abs, f.text);
-            }
-            setWorkspaceTick((t) => t + 1);
-          }
-          acc = text;
-        }
-      }
-
-      clearFlush();
-      if (!errored) {
-        // Citation integrity (§4.6): reconcile the answer against the sources it
-        // was actually given, so a marker cannot point at a source that was never
-        // retrieved, and the list shown is exactly what the answer cites. Only
-        // applied when sources were supplied — otherwise there is nothing to
-        // reconcile against and stripping `[1]` would mangle ordinary prose.
-        let finalText = acc;
-        let finalSources = collectedSources;
-        let warning: string | null = null;
-        if (collectedSources.length) {
-          const reconciled = reconcileCitations(acc, collectedSources);
-          warning = groundingWarning(reconciled, true);
-          // A model that cited nothing has produced an answer whose sources we
-          // cannot vouch for; keep its text and the full list rather than
-          // silently dropping every source it ignored.
-          if (!reconciled.uncited) {
-            finalText = reconciled.text;
-            finalSources = reconciled.sources;
-          }
-        }
-
-        // A stall that produced nothing must say so. Observed on a 550B model:
-        // two rounds, a written plan, then the provider went quiet and the turn
-        // ended with a blank bubble and no error — indistinguishable from a model
-        // that had nothing to say. The workspace and plan really are saved, so
-        // asking again continues rather than restarts.
-        if (proseFiles.length) {
-          finalText = `${finalText}\n\n${proseFallbackNote(proseFiles)}`.trim();
-        } else if (outcome.stalled && !finalText.trim()) {
-          finalText =
-            "The provider stopped sending mid-answer, so this turn produced nothing. " +
-            "The plan and workspace are saved — ask again to continue from here. " +
-            "A smaller model in the same family will answer far faster if this keeps happening.";
-        }
-
-        patchMessage(asstId, {
-          content: finalText,
-          // A budget stop is carried as structured fields rather than appended
-          // to the prose. It used to be one italic line — "Ask again to
-          // continue" — which is a dead end dressed as an instruction: the user
-          // had to work out what to type, and whatever they typed restated a
-          // goal the workspace already knew, so the model redid finished work.
-          // `components/chat/budget-stop.tsx` turns it into a control.
-          ...(outcome.stoppedBy
-            ? { stoppedBy: outcome.stoppedBy, stopReason: outcome.stopReason }
-            : {}),
-          ...(resumeCount ? { resumeCount } : {}),
-          reasoning: reasoning || undefined,
-          ...(finalSources.length ? { sources: [...finalSources] } : {}),
-          ...(outcome.continuations ? { continuations: outcome.continuations } : {}),
-          ...(outcome.truncated ? { truncated: true } : {}),
-          ...(outcome.images.length
-            ? { attachments: toGeneratedAttachments(outcome.images) }
-            : {}),
-        });
-        if (warning) setResearchProgress((p) => (p ? { ...p, warning } : p));
-        announce("Response complete");
-        if (settings.voiceAutoRead && finalText) tts.speak(asstId, finalText);
-      }
-    } catch (e) {
-      clearFlush();
-      if ((e as Error).name === "AbortError") {
-        if (acc) patchMessage(asstId, { content: acc, reasoning: reasoning || undefined });
-      } else {
-        const msg = e instanceof SSEHttpError ? e.message : (e as Error).message;
-        if (e instanceof SSEHttpError && (e.code === "key_required" || e.status === 402))
-          setKeyModalOpen(true);
-        patchMessage(asstId, { content: acc || msg, error: !acc });
-      }
-    } finally {
-      setStreaming(false);
-      abortRef.current = null;
-      // The run, in one sentence, for the panel footer. Written from the calls
-      // that actually happened rather than from the budget, so it says what was
-      // produced rather than what was permitted.
-      setRunMeters((s) => ({
-        ...s,
-        rounds: budget.roundsUsed,
-        spentUsd: budget.spentUsd,
-        summary: summarizeRun(tools, budget.elapsedMs, budget.spentUsd) || undefined,
-      }));
-      setRunClock((c) => ({ ...c, elapsedMs: budget.elapsedMs }));
-      // The turn is over however it ended. Whatever was still "running" was cut
-      // short, and the message is no longer in flight.
-      clearFlush();
-      patchMessage(asstId, {
-        streamState: undefined,
-        ...(liveParts.length ? { parts: settleParts(liveParts) } : {}),
       });
-      await persistMessage(asstId);
+    } finally {
+      runs.end(runKey, ctrl);
+      sink.done();
+    }
 
-      // The conversation this turn belongs to, captured at the top rather than
-      // read here.
-      //
-      // Switching conversations mid-stream calls `stop()`, which aborts into
-      // `catch` and then this block — by which time `select(id)` may already
-      // have landed. Reading `activeId` now would record this turn's artifacts,
-      // and mirror its workspace, into whichever conversation the user just
-      // moved to. Bail instead: the aborted turn has nothing to file.
+    {
+
+      // The conversation this turn belongs to, captured at the top. Everything
+      // below is filed under it explicitly, so a turn that finished while the
+      // user was reading another conversation still records its artifacts and
+      // mirrors its workspace where they belong.
       const convId = turnConversationId;
-      if (convId && useChatStore.getState().activeId !== convId) return;
-      const finalText = useChatStore.getState().tree.nodes[asstId]?.content ?? "";
+      const finalText = sink.current()?.content ?? "";
       // Every artifact in the reply, not just the best one.
       //
       // This used to be `extractArtifact` — singular — so a reply containing
@@ -2314,7 +1962,10 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
       // not during it, so a half-streamed reply never lands in the index; and
       // idempotent by fingerprint, so an unchanged thread costs one read.
       // `indexConversation` is itself a no-op in incognito.
-      if (convId && settings.memory) {
+      // Only while the conversation is on screen: the thread is read from the
+      // store's active path. A turn that finished in the background is indexed
+      // the next time a turn in its conversation ends.
+      if (convId && settings.memory && useChatStore.getState().activeId === convId) {
         const conv = useChatStore.getState().conversations.find((c) => c.id === convId);
         const thread = useChatStore.getState().messages;
         if (conv) {
@@ -2339,6 +1990,11 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     //
     // One call site, so `send`, `regenerate`, `editUser` and plan steps are all
     // covered without four separate hooks.
+    //
+    // Both of these act on the conversation on screen — the artifact panel, the
+    // composer — so a turn that ended while the user was elsewhere stops here.
+    // Its reply and files are saved; verification runs on the next turn.
+    if ((useChatStore.getState().activeId ?? "") !== turnConversationId) return;
     if (verify) await maybeVerifyAndRepair(asstId, modelId);
 
     // Pick the build back up, if the user has allowed it.
@@ -2976,11 +2632,20 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
     await streamInto(asstId, activeModelId, sources);
   }
 
-  function stop() {
+  /**
+   * Stop what is running for the conversation on screen.
+   *
+   * `keepTurn` is for leaving it — switching conversation or starting a new
+   * one. The turn itself carries on in the background and saves as it goes;
+   * the side jobs around it (a plan's next step, a repair round, the fold
+   * summariser) belong to the screen and stop with it.
+   */
+  function stop(opts?: { keepTurn?: boolean }) {
     // Stops the plan too: a Stop button that halted one step and then began the
     // next would be the opposite of what it says.
     planStopRef.current = true;
     abortRef.current?.abort();
+    if (!opts?.keepTurn) stopRun(activeId ?? NO_CONVERSATION);
     // And the repair phase, which runs after the turn's own controller has
     // already been nulled — so it needs its own flag and its own abort, or Stop
     // would leave a model turn running that the user believes they cancelled.
@@ -2995,7 +2660,7 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
   }
 
   function start() {
-    stop();
+    stop({ keepTurn: true });
     tts.cancel();
     newChat();
     setPlan(null);
