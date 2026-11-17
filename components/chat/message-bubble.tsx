@@ -27,7 +27,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { AtlasMark } from "@/components/brand/logo";
-import { Markdown } from "@/components/markdown";
+import { Markdown, StreamingMarkdown } from "@/components/markdown";
 import { ActivityTimeline } from "@/components/chat/activity-timeline";
 import { BudgetStop } from "@/components/chat/budget-stop";
 import { FileChips } from "@/components/chat/file-chips";
@@ -285,7 +285,12 @@ export const MessageBubble = React.memo(function MessageBubble({
               ) : view.presentation === "user" ? (
                 <p className="whitespace-pre-wrap break-words">{message.content || "​"}</p>
               ) : view.presentation === "answer" ? (
-                <Markdown streaming={streaming}>{body}</Markdown>
+                // Only the tail re-parses while streaming; see `StreamingMarkdown`.
+                streaming ? (
+                  <StreamingMarkdown>{body}</StreamingMarkdown>
+                ) : (
+                  <Markdown>{body}</Markdown>
+                )
               ) : (
                 // Three dots for forty seconds reads as hung. During an agentic
                 // turn the bubble is empty for the whole run, so it says what is

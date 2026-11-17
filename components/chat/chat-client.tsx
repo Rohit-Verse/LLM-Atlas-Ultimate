@@ -1532,6 +1532,23 @@ export function ChatClient() {
   // Each conversation has an address, `/chat/<id>`, kept in step both ways.
   useConversationUrl(switchConversation);
 
+  // Esc stops a running reply. Not while a dialog or menu is open — Esc closes
+  // those first — and not from a text field other than the composer, where Esc
+  // means "cancel this edit".
+  const streamingRef = React.useRef(streaming);
+  streamingRef.current = streaming;
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      if (!streamingRef.current) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      if ((e.target as HTMLElement | null)?.tagName === "INPUT") return;
+      latest.current.stop();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const handleContinueRun = React.useCallback(() => {
     // Read the leaf from the store rather than from a captured value: this
     // button lives in the rail, which outlives any one turn.

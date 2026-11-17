@@ -69,6 +69,8 @@ interface ChatState {
    * after the user switches away writes through this instead.
    */
   persistNode: (conversationId: string, node: ChatMessage) => Promise<void>;
+  /** Read a conversation's messages without opening it. For search. */
+  loadMessages: (conversationId: string) => Promise<ChatMessage[]>;
   /**
    * Fold or unfold turns, in memory **and** on disk.
    *
@@ -343,6 +345,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     } catch (e) {
       console.warn("[chat] failed to persist message", e);
     }
+  },
+
+  async loadMessages(conversationId) {
+    return (await repo()).listMessages(conversationId);
   },
 
   async foldMessages(ids, folded) {

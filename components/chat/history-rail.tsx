@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useChatStore } from "@/lib/store/chat-store";
 import { groupByRecency } from "@/lib/chat/history-groups";
+import { queryTerms, searchChats, type ChatSearchHit } from "@/lib/chat/search";
 import { cn, timeAgo } from "@/lib/utils";
 
 // ── Sidebar ───────────────────────────────────────────────────────────────
@@ -40,6 +41,27 @@ export function HistoryRail({
     const filtered = saved.filter((c) =>
       c.title.toLowerCase().includes(q.toLowerCase()),
     );
+    // With a query, every message is searched, not only titles. Debounced: each
+    // keystroke would otherwise re-rank every conversation. Until the first
+    // result lands the title filter above stands in for it.
+    const [hits, setHits] = React.useState<ChatSearchHit[] | null>(null);
+    const terms = React.useMemo(() => queryTerms(q), [q]);
+    React.useEffect(() => {
+      if (!terms.length) {
+        setHits(null);
+        return;
+      }
+      let alive = true;
+      const t = setTimeout(() => {
+        void searchChats(q, conversations, useChatStore.getState().loadMessages).then((h) => {
+          if (alive) setHits(h);
+        });
+      }, 150);
+      return () => {
+        alive = false;
+        clearTimeout(t);
+      };
+    }, [q, terms, conversations]);
     // Pinned, then by day. Two buckets was two buckets for what is often a
     // hundred rows, so everything past the last few days became one
     // undifferentiated scroll and finding a chat meant reading titles.
@@ -154,6 +176,42 @@ export function HistoryRail({
             <p className="px-2 py-6 text-center text-xs text-muted-foreground">
               No conversations yet.
             </p>
+          ) : hits ? (
+            hits.length === 0 ? (
+              <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+                Nothing in your chats matches “{q.trim()}”.
+              </p>
+            ) : (
+              <div role="list" aria-label="Search results">
+                <p className="px-2 py-1.5 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+                  {hits.length === 1 ? "1 conversation" : `${hits.length} conversations`}
+                </p>
+                {hits.map((h) => (
+                  <button
+                    key={h.conversationId}
+                    role="listitem"
+                    onClick={() => onSelect(h.conversationId)}
+                    aria-current={h.conversationId === activeId ? "true" : undefined}
+                    className={cn(
+                      "block w-full rounded-lg px-2 py-2 text-left transition-colors",
+                      h.conversationId === activeId ? "bg-surface-2/80" : "hover:bg-surface-2/50",
+                    )}
+                  >
+                    <span className="block truncate text-sm text-foreground">
+                      <Highlighted text={h.title} terms={terms} />
+                    </span>
+                    {h.snippet && (
+                      <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-muted-foreground">
+                        <Highlighted text={h.snippet} terms={terms} />
+                      </span>
+                    )}
+                    <span className="mt-0.5 block text-2xs text-muted-foreground/70">
+                      {timeAgo(h.updatedAt)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )
           ) : filtered.length === 0 ? (
             <p className="px-2 py-6 text-center text-xs text-muted-foreground">
               No matches.
@@ -165,6 +223,28 @@ export function HistoryRail({
       </div>
     );
   }
+
+/** `text` with every occurrence of the query's words marked. */
+function Highlighted({ text, terms }: { text: string; terms: string[] }) {
+  if (!terms.length) return <>{text}</>;
+  const pattern = new RegExp(
+    `(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`,
+    "gi",
+  );
+  return (
+    <>
+      {text.split(pattern).map((part, i) =>
+        i % 2 === 1 ? (
+          <mark key={i} className="rounded-sm bg-action/20 px-0.5 text-foreground">
+            {part}
+          </mark>
+        ) : (
+          <React.Fragment key={i}>{part}</React.Fragment>
+        ),
+      )}
+    </>
+  );
+}
 
 export function RailAction({
   children,
