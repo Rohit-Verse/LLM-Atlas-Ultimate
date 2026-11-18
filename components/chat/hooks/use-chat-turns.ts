@@ -204,6 +204,8 @@ export function useChatTurns(ctx: TurnContext) {
       resume?: { count: number; instruction: string };
       /** The text of a cut-off attempt at this same reply, to carry on from. */
       continueFrom?: string;
+      /** A closing instruction sent but never shown; see `PrepareTurnInput`. */
+      followUp?: string;
     },
   ) {
     const verify = opts?.verify ?? !stepInstruction;
@@ -224,6 +226,7 @@ export function useChatTurns(ctx: TurnContext) {
         searchSources,
         stepInstruction,
         resumeInstruction: opts?.resume?.instruction,
+        followUp: opts?.followUp,
         conversationId,
         // Read fresh: "Just answer" sets the override and re-runs at once.
         agenticOverride: conversationId
@@ -782,6 +785,34 @@ export function useChatTurns(ctx: TurnContext) {
     await streamInto(asstId, c.activeModelId, sources);
   }
 
+  /**
+   * Hand an answer to another model for review. The review is a new reply
+   * under the answer, so both stay readable and the thread can go on from
+   * either; the answer itself is untouched.
+   */
+  async function secondOpinion(answerId: string, modelId: string) {
+    if (streaming) return;
+    const answer = useChatStore.getState().tree.nodes[answerId];
+    if (!answer || answer.role !== "assistant") return;
+    const newId = uuid();
+    await useChatStore.getState().addMessage(
+      {
+        id: newId,
+        role: "assistant",
+        content: "",
+        model: modelId,
+        parentId: answerId,
+        secondOpinionOf: answerId,
+        createdAt: Date.now(),
+      },
+      false,
+    );
+    await streamInto(newId, modelId, undefined, undefined, {
+      verify: false,
+      followUp: SECOND_OPINION_INSTRUCTION,
+    });
+  }
+
   async function regenerate(asstId: string, modelId?: string) {
     if (streaming) return;
     const node = useChatStore.getState().tree.nodes[asstId];
@@ -883,6 +914,7 @@ export function useChatTurns(ctx: TurnContext) {
     decideAutoBuild,
     send,
     regenerate,
+    secondOpinion,
     editUser,
     continueTurn,
     resumeInterrupted,
@@ -894,6 +926,13 @@ export function useChatTurns(ctx: TurnContext) {
     answerQuestion,
   };
 }
+
+/** What the reviewing model is asked to do. Sent, never shown. */
+export const SECOND_OPINION_INSTRUCTION =
+  "Give a second opinion on the previous assistant answer, which another model wrote. " +
+  "Check it for factual errors, missing considerations and weak reasoning. Say plainly " +
+  "where you agree and where you disagree, and why. Where you disagree, give the corrected " +
+  "or better answer. Be concise, and do not repeat the parts that are right.";
 
 export interface PendingQuestion {
   conversationId: string;

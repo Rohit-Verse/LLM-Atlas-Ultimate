@@ -145,6 +145,8 @@ export interface ChatMessage {
    * until the user picks Save; each fact leaves the list once decided.
    */
   memoryProposals?: string[];
+  /** This reply is a second opinion on the reply with this id, by another model. */
+  secondOpinionOf?: string;
   /**
    * The turn ran out of budget before it ran out of work.
    *

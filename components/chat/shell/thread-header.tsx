@@ -7,6 +7,7 @@ import {
   Download,
   FileText,
   FolderGit2,
+  Globe,
   History,
   Package,
   PanelLeft,
@@ -41,7 +42,7 @@ export interface ThreadHeaderProps {
   hasArtifact: boolean;
   canExport: boolean;
   onToggleArtifact: () => void;
-  onExport: (kind: "md" | "json") => void;
+  onExport: (kind: "md" | "json" | "html") => void;
   onNew: () => void;
   onSelect: (id: string) => void;
   onOpenProjects: () => void;
@@ -132,6 +133,9 @@ export function ThreadHeader(p: ThreadHeaderProps) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => p.onExport("html")}>
+                <Globe className="size-4" /> Export as a web page
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => p.onExport("md")}>
                 <FileText className="size-4" /> Export Markdown
               </DropdownMenuItem>

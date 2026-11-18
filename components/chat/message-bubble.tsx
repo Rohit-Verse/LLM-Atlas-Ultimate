@@ -21,6 +21,7 @@ import {
   Pencil,
   Pin,
   RefreshCw,
+  Scale,
   Table2,
   User,
   Volume2,
@@ -72,6 +73,7 @@ export const MessageBubble = React.memo(function MessageBubble({
   onContinue,
   onOpenSettings,
   onResume,
+  onSecondOpinion,
   conversationId,
   toolOutput,
 }: {
@@ -96,6 +98,8 @@ export const MessageBubble = React.memo(function MessageBubble({
    * for the newest reply, where carrying on still makes sense.
    */
   onResume?: (id: string) => void;
+  /** Hand this answer to another model for review. */
+  onSecondOpinion?: (id: string, modelId: string) => void;
   /** Needed to read produced files back out of the blob store. */
   conversationId?: string | null;
   /** Live output of this turn's streaming tools, by call id. */
@@ -168,6 +172,11 @@ export const MessageBubble = React.memo(function MessageBubble({
       >
         <div className="mb-1 flex items-center gap-2 text-2xs text-muted-foreground">
           <span>{isUser ? "You" : message.model ? getModelById(message.model)?.name ?? modelName : modelName}</span>
+          {message.secondOpinionOf && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5">
+              <Scale className="size-3" aria-hidden /> Second opinion
+            </span>
+          )}
           {message.pinned && <Pin className="size-3 text-amber" />}
           {siblingCount > 1 && (
             <span className="inline-flex items-center gap-0.5 rounded-md border border-border px-1 py-0.5">
@@ -437,6 +446,11 @@ export const MessageBubble = React.memo(function MessageBubble({
                       onRegenerate={(modelId) => onRegenerate(message.id, modelId)}
                     />
                   )}
+                  {canAct && onSecondOpinion && !message.error && message.content.trim() && (
+                    <SecondOpinionControl
+                      onPick={(modelId) => onSecondOpinion(message.id, modelId)}
+                    />
+                  )}
                   <ActionBtn onClick={() => onPin(message.id, !!message.pinned)}>
                     <Pin className="size-3.5" /> Pin
                   </ActionBtn>
@@ -510,6 +524,31 @@ export function RegenControl({ onRegenerate }: { onRegenerate: (modelId?: string
         </PopoverContent>
       </Popover>
     </div>
+  );
+}
+
+/** Pick a model to review this answer. */
+export function SecondOpinionControl({ onPick }: { onPick: (modelId: string) => void }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-2xs text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+          title="Ask another model to review this answer"
+        >
+          <Scale className="size-3.5" /> Second opinion
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[min(26rem,calc(100vw-2rem))] p-0">
+        <ModelList
+          selected={NO_SELECTION}
+          onPick={onPick}
+          onAfterPick={() => setOpen(false)}
+          placeholder="Second opinion from…"
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 

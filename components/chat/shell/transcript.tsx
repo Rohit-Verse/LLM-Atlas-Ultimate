@@ -21,6 +21,7 @@ export type TranscriptHandlers = Pick<
   | "onContinue"
   | "onOpenSettings"
   | "onResume"
+  | "onSecondOpinion"
 >;
 
 /**

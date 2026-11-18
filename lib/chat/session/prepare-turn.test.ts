@@ -74,6 +74,13 @@ describe("prepareTurn", () => {
     expect(t.system).not.toContain("Tools you can call");
   });
 
+  it("ends the request on a hidden user message when given a follow-up", async () => {
+    const t = await prepareTurn(input({ followUp: "Review the answer above." }), ports());
+    expect(t.routerMessages.at(-1)).toEqual({ role: "user", content: "Review the answer above." });
+    const plain = await prepareTurn(input(), ports());
+    expect(plain.routerMessages.at(-1)?.content).not.toBe("Review the answer above.");
+  });
+
   it("offers web search, and indexes it in the prompt, when the switch is on", async () => {
     const t = await prepareTurn(
       input({ settings: { ...input().settings, webSearch: true } }),

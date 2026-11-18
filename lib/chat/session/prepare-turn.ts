@@ -86,6 +86,13 @@ export interface PrepareTurnInput {
   stepInstruction?: string;
   /** Instruction for a turn that resumes a build that ran out of rounds. */
   resumeInstruction?: string;
+  /**
+   * A closing user message sent with the request and never shown or saved.
+   * For a turn that answers an assistant message rather than a user one (a
+   * second opinion): without it the request ends on an assistant message, which
+   * some providers treat as text to continue rather than a turn to answer.
+   */
+  followUp?: string;
   /** "" when there is no conversation yet. */
   conversationId: string;
   /** The per-conversation "Just answer" / "Build" override, if set. */
@@ -324,6 +331,7 @@ export async function prepareTurn(
     sources,
     ports.flag("turnActions"),
   );
+  if (input.followUp) routerMessages.push({ role: "user", content: input.followUp });
 
   // Rounds and clock both follow the model: a million-token model should not be
   // stopped by a counter sized for a 128k one, and a 550B model can need nine

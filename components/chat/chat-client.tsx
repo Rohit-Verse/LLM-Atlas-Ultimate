@@ -446,6 +446,8 @@ export function ChatClient() {
       onEdit: (id: string, text: string) => void latest.current.turns.editUser(id, text),
       onContinue: (id: string) => void latest.current.turns.continueTurn(id),
       onResume: (id: string) => void latest.current.turns.resumeInterrupted(id),
+      onSecondOpinion: (id: string, modelId: string) =>
+        void latest.current.turns.secondOpinion(id, modelId),
       onOpenSettings: () => setDialog("settings"),
       // Fork copies history up to this turn into a new conversation, and the
       // build with it: everything a build is made of is keyed by conversation.
@@ -541,8 +543,12 @@ export function ChatClient() {
     else setPendingProjectId(projectId);
   }
 
-  function exportChat(kind: "md" | "json") {
+  function exportChat(kind: "md" | "json" | "html") {
     if (!activeConv || messages.length === 0) return;
+    if (kind === "html") {
+      void import("@/components/chat/export-html").then((m) => m.exportHtml(activeConv, messages));
+      return;
+    }
     const base = slugify(activeConv.title);
     if (kind === "md") downloadText(`${base}.md`, toMarkdown(activeConv, messages), "text/markdown");
     else downloadText(`${base}.json`, toJSON(activeConv, messages), "application/json");
