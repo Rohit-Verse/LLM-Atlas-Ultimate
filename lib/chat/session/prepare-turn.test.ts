@@ -74,6 +74,13 @@ describe("prepareTurn", () => {
     expect(t.system).not.toContain("Tools you can call");
   });
 
+  it("shapes a voice turn for listening, and leaves a typed one alone", async () => {
+    const spoken = await prepareTurn(input({ voice: true }), ports());
+    expect(spoken.system).toContain("This turn will be spoken aloud");
+    const typed = await prepareTurn(input(), ports());
+    expect(typed.system).not.toContain("This turn will be spoken aloud");
+  });
+
   it("ends the request on a hidden user message when given a follow-up", async () => {
     const t = await prepareTurn(input({ followUp: "Review the answer above." }), ports());
     expect(t.routerMessages.at(-1)).toEqual({ role: "user", content: "Review the answer above." });

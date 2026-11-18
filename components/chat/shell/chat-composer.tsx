@@ -32,6 +32,7 @@ export interface ChatComposerProps {
   editingLast: boolean;
   onEditLast: () => void;
   onCancelEdit: () => void;
+  onVoiceConversation?: () => void;
 }
 
 /**
@@ -109,6 +110,7 @@ export function ChatComposer(p: ChatComposerProps) {
         editingLast={p.editingLast}
         onEditLast={p.onEditLast}
         onCancelEdit={p.onCancelEdit}
+        onVoiceConversation={p.onVoiceConversation}
       />
       <input
         ref={fileRef}

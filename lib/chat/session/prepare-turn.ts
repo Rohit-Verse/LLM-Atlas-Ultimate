@@ -11,6 +11,7 @@
  *
  * It does no UI work. The caller decides what to show from what comes back.
  */
+import { VOICE_PROMPT } from "@/lib/voice/speech-plan";
 import { getModelById } from "@/lib/catalog";
 import { applyFold, hasFoldedContext, type FoldSummary } from "@/lib/chat/compact";
 import { detectBuildIntent, resolveAgentic, type AgenticMode } from "@/lib/chat/agentic";
@@ -93,6 +94,8 @@ export interface PrepareTurnInput {
    * some providers treat as text to continue rather than a turn to answer.
    */
   followUp?: string;
+  /** This turn will be read aloud: shape the answer for listening. */
+  voice?: boolean;
   /** "" when there is no conversation yet. */
   conversationId: string;
   /** The per-conversation "Just answer" / "Build" override, if set. */
@@ -323,7 +326,9 @@ export async function prepareTurn(
     : "";
   // Riders go on the system prompt, not into the thread: they are machinery.
   const rider = input.stepInstruction ?? input.resumeInstruction;
-  const system = [base, toolIndex, rider].filter(Boolean).join("\n\n");
+  const system = [base, toolIndex, rider, input.voice ? VOICE_PROMPT : ""]
+    .filter(Boolean)
+    .join("\n\n");
   const routerMessages = buildRequest(
     history,
     modelId,

@@ -206,6 +206,8 @@ export function useChatTurns(ctx: TurnContext) {
       continueFrom?: string;
       /** A closing instruction sent but never shown; see `PrepareTurnInput`. */
       followUp?: string;
+      /** The answer will be read aloud. */
+      voice?: boolean;
     },
   ) {
     const verify = opts?.verify ?? !stepInstruction;
@@ -227,6 +229,7 @@ export function useChatTurns(ctx: TurnContext) {
         stepInstruction,
         resumeInstruction: opts?.resume?.instruction,
         followUp: opts?.followUp,
+        voice: opts?.voice,
         conversationId,
         // Read fresh: "Just answer" sets the override and re-runs at once.
         agenticOverride: conversationId
@@ -702,7 +705,7 @@ export function useChatTurns(ctx: TurnContext) {
     setPlan((p) => (p ? abortPlan(p) : p));
   }
 
-  async function send(text: string, atts: Attachment[]) {
+  async function send(text: string, atts: Attachment[], sendOpts?: { voice?: boolean }) {
     if ((!text.trim() && atts.length === 0) || streaming) return;
     c.stopSummary();
 
@@ -782,7 +785,9 @@ export function useChatTurns(ctx: TurnContext) {
       { id: asstId, role: "assistant", content: "", model: c.activeModelId, createdAt: Date.now() },
       false,
     );
-    await streamInto(asstId, c.activeModelId, sources);
+    await streamInto(asstId, c.activeModelId, sources, undefined, {
+      ...(sendOpts?.voice ? { voice: true, verify: false } : {}),
+    });
   }
 
   /**

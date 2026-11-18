@@ -90,7 +90,26 @@ const FFT_SIZE = 1024;
  */
 const AUTO_APPROVE = new Set(["atlas_open"]);
 
+/**
+ * Runs one spoken turn and streams the answer back.
+ *
+ * Pluggable so the same voice session can talk through the Ask-Atlas dock's
+ * runner (the default) or through the chat page, where each spoken turn is an
+ * ordinary message in the conversation on screen.
+ */
+export type VoiceTurnRunner = (
+  input: { question: string; history: SessionTurn[]; signal: AbortSignal },
+  cb: {
+    /** The whole answer so far, not the increment. */
+    onDelta: (whole: string) => void;
+    onApproval: (req: { name: string; title: string }) => Promise<boolean>;
+    onError: (message: string) => void;
+  },
+) => Promise<void>;
+
 export interface VoiceSessionOptions {
+  /** How a turn is run. Absent: the dock's runner, below. */
+  runTurn?: VoiceTurnRunner;
   modelId: string;
   openRouterKey?: string;
   atlas?: AtlasToolPorts;
@@ -376,21 +395,28 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
         }
       }, 350);
 
+      const run: VoiceTurnRunner =
+        optsRef.current.runTurn ??
+        ((input, cb) =>
+          runSessionTurn(
+            {
+              modelId: optsRef.current.modelId,
+              question: input.question,
+              history: input.history,
+              surface: optsRef.current.surface,
+              // Voice is a different mode, not a wrapper around the text one:
+              // an answer built for the eye is unusable read aloud, and no
+              // amount of post-processing fixes an answer shaped wrong.
+              systemExtra: VOICE_PROMPT,
+              atlas: optsRef.current.atlas,
+              openRouterKey: optsRef.current.openRouterKey,
+              signal: input.signal,
+            },
+            cb,
+          ).then(() => undefined));
       try {
-        await runSessionTurn(
-          {
-            modelId: optsRef.current.modelId,
-            question: text,
-            history,
-            surface: optsRef.current.surface,
-            // Voice is a different mode, not a wrapper around the text one: an
-            // answer built for the eye is unusable read aloud, and no amount of
-            // post-processing fixes an answer shaped wrong to begin with.
-            systemExtra: VOICE_PROMPT,
-            atlas: optsRef.current.atlas,
-            openRouterKey: optsRef.current.openRouterKey,
-            signal: ctrl.signal,
-          },
+        await run(
+          { question: text, history, signal: ctrl.signal },
           {
             onDelta: (whole) => {
               if (epoch !== epochRef.current) return;

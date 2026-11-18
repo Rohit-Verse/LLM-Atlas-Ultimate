@@ -24,6 +24,7 @@ import {
   Loader2,
   Compass,
   Mic,
+  AudioLines,
   Paperclip,
   Plug,
   Plus,
@@ -119,6 +120,7 @@ export function Composer({
   onModeChange,
   researchAvailable = false,
   editingLast = false,
+  onVoiceConversation,
   onEditLast,
   onCancelEdit,
 }: {
@@ -144,6 +146,8 @@ export function Composer({
   /** ↑ in an empty composer: edit the last message instead of writing a new one. */
   onEditLast?: () => void;
   onCancelEdit?: () => void;
+  /** Start a spoken conversation in this chat. */
+  onVoiceConversation?: () => void;
   github: boolean;
   planMode: boolean;
   /** Off / auto-detect / always. Replaces the old build switch. */
@@ -549,6 +553,15 @@ export function Composer({
                   pulse={dictation.listening}
                 >
                   <Mic className="size-4" />
+                </ComposerToggle>
+              )}
+              {dictation.supported && onVoiceConversation && !streaming && (
+                <ComposerToggle
+                  active={false}
+                  onClick={onVoiceConversation}
+                  title="Voice conversation — talk, and hear the answers"
+                >
+                  <AudioLines className="size-4" />
                 </ComposerToggle>
               )}
               {streaming ? (

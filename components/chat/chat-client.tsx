@@ -13,6 +13,8 @@
  *   - the header, transcript, notices, composer, panel dock and dialogs → `shell/`
  */
 import * as React from "react";
+import dynamic from "next/dynamic";
+import { createPortal } from "react-dom";
 
 import { ApprovalDialog } from "@/components/chat/approval-dialog";
 import { AutoBuildDialog } from "@/components/chat/auto-build-dialog";
@@ -23,6 +25,7 @@ import { ResearchProgress } from "@/components/chat/research-progress";
 import { RunStatusBar } from "@/components/chat/run-status-bar";
 import { useConversationUrl } from "@/components/chat/use-conversation-url";
 import { useAtlasPorts } from "@/components/chat/hooks/use-atlas-ports";
+import { makeChatVoiceRunner } from "@/components/chat/voice-runner";
 import { useChatArtifacts } from "@/components/chat/hooks/use-chat-artifacts";
 import { needsKeyFor, useChatTurns } from "@/components/chat/hooks/use-chat-turns";
 import { useExtensions } from "@/components/chat/hooks/use-extensions";
@@ -75,6 +78,11 @@ import { useProjectsStore } from "@/lib/store/projects-store";
 import { useSettingsStore } from "@/lib/store/settings-store";
 import { useToolSupportStore } from "@/lib/store/tool-support-store";
 import { useUIStore } from "@/lib/store/ui-store";
+
+// The spoken conversation overlay, loaded only when someone starts one.
+const VoiceMode = dynamic(() => import("@/components/voice/voice-mode").then((m) => m.VoiceMode), {
+  ssr: false,
+});
 
 /** Stable, so a selector reading an absent entry does not re-render forever. */
 const NO_PROGRESS: Record<string, string> = {};
@@ -131,6 +139,8 @@ export function ChatClient() {
   const [pending, setPending] = React.useState<Attachment[]>([]);
   const [parsing, setParsing] = React.useState(false);
   const [dialog, setDialog] = React.useState<ChatDialog | null>(null);
+  /** A spoken conversation is open over this chat. */
+  const [voiceOpen, setVoiceOpen] = React.useState(false);
   // Project for a not-yet-created chat; once a conversation exists, its own wins.
   const [pendingProjectId, setPendingProjectId] = React.useState<string | null>(null);
 
@@ -519,6 +529,17 @@ export function ChatClient() {
     [],
   );
   const handleOpenSettings = React.useCallback(() => setDialog("settings"), []);
+  /** Spoken turns go into this conversation as ordinary chat turns. */
+  const voiceRunner = React.useMemo(
+    () =>
+      makeChatVoiceRunner({
+        send: (text) => latest.current.turns.send(text, [], { voice: true }),
+        stop: () => latest.current.turns.stop(),
+        subscribe: (listener) => useChatStore.subscribe((s) => listener(s.messages.at(-1))),
+        lastMessage: () => useChatStore.getState().messages.at(-1),
+      }),
+    [],
+  );
   const handleAskAboutSelection = React.useCallback(
     (prompt: string) => void latest.current.turns.send(prompt, []),
     [],
@@ -860,6 +881,7 @@ export function ChatClient() {
             setEditingId(null);
             setInput("");
           }}
+          onVoiceConversation={() => setVoiceOpen(true)}
         />
       </div>
 
@@ -883,6 +905,15 @@ export function ChatClient() {
       <ApprovalDialog pending={ext.pendingApproval} onDecide={ext.decide} />
       <AutoBuildDialog open={turns.consentOpen} onDecide={turns.decideAutoBuild} />
       <Toaster />
+      {/* Portalled to the body: the page sits inside the route fade, whose
+          opacity animation is a stacking context, so a z-50 overlay rendered
+          here drew under the top bar and the phone navigation — hiding its
+          own controls, End included. */}
+      {voiceOpen &&
+        createPortal(
+          <VoiceMode open onClose={() => setVoiceOpen(false)} runTurn={voiceRunner} />,
+          document.body,
+        )}
     </div>
   );
 }
