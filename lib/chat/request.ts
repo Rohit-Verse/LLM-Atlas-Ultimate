@@ -51,12 +51,46 @@ export function searchContextBlock(sources: WebSource[]): string {
 }
 
 /**
+ * How many earlier images ride along on a request, newest first.
+ *
+ * Only the last turn's images used to be re-sent, so "now compare it with the
+ * screenshot I sent before" asked about an image the model could no longer
+ * see. Six screenshots of base64 on every request is the opposite failure, so
+ * earlier images are re-sent newest-first until either ceiling is reached.
+ */
+export const IMAGE_RESEND = { maxImages: 6, maxChars: 4_000_000 } as const;
+
+/** The ids of the images this request carries. */
+export function imagesToSend(
+  msgs: ChatMessage[],
+  budget: { maxImages: number; maxChars: number } = IMAGE_RESEND,
+): Set<string> {
+  const keep = new Set<string>();
+  let chars = 0;
+  let newestUser = true;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role !== "user") continue;
+    const images = (m.attachments ?? []).filter((a) => a.kind === "image" && a.dataUrl);
+    for (const im of images) {
+      const size = im.dataUrl!.length;
+      // The newest message's images always go, even over budget: they are
+      // what the user is asking about right now.
+      if (!newestUser && (keep.size >= budget.maxImages || chars + size > budget.maxChars)) continue;
+      keep.add(im.id);
+      chars += size;
+    }
+    newestUser = false;
+  }
+  return keep;
+}
+
+/**
  * An image the model was shown earlier but is not being shown again.
  *
- * Only the last turn's images are re-sent — a conversation with six screenshots
- * would otherwise carry six megabytes of base64 on every request. But they used
- * to vanish with nothing in their place, so the model would state that no image
- * had ever been provided. One line fixes that.
+ * Past the re-send budget an image used to vanish with nothing in its place,
+ * so the model would state that no image had ever been provided. One line
+ * fixes that.
  */
 function imagePlaceholder(names: string[]): string {
   const list = names.join(", ");
@@ -79,7 +113,9 @@ export function toRouterMessages(msgs: ChatMessage[], opts: RequestOptions): Rou
           opts.actions,
         );
 
-  msgs.forEach((m, i) => {
+  const sendable = opts.vision ? imagesToSend(msgs) : new Set<string>();
+
+  msgs.forEach((m) => {
     if (m.role === "assistant") {
       const line = actions.get(m.id);
       out.push({
@@ -91,22 +127,23 @@ export function toRouterMessages(msgs: ChatMessage[], opts: RequestOptions): Rou
 
     const textual = m.attachments ? attachmentsToPromptText(m.attachments) : "";
     const images = (m.attachments ?? []).filter((a) => a.kind === "image" && a.dataUrl);
-    const isLast = i === msgs.length - 1;
+    const sent = images.filter((a) => sendable.has(a.id));
+    const withheld = images.filter((a) => !sendable.has(a.id));
+    // Not re-sent, but not silently gone either.
+    const note = withheld.length ? imagePlaceholder(withheld.map((a) => a.name)) : "";
 
-    if (opts.vision && images.length && isLast) {
-      const baseText = [m.content, textual].filter(Boolean).join("\n\n");
+    if (sent.length) {
+      const baseText = [m.content, textual, note].filter(Boolean).join("\n\n");
       out.push({
         role: "user",
         content: [
           { type: "text", text: baseText || "(see attached image)" },
-          ...images.map((im) => ({ type: "image_url", image_url: { url: im.dataUrl } })),
+          ...sent.map((im) => ({ type: "image_url", image_url: { url: im.dataUrl } })),
         ],
       });
       return;
     }
 
-    // Not re-sent, but not silently gone either.
-    const note = images.length ? imagePlaceholder(images.map((a) => a.name)) : "";
     out.push({
       role: "user",
       content: [m.content, textual, note].filter(Boolean).join("\n\n"),

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { requestChars, searchContextBlock, toRouterMessages } from "./request";
+import { requestChars, searchContextBlock, toRouterMessages, imagesToSend, IMAGE_RESEND } from "./request";
 import { ACTIONS_BUDGET } from "./turn-actions";
 import type { Attachment, ChatMessage, StoredToolCall } from "./types";
 
@@ -76,7 +76,7 @@ describe("toRouterMessages", () => {
    * on every request. But they used to vanish with nothing in their place, so
    * the model would state that no image had ever been provided.
    */
-  it("leaves a note where an earlier image was", () => {
+  it("re-sends an earlier image, so a follow-up can still refer to it", () => {
     const out = toRouterMessages(
       [
         msg("user", "here", { attachments: [image("chart.png")] }),
@@ -85,9 +85,23 @@ describe("toRouterMessages", () => {
       ],
       { ...base, vision: true },
     );
-    expect(out[1].content).toContain("chart.png");
+    expect(Array.isArray(out[1].content)).toBe(true);
+  });
+
+  it("leaves a note where an image falls outside the re-send budget", () => {
+    const older = Array.from({ length: 7 }, (_, i) => image(`shot-${i}.png`));
+    const msgs = [
+      ...older.map((a) => msg("user", "look", { attachments: [a] })),
+      msg("user", "and this", { attachments: [image("latest.png")] }),
+    ];
+    const keep = imagesToSend(msgs);
+    expect(keep.size).toBe(IMAGE_RESEND.maxImages);
+    const out = toRouterMessages(msgs, { ...base, vision: true });
+    // The oldest is past the budget: named, not sent.
+    expect(out[1].content).toContain("shot-0.png");
     expect(out[1].content).toContain("not re-sent");
-    expect(Array.isArray(out[1].content)).toBe(false);
+    // The newest always goes.
+    expect(Array.isArray(out[out.length - 1].content)).toBe(true);
   });
 
   it("does not send images at all to a model without vision", () => {
