@@ -30,6 +30,7 @@ import { AtlasMark } from "@/components/brand/logo";
 import { Markdown, StreamingMarkdown } from "@/components/markdown";
 import { TurnSteps } from "@/components/chat/turn/turn-steps";
 import { TodoList } from "@/components/chat/turn/todo-list";
+import { MemoryProposals } from "@/components/chat/turn/memory-proposals";
 import { BudgetStop } from "@/components/chat/budget-stop";
 import { FileChips } from "@/components/chat/file-chips";
 import { Sources } from "@/components/chat/sources";
@@ -323,6 +324,10 @@ export const MessageBubble = React.memo(function MessageBubble({
             it gets the same first-class treatment as a returned image. */}
         {!isUser && conversationId && message.producedFiles?.length ? (
           <FileChips conversationId={conversationId} files={message.producedFiles} />
+        ) : null}
+
+        {!isUser && !streaming && message.memoryProposals?.length ? (
+          <MemoryProposals messageId={message.id} facts={message.memoryProposals} />
         ) : null}
 
         {/* Saved mid-reply and never finished: the tab was closed or the page

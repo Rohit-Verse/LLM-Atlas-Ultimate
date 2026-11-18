@@ -18,6 +18,7 @@ import { messageCostUsd } from "@/lib/chat/cost";
 import { extractMemory } from "@/lib/chat/memory";
 import { resumeInstruction, shouldAutoResume } from "@/lib/chat/resume";
 import { afterTurn } from "@/lib/chat/session/after-turn";
+import { proposeMemories } from "@/lib/chat/session/memory-proposals";
 import { browserTurnPorts } from "@/lib/chat/session/browser-ports";
 import { prepareTurn, type ProjectSnapshot } from "@/lib/chat/session/prepare-turn";
 import { runRepairTurn } from "@/lib/chat/session/repair-turn";
@@ -436,6 +437,33 @@ export function useChatTurns(ctx: TurnContext) {
         onWorkspaceChanged: c.bumpWorkspace,
       },
     );
+
+    // Suggest what is worth remembering about the user. Only on screen, never
+    // in incognito, and not when the user already said "remember …" this turn
+    // (that was saved directly). Not awaited: it is a nicety after the answer.
+    const userText = turn.lastUser?.content ?? "";
+    if (
+      c.settings.memory &&
+      !c.incognito &&
+      onScreen &&
+      !failed &&
+      finalText.trim() &&
+      !extractMemory(userText)
+    ) {
+      void proposeMemories(
+        (body) =>
+          postSSE<WireEvent>("/api/v1/router/chat", body, AbortSignal.timeout(45_000), c.keyHeaders),
+        modelId,
+        userText,
+        finalText,
+        c.memItems.map((m) => m.content),
+      ).then((facts) => {
+        const s = useChatStore.getState();
+        if (!facts.length || !s.tree.nodes[asstId]) return;
+        s.patchMessage(asstId, { memoryProposals: facts });
+        void s.persistMessage(asstId);
+      });
+    }
 
     // Verification and repair act on the conversation on screen, so a turn
     // that ended while the user was elsewhere stops here. They also run after

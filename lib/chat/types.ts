@@ -141,6 +141,11 @@ export interface ChatMessage {
    */
   todos?: TodoItem[];
   /**
+   * Facts about the user this turn suggested remembering. Nothing is saved
+   * until the user picks Save; each fact leaves the list once decided.
+   */
+  memoryProposals?: string[];
+  /**
    * The turn ran out of budget before it ran out of work.
    *
    * `stoppedBy` is the sentence; `stopReason` is what the UI branches on, since
