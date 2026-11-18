@@ -35,7 +35,7 @@ import { bindWorkspace, toWorkspacePath } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import { reconcileCitations, groundingWarning } from "@/lib/research/citations";
 import { SSEHttpError } from "@/lib/sse-client";
-import { isConcurrencySafeTool } from "@/lib/tools/spec";
+import { isBookkeepingTool, isConcurrencySafeTool } from "@/lib/tools/spec";
 import type { PreparedTurn } from "./prepare-turn";
 import { planRetry, sleep, MAX_TURN_ATTEMPTS, type TurnFailure } from "./retry";
 import type { RunClock, RunMeters } from "./run-store";
@@ -246,6 +246,9 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // Three searches in one reply used to run one after another. Only
         // reads and lookups qualify; see `isConcurrencySafeTool`.
         isConcurrencySafe: (name) => isConcurrencySafeTool(name),
+        // Updating the checklist or asking a question is not work, and must not
+        // use up the rounds the work needs.
+        isFreeCall: isBookkeepingTool,
       },
       {
         // A tool starting or finishing changes the parts without changing
@@ -303,6 +306,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // identical to a stuck model and halted exactly the builds this guard
         // was meant to protect.
         onRoundComplete: (calls) => {
+          if (calls.length && calls.every((c) => isBookkeepingTool(c.name))) return;
           budget.completeRound(classifyRound(calls));
           budget.noteCalls(calls.map(callSignature));
           cb.onMeters((s) => ({

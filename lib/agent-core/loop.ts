@@ -83,6 +83,13 @@ export interface AgentLoopDeps {
    * that mutates the turn's own bookkeeping are not.
    */
   isConcurrencySafe?: (name: string, args: string) => boolean;
+  /**
+   * Calls that are bookkeeping rather than work — updating a checklist, asking
+   * the user a question. A round made only of these does not count toward
+   * `maxRounds`, or keeping the user informed would use up the turn. Bounded
+   * separately by `MAX_FREE_ROUNDS`, so they can never run unchecked.
+   */
+  isFreeCall?: (name: string) => boolean;
   /** Most calls to run at once within a safe batch. */
   maxParallel?: number;
   /**
@@ -196,6 +203,9 @@ async function runBounded<T>(jobs: (() => Promise<T>)[], limit: number): Promise
   return results;
 }
 
+/** Ceiling on bookkeeping-only rounds in one turn. See `isFreeCall`. */
+export const MAX_FREE_ROUNDS = 8;
+
 export async function runAgentLoop(
   initialMessages: LoopMessage[],
   deps: AgentLoopDeps,
@@ -229,6 +239,10 @@ export async function runAgentLoop(
 
   const offersTools = deps.toolDefs.length > 0;
 
+  /** Rounds that did real work, and so count toward `maxRounds`. */
+  let chargedRounds = 0;
+  let freeRounds = 0;
+
   for (let round = 0; ; round++) {
     throwIfAborted(deps.signal);
     // A budget stop is checked here rather than after the round, so the run ends
@@ -242,7 +256,12 @@ export async function runAgentLoop(
     // the turn having asked for a call we then refuse to run, leaving the user
     // with a request and no answer. A budget stop withholds them for the same
     // reason — the model gets one last round to answer with what it has.
-    const offerThisRound = offersTools && round < maxRounds && !stoppedBy && !toolsRejected;
+    const offerThisRound =
+      offersTools &&
+      chargedRounds < maxRounds &&
+      freeRounds < MAX_FREE_ROUNDS &&
+      !stoppedBy &&
+      !toolsRejected;
     const roundCalls: LoopCall[] = [];
     /** Calls announced but not yet complete, by id. */
     const pending = new Map<string, ToolPart>();
@@ -539,6 +558,8 @@ export async function runAgentLoop(
     });
 
     rounds++;
+    if (deps.isFreeCall && roundCalls.every((c) => deps.isFreeCall!(c.name))) freeRounds++;
+    else chargedRounds++;
     emit({ type: "round_end", round, calls: roundCalls.map((c) => ({ ...c })) });
 
     // Only now, with every result in place, may anything else join.

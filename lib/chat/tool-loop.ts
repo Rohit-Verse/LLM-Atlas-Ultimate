@@ -53,6 +53,8 @@ export interface ToolLoopDeps {
   trimTranscript?: (convo: LoopMessage[], boundary: number) => LoopMessage[];
   /** Which calls may run alongside their neighbours. Absent: none, as before. */
   isConcurrencySafe?: AgentLoopDeps["isConcurrencySafe"];
+  /** Bookkeeping calls whose rounds do not count toward the cap. */
+  isFreeCall?: AgentLoopDeps["isFreeCall"];
   /** Messages the user queued mid-run; joined at a round boundary. */
   drainSteering?: AgentLoopDeps["drainSteering"];
   signal?: AbortSignal;

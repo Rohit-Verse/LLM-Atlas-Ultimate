@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import type { ToolDef } from "@/lib/router";
-import type { WebSource } from "./types";
+import type { TodoItem, WebSource } from "./types";
 import { formatPastChats, searchPastChats } from "./chat-index";
 import { formatRecall, recallContext } from "./recall";
 import {
@@ -220,6 +220,28 @@ export interface ToolContext {
    * failure mode. Absent means the Atlas tools are unavailable this turn.
    */
   atlas?: AtlasToolPorts;
+  /**
+   * Read one web page as markdown, through the server's guarded fetch route.
+   * Absent means `web_fetch` refuses. A port for the same reason `search` is
+   * one: the host owns the route and any headers it needs.
+   */
+  fetchPage?: (url: string) => Promise<FetchedPage | { error: string }>;
+  /**
+   * Put a question to the user and wait for the answer. Absent means there is
+   * nobody to ask (a sub-agent), and `ask_user` tells the model to decide.
+   */
+  askUser?: (q: { question: string; options?: string[] }) => Promise<string>;
+  /** The model rewrote its checklist; the host shows it in the reply. */
+  onTodos?: (todos: TodoItem[]) => void;
+}
+
+/** What the fetch route returns for a readable page. */
+export interface FetchedPage {
+  url: string;
+  title: string;
+  content: string;
+  contentType?: string;
+  truncated?: boolean;
 }
 
 /**
@@ -899,6 +921,124 @@ const tasks = defineTool({
   },
 });
 
+// ── web_fetch ───────────────────────────────────────────────────────────────
+
+const webFetch = defineTool({
+  name: "web_fetch",
+  description:
+    "Read one web page as markdown. Use when you have a specific URL — from the user, " +
+    "or from a search result whose snippet is not enough. Long pages come in parts: " +
+    "call again with `start_index` set to where the last part ended. Cite the page as a source.",
+  schema: z.object({
+    url: z.string().min(1).max(2000).describe("The full http(s) URL of the page."),
+    start_index: z
+      .number()
+      .int()
+      .min(0)
+      .default(0)
+      .describe("Character offset to start from, for reading a long page in parts."),
+    max_chars: z
+      .number()
+      .int()
+      .min(1000)
+      .max(40000)
+      .default(15000)
+      .describe("How much of the page to return in this call."),
+  }),
+  async execute({ url, start_index, max_chars }, ctx) {
+    if (!ctx.fetchPage) {
+      return { content: "Reading web pages is unavailable this turn.", isError: true };
+    }
+    const page = await ctx.fetchPage(url);
+    if ("error" in page) return { content: `Could not read ${url}: ${page.error}`, isError: true };
+    const total = page.content.length;
+    if (total === 0) return { content: `${page.url} returned no readable text.` };
+    if (start_index >= total) {
+      return {
+        content: `The page is ${total} characters long; start_index ${start_index} is past the end.`,
+        isError: true,
+      };
+    }
+    const end = Math.min(total, start_index + max_chars);
+    const header =
+      `${page.title ? `# ${page.title}\n` : ""}Source: ${page.url}\n` +
+      `Characters ${start_index}–${end} of ${total}` +
+      (end < total ? ` (more remains: call again with start_index ${end})` : "") +
+      (page.truncated ? " — the page was larger than the 3 MB read limit" : "") +
+      "\n\n";
+    return {
+      content: header + page.content.slice(start_index, end),
+      sources: [{ title: page.title || page.url, url: page.url, snippet: page.content.slice(0, 200) }],
+    };
+  },
+});
+
+// ── ask_user ────────────────────────────────────────────────────────────────
+
+const askUser = defineTool({
+  name: "ask_user",
+  description:
+    "Ask the user a question and wait for the answer. Use only when you cannot continue " +
+    "sensibly without their choice — an ambiguous request with materially different " +
+    "outcomes, or a preference only they know. Offer 2–4 short options when the answer is " +
+    "one of a few; the user can always type something else. Do not ask what you can find out.",
+  schema: z.object({
+    question: z.string().min(1).max(500).describe("One clear question."),
+    options: z
+      .array(z.string().min(1).max(80))
+      .max(4)
+      .optional()
+      .describe("Suggested answers, shown as buttons."),
+  }),
+  async execute({ question, options }, ctx) {
+    if (!ctx.askUser) {
+      return {
+        content:
+          "There is no one to ask in this context. Make the most reasonable choice, and say what you assumed.",
+        isError: true,
+      };
+    }
+    const answer = (await ctx.askUser({ question, options })).trim();
+    if (!answer) {
+      return { content: "The user did not answer. Make the most reasonable choice and say so." };
+    }
+    return { content: `The user answered: ${answer}` };
+  },
+});
+
+// ── todo_write ──────────────────────────────────────────────────────────────
+
+const todoWrite = defineTool({
+  name: "todo_write",
+  description:
+    "Keep a short checklist for a task with several steps, shown to the user as you work. " +
+    "Send the WHOLE list every time (it replaces the previous one). Mark exactly one item " +
+    "in_progress while you work on it and completed as soon as it is done. Make the last " +
+    "update before you write your answer, then give the full answer — the user reads the " +
+    "text after your final tool call as the reply. Skip it for simple one-step requests.",
+  schema: z.object({
+    todos: z
+      .array(
+        z.object({
+          content: z.string().min(1).max(200),
+          status: z.enum(["pending", "in_progress", "completed"]),
+        }),
+      )
+      .max(20),
+  }),
+  async execute({ todos }, ctx) {
+    ctx.onTodos?.(todos);
+    const done = todos.filter((t) => t.status === "completed").length;
+    const active = todos.filter((t) => t.status === "in_progress");
+    return {
+      content:
+        `Checklist saved: ${done} of ${todos.length} done.` +
+        (active[0] ? ` In progress: ${active[0].content}.` : "") +
+        (active.length > 1 ? " Keep only one item in progress at a time." : ""),
+    };
+  },
+});
+
 // ── run_python ──────────────────────────────────────────────────────────────
 
 const runPython = defineTool({
@@ -991,6 +1131,9 @@ const runPython = defineTool({
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- heterogeneous schemas
 const REGISTRY: ChatTool<any>[] = [
   webSearch,
+  webFetch,
+  askUser,
+  todoWrite,
   listProjectFiles,
   readProjectFile,
   artifact,
@@ -1097,6 +1240,10 @@ export interface ToolAvailability {
    * and an explicit `false` mean the same thing.
    */
   atlasTools?: boolean;
+  /** A person is watching who can answer. Gates `ask_user`. */
+  askUser?: boolean;
+  /** Gates `todo_write`: ordinary turns only, since a build has its ledger. */
+  todos?: boolean;
 }
 
 /**
@@ -1115,7 +1262,12 @@ export interface ToolAvailability {
  */
 export function toolDefsFor(opts: ToolAvailability): ToolDef[] {
   const allowed = REGISTRY.filter((t) => {
-    if (t.name === "web_search") return opts.webSearch;
+    // Reading a page is an outbound request just as a search is, so the same
+    // switch governs both.
+    if (t.name === "web_search" || t.name === "web_fetch") return opts.webSearch;
+    if (t.name === "ask_user") return opts.askUser === true;
+    // A build keeps its plan in the `tasks` ledger; two checklists would disagree.
+    if (t.name === "todo_write") return opts.todos === true;
     if (t.name.includes("project")) return opts.hasProject;
     if (t.name === "memory" || t.name === "search_past_chats") return opts.memory;
     // Offering `skill` with nothing installed only invites a call that can

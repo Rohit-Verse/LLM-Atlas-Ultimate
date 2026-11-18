@@ -57,6 +57,10 @@ export interface ChatToolHost {
   writeArtifact?: ToolContext["writeArtifact"];
   moveArtifact?: ToolContext["moveArtifact"];
   onToolProgress?: (callId: string, chunk: string) => void;
+  /** Put a question to the user; resolves with their answer ("" if none). */
+  askUser?: ToolContext["askUser"];
+  /** The model rewrote its checklist. */
+  onTodos?: ToolContext["onTodos"];
 }
 
 /** The stores a tool reaches. Real ones by default; tests stand them in. */
@@ -94,6 +98,8 @@ export interface ChatToolRunnerOptions {
   /** Read at call time: the ports can arrive after the turn has started. */
   atlas: () => AtlasToolPorts | undefined;
   search: ToolContext["search"];
+  /** Read a web page through the guarded route. */
+  fetchPage?: ToolContext["fetchPage"];
   post: ChatPost;
   costOf: (usage: { promptTokens?: number; completionTokens?: number; imageTokens?: number }) => number;
   /** Read at call time, so a rule changed mid-turn applies to the next call. */
@@ -152,6 +158,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
           ports.executeTool(name, rawArgs, {
             signal,
             search: opts.search,
+            fetchPage: opts.fetchPage,
             projectFiles,
             conversationId: conversationId || undefined,
             embed: lexicalEmbedder,
@@ -222,6 +229,9 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       signal,
       atlas: opts.atlas(),
       search: opts.search,
+      fetchPage: opts.fetchPage,
+      askUser: host.askUser,
+      onTodos: host.onTodos,
       exec: turn.exec,
       // Read at call time: a file written last round should be in the
       // interpreter's working directory this round.

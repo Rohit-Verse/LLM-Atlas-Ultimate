@@ -26,6 +26,7 @@ import { runChatTurnWithRetry } from "@/lib/chat/session/run-turn";
 import { makeChatToolRunner, type ChatPost } from "@/lib/chat/session/tool-runner";
 import { createTurnSink } from "@/lib/chat/session/turn-sink";
 import { shouldOfferTools, toolSupportFor } from "@/lib/chat/tool-support";
+import type { FetchedPage } from "@/lib/chat/tools";
 import type { WireEvent } from "@/lib/chat/tool-loop";
 import { uuid, type Attachment, type ChatMessage, type WebSource } from "@/lib/chat/types";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
@@ -124,6 +125,21 @@ export function useChatTurns(ctx: TurnContext) {
     null,
   );
   const [systemChars, setSystemChars] = React.useState(0);
+  /**
+   * A question the model put to the user (`ask_user`), with the promise its
+   * tool call is parked on. Keyed by conversation, so it is shown only there.
+   */
+  const [question, setQuestion] = React.useState<PendingQuestion | null>(null);
+  const questionRef = React.useRef<PendingQuestion | null>(null);
+  questionRef.current = question;
+
+  /** Answer the open question. Empty means "no answer"; the model decides. */
+  const answerQuestion = React.useCallback((answer: string) => {
+    const q = questionRef.current;
+    if (!q) return;
+    setQuestion(null);
+    q.resolve(answer);
+  }, []);
 
   // Refs, not state: the loops that read them are already running when Stop is
   // pressed, and a state update would not reach them until a step later.
@@ -269,12 +285,31 @@ export function useChatTurns(ctx: TurnContext) {
       // Read at call time, so availability that resolves mid-turn is used.
       atlas: () => c.atlasPorts.current,
       search: c.search,
+      fetchPage,
       post: send,
       costOf: (u) => messageCostUsd(modelId, u.promptTokens, u.completionTokens, u.imageTokens),
       toolPolicy: () => useSettingsStore.getState().toolPolicy,
       requestApproval: c.requestApproval,
       host: {
         onToolProgress: (callId, chunk) => runs.appendProgress(key, callId, chunk),
+        // The run waits here until the user answers, or Stop is pressed.
+        askUser: ({ question: text, options }) =>
+          new Promise<string>((resolve) => {
+            const settle = (answer: string) => {
+              ctrl.signal.removeEventListener("abort", onAbort);
+              resolve(answer);
+            };
+            const onAbort = () => {
+              setQuestion((q) => (q?.asstId === asstId ? null : q));
+              settle("");
+            };
+            ctrl.signal.addEventListener("abort", onAbort, { once: true });
+            // A question already open is answered "" rather than stacked: two
+            // cards would make it ambiguous which one a reply answers.
+            questionRef.current?.resolve("");
+            setQuestion({ conversationId, asstId, question: text, options, resolve: settle });
+          }),
+        onTodos: (todos) => sink.patch({ todos }),
         onWorkspaceChanged: c.bumpWorkspace,
         // Pinned to the turn that made it, where the user is looking.
         onBlobWritten: (file) => {
@@ -771,6 +806,9 @@ export function useChatTurns(ctx: TurnContext) {
    * to the screen and stop with it.
    */
   function stop(opts?: { keepTurn?: boolean }) {
+    // Leaving a question open while switching away keeps it for when the user
+    // comes back; Stop means nobody will answer it.
+    if (!opts?.keepTurn) answerQuestion("");
     planStopRef.current = true;
     abortRef.current?.abort();
     if (!opts?.keepTurn) stopRun(useChatStore.getState().activeId ?? NO_CONVERSATION);
@@ -823,7 +861,40 @@ export function useChatTurns(ctx: TurnContext) {
     approvePlan: approvePlanNow,
     stopPlan,
     stop,
+    /** The model's open question for the conversation on screen, if any. */
+    question: question && question.conversationId === (activeId ?? "") ? question : null,
+    answerQuestion,
   };
+}
+
+export interface PendingQuestion {
+  conversationId: string;
+  asstId: string;
+  question: string;
+  options?: string[];
+  resolve: (answer: string) => void;
+}
+
+/** Read one page through the guarded server route. Never throws. */
+async function fetchPage(url: string): Promise<FetchedPage | { error: string }> {
+  try {
+    const res = await fetch("/api/v1/fetch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    const j = (await res.json()) as Partial<FetchedPage> & { error?: string };
+    if (!res.ok || j.error) return { error: j.error ?? `The fetch failed (${res.status}).` };
+    return {
+      url: j.url ?? url,
+      title: j.title ?? "",
+      content: j.content ?? "",
+      contentType: j.contentType,
+      truncated: j.truncated,
+    };
+  } catch {
+    return { error: "The fetch request did not complete." };
+  }
 }
 
 /** Whether `modelId` would need a key the user has not given. */

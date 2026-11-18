@@ -290,6 +290,15 @@ export async function prepareTurn(
     : undefined;
   // Derived from the registry, never restated: a hand-kept list of which
   // switches imply tools had already drifted from what the registry offers.
+  // Asking the user and keeping a checklist ride along with a turn that is
+  // already using tools: a turn with every switch off stays tool-free, which is
+  // what a model without tool support needs.
+  const usesTools =
+    toolDefsFor(toolAvailability).length > 0 || connectorToolDefs(input.connectors).length > 0;
+  if (usesTools) {
+    toolAvailability.askUser = true;
+    toolAvailability.todos = !buildMode;
+  }
   const offeredDefs = [...toolDefsFor(toolAvailability), ...connectorToolDefs(input.connectors)];
   // The learned state only picks which protocol to try first; the router
   // carries tools through the prompt for a route that refuses them natively.

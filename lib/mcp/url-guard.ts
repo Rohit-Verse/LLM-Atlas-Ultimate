@@ -194,3 +194,36 @@ export function addressesArePublic(addresses: string[]): boolean {
   if (addresses.length === 0) return false;
   return addresses.every((a) => !isBlockedAddressLiteral(a));
 }
+
+/**
+ * Validate a web page URL for the `web_fetch` route.
+ *
+ * The same refusals as a connector URL, for the same reason — the server makes
+ * the request — except that plain http is allowed: there is no token to leak,
+ * and much of the readable web still serves it. Each redirect hop is checked
+ * again by the route, and every hop's DNS answer with `addressesArePublic`.
+ */
+export function guardWebUrl(raw: string): UrlGuardResult {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return { ok: false, reason: "Not a valid URL." };
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    return { ok: false, reason: "Only http and https pages can be fetched." };
+  }
+  if (url.username || url.password) {
+    return { ok: false, reason: "URLs with credentials in them are not fetched." };
+  }
+  const host = url.hostname.toLowerCase();
+  if (!host) return { ok: false, reason: "URL has no host." };
+  if (BLOCKED_HOSTS.has(host) || BLOCKED_HOST_SUFFIXES.some((s) => host.endsWith(s))) {
+    return { ok: false, reason: `${host} is a local name and is not fetched.` };
+  }
+  if (isBlockedAddressLiteral(host)) {
+    return { ok: false, reason: "That address is on a private or loopback network." };
+  }
+  url.hash = "";
+  return { ok: true, url };
+}

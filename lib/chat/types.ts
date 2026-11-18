@@ -136,6 +136,11 @@ export interface ChatMessage {
    */
   recoveryNote?: string;
   /**
+   * The checklist the model kept with `todo_write` during this turn, as it last
+   * wrote it. Shown in the reply so a multi-step answer says where it got to.
+   */
+  todos?: TodoItem[];
+  /**
    * The turn ran out of budget before it ran out of work.
    *
    * `stoppedBy` is the sentence; `stopReason` is what the UI branches on, since
@@ -204,3 +209,9 @@ export const uuid = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+/** One line of the model's own checklist (`todo_write`). */
+export interface TodoItem {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+}

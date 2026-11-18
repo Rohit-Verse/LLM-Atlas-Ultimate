@@ -19,6 +19,7 @@ export type StepIcon =
   | "skill"
   | "github"
   | "tasks"
+  | "question"
   | "atlas"
   | "connector"
   | "tool";
@@ -134,6 +135,46 @@ export function describeToolCall(call: {
         label: tense(status, "Searching the web", "Searched the web"),
         target: clip(str(args.search_query) ?? str(args.query)),
         detail: sources.length ? { kind: "sources", sources } : json,
+      };
+    }
+    case "web_fetch": {
+      const url = str(args.url) ?? "";
+      let target = url;
+      try {
+        const u = new URL(url);
+        target = u.hostname.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname);
+      } catch {
+        /* show it as written */
+      }
+      return {
+        icon: "search",
+        label: tense(status, "Reading a page", "Read a page"),
+        target: clip(target, 60),
+        detail: result ? { kind: "text", text: result } : json,
+      };
+    }
+    case "ask_user":
+      return {
+        icon: "question",
+        label: tense(status, "Asking you", "Asked you"),
+        target: clip(str(args.question)),
+        detail: result ? { kind: "text", text: result } : json,
+      };
+    case "todo_write": {
+      const todos = Array.isArray(args.todos) ? (args.todos as { status?: string; content?: string }[]) : [];
+      const done = todos.filter((t) => t.status === "completed").length;
+      return {
+        icon: "tasks",
+        label: tense(status, "Updating the checklist", "Updated the checklist"),
+        target: todos.length ? `${done} of ${todos.length} done` : undefined,
+        detail: todos.length
+          ? {
+              kind: "text",
+              text: todos
+                .map((t) => `${t.status === "completed" ? "✓" : t.status === "in_progress" ? "→" : "○"} ${t.content ?? ""}`)
+                .join("\n"),
+            }
+          : json,
       };
     }
     case "run_python": {

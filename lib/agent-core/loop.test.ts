@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ToolDef } from "@/lib/router";
 import {
+  MAX_FREE_ROUNDS,
   runAgentLoop,
   TRUNCATED_CALL_NOTE,
   type AgentLoopDeps,
@@ -307,5 +308,34 @@ describe("events", () => {
       "text",
       "model_done",
     ]);
+  });
+});
+
+describe("free rounds", () => {
+  it("does not charge a checklist-only round against the cap", async () => {
+    const s = scripted([
+      [call("t1", "note")],
+      [call("t2", "note")],
+      [call("c1", "read")],
+      [{ type: "delta", text: "done" }],
+    ]);
+    const r = await runAgentLoop(
+      START,
+      deps({ stream: s.stream, maxRounds: 1, isFreeCall: (name) => name === "note" }),
+    );
+    expect(r.hitRoundCap).toBe(false);
+    expect(r.content).toBe("done");
+    expect(r.toolCalls.map((c) => c.id)).toEqual(["t1", "t2", "c1"]);
+  });
+
+  it("still caps a run that does nothing but bookkeeping", async () => {
+    const s = scripted([[call("t", "note")]]);
+    const runTool = vi.fn(async () => ok("saved"));
+    const r = await runAgentLoop(
+      START,
+      deps({ stream: s.stream, runTool, maxRounds: 1, isFreeCall: () => true }),
+    );
+    expect(r.hitRoundCap).toBe(true);
+    expect(runTool).toHaveBeenCalledTimes(MAX_FREE_ROUNDS);
   });
 });

@@ -29,6 +29,7 @@ import { useExtensions } from "@/components/chat/hooks/use-extensions";
 import { useFold } from "@/components/chat/hooks/use-fold";
 import { useRail } from "@/components/chat/hooks/use-rail";
 import { ArtifactDock } from "@/components/chat/shell/artifact-dock";
+import { AskUserCard } from "@/components/chat/shell/ask-user-card";
 import { ChatComposer } from "@/components/chat/shell/chat-composer";
 import { ChatDialogs, type ChatDialog } from "@/components/chat/shell/chat-dialogs";
 import { EmptyState } from "@/components/chat/shell/empty-state";
@@ -751,6 +752,14 @@ export function ChatClient() {
           />
         )}
 
+        {turns.question && (
+          <AskUserCard
+            question={turns.question.question}
+            options={turns.question.options}
+            onAnswer={turns.answerQuestion}
+          />
+        )}
+
         <RunStatusBar runKey={runKey} contextWindow={model?.contextWindow} />
 
         <ChatComposer
@@ -759,7 +768,9 @@ export function ChatClient() {
           pending={pending}
           onRemoveAttachment={(id) => setPending((p) => p.filter((a) => a.id !== id))}
           parsing={parsing}
-          streaming={streaming}
+          // While the model waits on a question, the composer is where the
+          // answer is typed, so it offers Send rather than Stop.
+          streaming={streaming && !turns.question}
           skillCount={ext.skillCount}
           connectorCount={ext.connectors.length}
           projectName={activeProject?.name ?? null}
@@ -777,7 +788,12 @@ export function ChatClient() {
           }
           onFiles={(files) => void handleFiles(files)}
           onSend={() => {
-            if (editingId) {
+            if (turns.question) {
+              const answer = input.trim();
+              if (!answer) return;
+              setInput("");
+              turns.answerQuestion(answer);
+            } else if (editingId) {
               // ↑ brought the last message back; Enter resends it as a new version.
               const id = editingId;
               const text = input;

@@ -29,6 +29,7 @@ import {
 import { AtlasMark } from "@/components/brand/logo";
 import { Markdown, StreamingMarkdown } from "@/components/markdown";
 import { TurnSteps } from "@/components/chat/turn/turn-steps";
+import { TodoList } from "@/components/chat/turn/todo-list";
 import { BudgetStop } from "@/components/chat/budget-stop";
 import { FileChips } from "@/components/chat/file-chips";
 import { Sources } from "@/components/chat/sources";
@@ -227,6 +228,11 @@ export const MessageBubble = React.memo(function MessageBubble({
             toolOutput={toolOutput}
           />
         )}
+
+        {/* The model's own checklist, as it last wrote it. */}
+        {!isUser && message.todos?.length ? (
+          <TodoList todos={message.todos} live={streaming} />
+        ) : null}
 
         {/* Body / editor */}
         {isUser && editing ? (
