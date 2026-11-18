@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   X,
   Code2,
+  Pencil,
   Eye,
   Copy,
   Check,
@@ -26,6 +27,7 @@ import {
 import { Markdown } from "@/components/markdown";
 import { MermaidBlock } from "@/components/mermaid";
 import { DiffViewer } from "@/components/diff-viewer";
+import { ArtifactCodeEditor } from "@/components/chat/artifact-code-editor";
 import { DocumentView, SlidesView } from "@/components/chat/document-view";
 import { cn } from "@/lib/utils";
 import {
@@ -116,6 +118,8 @@ export function ArtifactPanel({
   onFix,
   onErrors,
   onRemix,
+  onSaveCode,
+  onAskAboutSelection,
   embedded = false,
 }: {
   /** Every file in the build. One entry is the ordinary single-artifact case. */
@@ -138,6 +142,10 @@ export function ArtifactPanel({
    * thing the user is looking at is the build.
    */
   onRemix?: () => void;
+  /** Save a hand edit of this file as a new version. */
+  onSaveCode?: (path: string, code: string) => void | Promise<void>;
+  /** Send the model a change request about a selected snippet. */
+  onAskAboutSelection?: (prompt: string) => void;
   /** Report the current error set, so the transcript's card can show a count. */
   onErrors?: (errors: string[]) => void;
   /**
@@ -159,6 +167,11 @@ export function ArtifactPanel({
   const [editText, setEditText] = React.useState("");
   const [errors, setErrors] = React.useState<string[]>([]);
   const [viewport, setViewport] = React.useState<ViewportId>("desktop");
+  /** The Code tab is showing the editor rather than the highlighted source. */
+  const [editingCode, setEditingCode] = React.useState(false);
+  // Another file, or a new version arriving, closes the editor: its draft was
+  // of something that is no longer what is on screen.
+  React.useEffect(() => setEditingCode(false), [active.path, versions.length]);
 
   // The CSP and the runtime <script> tags need an absolute origin, because the
   // frame is opaque-origin and cannot resolve `'self'` or a root-relative path
@@ -644,8 +657,36 @@ export function ArtifactPanel({
           <div className="p-3">
             <DiffViewer oldText={prev.code} newText={artifact.code} />
           </div>
+        ) : tab === "code" && editingCode && onSaveCode ? (
+          <ArtifactCodeEditor
+            code={artifact.code}
+            path={active.path || undefined}
+            onCancel={() => setEditingCode(false)}
+            onAsk={
+              onAskAboutSelection
+                ? (prompt) => {
+                    onAskAboutSelection(prompt);
+                    setEditingCode(false);
+                  }
+                : undefined
+            }
+            onSave={(code) => {
+              void onSaveCode(active.path, code);
+              setEditingCode(false);
+            }}
+          />
         ) : tab === "code" ? (
           <div className="p-3">
+            {onSaveCode && !streaming && idx === versions.length - 1 && (
+              <div className="mb-2 flex justify-end">
+                <button
+                  onClick={() => setEditingCode(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-2xs text-muted-foreground transition-colors hover:border-action/40 hover:text-foreground"
+                >
+                  <Pencil className="size-3" /> Edit code
+                </button>
+              </div>
+            )}
             <Markdown>{`\`\`\`${artifact.lang}\n${artifact.code}\n\`\`\``}</Markdown>
           </div>
         ) : canRun ? (

@@ -59,7 +59,7 @@ import {
 } from "@/lib/chat/session/run-store";
 import { childrenMap, siblingsOf } from "@/lib/chat/tree";
 import type { Attachment, WebSource } from "@/lib/chat/types";
-import { toRelativePath } from "@/lib/chat/workspace/fs";
+import { toRelativePath, toWorkspacePath } from "@/lib/chat/workspace/fs";
 import { useMediaQueryLayout } from "@/lib/hooks/use-media-query";
 import { useResizableSurface, type PanelSpec } from "@/lib/hooks/use-panel-resize";
 import { useProviders } from "@/lib/hooks/use-providers";
@@ -294,8 +294,9 @@ export function ChatClient() {
 
   // Handlers passed to memoised children keep a stable identity and read the
   // current values through this ref, so no closure is ever stale.
-  const latest = React.useRef({ turns, tts, select, artifactFiles: arts.artifactFiles, pickTab: rail.pickTab });
-  latest.current = { turns, tts, select, artifactFiles: arts.artifactFiles, pickTab: rail.pickTab };
+  const workspacePaths = arts.workspaceSnap.files.map((f) => f.path);
+  const latest = React.useRef({ turns, tts, select, artifactFiles: arts.artifactFiles, pickTab: rail.pickTab, workspacePaths });
+  latest.current = { turns, tts, select, artifactFiles: arts.artifactFiles, pickTab: rail.pickTab, workspacePaths };
 
   const start = React.useCallback(() => {
     latest.current.turns.stop({ keepTurn: true });
@@ -518,6 +519,43 @@ export function ChatClient() {
     [],
   );
   const handleOpenSettings = React.useCallback(() => setDialog("settings"), []);
+  const handleAskAboutSelection = React.useCallback(
+    (prompt: string) => void latest.current.turns.send(prompt, []),
+    [],
+  );
+  /**
+   * A hand edit, saved as a new version of the file on screen. Kind, language
+   * and title come from that file's newest version: the user changed its
+   * contents, not what it is.
+   */
+  const handleSaveCode = React.useCallback(async (path: string, code: string) => {
+    const conversationId = useChatStore.getState().activeId;
+    if (!conversationId) return;
+    const file = latest.current.artifactFiles.find((f) => f.path === path);
+    const from = file?.versions[file.versions.length - 1];
+    if (!from) return;
+    const { recordVersion } = await import("@/lib/chat/artifact-repo");
+    await recordVersion({
+      conversationId,
+      path: path || undefined,
+      kind: from.type,
+      lang: from.lang,
+      title: from.title,
+      code,
+    });
+    // A build's files live in its workspace, which the model reads and which
+    // is mirrored back into artifacts after every build turn. Writing only the
+    // artifact would have the next turn quietly undo the edit.
+    const abs = path ? toWorkspacePath(path) : null;
+    if (abs && latest.current.workspacePaths.includes(abs)) {
+      const { bindWorkspace } = await import("@/lib/chat/workspace/fs");
+      await (await bindWorkspace(conversationId)).files.write(abs, code);
+      arts.bumpWorkspace();
+    }
+    arts.bumpArtifacts();
+    announce(`Saved ${path || "the artifact"} as a new version`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const handleContinueRun = React.useCallback(() => {
     // Read from the store: this button lives in the rail, which outlives a turn.
     const path = useChatStore.getState().messages;
@@ -643,6 +681,8 @@ export function ChatClient() {
       onErrors={handleArtifactErrors}
       onRemix={handleRemixArtifact}
       onEditArtifact={handleEditArtifact}
+      onSaveCode={handleSaveCode}
+      onAskAboutSelection={handleAskAboutSelection}
       onOpenWorkspaceFile={handleOpenWorkspaceFile}
     />
   );

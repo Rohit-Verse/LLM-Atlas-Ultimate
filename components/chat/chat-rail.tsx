@@ -62,6 +62,8 @@ export function ChatRail({
   onErrors,
   onRemix,
   onEditArtifact,
+  onSaveCode,
+  onAskAboutSelection,
   onOpenWorkspaceFile,
 }: ChatRailMountProps) {
   const hasPreview = artifactFiles.length > 0;
@@ -171,6 +173,8 @@ export function ChatRail({
             onErrors={onErrors}
             onRemix={onRemix}
             onEdit={onEditArtifact}
+            onSaveCode={onSaveCode}
+            onAskAboutSelection={onAskAboutSelection}
             embedded
           />
         )}
