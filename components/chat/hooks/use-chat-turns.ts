@@ -149,7 +149,7 @@ export function useChatTurns(ctx: TurnContext) {
   /** Research fan-out or a one-shot pre-search, for models that cannot search themselves. */
   async function maybeSearch(text: string): Promise<WebSource[] | undefined> {
     if (!text.trim()) return undefined;
-    if (c.settings.research && isEnabled("deepResearch")) {
+    if (c.settings.research) {
       setResearch({ rounds: [], done: false });
       const result = await runResearch(text, {
         plan: localPlanner(),
@@ -330,7 +330,7 @@ export function useChatTurns(ctx: TurnContext) {
           ctrl,
           post: send,
           runTool: toolRunner.runTool,
-          trimTranscript: isEnabled("transcriptTrim"),
+          trimTranscript: true,
           sink,
           continueFrom: opts?.continueFrom,
           callbacks: {
@@ -413,7 +413,6 @@ export function useChatTurns(ctx: TurnContext) {
     const stopped = useChatStore.getState().tree.nodes[asstId];
     if (
       stopped?.stopReason &&
-      isEnabled("autoContinue") &&
       shouldAutoResume(stopped.stopReason as StopReason, resumeCount, c.settings.autoContinueRounds)
     ) {
       await continueTurn(asstId, modelId);
@@ -486,7 +485,7 @@ export function useChatTurns(ctx: TurnContext) {
    * success; never silent on failure.
    */
   async function maybeVerifyAndRepair(asstId: string, modelId: string) {
-    if (!isEnabled("artifactSelfRepair") || !c.settings.autoVerifyArtifacts) return;
+    if (!c.settings.autoVerifyArtifacts) return;
     const convId = useChatStore.getState().activeId;
     if (!convId || typeof window === "undefined") return;
 

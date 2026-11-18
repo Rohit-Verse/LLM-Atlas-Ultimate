@@ -4,7 +4,6 @@ import * as React from "react";
 import { Composer } from "@/components/chat/composer";
 import type { ChatDialog } from "@/components/chat/shell/chat-dialogs";
 import type { Attachment } from "@/lib/chat/types";
-import { isEnabled } from "@/lib/store/flags-store";
 import { useIncognitoStore } from "@/lib/store/incognito-store";
 import { useSettingsStore } from "@/lib/store/settings-store";
 
@@ -46,7 +45,6 @@ export function ChatComposer(p: ChatComposerProps) {
   const incognito = useIncognitoStore((s) => s.active);
   const toggleIncognito = useIncognitoStore((s) => s.toggle);
   const fileRef = React.useRef<HTMLInputElement>(null);
-  const research = isEnabled("deepResearch");
 
   return (
     <>
@@ -67,11 +65,9 @@ export function ChatComposer(p: ChatComposerProps) {
         onOpenConnectors={() => p.onOpenDialog("connectors")}
         reasoningEffort={settings.reasoningEffort}
         onReasoningChange={(r) => settings.set({ reasoningEffort: r })}
-        // Off whenever the flag is off, so the switch never claims a state the
-        // turn will not honour.
-        research={settings.research && research}
-        onToggleResearch={research ? () => settings.toggle("research") : undefined}
-        researchAvailable={research}
+        research={settings.research}
+        onToggleResearch={() => settings.toggle("research")}
+        researchAvailable
         github={settings.github}
         onToggleGithub={() => settings.toggle("github")}
         onOpenGithub={() => p.onOpenDialog("github")}

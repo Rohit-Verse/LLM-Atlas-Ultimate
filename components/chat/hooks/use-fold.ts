@@ -12,7 +12,6 @@ import { runFoldSummary } from "@/lib/chat/summarize-run";
 import type { WireEvent } from "@/lib/chat/tool-loop";
 import { postSSE } from "@/lib/sse-client";
 import { useChatStore } from "@/lib/store/chat-store";
-import { isEnabled } from "@/lib/store/flags-store";
 import { useUIStore } from "@/lib/store/ui-store";
 
 /**
@@ -53,7 +52,7 @@ export function useFold(activeId: string | null, keyHeaders: Record<string, stri
   React.useEffect(() => {
     setNotice(null);
     setSummary(null);
-    if (!activeId || !isEnabled("longContext")) return;
+    if (!activeId) return;
     let cancelled = false;
     void loadFoldSummary(activeId).then((s) => {
       if (!cancelled && useChatStore.getState().activeId === activeId) setSummary(s);
@@ -128,7 +127,7 @@ export function useFold(activeId: string | null, keyHeaders: Record<string, stri
         // A summary of the previous, smaller fold is stale the instant this lands.
         setSummary(null);
         const conversationId = useChatStore.getState().activeId;
-        if (conversationId && isEnabled("longContext")) void runSummaryJob(conversationId, modelId);
+        if (conversationId) void runSummaryJob(conversationId, modelId);
         return true;
       } finally {
         compactingRef.current = false;

@@ -238,7 +238,8 @@ export const useSettingsStore = create<SettingsState>()(
       agenticMode: "auto",
       seenAutoBuild: false,
       autoContinueRounds: 0,
-      codeExecution: false,
+      // On: the interpreter loads only when a turn actually runs code.
+      codeExecution: true,
       detailedActivity: false,
       autoVerifyArtifacts: true,
       autoRepairAttempts: 1,
@@ -255,7 +256,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: "atlas-chat-settings",
-      version: 1,
+      version: 2,
       /**
        * `buildMode: boolean` became `agenticMode`.
        *
@@ -270,6 +271,9 @@ export const useSettingsStore = create<SettingsState>()(
           s.agenticMode = s.buildMode === true ? "always" : "auto";
         }
         delete s.buildMode;
+        // Code execution sat behind a feature flag that was off, so the switch
+        // did nothing for anyone; it is switched on once, with the feature.
+        if (version < 2) s.codeExecution = true;
         return s as unknown as SettingsState;
       },
     },

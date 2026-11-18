@@ -136,16 +136,14 @@ describe("prepareTurn", () => {
     expect(t.buildStores).toBeNull();
   });
 
-  it("starts the interpreter only when code execution is on and flagged", async () => {
+  it("starts the interpreter only when code execution is on", async () => {
     const create = vi.fn(async () => ({ kind: "pyodide" }) as never);
-    const on = { ...input().settings, codeExecution: true };
-    await prepareTurn(input({ settings: on }), ports({ createExecRuntime: create }));
+    const off = { ...input().settings, codeExecution: false };
+    await prepareTurn(input({ settings: off }), ports({ createExecRuntime: create }));
     expect(create).not.toHaveBeenCalled();
-    const t = await prepareTurn(
-      input({ settings: on }),
-      ports({ createExecRuntime: create }, { chatCodeExec: true, chatPyExecWorker: true }),
-    );
-    expect(create).toHaveBeenCalledWith(true);
+    const on = { ...input().settings, codeExecution: true };
+    const t = await prepareTurn(input({ settings: on }), ports({ createExecRuntime: create }));
+    expect(create).toHaveBeenCalled();
     expect(t.exec).toBeDefined();
     expect(t.offeredDefs.map((d) => d.function.name)).toContain("run_python");
   });

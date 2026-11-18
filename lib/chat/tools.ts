@@ -1075,7 +1075,7 @@ export interface ToolAvailability {
   /**
    * Whether a read-only fan-out may be spawned. Gates `spawn_subagents`.
    *
-   * Build mode only, and behind `chatSubagents`. Three parallel model runs is
+   * Build mode only. Three parallel model runs is
    * the most expensive thing a single tool call in this app can do, so it is
    * offered only where the user has already opted into a mode that carries a
    * dollar ceiling and shows a meter.

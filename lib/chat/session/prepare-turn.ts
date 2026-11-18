@@ -71,12 +71,7 @@ export interface ProjectSnapshot {
 }
 
 /** Feature flags this module reads, by name. */
-export type TurnFlag =
-  | "longContext"
-  | "chatCodeExec"
-  | "chatSubagents"
-  | "chatPyExecWorker"
-  | "turnActions";
+export type TurnFlag = "turnActions";
 
 export interface PrepareTurnInput {
   /** The assistant node being filled. Excluded from the history it is answering. */
@@ -116,7 +111,7 @@ export interface PrepareTurnPorts {
   listMemoryFiles: () => Promise<MemoryFile[]>;
   listEnabledSkills: () => Promise<Skill[]>;
   resolveProjectContext: typeof resolveProjectContext;
-  createExecRuntime: (useWorker: boolean) => Promise<ExecRuntime>;
+  createExecRuntime: () => Promise<ExecRuntime>;
 }
 
 export interface PreparedTurn {
@@ -182,7 +177,7 @@ export async function prepareTurn(
   );
   // Read from the path, not from `history`: the fold summary is injected there
   // as a plain message, so by that point nothing is marked folded any more.
-  const foldedContext = ports.flag("longContext") && hasFoldedContext(input.path);
+  const foldedContext = hasFoldedContext(input.path);
   const lastUser = [...history].reverse().find((m) => m.role === "user");
   const sources = input.searchSources ?? lastUser?.sources;
   const query = lastUser?.content ?? "";
@@ -281,17 +276,17 @@ export async function prepareTurn(
     github: settings.github,
     hasArtifact: !!openArtifact,
     buildMode,
-    codeExecution: settings.codeExecution && ports.flag("chatCodeExec") && !!conversationId,
+    codeExecution: settings.codeExecution && !!conversationId,
     hasFoldedContext: foldedContext,
     // Three parallel model runs is the most expensive thing one call can do, so
     // it is offered only where a dollar ceiling and its meter are already shown.
-    subagents: buildMode && ports.flag("chatSubagents"),
+    subagents: buildMode,
     atlasTools: settings.atlasTools,
   };
 
   // The interpreter's download happens on first use, not here.
   const exec = toolAvailability.codeExecution
-    ? await ports.createExecRuntime(ports.flag("chatPyExecWorker"))
+    ? await ports.createExecRuntime()
     : undefined;
   // Derived from the registry, never restated: a hand-kept list of which
   // switches imply tools had already drifted from what the registry offers.
