@@ -66,7 +66,9 @@ export function ArtifactPreviewShell() {
     );
   }
 
-  if (!artifact || !origin) {
+  // `doc` is null while the runtime is being read on a private origin: wait for
+  // it rather than flash the page with its runtime missing.
+  if (!artifact || !origin || doc == null) {
     return <main className="min-h-dvh bg-background" />;
   }
 

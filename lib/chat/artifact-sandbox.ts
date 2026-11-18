@@ -131,8 +131,36 @@ export function cspFor(origin: string): string {
  * shim goes immediately after, so artifact code can call `storage.get()` at top
  * level without waiting for anything.
  */
+/**
+ * Browser APIs an artifact expects but the sandbox withholds, stood in for.
+ *
+ * The frame has an opaque origin (that is the security boundary), so reading
+ * `localStorage` or `sessionStorage` throws a SecurityError — and models reach
+ * for `localStorage` in nearly every page that keeps state, so a working
+ * counter rendered as a crash. In-memory stand-ins make those pages run; the
+ * values last until the preview reloads. `window.storage` is the persistent
+ * path, and the system prompt points models at it.
+ *
+ * `window.tailwind` is stubbed because pages written for the Tailwind Play CDN
+ * assign `tailwind.config`; Atlas loads Tailwind v4 locally, which has no such
+ * global, and the assignment would otherwise throw before the page renders.
+ */
+export const SANDBOX_SHIMS = `<script>(function(){
+function mem(){var d=Object.create(null);return{
+get length(){return Object.keys(d).length},
+key:function(i){var k=Object.keys(d);return i<k.length?k[i]:null},
+getItem:function(k){k=String(k);return k in d?d[k]:null},
+setItem:function(k,v){d[String(k)]=String(v)},
+removeItem:function(k){delete d[String(k)]},
+clear:function(){d=Object.create(null)}}}
+["localStorage","sessionStorage"].forEach(function(n){
+var ok=false;try{ok=!!window[n]&&window[n].length>=0}catch(e){ok=false}
+if(!ok){try{Object.defineProperty(window,n,{value:mem(),configurable:true,enumerable:true})}catch(e){}}});
+if(!window.tailwind)window.tailwind={config:{}};
+})();<\/script>`;
+
 export function withCsp(html: string, origin: string, head = ""): string {
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${cspFor(origin)}">${head}`;
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${cspFor(origin)}">${SANDBOX_SHIMS}${head}`;
   const headOpen = /<head[^>]*>/i.exec(html);
   if (headOpen) {
     const at = headOpen.index + headOpen[0].length;
@@ -197,6 +225,26 @@ export function usesTailwind(code: string): boolean {
  * Tailwind whatever the system prompt says, and the result rendered as unstyled
  * text.
  */
+/**
+ * A Tailwind CDN `<script>` tag: the v3 Play CDN or a hosted v4 browser build.
+ *
+ * Models add one to almost every Tailwind page. Artifacts run offline, so it
+ * can never load — it only ever produced a "Could not load" error for a library
+ * Atlas already supplies from its own origin. It is removed, and its presence is
+ * enough on its own to load the local copy.
+ */
+const TAILWIND_CDN_TAG =
+  /<script\b[^>]*\bsrc\s*=\s*["']https?:\/\/(?:cdn\.tailwindcss\.com|(?:cdn\.jsdelivr\.net|unpkg\.com)\/npm\/@tailwindcss\/browser)[^"']*["'][^>]*>\s*<\/script>\s*/gi;
+
+export function hasTailwindCdn(code: string): boolean {
+  TAILWIND_CDN_TAG.lastIndex = 0;
+  return TAILWIND_CDN_TAG.test(code);
+}
+
+export function stripTailwindCdn(html: string): string {
+  return html.replace(TAILWIND_CDN_TAG, "");
+}
+
 export const RUNTIME_LIBS: { file: string; detect: (code: string) => boolean }[] = [
   { file: "recharts.js", detect: (c) => /\bRecharts\b|<(Line|Bar|Area|Pie|Radar|Scatter)Chart\b/.test(c) },
   { file: "d3.js", detect: (c) => /\bd3\s*\./.test(c) },
@@ -214,7 +262,7 @@ export const RUNTIME_LIBS: { file: string; detect: (code: string) => boolean }[]
     file: "framer-motion.js",
     detect: (c) => /\bframer-motion\b|\bMotion\b|\bmotion\s*\.\s*[a-z]/.test(c),
   },
-  { file: "tailwind.js", detect: usesTailwind },
+  { file: "tailwind.js", detect: (c) => usesTailwind(c) || hasTailwindCdn(c) },
 ];
 
 /**

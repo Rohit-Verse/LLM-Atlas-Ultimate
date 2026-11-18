@@ -13,6 +13,10 @@ import {
  * than once per artifact. Keyed by absolute URL, so two origins never share an
  * entry. Promises are cached, not just results, so two artifacts mounting in the
  * same tick issue one request between them.
+ *
+ * A failure is NOT kept: it is evicted so the next artifact asks again. Caching
+ * it pinned every artifact in the session to the broken linked path after one
+ * bad moment — a dev server still copying the runtime, a dropped connection.
  */
 const cache = new Map<string, Promise<string | null>>();
 
@@ -21,7 +25,11 @@ function load(url: string): Promise<string | null> {
   if (!hit) {
     hit = fetch(url)
       .then((r) => (r.ok ? r.text() : null))
-      .catch(() => null);
+      .catch(() => null)
+      .then((code) => {
+        if (code == null) cache.delete(url);
+        return code;
+      });
     cache.set(url, hit);
   }
   return hit;
@@ -36,12 +44,14 @@ function load(url: string): Promise<string | null> {
  * fetch anything from Atlas at all, so the parent reads the files and hands them
  * over as inline script bodies. See `lib/chat/artifact-runtime-inline.ts` for why.
  *
- * The input document is returned while the fetch is in flight and if it fails.
- * Rendering with linked tags is the status quo — broken on a private origin, but
- * broken in the way the error bridge already reports — whereas rendering nothing
- * would turn a slow first load into a blank panel.
+ * Returns **null while the runtime is still being read** on a private origin.
+ * Rendering the linked document in the meantime looked harmless and was not:
+ * on a private origin its runtime tags always fail, so every artifact flashed
+ * unstyled and recorded "Could not load atlas-shims.js" errors that stayed in
+ * the error strip after the inlined version had loaded fine. If the read fails,
+ * the linked document is returned, so the failure is still reported.
  */
-export function useInlinedRuntime(doc: string, origin: string): string {
+export function useInlinedRuntime(doc: string, origin: string): string | null {
   const enabled = needsInlineRuntime(origin);
   const files = React.useMemo(
     () => (enabled && doc ? runtimeFilesIn(doc) : []),
@@ -50,7 +60,11 @@ export function useInlinedRuntime(doc: string, origin: string): string {
   // Joined, so the effect keys on *which* files rather than on a fresh array
   // identity every render.
   const key = files.join(",");
-  const [sources, setSources] = React.useState<ReadonlyMap<string, string>>(new Map());
+  const [state, setState] = React.useState<{
+    key: string;
+    sources: ReadonlyMap<string, string>;
+    settled: boolean;
+  }>({ key: "", sources: new Map(), settled: false });
 
   React.useEffect(() => {
     if (!key) return;
@@ -64,17 +78,17 @@ export function useInlinedRuntime(doc: string, origin: string): string {
         const code = loaded[i];
         if (code != null) next.set(f, code);
       });
-      // Only re-render when something actually arrived: an all-failed fetch must
-      // not swap one identical document for another.
-      if (next.size) setSources(next);
+      setState({ key, sources: next, settled: true });
     })();
     return () => {
       alive = false;
     };
   }, [key, origin]);
 
-  return React.useMemo(
-    () => (enabled && doc ? inlineRuntimeScripts(doc, sources) : doc),
-    [enabled, doc, sources],
-  );
+  return React.useMemo(() => {
+    if (!enabled || !doc || !key) return doc;
+    // Still reading this document's runtime: hold the frame back.
+    if (state.key !== key || !state.settled) return null;
+    return inlineRuntimeScripts(doc, state.sources);
+  }, [enabled, doc, key, state]);
 }

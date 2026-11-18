@@ -331,21 +331,25 @@ export function ArtifactPanel({
     const frame = frameRef.current;
     if (!frame || !artifactId) return;
     return attachArtifactBridge(frame, artifactId);
-  }, [artifactId, doc, tab]);
+    // Keyed on what the frame actually holds: on a private origin it mounts
+    // only once the inlined runtime is ready, after `doc` has already settled.
+  }, [artifactId, frameDoc, tab]);
 
   React.useEffect(() => {
     setErrors([]);
     const frame = frameRef.current;
     // Half-written code throws constantly and none of it means anything, so
     // errors are only collected once the artifact is complete.
-    if (!frame || !doc || streaming) return;
+    if (!frame || !frameDoc || streaming) return;
     return attachArtifactErrorListener(frame, (e) =>
       setErrors((prevErrors) => {
         const text = e.line ? `${e.message} (line ${e.line})` : e.message;
         return prevErrors.includes(text) ? prevErrors : [...prevErrors, text];
       }),
     );
-  }, [doc, tab, streaming]);
+    // The frame's document, not the artifact's: errors from a document the
+    // frame no longer shows must not outlive it.
+  }, [frameDoc, tab, streaming]);
 
   // A bundle that failed to build is shown through the same channel as a runtime
   // error, so "Fix these" works on "cannot resolve import './Nav'" exactly as it
@@ -690,7 +694,7 @@ export function ArtifactPanel({
             <Markdown>{`\`\`\`${artifact.lang}\n${artifact.code}\n\`\`\``}</Markdown>
           </div>
         ) : canRun ? (
-          doc ? (
+          frameDoc ? (
             // The device frame is host-side only: the width changes, the
             // document does not. A page that responds to its viewport therefore
             // responds to this, and "show me the mobile layout" costs no
