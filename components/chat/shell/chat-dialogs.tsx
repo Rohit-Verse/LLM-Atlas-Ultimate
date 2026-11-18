@@ -8,6 +8,7 @@ import { PluginsDialog } from "@/components/chat/plugins-dialog";
 import { ProjectsDialog } from "@/components/chat/projects-dialog";
 import { SettingsDialog } from "@/components/chat/settings-dialog";
 import { SkillsDialog } from "@/components/chat/skills-dialog";
+import type { Attachment } from "@/lib/chat/types";
 
 /** The chat's settings-style dialogs. At most one is open at a time. */
 export type ChatDialog =
@@ -26,6 +27,8 @@ export function ChatDialogs({
   onConnectorsChanged,
   activeProjectId,
   onAssignProject,
+  onUsePrompt,
+  onAttach,
 }: {
   open: ChatDialog | null;
   onOpenChange: (dialog: ChatDialog | null) => void;
@@ -33,6 +36,8 @@ export function ChatDialogs({
   onConnectorsChanged: () => void;
   activeProjectId: string | null;
   onAssignProject: (projectId: string | null) => void;
+  onUsePrompt?: (text: string) => void;
+  onAttach?: (attachment: Attachment) => void;
 }) {
   const bind = (name: ChatDialog) => ({
     open: open === name,
@@ -43,7 +48,12 @@ export function ChatDialogs({
       <SettingsDialog {...bind("settings")} />
       <MemoryDialog {...bind("memory")} />
       <SkillsDialog {...bind("skills")} onChanged={onSkillsChanged} />
-      <ConnectorsDialog {...bind("connectors")} onChanged={onConnectorsChanged} />
+      <ConnectorsDialog
+        {...bind("connectors")}
+        onChanged={onConnectorsChanged}
+        onUsePrompt={onUsePrompt}
+        onAttach={onAttach}
+      />
       <PluginsDialog
         {...bind("plugins")}
         onChanged={() => {

@@ -901,6 +901,14 @@ export function ChatClient() {
         onConnectorsChanged={ext.refreshConnectors}
         activeProjectId={activeProjectId}
         onAssignProject={assignProject}
+        onUsePrompt={(text) => {
+          setInput(text);
+          setDialog(null);
+        }}
+        onAttach={(attachment) => {
+          setPending((p) => [...p, attachment]);
+          setDialog(null);
+        }}
       />
       <ApprovalDialog pending={ext.pendingApproval} onDecide={ext.decide} />
       <AutoBuildDialog open={turns.consentOpen} onDecide={turns.decideAutoBuild} />
