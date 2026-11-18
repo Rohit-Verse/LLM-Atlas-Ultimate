@@ -1,6 +1,7 @@
 "use client";
 
 import { uuid, type Attachment, type AttachmentKind } from "./types";
+import { parseOffThread } from "./files/parse-client";
 
 /** Max extracted characters injected per attachment (keeps prompts sane). */
 const MAX_CHARS = 24_000;
@@ -64,35 +65,18 @@ async function parsePdf(file: File): Promise<string> {
   return out.trim();
 }
 
+// Word, CSV and Excel parse in a worker (`lib/chat/files/parse-client.ts`):
+// unzipping and walking a large workbook took seconds of the main thread.
 async function parseDocx(file: File): Promise<string> {
-  const mammoth = await import("mammoth");
-  const buf = await file.arrayBuffer();
-  const { value } = await mammoth.extractRawText({ arrayBuffer: buf });
-  return value.trim();
+  return parseOffThread("docx", await file.arrayBuffer());
 }
 
 async function parseCsv(file: File): Promise<string> {
-  const text = await file.text();
-  try {
-    const Papa = (await import("papaparse")).default;
-    const parsed = Papa.parse(text.trim(), { skipEmptyLines: true });
-    const rows = parsed.data as string[][];
-    return rows.map((r) => r.join("\t")).join("\n");
-  } catch {
-    return text;
-  }
+  return parseOffThread("csv", await file.arrayBuffer());
 }
 
 async function parseXlsx(file: File): Promise<string> {
-  const XLSX = await import("xlsx");
-  const buf = await file.arrayBuffer();
-  const wb = XLSX.read(buf, { type: "array" });
-  return wb.SheetNames.map((name) => {
-    const csv = XLSX.utils.sheet_to_csv(wb.Sheets[name]);
-    return `# ${name}\n${csv}`;
-  })
-    .join("\n\n")
-    .trim();
+  return parseOffThread("xlsx", await file.arrayBuffer());
 }
 
 /**

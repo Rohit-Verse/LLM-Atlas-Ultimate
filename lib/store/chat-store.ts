@@ -363,7 +363,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   async loadMessages(conversationId) {
-    return (await repo()).listMessages(conversationId);
+    // Text only: this feeds search, which has no use for image bytes.
+    return (await repo()).listMessages(conversationId, { withFiles: false });
   },
 
   async foldMessages(ids, folded) {

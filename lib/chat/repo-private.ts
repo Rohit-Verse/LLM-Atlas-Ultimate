@@ -31,8 +31,8 @@ export function readOnlyRepo(base: ChatRepo): ChatRepo {
     remote: base.remote,
 
     listConversations: () => base.listConversations(),
-    listMessages: (conversationId: string): Promise<ChatMessage[]> =>
-      base.listMessages(conversationId),
+    listMessages: (conversationId: string, opts?: { withFiles?: boolean }): Promise<ChatMessage[]> =>
+      base.listMessages(conversationId, opts),
 
     async createConversation() {
       /* incognito: dropped */

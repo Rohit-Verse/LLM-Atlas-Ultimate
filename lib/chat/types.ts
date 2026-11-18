@@ -19,6 +19,11 @@ export interface Attachment {
   size: number;
   /** Images: a data URL passed to vision models. */
   dataUrl?: string;
+  /**
+   * Where the bytes are stored when they are not inline (`atlas-agent`).
+   * Set by the storage layer; the app above it always sees `dataUrl`.
+   */
+  fileRef?: string;
   /** Extracted text (non-image types) injected into the prompt. */
   text?: string;
   /** Set when parsing failed; text holds the reason. */
