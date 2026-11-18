@@ -244,7 +244,6 @@ export function ChatClient() {
     toolSupport: { negatives: toolNegatives, viaText: toolsViaText },
     recordToolsUnsupported,
     recordToolsViaText,
-    settings,
     memItems,
     memorySummary,
     addMemory,

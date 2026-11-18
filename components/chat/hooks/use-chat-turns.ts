@@ -45,7 +45,6 @@ import { buildSystemPrompt, useSettingsStore } from "@/lib/store/settings-store"
 import type { MemoryItem } from "@/lib/chat/memory";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
 
-type Settings = ReturnType<typeof useSettingsStore.getState>;
 
 export interface ResearchView {
   rounds: RoundReport[];
@@ -65,7 +64,6 @@ export interface TurnContext {
   toolSupport: { negatives: Record<string, number>; viaText: Record<string, number> };
   recordToolsUnsupported: (modelId: string) => void;
   recordToolsViaText: (modelId: string) => void;
-  settings: Settings;
   memItems: MemoryItem[];
   memorySummary?: string;
   addMemory: (fact: string, source: "auto") => void;
@@ -160,13 +158,19 @@ export function useChatTurns(ctx: TurnContext) {
   }, [activeId]);
 
   const c = ctx;
+  /**
+   * Settings as they are now, not as they were when this render captured them.
+   * The consent dialog's "Just answer" switches the mode and re-sends in the
+   * same breath; a captured copy still said Auto, so the turn ran as a build.
+   */
+  const live = () => useSettingsStore.getState();
   const post = (signal: AbortSignal): ChatPost => (body) =>
     postSSE<WireEvent>("/api/v1/router/chat", body, signal, c.keyHeaders);
 
   /** Research fan-out or a one-shot pre-search, for models that cannot search themselves. */
   async function maybeSearch(text: string): Promise<WebSource[] | undefined> {
     if (!text.trim()) return undefined;
-    if (c.settings.research) {
+    if (live().research) {
       setResearch({ rounds: [], done: false });
       const result = await runResearch(text, {
         plan: localPlanner(),
@@ -178,7 +182,7 @@ export function useChatTurns(ctx: TurnContext) {
       setResearch({ rounds: result.rounds, done: true, summary: describeRun(result) });
       return result.sources.length ? result.sources : undefined;
     }
-    if (!c.settings.webSearch) return undefined;
+    if (!live().webSearch) return undefined;
     // A model that can call `web_search` itself decides when to search.
     if (shouldOfferTools(toolSupportFor(getModelById(c.activeModelId), c.toolSupport.negatives)))
       return undefined;
@@ -235,7 +239,7 @@ export function useChatTurns(ctx: TurnContext) {
         agenticOverride: conversationId
           ? (useChatStore.getState().agenticOverrides[conversationId] ?? null)
           : null,
-        settings: c.settings,
+        settings: live(),
         memItems: c.memItems,
         memorySummary: c.memorySummary,
         incognito: c.incognito,
@@ -285,7 +289,7 @@ export function useChatTurns(ctx: TurnContext) {
             path: openArtifactPath ?? DEFAULT_PATH,
           }
         : null,
-      settings: c.settings,
+      settings: live(),
       project: c.project,
       githubToken: c.githubKey || undefined,
       connectors: c.connectors,
@@ -385,7 +389,7 @@ export function useChatTurns(ctx: TurnContext) {
             onWarning: (warning) => setResearch((p) => (p ? { ...p, warning } : p)),
             onComplete: (finalText) => {
               announce("Response complete");
-              if (c.settings.voiceAutoRead && finalText) c.tts.speak(asstId, finalText);
+              if (live().voiceAutoRead && finalText) c.tts.speak(asstId, finalText);
             },
           },
         },
@@ -426,7 +430,7 @@ export function useChatTurns(ctx: TurnContext) {
         buildStores: turn.buildStores,
         title: firstExchange ? { user: turn.lastUser?.content ?? "", titleAtStart } : null,
         index:
-          c.settings.memory && onScreen && conv
+          live().memory && onScreen && conv
             ? {
                 conversation: { id: conv.id, title: conv.title, updatedAt: conv.updatedAt },
                 thread: store.messages,
@@ -449,7 +453,7 @@ export function useChatTurns(ctx: TurnContext) {
     // (that was saved directly). Not awaited: it is a nicety after the answer.
     const userText = turn.lastUser?.content ?? "";
     if (
-      c.settings.memory &&
+      live().memory &&
       !c.incognito &&
       onScreen &&
       !failed &&
@@ -482,7 +486,7 @@ export function useChatTurns(ctx: TurnContext) {
     const stopped = useChatStore.getState().tree.nodes[asstId];
     if (
       stopped?.stopReason &&
-      shouldAutoResume(stopped.stopReason as StopReason, resumeCount, c.settings.autoContinueRounds)
+      shouldAutoResume(stopped.stopReason as StopReason, resumeCount, live().autoContinueRounds)
     ) {
       await continueTurn(asstId, modelId);
     }
@@ -554,7 +558,7 @@ export function useChatTurns(ctx: TurnContext) {
    * success; never silent on failure.
    */
   async function maybeVerifyAndRepair(asstId: string, modelId: string) {
-    if (!c.settings.autoVerifyArtifacts) return;
+    if (!live().autoVerifyArtifacts) return;
     const convId = useChatStore.getState().activeId;
     if (!convId || typeof window === "undefined") return;
 
@@ -587,8 +591,8 @@ export function useChatTurns(ctx: TurnContext) {
       return s.messages[s.messages.length - 1]?.id !== asstId;
     };
     const limits = repairLimitsFor(buildModeRef.current, {
-      maxAttempts: c.settings.autoRepairAttempts,
-      maxUsd: c.settings.artifactRepairMaxUsd,
+      maxAttempts: live().autoRepairAttempts,
+      maxUsd: live().artifactRepairMaxUsd,
     });
 
     repairStopRef.current = false;
@@ -611,10 +615,10 @@ export function useChatTurns(ctx: TurnContext) {
               path: useChatStore.getState().messages,
               foldSummary: c.foldSummary.current,
               system: buildSystemPrompt({
-                style: c.settings.style,
-                displayName: c.settings.displayName,
-                aboutYou: c.settings.aboutYou,
-                responseGuidance: c.settings.responseGuidance,
+                style: live().style,
+                displayName: live().displayName,
+                aboutYou: live().aboutYou,
+                responseGuidance: live().responseGuidance,
                 buildMode: buildModeRef.current,
                 incognito: c.incognito,
               }),
@@ -705,14 +709,25 @@ export function useChatTurns(ctx: TurnContext) {
     setPlan((p) => (p ? abortPlan(p) : p));
   }
 
-  async function send(text: string, atts: Attachment[], sendOpts?: { voice?: boolean }) {
+  async function send(
+    text: string,
+    atts: Attachment[],
+    sendOpts?: {
+      voice?: boolean;
+      /**
+       * Build or not for this conversation, decided before it existed (the
+       * consent dialog on a new chat's first message). Applied once it does.
+       */
+      buildOverride?: boolean;
+    },
+  ) {
     if ((!text.trim() && atts.length === 0) || streaming) return;
     c.stopSummary();
 
     // The one-time consent gate for auto-build, read from the store because
     // `decideAutoBuild` writes the decision and re-sends at once.
-    const live = useSettingsStore.getState();
-    if (live.agenticMode === "auto" && !live.seenAutoBuild) {
+    const now = live();
+    if (now.agenticMode === "auto" && !now.seenAutoBuild) {
       const current = useChatStore.getState().activeId;
       const intent = detectBuildIntent({
         text,
@@ -739,8 +754,12 @@ export function useChatTurns(ctx: TurnContext) {
     const store = useChatStore.getState();
     await store.ensureConversation(text || atts[0]?.name || "New chat", c.activeModelId, c.pendingProjectId);
     c.clearPendingProject();
+    if (sendOpts?.buildOverride !== undefined) {
+      const id = useChatStore.getState().activeId;
+      if (id) useChatStore.getState().setAgenticOverride(id, sendOpts.buildOverride);
+    }
 
-    if (c.settings.memory) {
+    if (live().memory) {
       const fact = extractMemory(text);
       if (fact) c.addMemory(fact, "auto");
     }
@@ -771,7 +790,7 @@ export function useChatTurns(ctx: TurnContext) {
     }
 
     // Plan mode: draft and stop; nothing runs on a plan the user has not seen.
-    if (c.settings.planMode && text.trim()) {
+    if (live().planMode && text.trim()) {
       const drafted = await draftPlan(text, c.activeModelId);
       if (drafted) {
         setPlan(drafted);
@@ -895,11 +914,9 @@ export function useChatTurns(ctx: TurnContext) {
     useSettingsStore.getState().set({ agenticMode: mode, seenAutoBuild: true });
     if (!held) return;
     // A refusal answers the message as ordinary chat rather than dropping it.
-    if (!proceed && mode !== "off") {
-      const id = useChatStore.getState().activeId;
-      if (id) useChatStore.getState().setAgenticOverride(id, false);
-    }
-    await send(held.text, held.attachments);
+    // Passed into the send rather than set here: on a new chat there is no
+    // conversation yet to set it on, and the choice used to be lost.
+    await send(held.text, held.attachments, !proceed && mode !== "off" ? { buildOverride: false } : undefined);
   }
 
   return {
