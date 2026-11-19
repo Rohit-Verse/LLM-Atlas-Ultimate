@@ -1,6 +1,5 @@
-import { lookup } from "node:dns/promises";
 import { NextRequest } from "next/server";
-import { addressesArePublic, guardWebUrl } from "@/lib/mcp/url-guard";
+import { guardedFetch } from "@/lib/web/guarded-fetch";
 import { htmlTitle, htmlToMarkdown } from "@/lib/web/html-to-markdown";
 
 export const runtime = "nodejs";
@@ -23,7 +22,6 @@ export const dynamic = "force-dynamic";
 
 const TIMEOUT_MS = 15_000;
 const MAX_BYTES = 3 * 1024 * 1024;
-const MAX_REDIRECTS = 5;
 
 function bad(error: string, status = 400) {
   return Response.json({ error }, { status });
@@ -73,47 +71,9 @@ export async function POST(req: NextRequest) {
   const target = (raw as { url?: unknown })?.url;
   if (typeof target !== "string" || !target.trim()) return bad("url is required");
 
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
-  let current = target.trim();
-  let res: Response | null = null;
-  try {
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const guard = guardWebUrl(current);
-      if (!guard.ok || !guard.url) return bad(guard.reason ?? "Refused");
-      try {
-        const records = await lookup(guard.url.hostname, { all: true });
-        if (!addressesArePublic(records.map((r) => r.address))) {
-          return bad("That host resolves to a private or loopback address.");
-        }
-      } catch {
-        return bad(`Could not resolve ${guard.url.hostname}.`, 502);
-      }
-      res = await fetch(guard.url, {
-        redirect: "manual",
-        signal,
-        cache: "no-store",
-        headers: {
-          // A plain browser-like request. Some sites refuse anything that
-          // admits to being a bot; the request is one user's, made on demand.
-          "user-agent":
-            "Mozilla/5.0 (compatible; AtlasFetch/1.0; +https://github.com) AppleWebKit/537.36 (KHTML, like Gecko)",
-          accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
-        },
-      });
-      const location = res.headers.get("location");
-      if (res.status >= 300 && res.status < 400 && location) {
-        current = new URL(location, guard.url).toString();
-        res = null;
-        continue;
-      }
-      current = guard.url.toString();
-      break;
-    }
-  } catch (e) {
-    const timedOut = (e as Error).name === "TimeoutError" || (e as Error).name === "AbortError";
-    return bad(timedOut ? "The page took longer than 15 seconds to answer." : "The page could not be reached.", 502);
-  }
-  if (!res) return bad("Too many redirects.", 502);
+  const fetched = await guardedFetch(target, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!fetched.ok) return bad(fetched.error, fetched.status);
+  const { res, url: current } = fetched;
   if (!res.ok) return bad(`The page answered ${res.status} ${res.statusText}`.trim(), 502);
 
   const type = (res.headers.get("content-type") ?? "").toLowerCase();

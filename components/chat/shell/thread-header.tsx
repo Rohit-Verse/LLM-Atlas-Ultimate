@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   Activity,
   Code2,
+  Compass,
   Download,
   FileText,
   FolderGit2,
@@ -49,6 +50,8 @@ export interface ThreadHeaderProps {
   onOpenMemory: () => void;
   onOpenPlugins: () => void;
   onOpenSettings: () => void;
+  /** The Atlas browser, over the whole window. */
+  onOpenBrowser: () => void;
 }
 
 /** The bar above the conversation: chats, model, spend, and the thread's actions. */
@@ -147,6 +150,9 @@ export function ThreadHeader(p: ThreadHeaderProps) {
         )}
         {/* Header rather than the composer: installing a plugin is a
             workspace-level act, not a per-turn one. */}
+        <Button variant="ghost" size="icon-sm" title="Browser" onClick={p.onOpenBrowser}>
+          <Compass className="size-4" />
+        </Button>
         <Button variant="ghost" size="icon-sm" title="Plugins" onClick={p.onOpenPlugins}>
           <Package className="size-4" />
         </Button>

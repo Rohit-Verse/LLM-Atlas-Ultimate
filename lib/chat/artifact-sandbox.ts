@@ -54,9 +54,6 @@ export interface Artifact {
   path?: string;
 }
 
-/** sessionStorage handoff key for the pop-out preview shell. */
-export const ARTIFACT_PREVIEW_KEY = "atlas-artifact-preview";
-
 /**
  * The sandbox attribute every artifact frame must use.
  *

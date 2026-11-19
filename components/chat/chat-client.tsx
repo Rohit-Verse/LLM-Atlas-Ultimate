@@ -38,6 +38,7 @@ import { ChatDialogs, type ChatDialog } from "@/components/chat/shell/chat-dialo
 import { EmptyState } from "@/components/chat/shell/empty-state";
 import { FoldNotice, RepairNotice } from "@/components/chat/shell/notices";
 import { ThreadHeader } from "@/components/chat/shell/thread-header";
+import { BrowserOverlay } from "@/components/browser/browser-overlay";
 import { Transcript } from "@/components/chat/shell/transcript";
 import { ProviderBanner } from "@/components/provider-banner";
 import { ResizeHandle } from "@/components/ui/resizable";
@@ -139,6 +140,8 @@ export function ChatClient() {
   const [pending, setPending] = React.useState<Attachment[]>([]);
   const [parsing, setParsing] = React.useState(false);
   const [dialog, setDialog] = React.useState<ChatDialog | null>(null);
+  const [browserOpen, setBrowserOpen] = React.useState(false);
+  const closeBrowser = React.useCallback(() => setBrowserOpen(false), []);
   /** A spoken conversation is open over this chat. */
   const [voiceOpen, setVoiceOpen] = React.useState(false);
   // Project for a not-yet-created chat; once a conversation exists, its own wins.
@@ -747,7 +750,9 @@ export function ChatClient() {
           onOpenMemory={() => setDialog("memory")}
           onOpenPlugins={() => setDialog("plugins")}
           onOpenSettings={() => setDialog("settings")}
+          onOpenBrowser={() => setBrowserOpen(true)}
         />
+        {browserOpen && <BrowserOverlay onClose={closeBrowser} />}
 
         <Transcript
           messages={messages}
