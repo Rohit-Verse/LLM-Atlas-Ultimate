@@ -138,6 +138,8 @@ export function persistWorkspace(
     },
     killActive: () => inner.killActive(),
     onServerReady: (cb) => inner.onServerReady(cb),
+    onPort: (cb) => inner.onPort(cb),
+    openShell: (onData, size) => inner.openShell(onData, size),
     flush: push,
     reconcile,
     onPersisted(cb) {

@@ -49,12 +49,16 @@ export function ContextMenu({
       onContextMenu={(e) => {
         if (!items.length) return;
         e.preventDefault();
+        // The innermost region owns the click: an enclosing menu (a whole
+        // list around one row) would otherwise open too and close this one.
+        e.stopPropagation();
         setAt({ x: e.clientX, y: e.clientY });
       }}
       // Long-press on touch, where there is no right button.
       onTouchStart={(e) => {
         const t = e.touches[0];
         if (!t || !items.length) return;
+        e.stopPropagation();
         press.current = setTimeout(() => setAt({ x: t.clientX, y: t.clientY }), 500);
       }}
       onTouchEnd={clearPress}

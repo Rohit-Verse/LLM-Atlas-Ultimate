@@ -23,6 +23,7 @@ import {
   type Hook,
 } from "@/lib/code/engine/permissions";
 import { cn } from "@/lib/utils";
+import { ConfigExtensions } from "@/components/code/config-extensions";
 
 type Choice = PolicyDecision | "mode";
 
@@ -275,6 +276,8 @@ export function ConfigDialog({
             </div>
           </div>
         </section>
+
+        <ConfigExtensions onClose={() => onOpenChange(false)} />
 
         {/* Cost guard (A.5) */}
         <section>

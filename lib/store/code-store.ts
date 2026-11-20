@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The Atlas Code workspace store: one open project, its files, its terminal,
- * and the agent conversation about it.
+ * The Atlas Code workspace store: one open project, its files and editor
+ * tabs, its terminal, and the agent conversation about it.
  *
  * The turn itself is `lib/code/engine/turn.ts`. This store supplies its ports
  * (the persisted workspace, the router stream, approvals, questions, plan
@@ -15,11 +15,15 @@
  *  - conversations: the same database, per project;
  *  - preferences (model, permission mode, overrides, hooks, review): here,
  *    through zustand's localStorage persistence.
+ *
+ * The terminal is not state here: it is a stream (`lib/code/terminal-bus.ts`)
+ * that an xterm renders, fed by the interactive shell and by everything the
+ * agent and the checks run.
  */
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { getWorkspace, isTextPath, type Workspace } from "@/lib/code/workspace";
+import { getWorkspace, isTextPath, type ShellSession, type Workspace } from "@/lib/code/workspace";
 import { persistWorkspace, type PersistedWorkspace } from "@/lib/code/project/persist";
 import {
   applyFileChanges,
@@ -33,6 +37,7 @@ import {
   type ProjectMeta,
 } from "@/lib/code/project/repo";
 import { captureCheckpoint, planRestore, rewindConversation } from "@/lib/code/project/checkpoint";
+import { normalizeProjectPath } from "@/lib/code/project/files";
 import { needsInstall } from "@/lib/code/project/templates";
 import { runPython } from "@/lib/code/pyodide";
 import { ShellManager, type ShellInfo } from "@/lib/code/tools/shells";
@@ -40,7 +45,7 @@ import type { ChangeRecord } from "@/lib/code/tools";
 import { runCodeTurn, type PlanDecision, type Todo, type TurnReport } from "@/lib/code/engine/turn";
 import { buildRepoMap, buildSystemPrompt, expandMentions } from "@/lib/code/engine/context";
 import { loadExternalTools } from "@/lib/code/engine/external";
-import { netChanges } from "@/lib/code/engine/review";
+import { netChanges, type NetChange } from "@/lib/code/engine/review";
 import {
   DEFAULT_HOOKS,
   migrateHooks,
@@ -49,13 +54,14 @@ import {
   type PolicyDecision,
   type ToolPolicy,
 } from "@/lib/code/engine/permissions";
+import { problemsFromVerdicts, type Problem } from "@/lib/code/problems";
+import { terminalBus } from "@/lib/code/terminal-bus";
 import { codeSessions, takeLegacySessions, type CodeSessionMeta } from "@/lib/code/sessions";
 import { getModelById } from "@/lib/catalog";
 import type { ChatMessage as RouterMsg } from "@/lib/router";
 import type { LoopMessage, WireEvent } from "@/lib/agent-core/loop";
-import type { TermLine } from "@/components/code/terminal";
-import type { ChangeSet, Hunk, LegacyUiEvent, TraceEvent } from "@/lib/engine/types";
-import { applyHunkDecisions, buildChangeSet } from "@/lib/engine/changeset";
+import type { LegacyUiEvent, TraceEvent, Verdict } from "@/lib/engine/types";
+import { applyHunkDecisions, splitHunks } from "@/lib/engine/changeset";
 import { appendTrace, patchTraceEvent, projectUiEvents, type TraceInput } from "@/lib/engine/trace";
 import { buildHandoffBrief, compactHistory, estimateTokens } from "@/lib/engine/context";
 import { mergeRoles, type AgentRole } from "@/lib/engine/orchestrator";
@@ -79,14 +85,30 @@ export interface CheckpointMeta {
   sessionId: string | null;
 }
 
+/** One open file in the editor. `value` is what is on screen, `saved` what is on disk. */
+export interface EditorTab {
+  path: string;
+  value: string;
+  saved: string;
+  /** Binary files open as a notice, not as text. */
+  binary?: boolean;
+}
+
+export interface DevServer {
+  port: number;
+  url: string;
+}
+
 const uid = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-const MANUAL_CMD_TIMEOUT = 300_000;
 const MAX_MAP_FILES = 400;
 const MAX_MAP_FILE_BYTES = 100_000;
+const MAX_TABS = 12;
+/** Quiet time after shell output before the files are compared with storage. */
+const SHELL_SETTLE_MS = 1_200;
 
 interface CodeState {
   status: WsStatus;
@@ -103,15 +125,23 @@ interface CodeState {
   todos: Todo[];
   /** The last turn's report. */
   report: TurnReport | null;
+  /** How much the model is being sent, in characters, as of the last round. */
+  contextChars: number;
 
   paths: string[];
+  /** Folders made in the tree that have no files yet. */
+  extraDirs: string[];
   changedMap: Record<string, "new" | "modified">;
+  tabs: EditorTab[];
   activePath: string | null;
-  buffer: string;
-  savedBuffer: string;
+  /** A line the editor should scroll to (problems, search). */
+  reveal: { path: string; line: number; nonce: number } | null;
 
-  terminal: TermLine[];
   shells: ShellInfo[];
+  shellState: "off" | "starting" | "on" | "unavailable";
+  servers: DevServer[];
+  previewPort: number | null;
+  problems: Problem[];
   changes: ChangeRecord[];
   checkpoints: CheckpointMeta[];
 
@@ -143,9 +173,6 @@ interface CodeState {
   /** A question the agent asked. */
   pendingQuestion: { question: string; options?: string[] } | null;
   answerQuestion: (answer: string) => void;
-  /** The last turn's edits, reviewable hunk by hunk until the next turn starts. */
-  pendingChangeSet: ChangeSet | null;
-  resolveChangeSet: (hunks: Hunk[] | null) => Promise<void>;
   /** Text to put back in the composer (after a conversation rewind). */
   composerDraft: string | null;
   takeComposerDraft: () => string | null;
@@ -165,24 +192,41 @@ interface CodeState {
   renameSession: (id: string, name: string) => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
 
+  /** The preview's address: the chosen dev server. */
   previewUrl: string | null;
+  setPreviewPort: (port: number) => void;
   dismissPreview: () => void;
 
   boot: (projectId: string) => Promise<void>;
   refreshTree: () => Promise<void>;
+
+  /** Open (or switch to) a file's tab, optionally at a line. */
+  openFile: (path: string, line?: number) => Promise<void>;
+  /** Kept for callers that only select. */
   selectFile: (path: string) => Promise<void>;
-  setBuffer: (v: string) => void;
-  saveActiveFile: () => Promise<void>;
+  closeTab: (path: string) => void;
+  setTabValue: (path: string, value: string) => void;
+  saveTab: (path?: string) => Promise<void>;
+  saveAll: () => Promise<void>;
   /** Push pending writes to storage (before export or leaving). */
   flushFiles: () => Promise<void>;
+
+  createFile: (path: string, content?: string) => Promise<string | null>;
+  createFolder: (path: string) => void;
+  renamePath: (from: string, to: string) => Promise<string | null>;
+  deletePath: (path: string) => Promise<void>;
+
+  startShell: (cols: number, rows: number) => Promise<void>;
+  shellInput: (data: string) => void;
+  shellResize: (cols: number, rows: number) => void;
+  restartShell: () => Promise<void>;
+  clearTerminal: () => void;
 
   runTask: (goal: string, keyHeaders: Record<string, string>) => Promise<void>;
   stop: () => void;
   clearConversation: () => void;
 
-  runManualCommand: (cmd: string) => Promise<void>;
   killShell: (id: string) => void;
-  clearTerminal: () => void;
 
   handoff: () => string;
   ingestEscalation: (
@@ -190,6 +234,15 @@ interface CodeState {
     keyHeaders: Record<string, string>,
   ) => Promise<void>;
 
+  /** The session's net change per file, against what each file was before it was first changed. */
+  reviewFiles: () => NetChange[];
+  /** A file as it is now in the workspace, or null if it is gone. */
+  readCurrent: (path: string) => Promise<string | null>;
+  /** Put back some of a file's hunks, judged against the file as it is now. */
+  revertHunks: (path: string, hunkIndexes: number[]) => Promise<void>;
+  revertFile: (path: string) => Promise<void>;
+  /** Accept the changes: they stop being listed for review. */
+  acceptChanges: (paths?: string[]) => void;
   revertChange: (id: string) => Promise<void>;
   /** Put back the code, the conversation, or both, as they were before a turn. */
   rewind: (checkpointId: string, what: "code" | "conversation" | "both") => Promise<void>;
@@ -201,7 +254,10 @@ interface CodeState {
 let raw: Workspace | null = null;
 let ws: PersistedWorkspace | null = null;
 let shells: ShellManager | null = null;
-let serverListener = false;
+let shell: ShellSession | null = null;
+let shellTyped = false;
+let shellSettle: ReturnType<typeof setTimeout> | null = null;
+let runtimeListeners = false;
 let abortCtrl: AbortController | null = null;
 let approvalResolve: ((ok: boolean) => void) | null = null;
 let planResolve: ((d: PlanDecision) => void) | null = null;
@@ -213,8 +269,6 @@ let memoryShown = new Set<string>();
 
 const pending = new Map<string, { text: string; reasoning: string }>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
-let termBuf = "";
-let termTimer: ReturnType<typeof setTimeout> | null = null;
 
 function recomputeChanged(changes: ChangeRecord[]): Record<string, "new" | "modified"> {
   const map: Record<string, "new" | "modified"> = {};
@@ -248,6 +302,8 @@ function shortLabel(text: string, max = 60): string {
   const space = cut.lastIndexOf(" ");
   return `${(space > max * 0.5 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
+
+const under = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`);
 
 /** Built-in slash commands that are not task templates. */
 const INIT_GOAL = `Explore this project and write ATLAS.md at its root: the project's memory for future sessions. Include how to install, run, test and build it (the exact commands), the layout of the code, and conventions a newcomer would trip over. Keep it under 60 lines. If ATLAS.md already exists, improve it rather than starting over.`;
@@ -284,24 +340,8 @@ export const useCodeStore = create<CodeState>()(
         if (flushTimer == null) flushTimer = setTimeout(flushPending, 48);
       };
 
-      const appendTerminal = (text: string) => {
-        termBuf += text;
-        if (termTimer == null)
-          termTimer = setTimeout(() => {
-            termTimer = null;
-            const chunk = termBuf;
-            termBuf = "";
-            if (!chunk) return;
-            const lines: TermLine[] = chunk
-              .split("\n")
-              .filter((l, i, arr) => l.trim() !== "" || i < arr.length - 1)
-              .map((text) => ({
-                text,
-                tone: text.startsWith("$ ") || text.startsWith(">>> ") ? ("cmd" as const) : undefined,
-              }));
-            set((s) => ({ terminal: [...s.terminal, ...lines].slice(-800) }));
-          }, 80);
-      };
+      /** What tools, checks and Atlas itself print, shown in the terminal. */
+      const appendTerminal = (text: string) => terminalBus.writeAgent(text);
 
       const systemNote = (text: string, tone: "info" | "error" = "info") =>
         pushTrace({ kind: "system", id: uid(), text, tone });
@@ -322,7 +362,7 @@ export const useCodeStore = create<CodeState>()(
         const meta: CodeSessionMeta = {
           id,
           projectId: pid,
-          name: existing?.name ?? (firstUser?.text.slice(0, 48) || "Session"),
+          name: existing?.name ?? (firstUser ? shortLabel(firstUser.text, 48) : "Session"),
           modelId,
           mode,
           createdAt: existing?.createdAt ?? Date.now(),
@@ -343,17 +383,39 @@ export const useCodeStore = create<CodeState>()(
         set({ checkpoints: list.map(toMeta) });
       };
 
-      /** Re-read the open file after something else may have changed it. */
-      const syncOpenFile = async () => {
-        const { activePath } = get();
-        if (!activePath || !ws) return;
-        try {
-          const content = await ws.readFile(activePath);
-          if (content !== get().savedBuffer) set({ buffer: content, savedBuffer: content });
-        } catch {
-          set({ activePath: null, buffer: "", savedBuffer: "" });
+      /**
+       * Re-read open tabs from disk. A tab with unsaved edits keeps them; a
+       * tab whose file is gone closes.
+       */
+      const syncTabs = async (only?: string[]) => {
+        if (!ws) return;
+        const next: EditorTab[] = [];
+        for (const tab of get().tabs) {
+          if ((only && !only.includes(tab.path)) || tab.binary) {
+            next.push(tab);
+            continue;
+          }
+          try {
+            const disk = await ws.readFile(tab.path);
+            if (disk === tab.saved) next.push(tab);
+            else if (tab.value !== tab.saved) next.push({ ...tab, saved: disk });
+            else next.push({ ...tab, value: disk, saved: disk });
+          } catch {
+            /* deleted: the tab goes */
+          }
         }
+        const active = get().activePath;
+        set({
+          tabs: next,
+          activePath: active && next.some((t) => t.path === active) ? active : (next[next.length - 1]?.path ?? null),
+        });
       };
+
+      const recordChange = (change: ChangeRecord) =>
+        set((s) => {
+          const changes = [...s.changes, change];
+          return { changes, changedMap: recomputeChanged(changes) };
+        });
 
       const loadSessionState = (state: { trace: TraceEvent[]; history: RouterMsg[]; todos?: Todo[] }) => {
         seen = new Set();
@@ -364,8 +426,20 @@ export const useCodeStore = create<CodeState>()(
           history: state.history,
           todos: state.todos ?? [],
           report: null,
-          pendingChangeSet: null,
+          contextChars: 0,
         });
+      };
+
+      /** The shell printed something: once it goes quiet, save what it changed. */
+      const onShellData = (data: string) => {
+        terminalBus.write(data);
+        if (!shellTyped) return;
+        if (shellSettle) clearTimeout(shellSettle);
+        shellSettle = setTimeout(() => {
+          shellSettle = null;
+          shellTyped = false;
+          void ws?.reconcile();
+        }, SHELL_SETTLE_MS);
       };
 
       return {
@@ -379,13 +453,18 @@ export const useCodeStore = create<CodeState>()(
         history: [],
         todos: [],
         report: null,
+        contextChars: 0,
         paths: [],
+        extraDirs: [],
         changedMap: {},
+        tabs: [],
         activePath: null,
-        buffer: "",
-        savedBuffer: "",
-        terminal: [],
+        reveal: null,
         shells: [],
+        shellState: "off",
+        servers: [],
+        previewPort: null,
+        problems: [],
         changes: [],
         checkpoints: [],
 
@@ -447,48 +526,6 @@ export const useCodeStore = create<CodeState>()(
           questionResolve = null;
         },
 
-        pendingChangeSet: null,
-        async resolveChangeSet(hunks) {
-          const cs = get().pendingChangeSet;
-          if (!cs || !ws) return;
-          set({ pendingChangeSet: null });
-          if (hunks === null) {
-            await get().rewind(cs.checkpointId, "code");
-            pushTrace({ kind: "changeset", id: uid(), changeSetId: cs.id, label: cs.label, status: "reverted" });
-            return;
-          }
-          if (hunks.every((h) => h.accepted)) {
-            pushTrace({ kind: "changeset", id: uid(), changeSetId: cs.id, label: cs.label, status: "applied" });
-            return;
-          }
-          const nets = netChanges(cs.records);
-          const skipped: string[] = [];
-          for (const net of nets) {
-            const fileHunks = hunks.filter((h) => h.path === net.path);
-            if (fileHunks.every((h) => h.accepted)) continue;
-            const current = await ws.readFile(net.path).catch(() => null);
-            // Changed again since the turn (by hand, or a command): the hunks
-            // no longer describe the file, so it is left alone.
-            if (current !== net.after) {
-              skipped.push(net.path);
-              continue;
-            }
-            const next = applyHunkDecisions(net.before ?? "", fileHunks);
-            if (net.before === null && fileHunks.every((h) => !h.accepted)) await ws.deleteFile(net.path);
-            else await ws.writeFile(net.path, next);
-            const change: ChangeRecord = { id: uid(), path: net.path, before: current, after: next, tool: "editor", ts: Date.now() };
-            set((s) => {
-              const changes = [...s.changes, change];
-              return { changes, changedMap: recomputeChanged(changes) };
-            });
-          }
-          await get().refreshTree();
-          await syncOpenFile();
-          pushTrace({ kind: "changeset", id: uid(), changeSetId: cs.id, label: cs.label, status: "applied" });
-          if (skipped.length)
-            systemNote(`Left ${skipped.join(", ")} as it is: it changed after the turn, so its hunks no longer apply.`, "error");
-        },
-
         composerDraft: null,
         takeComposerDraft() {
           const d = get().composerDraft;
@@ -543,7 +580,11 @@ export const useCodeStore = create<CodeState>()(
         },
 
         previewUrl: null,
-        dismissPreview: () => set({ previewUrl: null }),
+        setPreviewPort(port) {
+          const server = get().servers.find((s) => s.port === port);
+          if (server) set({ previewPort: port, previewUrl: server.url });
+        },
+        dismissPreview: () => set({ previewUrl: null, previewPort: null }),
 
         async boot(pid) {
           const st = get();
@@ -558,28 +599,48 @@ export const useCodeStore = create<CodeState>()(
             const files = await readProjectFiles(pid);
             const boot = await getWorkspace();
             raw = boot.workspace;
+            shell?.kill();
+            shell = null;
             await raw.reset(files);
             ws = persistWorkspace(raw, files, (c) => applyFileChanges(pid, c), {
               onError: (e) => systemNote(`Could not save a file to browser storage: ${(e as Error).message}`, "error"),
             });
             // Commands, Python and the agent all change files; whatever reaches
-            // storage refreshes the tree and the open editor.
+            // storage refreshes the tree and the open tabs.
             ws.onPersisted((changed) => {
               void get().refreshTree();
-              const open = get().activePath;
-              if (open && changed.includes(open) && !get().running) void syncOpenFile();
+              if (!get().running) void syncTabs(changed);
             });
             shells?.killAll();
             shells = new ShellManager(() => ws!, appendTerminal);
             shells.subscribe((list) => set({ shells: list }));
-            if (!serverListener) {
-              serverListener = true;
+            if (!runtimeListeners) {
+              runtimeListeners = true;
               raw.onServerReady((port, url) => {
-                set({ previewUrl: url });
-                appendTerminal(`[server ready on port ${port}] ${url}\n`);
+                set((s) => ({
+                  servers: [...s.servers.filter((x) => x.port !== port), { port, url }].sort((a, b) => a.port - b.port),
+                  previewPort: port,
+                  previewUrl: url,
+                }));
+                appendTerminal(`[server ready on port ${port}]\n`);
+              });
+              raw.onPort((port, type, url) => {
+                if (type === "open") {
+                  set((s) => ({ servers: [...s.servers.filter((x) => x.port !== port), { port, url }].sort((a, b) => a.port - b.port) }));
+                } else {
+                  set((s) => {
+                    const servers = s.servers.filter((x) => x.port !== port);
+                    const gone = s.previewPort === port;
+                    return {
+                      servers,
+                      ...(gone ? { previewPort: servers[0]?.port ?? null, previewUrl: servers[0]?.url ?? null } : {}),
+                    };
+                  });
+                }
               });
             }
             void updateProject(pid, { openedAt: Date.now() });
+            terminalBus.clear();
             set({
               project: meta,
               status: raw.kind === "webcontainer" ? "ready" : "fallback",
@@ -587,16 +648,19 @@ export const useCodeStore = create<CodeState>()(
               wsKind: raw.kind,
               changes: [],
               changedMap: {},
-              terminal: [],
               shells: [],
+              shellState: raw.kind === "webcontainer" ? "off" : "unavailable",
+              tabs: [],
               activePath: null,
-              buffer: "",
-              savedBuffer: "",
+              extraDirs: [],
+              problems: [],
+              servers: [],
+              previewPort: null,
               previewUrl: null,
             });
             await get().refreshTree();
             const first = get().paths.includes("README.md") ? "README.md" : get().paths.includes("ATLAS.md") ? "ATLAS.md" : get().paths[0];
-            if (first) await get().selectFile(first);
+            if (first) await get().openFile(first);
 
             await afterHydration();
             // Sessions saved by the old localStorage driver join the first project opened.
@@ -623,36 +687,207 @@ export const useCodeStore = create<CodeState>()(
         async refreshTree() {
           if (!ws) return;
           const files = await ws.listFiles();
-          set({ paths: files.map((f) => f.path) });
+          const paths = files.map((f) => f.path);
+          // A folder made in the tree stops being "extra" once it has a file.
+          set((s) => ({ paths, extraDirs: s.extraDirs.filter((d) => !paths.some((p) => under(p, d))) }));
+        },
+
+        async openFile(path, line) {
+          if (!ws) return;
+          const existing = get().tabs.find((t) => t.path === path);
+          if (!existing) {
+            let tab: EditorTab;
+            if (!isTextPath(path)) {
+              tab = { path, value: "", saved: "", binary: true };
+            } else {
+              try {
+                const content = await ws.readFile(path);
+                tab = { path, value: content, saved: content };
+              } catch (e) {
+                systemNote(`Could not open ${path}: ${(e as Error).message}`, "error");
+                return;
+              }
+            }
+            set((s) => {
+              let tabs = [...s.tabs, tab];
+              // Over the limit, the oldest tab without unsaved edits closes.
+              if (tabs.length > MAX_TABS) {
+                const drop = tabs.find((t) => t.path !== path && t.value === t.saved);
+                if (drop) tabs = tabs.filter((t) => t !== drop);
+              }
+              return { tabs };
+            });
+          }
+          set({ activePath: path, ...(line ? { reveal: { path, line, nonce: Date.now() } } : {}) });
         },
 
         async selectFile(path) {
-          if (!ws) return;
-          try {
-            const content = isTextPath(path) ? await ws.readFile(path) : "(binary file)";
-            set({ activePath: path, buffer: content, savedBuffer: content });
-          } catch (e) {
-            set({ activePath: path, buffer: `// failed to read ${path}: ${(e as Error).message}`, savedBuffer: "" });
-          }
+          await get().openFile(path);
         },
 
-        setBuffer(v) {
-          set({ buffer: v });
-        },
-
-        async saveActiveFile() {
-          const { activePath, buffer, savedBuffer } = get();
-          if (!ws || !activePath || buffer === savedBuffer) return;
-          await ws.writeFile(activePath, buffer);
-          const change: ChangeRecord = { id: uid(), path: activePath, before: savedBuffer, after: buffer, tool: "editor", ts: Date.now() };
+        closeTab(path) {
           set((s) => {
-            const changes = [...s.changes, change];
-            return { savedBuffer: buffer, changes, changedMap: recomputeChanged(changes) };
+            const i = s.tabs.findIndex((t) => t.path === path);
+            if (i < 0) return {};
+            const tabs = s.tabs.filter((t) => t.path !== path);
+            const activePath = s.activePath === path ? (tabs[Math.min(i, tabs.length - 1)]?.path ?? null) : s.activePath;
+            return { tabs, activePath };
           });
+        },
+
+        setTabValue(path, value) {
+          set((s) => ({ tabs: s.tabs.map((t) => (t.path === path ? { ...t, value } : t)) }));
+        },
+
+        async saveTab(path) {
+          const target = path ?? get().activePath;
+          const tab = get().tabs.find((t) => t.path === target);
+          if (!ws || !tab || tab.binary || tab.value === tab.saved) return;
+          await ws.writeFile(tab.path, tab.value);
+          recordChange({ id: uid(), path: tab.path, before: tab.saved, after: tab.value, tool: "editor", ts: Date.now() });
+          set((s) => ({ tabs: s.tabs.map((t) => (t.path === tab.path ? { ...t, saved: tab.value } : t)) }));
+        },
+
+        async saveAll() {
+          for (const t of get().tabs) if (t.value !== t.saved) await get().saveTab(t.path);
         },
 
         async flushFiles() {
           await ws?.flush();
+        },
+
+        async createFile(input, content = "") {
+          if (!ws) return null;
+          let path: string;
+          try {
+            path = normalizeProjectPath(input);
+          } catch (e) {
+            systemNote((e as Error).message, "error");
+            return null;
+          }
+          if (await ws.exists(path)) {
+            await get().openFile(path);
+            return path;
+          }
+          await ws.writeFile(path, content);
+          recordChange({ id: uid(), path, before: null, after: content, tool: "editor", ts: Date.now() });
+          await get().refreshTree();
+          await get().openFile(path);
+          return path;
+        },
+
+        createFolder(input) {
+          let dir: string;
+          try {
+            dir = normalizeProjectPath(input);
+          } catch {
+            return;
+          }
+          set((s) => (s.extraDirs.includes(dir) ? {} : { extraDirs: [...s.extraDirs, dir] }));
+        },
+
+        async renamePath(fromInput, toInput) {
+          if (!ws) return null;
+          let from: string;
+          let to: string;
+          try {
+            from = normalizeProjectPath(fromInput);
+            to = normalizeProjectPath(toInput);
+          } catch (e) {
+            systemNote((e as Error).message, "error");
+            return null;
+          }
+          if (from === to) return to;
+          const moving = get().paths.filter((p) => under(p, from));
+          if (!moving.length) {
+            // An empty folder made in the tree.
+            set((s) => ({ extraDirs: s.extraDirs.map((d) => (d === from ? to : d)) }));
+            return to;
+          }
+          if (get().paths.some((p) => under(p, to))) {
+            systemNote(`${to} already exists.`, "error");
+            return null;
+          }
+          for (const p of moving) {
+            const target = to + p.slice(from.length);
+            const content = await ws.readRaw(p);
+            await ws.writeFile(target, content);
+            await ws.deleteFile(p);
+            const text = typeof content === "string" ? content : null;
+            recordChange({ id: uid(), path: p, before: text, after: null, tool: "editor", ts: Date.now() });
+            recordChange({ id: uid(), path: target, before: null, after: text, tool: "editor", ts: Date.now() });
+          }
+          set((s) => ({
+            tabs: s.tabs.map((t) => (under(t.path, from) ? { ...t, path: to + t.path.slice(from.length) } : t)),
+            activePath: s.activePath && under(s.activePath, from) ? to + s.activePath.slice(from.length) : s.activePath,
+          }));
+          await get().refreshTree();
+          return to;
+        },
+
+        async deletePath(input) {
+          if (!ws) return;
+          const target = input.replace(/\/+$/, "");
+          const doomed = get().paths.filter((p) => under(p, target));
+          for (const p of doomed) {
+            const before = isTextPath(p) ? await ws.readFile(p).catch(() => null) : null;
+            await ws.deleteFile(p).catch(() => {});
+            recordChange({ id: uid(), path: p, before, after: null, tool: "editor", ts: Date.now() });
+          }
+          set((s) => ({
+            extraDirs: s.extraDirs.filter((d) => !under(d, target)),
+            tabs: s.tabs.filter((t) => !under(t.path, target)),
+            activePath: s.activePath && under(s.activePath, target) ? (s.tabs.find((t) => !under(t.path, target))?.path ?? null) : s.activePath,
+          }));
+          await get().refreshTree();
+        },
+
+        async startShell(cols, rows) {
+          if (!raw || shell || get().shellState === "starting") return;
+          if (raw.kind !== "webcontainer") {
+            set({ shellState: "unavailable" });
+            return;
+          }
+          set({ shellState: "starting" });
+          try {
+            const session = await raw.openShell(onShellData, { cols, rows });
+            if (!session) {
+              set({ shellState: "unavailable" });
+              return;
+            }
+            shell = session;
+            set({ shellState: "on" });
+            void session.exit.then(() => {
+              if (shell === session) {
+                shell = null;
+                set({ shellState: "off" });
+                terminalBus.write("\r\n\x1b[2m[shell exited; press Enter to start a new one]\x1b[0m\r\n");
+              }
+            });
+          } catch (e) {
+            set({ shellState: "off" });
+            terminalBus.write(`\r\n[could not start a shell: ${(e as Error).message}]\r\n`);
+          }
+        },
+
+        shellInput(data) {
+          if (!shell) return;
+          if (/[\r\n]/.test(data)) shellTyped = true;
+          shell.write(data);
+        },
+
+        shellResize(cols, rows) {
+          shell?.resize(cols, rows);
+        },
+
+        async restartShell() {
+          shell?.kill();
+          shell = null;
+          set({ shellState: "off" });
+        },
+
+        clearTerminal() {
+          terminalBus.clear();
         },
 
         async runTask(rawGoal, keyHeaders) {
@@ -676,14 +911,17 @@ export const useCodeStore = create<CodeState>()(
           const tmpl = matchTemplateInput(typed);
           const goal = typed.startsWith("/init") ? INIT_GOAL : tmpl ? expandTemplate(tmpl.template, tmpl.arg) : typed;
 
+          // Unsaved edits in the editor are the user's latest word: save them
+          // first, or the agent edits a file the user is still changing.
+          await get().saveAll();
+
           steeringBuf = [];
           const turnId = uid();
-          const changeMark = get().changes.length;
-          set({ running: true, runCostUsd: 0, runTokens: 0, report: null, pendingChangeSet: null });
+          const turnVerdicts: Verdict[] = [];
+          set({ running: true, runCostUsd: 0, runTokens: 0, report: null, problems: [] });
 
           // Checkpoint before anything changes: the files, and how far the
           // conversation had got.
-          let checkpointId: string | null = null;
           try {
             await w.flush();
             await w.reconcile();
@@ -697,7 +935,6 @@ export const useCodeStore = create<CodeState>()(
               historyLength: get().history.length,
             });
             await saveCheckpoint(cp);
-            checkpointId = cp.id;
             await refreshCheckpoints();
           } catch (e) {
             systemNote(`No checkpoint for this turn: ${(e as Error).message}`, "error");
@@ -875,6 +1112,9 @@ export const useCodeStore = create<CodeState>()(
                         runCostUsd: s.runCostUsd + messageCostUsd(ev.modelId, ev.promptTokens, ev.completionTokens),
                       }));
                       break;
+                    case "context":
+                      set({ contextChars: ev.chars });
+                      break;
                     case "tool_start":
                       pushTrace({ kind: "tool", id: ev.id, name: ev.name, args: ev.args, status: "running" });
                       break;
@@ -903,12 +1143,9 @@ export const useCodeStore = create<CodeState>()(
                           return { changes, changedMap: recomputeChanged(changes) };
                         });
                         void get().refreshTree();
+                        void syncTabs(recs.map((r) => r.path));
                         const last = recs[recs.length - 1];
-                        if (last.path === get().activePath && last.after !== null) {
-                          set({ buffer: last.after, savedBuffer: last.after });
-                        } else if (last.after !== null) {
-                          void get().selectFile(last.path);
-                        }
+                        if (last.after !== null) void get().openFile(last.path);
                       }
                       break;
                     case "todos":
@@ -919,6 +1156,10 @@ export const useCodeStore = create<CodeState>()(
                       break;
                     case "verdict":
                       pushTrace({ kind: "verdict", id: uid(), verdict: ev.verdict });
+                      // Each round of checks replaces the last.
+                      if (turnVerdicts.length && turnVerdicts.some((v) => v.command === ev.verdict.command)) turnVerdicts.length = 0;
+                      turnVerdicts.push(ev.verdict);
+                      set({ problems: problemsFromVerdicts(turnVerdicts, get().paths) });
                       break;
                     case "mode":
                       set({ mode: ev.mode });
@@ -927,7 +1168,7 @@ export const useCodeStore = create<CodeState>()(
                       pushTrace({ kind: "review", id: uid(), outcome: ev.outcome, text: ev.text, modelId: ev.modelId });
                       break;
                     case "done":
-                      set({ report: ev.report });
+                      set({ report: ev.report, problems: problemsFromVerdicts(ev.report.verdicts, get().paths) });
                       pushTrace({ kind: "report", id: uid(), report: ev.report });
                       break;
                     case "error":
@@ -939,13 +1180,6 @@ export const useCodeStore = create<CodeState>()(
             );
 
             set({ history: [...history, ...(result.messages as RouterMsg[])] });
-
-            // The turn's edits, reviewable hunk by hunk until the next turn.
-            if (checkpointId && result.report.files.length) {
-              const sinceTurn = get().changes.slice(changeMark).filter((c) => c.tool !== "editor");
-              const cs = buildChangeSet(uid(), turnId, checkpointId, shortLabel(typed), sinceTurn);
-              if (cs.hunks.length) set({ pendingChangeSet: cs });
-            }
           } catch (e) {
             if ((e as Error).name !== "AbortError") systemNote((e as Error).message, "error");
           } finally {
@@ -959,7 +1193,7 @@ export const useCodeStore = create<CodeState>()(
             questionResolve = null;
             abortCtrl = null;
             await w.flush().catch(() => {});
-            await syncOpenFile();
+            await syncTabs();
             await persistSession();
           }
         },
@@ -980,7 +1214,11 @@ export const useCodeStore = create<CodeState>()(
         clearConversation() {
           seen = new Set();
           memoryShown = new Set();
-          set({ trace: [], events: [], history: [], todos: [], report: null, sessionId: null, pendingChangeSet: null });
+          set({ trace: [], events: [], history: [], todos: [], report: null, sessionId: null, contextChars: 0 });
+        },
+
+        killShell(id) {
+          shells?.kill(id);
         },
 
         handoff() {
@@ -1011,27 +1249,52 @@ export const useCodeStore = create<CodeState>()(
           await get().runTask(goal, keyHeaders);
         },
 
-        async runManualCommand(cmd) {
-          if (!ws || !shells || !cmd.trim()) return;
-          const command = cmd.trim();
-          // A dev server typed by hand must not hold the terminal hostage.
-          if (/^(npm|pnpm|yarn)\s+(run\s+)?(dev|start|serve|preview)\b|^npx\s+(vite|serve|http-server)|^node\s+\S*server/.test(command)) {
-            await shells.start(command);
-            return;
+        reviewFiles() {
+          return netChanges(get().changes);
+        },
+
+        async readCurrent(path) {
+          if (!ws || !isTextPath(path)) return null;
+          return ws.readFile(path).catch(() => null);
+        },
+
+        async revertHunks(path, hunkIndexes) {
+          if (!ws) return;
+          const net = netChanges(get().changes).find((n) => n.path === path);
+          if (!net) return;
+          const current = await ws.readFile(path).catch(() => null);
+          const before = net.before ?? "";
+          const hunks = splitHunks(path, before, current ?? "");
+          for (const i of hunkIndexes) if (hunks[i]) hunks[i].accepted = false;
+          const next = applyHunkDecisions(before, hunks);
+          if (net.before === null && hunks.every((h) => !h.accepted)) {
+            await ws.deleteFile(path).catch(() => {});
+            recordChange({ id: uid(), path, before: current, after: null, tool: "restore", ts: Date.now() });
+          } else {
+            await ws.writeFile(path, next);
+            recordChange({ id: uid(), path, before: current, after: next, tool: "restore", ts: Date.now() });
           }
-          appendTerminal(`$ ${command}\n`);
-          const res = await ws.exec(command, appendTerminal, MANUAL_CMD_TIMEOUT);
-          appendTerminal(res.timedOut ? `[timed out]\n` : res.code !== 0 ? `[exit ${res.code}]\n` : "");
           await get().refreshTree();
-          await syncOpenFile();
+          await syncTabs([path]);
         },
 
-        killShell(id) {
-          shells?.kill(id);
+        async revertFile(path) {
+          if (!ws) return;
+          const net = netChanges(get().changes).find((n) => n.path === path);
+          if (!net) return;
+          const current = await ws.readFile(path).catch(() => null);
+          if (net.before === null) await ws.deleteFile(path).catch(() => {});
+          else await ws.writeFile(path, net.before);
+          recordChange({ id: uid(), path, before: current, after: net.before, tool: "restore", ts: Date.now() });
+          await get().refreshTree();
+          await syncTabs([path]);
         },
 
-        clearTerminal() {
-          set({ terminal: [] });
+        acceptChanges(paths) {
+          set((s) => {
+            const changes = paths ? s.changes.filter((c) => !paths.includes(c.path)) : [];
+            return { changes, changedMap: recomputeChanged(changes) };
+          });
         },
 
         async revertChange(id) {
@@ -1045,7 +1308,7 @@ export const useCodeStore = create<CodeState>()(
             return { changes, changedMap: recomputeChanged(changes) };
           });
           await get().refreshTree();
-          await syncOpenFile();
+          await syncTabs([change.path]);
         },
 
         async rewind(checkpointId, what) {
@@ -1062,9 +1325,9 @@ export const useCodeStore = create<CodeState>()(
             for (const p of plan.remove) await ws.deleteFile(p).catch(() => {});
             for (const [p, c] of Object.entries(plan.write)) await ws.writeFile(p, c);
             await ws.flush();
-            set({ changes: [], changedMap: {}, pendingChangeSet: null });
+            set({ changes: [], changedMap: {}, problems: [] });
             await get().refreshTree();
-            await syncOpenFile();
+            await syncTabs();
           }
           if (what !== "code") {
             const cut = cp.turnId ? rewindConversation(get().trace, get().history, cp.turnId, cp.historyLength) : null;

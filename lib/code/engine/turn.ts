@@ -84,6 +84,8 @@ export type CodeEvent =
   /** Tokens spent outside the main transcript (sub-agents, the reviewer). */
   | { type: "usage"; promptTokens?: number; completionTokens?: number; modelId: string }
   | { type: "todos"; todos: Todo[] }
+  /** How much the main model is being sent this round, in characters. */
+  | { type: "context"; chars: number }
   | { type: "status"; text: string; tone?: "info" | "error" }
   | { type: "verdict"; verdict: Verdict }
   | { type: "mode"; mode: PermissionMode }
@@ -537,6 +539,9 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
               break;
             case "text":
               onEvent({ type: "text", id: asstId, delta: ev.delta });
+              break;
+            case "context":
+              onEvent({ type: "context", chars: ev.chars });
               break;
             case "thinking":
               onEvent({ type: "reasoning", id: asstId, delta: ev.delta });

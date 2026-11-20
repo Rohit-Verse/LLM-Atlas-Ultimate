@@ -43,6 +43,14 @@ export interface ProcessHandle {
   kill(): void;
 }
 
+/** An interactive shell on a pseudo-terminal: what the user types into. */
+export interface ShellSession {
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  kill(): void;
+  exit: Promise<number>;
+}
+
 export interface Workspace {
   readonly kind: "webcontainer" | "memory";
   listFiles(): Promise<FileEntry[]>;
@@ -68,6 +76,13 @@ export interface Workspace {
   killActive(): void;
   /** Dev servers coming up inside the workspace. No-op without a runtime. */
   onServerReady(cb: (port: number, url: string) => void): void;
+  /** Ports opening and closing. No-op without a runtime. */
+  onPort(cb: (port: number, type: "open" | "close", url: string) => void): void;
+  /**
+   * Start an interactive shell. Output is raw terminal data (ANSI kept) for a
+   * terminal emulator. Null when there is no runtime.
+   */
+  openShell(onData: (data: string) => void, size: { cols: number; rows: number }): Promise<ShellSession | null>;
 }
 
 export const MAX_FILE_BYTES = 2_000_000;
@@ -216,6 +231,22 @@ class WebContainerWorkspace implements Workspace {
   onServerReady(cb: (port: number, url: string) => void) {
     this.wc.on("server-ready", (port, url) => cb(port, url));
   }
+
+  onPort(cb: (port: number, type: "open" | "close", url: string) => void) {
+    this.wc.on("port", (port, type, url) => cb(port, type, url));
+  }
+
+  async openShell(onData: (data: string) => void, size: { cols: number; rows: number }): Promise<ShellSession> {
+    const proc = await this.wc.spawn("jsh", { terminal: size });
+    proc.output.pipeTo(new WritableStream<string>({ write: (d) => onData(d) })).catch(() => {});
+    const input = proc.input.getWriter();
+    return {
+      write: (data) => void input.write(data).catch(() => {}),
+      resize: (cols, rows) => proc.resize({ cols, rows }),
+      kill: () => proc.kill(),
+      exit: proc.exit,
+    };
+  }
 }
 
 // ── In-memory backend ────────────────────────────────────────────────────────
@@ -285,6 +316,12 @@ class MemoryWorkspace implements Workspace {
   killActive() {}
 
   onServerReady() {}
+
+  onPort() {}
+
+  async openShell(): Promise<null> {
+    return null;
+  }
 }
 
 // ── Boot ─────────────────────────────────────────────────────────────────────
