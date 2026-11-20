@@ -38,7 +38,7 @@ import { startRun, type OrchestraRun } from "@/lib/orchestra/trace";
  * it one here is what makes the Agents and Log rail tabs show anything real.
  *
  * Everything that touches the world is a parameter, so the loop is testable with
- * fakes - the same seam `TaskPorts` uses in `lib/engine/ports.ts`.
+ * fakes - the same seam `CodeTurnPorts` uses in `lib/code/engine/turn.ts`.
  */
 
 export interface SessionTurn {

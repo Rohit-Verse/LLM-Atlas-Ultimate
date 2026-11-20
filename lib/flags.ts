@@ -11,22 +11,6 @@ export interface FlagDef {
 }
 
 export const FLAG_DEFS = {
-  taskLoop: {
-    label: "Task Loop",
-    description:
-      "Closed-loop autonomy in Atlas Code: intake → explore → plan → execute → verify → self-correct → review → deliver.",
-    defaultOn: false,
-  },
-  changeSets: {
-    label: "Change sets",
-    description: "Group agent edits into atomic change sets with per-hunk review.",
-    defaultOn: false,
-  },
-  atlasMdLearning: {
-    label: "ATLAS.md learning",
-    description: "After a task, the agent proposes durable conventions for ATLAS.md as an approvable diff.",
-    defaultOn: false,
-  },
   chatEscalation: {
     label: "Chat → Code escalation",
     description: "Promote a chat (context, attachments, artifacts) into an Atlas Code task.",

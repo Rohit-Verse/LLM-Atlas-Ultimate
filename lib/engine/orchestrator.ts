@@ -34,7 +34,7 @@ export const BUILTIN_ROLES: Record<string, AgentRole> = {
     maxIterations: 10,
     builtin: true,
     prompt:
-      "You are an IMPLEMENTER subagent: apply exactly the change described, smallest-diff-first, read before editing, verify with run_command where cheap. Report what changed and how it was verified.",
+      "You are an IMPLEMENTER subagent: apply exactly the change described, smallest-diff-first, read before editing, verify with bash where cheap. Report what changed and how it was verified.",
   },
   tester: {
     id: "tester",

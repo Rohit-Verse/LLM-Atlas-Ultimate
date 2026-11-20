@@ -5,7 +5,7 @@ import { MAX_PROMPT_ERRORS, type Triage } from "./artifact-verify";
 /**
  * Deciding whether to spend another model turn on a broken artifact.
  *
- * Modelled on the engine's self-correct loop (lib/engine/task-loop.ts), and
+ * Modelled on Code's verify-and-fix loop (lib/code/engine/turn.ts), and
  * borrowing its one genuinely load-bearing rule: **retrying an identical strategy
  * against an identical failure is prohibited**. Without it a "bounded" loop is
  * only bounded by its attempt cap, and it will spend every attempt re-sending a

@@ -32,6 +32,9 @@ import { useResizableSurface, type PanelSpec } from "@/lib/hooks/use-panel-resiz
 import { CODE_AGENT, CODE_CENTER_MIN, CODE_EDITOR_MIN, CODE_EXPLORER, CODE_TERMINAL } from "@/lib/panels";
 import { cn } from "@/lib/utils";
 import { popEscalation } from "@/lib/chat/escalate";
+import { ProjectBar } from "@/components/code/project-bar";
+import { Toaster } from "@/components/ui/toast";
+import { AppLink } from "@/components/nav/app-link";
 
 const LANG: Record<string, string> = {
   ts: "typescript", tsx: "typescript", js: "javascript", mjs: "javascript",
@@ -74,7 +77,7 @@ function useCrossOriginIsolationReload(): boolean {
   return decided;
 }
 
-export function CodeClient() {
+export function CodeClient({ projectId }: { projectId: string }) {
   const keyHeaders = useUserKeyHeaders();
 
   // Selected field-by-field rather than `useCodeStore()`. The store also holds
@@ -182,8 +185,15 @@ export function CodeClient() {
   const escalationHandled = React.useRef(false);
 
   React.useEffect(() => {
-    if (isolationDecided) boot();
-  }, [isolationDecided, boot]);
+    if (isolationDecided) void boot(projectId);
+  }, [isolationDecided, boot, projectId]);
+
+  // Writes are batched on a short timer; push them out before the tab goes.
+  React.useEffect(() => {
+    const flush = () => void useCodeStore.getState().flushFiles();
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, []);
 
   React.useEffect(() => {
     if (status !== "ready" && status !== "fallback") return;
@@ -252,6 +262,7 @@ export function CodeClient() {
       ref={rootRef}
       className="-mb-24 flex h-[calc(100dvh-4rem)] overflow-hidden pb-16 lg:mb-0 lg:pb-0"
     >
+      <Toaster />
       {/* File tree. The width lives in a CSS var so a drag can update it
           without re-rendering this tree, Monaco and the agent timeline; the
           fallback is the 13rem it used to be hardcoded to. The right border is
@@ -261,10 +272,18 @@ export function CodeClient() {
         data-collapsed={explorer.collapsed}
         className="atlas-panel hidden w-[var(--atlas-code-explorer,13rem)] shrink-0 flex-col overflow-hidden bg-surface/40 md:flex"
       >
+        <ProjectBar />
         <div className="min-h-0 flex-1 overflow-y-auto">
           {status === "booting" || status === "idle" ? (
             <div className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" /> booting…
+              <Loader2 className="size-3.5 animate-spin" /> starting…
+            </div>
+          ) : status === "missing" ? (
+            <div className="space-y-2 px-3 py-4 text-xs text-muted-foreground">
+              <p>This project is not in this browser. Projects are stored locally, per browser.</p>
+              <AppLink href="/code" className="text-action underline-offset-2 hover:underline">
+                All projects
+              </AppLink>
             </div>
           ) : (
             <FileTree
@@ -280,7 +299,7 @@ export function CodeClient() {
         </div>
         {status === "fallback" && (
           <div className="border-t border-border p-2 text-2xs text-amber" title={bootNote}>
-            Limited mode: in-memory FS, no shell. Python still works.
+            Limited mode: no shell in this browser. Files are still saved, and Python works.
           </div>
         )}
       </aside>

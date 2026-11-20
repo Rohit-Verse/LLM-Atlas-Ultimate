@@ -1,0 +1,282 @@
+import { describe, expect, it } from "vitest";
+import type { LoopMessage, WireEvent } from "@/lib/agent-core/loop";
+import { BUILTIN_ROLES } from "@/lib/engine/orchestrator";
+import { createMemoryWorkspace, type Workspace } from "../workspace";
+import { ShellManager } from "../tools/shells";
+import { runCodeTurn, type CodeEvent, type CodeTurnOptions, type CodeTurnPorts } from "./turn";
+import type { PermissionMode } from "./permissions";
+import { buildRepoMap, buildSystemPrompt, expandMentions, findMentions, symbolsOf } from "./context";
+import { netChanges, reviewOutcome, unifiedDiff } from "./review";
+
+// A whole turn through the engine, with a scripted model and a fake shell.
+
+type Round = WireEvent[] | ((messages: LoopMessage[], model: string) => WireEvent[]);
+
+function scripted(rounds: Round[]) {
+  const calls: { model: string; messages: LoopMessage[] }[] = [];
+  let i = 0;
+  const stream = (model: string, messages: LoopMessage[]) => {
+    calls.push({ model, messages: JSON.parse(JSON.stringify(messages)) });
+    const r = rounds[Math.min(i++, rounds.length - 1)];
+    const events = typeof r === "function" ? r(messages, model) : r;
+    return (async function* () {
+      for (const e of events) yield e;
+    })();
+  };
+  return { stream, calls };
+}
+
+const call = (id: string, name: string, args: unknown): WireEvent => ({
+  type: "tool_call",
+  id,
+  name,
+  arguments: JSON.stringify(args),
+});
+const say = (text: string): WireEvent[] => [{ type: "delta", text }, { type: "done", finishReason: "stop" }];
+
+/** A memory workspace whose shell runs `npm test` by checking a file. */
+function shellWorkspace(files: Record<string, string>, test: (ws: Workspace) => Promise<boolean>): Workspace {
+  const ws = createMemoryWorkspace(files);
+  ws.exec = async (cmd) => {
+    if (cmd === "npm test") return (await test(ws)) ? { code: 0, output: "ok" } : { code: 1, output: "AssertionError: expected 3, got 2\n    at test.js:4:1" };
+    return { code: 0, output: "" };
+  };
+  return ws;
+}
+
+const PKG = JSON.stringify({ scripts: { test: "node test.js" } });
+
+function setup(
+  ws: Workspace,
+  rounds: Round[],
+  over: Partial<CodeTurnOptions> & { initialMode?: PermissionMode } = {},
+  portsOver: Partial<CodeTurnPorts> = {},
+) {
+  const { initialMode, ...rest } = over;
+  const s = scripted(rounds);
+  const events: CodeEvent[] = [];
+  let mode: PermissionMode = initialMode ?? "auto";
+  let n = 0;
+  const ports: CodeTurnPorts = {
+    stream: (model, messages) => s.stream(model, messages),
+    ws,
+    shells: new ShellManager(() => ws),
+    seen: new Set(),
+    memoryShown: new Set(),
+    costOf: (_m, p = 0, c = 0) => (p + c) / 1_000_000,
+    uid: () => `u${++n}`,
+    ...portsOver,
+  };
+  const opts: CodeTurnOptions = {
+    message: "make add() correct",
+    history: [],
+    system: "sys",
+    projectName: "demo",
+    modelId: "main-model",
+    getMode: () => mode,
+    setMode: (m) => (mode = m),
+    policy: {},
+    hooks: [],
+    roles: BUILTIN_ROLES,
+    verify: true,
+    review: false,
+    signal: new AbortController().signal,
+    onEvent: (e) => events.push(e),
+    ...rest,
+  };
+  return { run: () => runCodeTurn(ports, opts), events, calls: s.calls, getMode: () => mode };
+}
+
+describe("runCodeTurn", () => {
+  it("edits, runs the project's checks, and reports a verified change", async () => {
+    const ws = shellWorkspace({ "package.json": PKG, "add.js": "export const add = (a, b) => a - b;\n" }, async (w) =>
+      (await w.readFile("add.js")).includes("a + b"),
+    );
+    const t = setup(ws, [
+      [call("c1", "read_file", { path: "add.js" }), { type: "done", finishReason: "tool_calls" }],
+      [call("c2", "edit_file", { path: "add.js", old_string: "a - b", new_string: "a + b" }), { type: "done" }],
+      say("Fixed add()."),
+    ]);
+    const r = await t.run();
+    expect(r.ok).toBe(true);
+    expect(r.report.files).toEqual([{ path: "add.js", kind: "modified" }]);
+    expect(r.report.verification).toBe("passed");
+    expect(r.report.verdicts[0]).toMatchObject({ command: "npm test", pass: true });
+    expect(t.events.some((e) => e.type === "done")).toBe(true);
+    // What goes back into history: the user turn, the tool rounds and the answer.
+    expect(r.messages[0]).toEqual({ role: "user", content: "make add() correct" });
+    expect(r.messages[r.messages.length - 1]).toEqual({ role: "assistant", content: "Fixed add()." });
+  });
+
+  it("feeds a failed check back, and the agent fixes it", async () => {
+    const ws = shellWorkspace({ "package.json": PKG, "add.js": "export const add = (a, b) => a - b;\n" }, async (w) =>
+      (await w.readFile("add.js")).includes("a + b"),
+    );
+    const t = setup(ws, [
+      [call("c1", "read_file", { path: "add.js" }), { type: "done" }],
+      [call("c2", "edit_file", { path: "add.js", old_string: "a - b", new_string: "a * b" }), { type: "done" }],
+      say("Done."),
+      (messages) => {
+        // The failure reached the model, with the evidence.
+        const last = messages[messages.length - 1];
+        expect(String(last.content)).toContain("AssertionError");
+        return [call("c3", "edit_file", { path: "add.js", old_string: "a * b", new_string: "a + b" }), { type: "done" }];
+      },
+      say("Fixed it properly."),
+    ]);
+    const r = await t.run();
+    expect(r.report.fixAttempts).toBe(1);
+    expect(r.report.verification).toBe("passed");
+    expect(await ws.readFile("add.js")).toContain("a + b");
+  });
+
+  it("says unverified when the project has no checks", async () => {
+    const ws = createMemoryWorkspace({});
+    const t = setup(ws, [[call("c1", "write_file", { path: "a.txt", content: "hi" }), { type: "done" }], say("Wrote it.")]);
+    const r = await t.run();
+    expect(r.report.verification).toBe("unverified");
+  });
+
+  it("refuses edits in plan mode until the plan is approved, then carries on", async () => {
+    const ws = createMemoryWorkspace({});
+    let asked = "";
+    const t = setup(
+      ws,
+      [
+        [call("c1", "write_file", { path: "a.txt", content: "x" }), { type: "done" }],
+        (messages) => {
+          expect(String(messages[messages.length - 1].content)).toContain("plan mode");
+          return [call("c2", "exit_plan_mode", { plan: "1. write a.txt" }), { type: "done" }];
+        },
+        [call("c3", "write_file", { path: "a.txt", content: "x" }), { type: "done" }],
+        say("Done."),
+      ],
+      { initialMode: "plan" },
+      { approvePlan: async (plan) => ((asked = plan), { approved: true, mode: "acceptEdits" }) },
+    );
+    const r = await t.run();
+    expect(asked).toBe("1. write a.txt");
+    expect(t.getMode()).toBe("acceptEdits");
+    expect(await ws.readFile("a.txt")).toBe("x");
+    expect(t.events).toContainEqual({ type: "mode", mode: "acceptEdits" });
+    expect(r.report.files).toHaveLength(1);
+  });
+
+  it("asks before a command in ask mode, and a refusal reaches the model", async () => {
+    const ws = createMemoryWorkspace({});
+    const asked: string[] = [];
+    const t = setup(
+      ws,
+      [
+        [call("c1", "bash", { command: "rm -r src" }), { type: "done" }],
+        (messages) => {
+          expect(String(messages[messages.length - 1].content)).toContain("declined");
+          return say("OK, I left it.");
+        },
+      ],
+      { initialMode: "ask", verify: false },
+      { requestApproval: async (name) => (asked.push(name), false) },
+    );
+    await t.run();
+    expect(asked).toEqual(["bash"]);
+  });
+
+  it("runs read-only sub-agents and charges their spend to the turn", async () => {
+    const ws = createMemoryWorkspace({ "a.js": "export function a() {}\n" });
+    const t = setup(
+      ws,
+      [
+        [
+          call("t1", "task", { prompt: "map the exports", subagent_type: "explorer" }),
+          call("t2", "task", { prompt: "find tests", subagent_type: "explorer" }),
+          { type: "done" },
+        ],
+        // Both sub-agents answer at once.
+        [{ type: "usage", promptTokens: 1000, completionTokens: 0 }, ...say("a.js exports a().")],
+        [{ type: "usage", promptTokens: 1000, completionTokens: 0 }, ...say("No tests.")],
+        say("Summary: one export, no tests."),
+      ],
+      { verify: false },
+    );
+    const r = await t.run();
+    const results = t.events.filter((e) => e.type === "tool_done").map((e) => (e as { result: string }).result);
+    expect(results.sort()).toEqual(["No tests.", "a.js exports a()."]);
+    expect(r.report.tokens).toBeGreaterThanOrEqual(2000);
+  });
+
+  it("sends the real diff to a reviewer on its own model", async () => {
+    const ws = createMemoryWorkspace({});
+    let reviewerSaw = "";
+    const t = setup(
+      ws,
+      [
+        [call("c1", "write_file", { path: "a.js", content: "export const x = 1;\n" }), { type: "done" }],
+        say("Added x."),
+        (messages, model) => {
+          expect(model).toBe("reviewer-model");
+          reviewerSaw = String(messages[1].content);
+          return say("Looks right.\nREVIEW: pass");
+        },
+      ],
+      { review: true, verify: false, reviewerModelId: "reviewer-model" },
+    );
+    const r = await t.run();
+    expect(reviewerSaw).toContain("+++ b/a.js");
+    expect(reviewerSaw).toContain("+export const x = 1;");
+    expect(r.report.review?.outcome).toBe("pass");
+  });
+});
+
+describe("context", () => {
+  it("finds the names a file defines", () => {
+    expect(symbolsOf("a.ts", "export function foo() {}\nexport const bar = 1;\nclass Baz {}")).toEqual(["foo", "bar", "Baz"]);
+    expect(symbolsOf("m.py", "def run():\n  pass\nclass Job:\n  pass")).toEqual(["run", "Job"]);
+    expect(symbolsOf("m.go", "func (s *S) Serve() {}\ntype S struct{}")).toEqual(["Serve", "S"]);
+  });
+
+  it("fits the repo map to its budget, dropping symbols before paths", () => {
+    const files = Array.from({ length: 30 }, (_, i) => ({ path: `src/deep/f${i}.ts`, content: "export function longName() {}" }));
+    expect(buildRepoMap(files, 10_000)).toContain("longName");
+    const tight = buildRepoMap(files, 600);
+    expect(tight).not.toContain("longName");
+    expect(tight).toContain("src/deep/f0.ts");
+    expect(buildRepoMap(files, 100)).toContain("more files");
+  });
+
+  it("attaches @-mentioned files and directories", async () => {
+    const paths = ["src/a.ts", "src/b.ts", "README.md"];
+    expect(findMentions("look at @src/a.ts and @src, not foo@bar.com", paths)).toEqual(["src/a.ts", "src"]);
+    const r = await expandMentions("fix @src/a.ts", paths, async () => "line one\nline two");
+    expect(r.attached).toEqual(["src/a.ts"]);
+    expect(r.content).toContain('<file path="src/a.ts" lines="2">');
+    expect(r.content).toContain("   1\tline one");
+  });
+
+  it("puts the mode, notes and map in the system prompt", () => {
+    const p = buildSystemPrompt({ projectName: "demo", runtime: "webcontainer", mode: "plan", notes: "Use pnpm.", repoMap: "a.ts" });
+    expect(p).toContain("PLAN");
+    expect(p).toContain("Use pnpm.");
+    expect(p).toContain("# Repository map");
+  });
+});
+
+describe("review helpers", () => {
+  it("nets a file edited several times, and drops one that ended where it began", () => {
+    const rec = (path: string, before: string | null, after: string | null, ts: number) => ({ id: `${ts}`, path, before, after, tool: "edit_file" as const, ts });
+    expect(
+      netChanges([rec("a", "1", "2", 1), rec("a", "2", "3", 2), rec("b", "x", "y", 3), rec("b", "y", "x", 4)]),
+    ).toEqual([{ path: "a", before: "1", after: "3" }]);
+  });
+
+  it("renders a unified diff with hunk headers", () => {
+    const d = unifiedDiff("f.js", "a\nb\nc\nd\ne\nf\ng\nh\ni\nj", "a\nb\nc\nd\nE\nf\ng\nh\ni\nj", 1);
+    expect(d).toContain("--- a/f.js\n+++ b/f.js\n@@ -4,3 +4,3 @@\n d\n-e\n+E\n f");
+    expect(unifiedDiff("n.js", null, "x")).toContain("--- /dev/null");
+  });
+
+  it("reads the reviewer's verdict", () => {
+    expect(reviewOutcome("fine\nREVIEW: pass")).toBe("pass");
+    expect(reviewOutcome("REVIEW: concerns")).toBe("concerns");
+    expect(reviewOutcome("no verdict")).toBe("concerns");
+  });
+});

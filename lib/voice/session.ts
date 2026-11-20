@@ -5,7 +5,7 @@ import { DEFAULT_ENDPOINT, initEndpoint, open, step, type EndpointConfig, type E
  *
  * Dictation is one state; a conversation is five, and the transitions between
  * them are where every irritating voice interface goes wrong. Written as a pure
- * reducer plus a driver, in the shape of `lib/engine/task-loop.ts`, so the
+ * reducer plus a driver, so the
  * transitions can be tested against event traces without a microphone, a model
  * or an audio device.
  *

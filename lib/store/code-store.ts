@@ -1,62 +1,82 @@
 "use client";
 
+/**
+ * The Atlas Code workspace store: one open project, its files, its terminal,
+ * and the agent conversation about it.
+ *
+ * The turn itself is `lib/code/engine/turn.ts`. This store supplies its ports
+ * (the persisted workspace, the router stream, approvals, questions, plan
+ * approval) and turns its events into the timeline the panels render.
+ *
+ * What is persisted, and where:
+ *  - the project's files: `atlas-code` IndexedDB, written through on every
+ *    change (`lib/code/project/persist.ts`);
+ *  - a checkpoint at the start of every turn: the same database;
+ *  - conversations: the same database, per project;
+ *  - preferences (model, permission mode, overrides, hooks, review): here,
+ *    through zustand's localStorage persistence.
+ */
+
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { getWorkspace, isTextPath, type Workspace } from "@/lib/code/workspace";
-import { runAgent } from "@/lib/code/agent";
+import { persistWorkspace, type PersistedWorkspace } from "@/lib/code/project/persist";
 import {
-  DEFAULT_POLICY,
+  applyFileChanges,
+  getCheckpoint,
+  getProject,
+  listCheckpoints,
+  readProjectFiles,
+  saveCheckpoint,
+  deleteCheckpoints,
+  updateProject,
+  type ProjectMeta,
+} from "@/lib/code/project/repo";
+import { captureCheckpoint, planRestore, rewindConversation } from "@/lib/code/project/checkpoint";
+import { needsInstall } from "@/lib/code/project/templates";
+import { runPython } from "@/lib/code/pyodide";
+import { ShellManager, type ShellInfo } from "@/lib/code/tools/shells";
+import type { ChangeRecord } from "@/lib/code/tools";
+import { runCodeTurn, type PlanDecision, type Todo, type TurnReport } from "@/lib/code/engine/turn";
+import { buildRepoMap, buildSystemPrompt, expandMentions } from "@/lib/code/engine/context";
+import { loadExternalTools } from "@/lib/code/engine/external";
+import { netChanges } from "@/lib/code/engine/review";
+import {
   DEFAULT_HOOKS,
-  type ToolPolicy,
-  type PolicyDecision,
+  migrateHooks,
   type Hook,
-} from "@/lib/code/policy";
-import { codeSessionsRepo, type CodeSessionMeta } from "@/lib/code/sessions";
+  type PermissionMode,
+  type PolicyDecision,
+  type ToolPolicy,
+} from "@/lib/code/engine/permissions";
+import { codeSessions, takeLegacySessions, type CodeSessionMeta } from "@/lib/code/sessions";
 import { getModelById } from "@/lib/catalog";
 import type { ChatMessage as RouterMsg } from "@/lib/router";
-import type { ChangeRecord } from "@/lib/code/tools";
+import type { LoopMessage, WireEvent } from "@/lib/agent-core/loop";
 import type { TermLine } from "@/components/code/terminal";
-import type { ChangeSet, Hunk, LegacyUiEvent, TaskState, Todo, TraceEvent } from "@/lib/engine/types";
+import type { ChangeSet, Hunk, LegacyUiEvent, TraceEvent } from "@/lib/engine/types";
 import { applyHunkDecisions, buildChangeSet } from "@/lib/engine/changeset";
-import {
-  appendTrace,
-  liftUiEventsToTrace,
-  patchTraceEvent,
-  projectUiEvents,
-  type TraceInput,
-} from "@/lib/engine/trace";
-import { runTaskLoop } from "@/lib/engine/task-loop";
-import type { AgentPhaseResult, AgentPhaseRun, TaskPorts } from "@/lib/engine/ports";
-import {
-  buildHandoffBrief,
-  compactHistory,
-  estimateTokens,
-  taskFactBlock,
-} from "@/lib/engine/context";
+import { appendTrace, patchTraceEvent, projectUiEvents, type TraceInput } from "@/lib/engine/trace";
+import { buildHandoffBrief, compactHistory, estimateTokens } from "@/lib/engine/context";
 import { mergeRoles, type AgentRole } from "@/lib/engine/orchestrator";
 import { expandTemplate, matchTemplateInput } from "@/lib/engine/templates";
-import { isEnabled } from "@/lib/store/flags-store";
 import { messageCostUsd } from "@/lib/chat/cost";
 import { postSSE } from "@/lib/sse-client";
-import type { AgentUiEvent } from "@/lib/code/agent";
+import { outputBudget } from "@/lib/chat/continuation";
+import { useKeysStore } from "@/lib/store/keys-store";
+import { useSettingsStore } from "@/lib/store/settings-store";
+import { formatArgsForReview } from "@/lib/mcp/approval";
 
-export type WsStatus = "idle" | "booting" | "ready" | "fallback" | "error";
+export type WsStatus = "idle" | "booting" | "ready" | "fallback" | "missing" | "error";
 
-/** The agent panel's working mode — plan proposes, agent executes. */
-export type AgentMode = "agent" | "plan";
-
-/**
- * Depth v2: the trace (TraceEvent[]) is the source of truth; `UiEvent` is the
- * legacy projection the components render. The shape is unchanged from pre-v2
- * (it now lives in lib/engine/types.ts).
- */
 export type UiEvent = LegacyUiEvent;
 
-export interface Checkpoint {
+export interface CheckpointMeta {
   id: string;
   label: string;
   ts: number;
-  files: Record<string, string>;
+  turnId: string | null;
+  sessionId: string | null;
 }
 
 const uid = () =>
@@ -64,21 +84,25 @@ const uid = () =>
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-const MAX_CHECKPOINTS = 12;
-const MAX_SNAPSHOT_FILE = 200_000;
-const MANUAL_CMD_TIMEOUT = 300_000; // dev servers etc. get 5 minutes
+const MANUAL_CMD_TIMEOUT = 300_000;
+const MAX_MAP_FILES = 400;
+const MAX_MAP_FILE_BYTES = 100_000;
 
 interface CodeState {
   status: WsStatus;
   bootNote: string;
   wsKind: "webcontainer" | "memory" | null;
+  project: ProjectMeta | null;
 
-  /** Event-sourced trace — the single source of truth for the timeline. */
   trace: TraceEvent[];
-  /** Projection of `trace` for the pre-v2 components (kept in lockstep). */
+  /** Projection of `trace` for the row components (kept in lockstep). */
   events: UiEvent[];
   running: boolean;
   history: RouterMsg[];
+  /** The agent's checklist for the current conversation. */
+  todos: Todo[];
+  /** The last turn's report. */
+  report: TurnReport | null;
 
   paths: string[];
   changedMap: Record<string, "new" | "modified">;
@@ -87,146 +111,120 @@ interface CodeState {
   savedBuffer: string;
 
   terminal: TermLine[];
+  shells: ShellInfo[];
   changes: ChangeRecord[];
-  checkpoints: Checkpoint[];
+  checkpoints: CheckpointMeta[];
 
-  /** Persisted model choice for the agent (must be tool-capable). */
   modelId: string;
   setModelId: (id: string) => void;
+  /** "" reviews with the main model. */
+  reviewerModelId: string;
+  setReviewerModelId: (id: string) => void;
+  verify: boolean;
+  setVerify: (v: boolean) => void;
+  review: boolean;
+  setReview: (v: boolean) => void;
 
-  /** Plan mode: the agent investigates read-only and proposes; you approve. */
-  mode: AgentMode;
-  setMode: (m: AgentMode) => void;
-  /** Awaiting approval after a plan-mode run. */
-  pendingPlan: { goal: string; text: string } | null;
-  approvePlan: (keyHeaders: Record<string, string>) => Promise<void>;
-  discardPlan: () => void;
+  mode: PermissionMode;
+  setMode: (m: PermissionMode) => void;
 
-  /** Per-tool allow/ask/deny + user hooks (persisted). */
   toolPolicy: ToolPolicy;
-  setToolDecision: (tool: string, d: PolicyDecision) => void;
+  /** null clears the override, so the tool follows the mode again. */
+  setToolDecision: (tool: string, d: PolicyDecision | null) => void;
   hooks: Hook[];
   setHooks: (hooks: Hook[]) => void;
 
-  /** A tool call paused on policy "ask", awaiting the user. */
+  /** A call waiting for the user's yes or no. */
   pendingApproval: { name: string; args: string } | null;
   resolveApproval: (allow: boolean, always?: boolean) => void;
-
-  // ── Task loop (Depth v2, flag "taskLoop") ─────────────────────────────────
-  /** Live task-loop state while a v2 run is active (null otherwise). */
-  task: TaskState | null;
-  /** Batched clarifying questions awaiting the user (CLARIFY phase). */
-  pendingClarify: { questions: string[] } | null;
-  resolveClarify: (answer: string | null) => void;
-  /** Structured plan awaiting approval (plan mode + taskLoop flag). */
-  pendingTodos: Todo[] | null;
-  resolveTodos: (todos: Todo[] | null) => void;
-  /** Change set awaiting per-hunk review (B.3, flag changeSets). */
+  /** A plan waiting for approval (plan mode). */
+  pendingPlan: { plan: string } | null;
+  resolvePlan: (decision: PlanDecision) => void;
+  /** A question the agent asked. */
+  pendingQuestion: { question: string; options?: string[] } | null;
+  answerQuestion: (answer: string) => void;
+  /** The last turn's edits, reviewable hunk by hunk until the next turn starts. */
   pendingChangeSet: ChangeSet | null;
-  resolveChangeSet: (hunks: Hunk[] | null) => void;
-  /** Proposed ATLAS.md additions awaiting approval (B.1). */
-  pendingAtlasMd: { additions: string } | null;
-  resolveAtlasMd: (text: string | null) => void;
-  /** Aggregate spend for the current run (status line). */
+  resolveChangeSet: (hunks: Hunk[] | null) => Promise<void>;
+  /** Text to put back in the composer (after a conversation rewind). */
+  composerDraft: string | null;
+  takeComposerDraft: () => string | null;
+
   runCostUsd: number;
   runTokens: number;
-  /** Abort the run when spend exceeds this (0 = no ceiling). Persisted. */
   costCeilingUsd: number;
   setCostCeiling: (v: number) => void;
 
-  // ── Steering & interruptibility (A.6) ─────────────────────────────────────
-  /** Queue a user message into the running agent at the next loop boundary. */
   queueSteering: (text: string) => void;
-  paused: boolean;
-  setPaused: (v: boolean) => void;
-  /** Finish the current todo, then stop gracefully. */
-  stopAfterStep: boolean;
-  setStopAfterStep: (v: boolean) => void;
 
-  /** Saved agent sessions (conversation + history; not files). */
   sessionId: string | null;
   sessions: CodeSessionMeta[];
+  /** The last open session per project, so reopening a project resumes it. */
+  lastSession: Record<string, string>;
   openSession: (id: string) => Promise<void>;
   renameSession: (id: string, name: string) => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
 
-  /** URL of a dev server running inside the WebContainer, when one is up. */
   previewUrl: string | null;
   dismissPreview: () => void;
 
-  boot: () => Promise<void>;
+  boot: (projectId: string) => Promise<void>;
   refreshTree: () => Promise<void>;
   selectFile: (path: string) => Promise<void>;
   setBuffer: (v: string) => void;
   saveActiveFile: () => Promise<void>;
+  /** Push pending writes to storage (before export or leaving). */
+  flushFiles: () => Promise<void>;
 
   runTask: (goal: string, keyHeaders: Record<string, string>) => Promise<void>;
   stop: () => void;
   clearConversation: () => void;
 
   runManualCommand: (cmd: string) => Promise<void>;
+  killShell: (id: string) => void;
   clearTerminal: () => void;
 
-  /** A.4 /handoff: seed a fresh session with a resume brief; returns it. */
   handoff: () => string;
-
-  /** C.4: seed workspace from a chat escalation payload and auto-start agent. */
-  ingestEscalation: (payload: import("@/lib/chat/escalate").EscalationPayload, keyHeaders: Record<string, string>) => Promise<void>;
+  ingestEscalation: (
+    payload: import("@/lib/chat/escalate").EscalationPayload,
+    keyHeaders: Record<string, string>,
+  ) => Promise<void>;
 
   revertChange: (id: string) => Promise<void>;
-  snapshot: (label: string) => Promise<void>;
+  /** Put back the code, the conversation, or both, as they were before a turn. */
+  rewind: (checkpointId: string, what: "code" | "conversation" | "both") => Promise<void>;
   restoreCheckpoint: (id: string) => Promise<void>;
 }
 
-// Module-level (non-reactive) plumbing.
-let ws: Workspace | null = null;
+// ── Module plumbing (not reactive) ──────────────────────────────────────────
+
+let raw: Workspace | null = null;
+let ws: PersistedWorkspace | null = null;
+let shells: ShellManager | null = null;
+let serverListener = false;
 let abortCtrl: AbortController | null = null;
 let approvalResolve: ((ok: boolean) => void) | null = null;
-let clarifyResolve: ((answer: string | null) => void) | null = null;
-let todosResolve: ((todos: Todo[] | null) => void) | null = null;
-let changeSetResolve: ((hunks: Hunk[] | null) => void) | null = null;
-let atlasMdResolve: ((text: string | null) => void) | null = null;
-// A.6 steering: messages queued mid-run, drained at the next loop boundary.
+let planResolve: ((d: PlanDecision) => void) | null = null;
+let questionResolve: ((a: string) => void) | null = null;
 let steeringBuf: string[] = [];
-// A.6 pause gate: resolvers released on resume.
-let pauseWaiters: (() => void)[] = [];
-// Cost-ceiling breach is announced once per run.
-let ceilingTripped = false;
+/** What the agent has read, and which notes it has seen: per conversation. */
+let seen = new Set<string>();
+let memoryShown = new Set<string>();
 
-/**
- * The booted workspace lives on globalThis (it survives Fast Refresh), but
- * this module's `ws` binding does not — after HMR it resets to null while the
- * zustand state still says "ready". Always re-acquire through the singleton.
- */
-async function ensureWs(): Promise<Workspace | null> {
-  if (ws) return ws;
-  if (!globalThis.__atlasWorkspace) return null; // never booted
-  ws = (await getWorkspace()).workspace;
-  return ws;
-}
-
-// Streaming text deltas coalesce here and flush into state at ~20fps.
 const pending = new Map<string, { text: string; reasoning: string }>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
-
-// Terminal chunks batch the same way (npm output can be a firehose).
 let termBuf = "";
 let termTimer: ReturnType<typeof setTimeout> | null = null;
 
 function recomputeChanged(changes: ChangeRecord[]): Record<string, "new" | "modified"> {
   const map: Record<string, "new" | "modified"> = {};
-  for (const c of changes) {
-    if (c.after === null) {
-      delete map[c.path];
-      continue;
-    }
-    // First-ever record for a path decides "new" vs "modified".
-    if (!(c.path in map)) map[c.path] = c.before === null ? "new" : "modified";
+  for (const n of netChanges(changes)) {
+    if (n.after === null) continue;
+    map[n.path] = n.before === null ? "new" : "modified";
   }
   return map;
 }
 
-/** Resolve once zustand's persist middleware has rehydrated from storage. */
 function afterHydration(): Promise<void> {
   return new Promise((resolve) => {
     const p = (useCodeStore as any).persist;
@@ -238,10 +236,31 @@ function afterHydration(): Promise<void> {
   });
 }
 
+function toMeta(cp: { id: string; label: string; ts: number; turnId: string | null; sessionId: string | null }): CheckpointMeta {
+  return { id: cp.id, label: cp.label, ts: cp.ts, turnId: cp.turnId, sessionId: cp.sessionId };
+}
+
+/** A label of at most `max` characters, cut at a word boundary. */
+function shortLabel(text: string, max = 60): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  if (one.length <= max) return one;
+  const cut = one.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max * 0.5 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/** Built-in slash commands that are not task templates. */
+const INIT_GOAL = `Explore this project and write ATLAS.md at its root: the project's memory for future sessions. Include how to install, run, test and build it (the exact commands), the layout of the code, and conventions a newcomer would trip over. Keep it under 60 lines. If ATLAS.md already exists, improve it rather than starting over.`;
+
+export const CODE_COMMANDS: { command: string; description: string }[] = [
+  { command: "/init", description: "Explore the project and write ATLAS.md" },
+  { command: "/compact", description: "Shrink the conversation to free up context" },
+  { command: "/clear", description: "Start a new conversation" },
+];
+
 export const useCodeStore = create<CodeState>()(
   persist(
     (set, get) => {
-      /** Every trace mutation goes through here so `events` stays in lockstep. */
       const setTrace = (updater: (t: TraceEvent[]) => TraceEvent[]) =>
         set((s) => {
           const trace = updater(s.trace);
@@ -280,28 +299,29 @@ export const useCodeStore = create<CodeState>()(
                 text,
                 tone: text.startsWith("$ ") || text.startsWith(">>> ") ? ("cmd" as const) : undefined,
               }));
-            set((s) => ({ terminal: [...s.terminal, ...lines].slice(-500) }));
+            set((s) => ({ terminal: [...s.terminal, ...lines].slice(-800) }));
           }, 80);
       };
 
       const systemNote = (text: string, tone: "info" | "error" = "info") =>
         pushTrace({ kind: "system", id: uid(), text, tone });
 
-      /** Save the current conversation as a session (upsert; names stick). */
+      const projectId = () => get().project?.id ?? null;
+
       const persistSession = async () => {
-        const { trace, events, history, modelId, mode, sessions } = get();
-        if (trace.length === 0) return;
+        const pid = projectId();
+        const { trace, events, history, modelId, mode, sessions, todos } = get();
+        if (!pid || trace.length === 0) return;
         let id = get().sessionId;
         if (!id) {
           id = uid();
-          set({ sessionId: id });
+          set((s) => ({ sessionId: id, lastSession: { ...s.lastSession, [pid]: id! } }));
         }
         const existing = sessions.find((s) => s.id === id);
-        const firstUser = events.find((e) => e.kind === "user") as
-          | Extract<UiEvent, { kind: "user" }>
-          | undefined;
+        const firstUser = events.find((e) => e.kind === "user") as Extract<UiEvent, { kind: "user" }> | undefined;
         const meta: CodeSessionMeta = {
           id,
+          projectId: pid,
           name: existing?.name ?? (firstUser?.text.slice(0, 48) || "Session"),
           modelId,
           mode,
@@ -309,53 +329,173 @@ export const useCodeStore = create<CodeState>()(
           updatedAt: Date.now(),
         };
         try {
-          await (await codeSessionsRepo()).save(meta, { events, history, trace });
+          await codeSessions.save(meta, { trace, history, todos });
           set((s) => ({ sessions: [meta, ...s.sessions.filter((x) => x.id !== id)] }));
         } catch (e) {
           console.warn("[code] session save failed", e);
         }
       };
 
+      const refreshCheckpoints = async () => {
+        const pid = projectId();
+        if (!pid) return;
+        const list = await listCheckpoints(pid).catch(() => []);
+        set({ checkpoints: list.map(toMeta) });
+      };
+
+      /** Re-read the open file after something else may have changed it. */
+      const syncOpenFile = async () => {
+        const { activePath } = get();
+        if (!activePath || !ws) return;
+        try {
+          const content = await ws.readFile(activePath);
+          if (content !== get().savedBuffer) set({ buffer: content, savedBuffer: content });
+        } catch {
+          set({ activePath: null, buffer: "", savedBuffer: "" });
+        }
+      };
+
+      const loadSessionState = (state: { trace: TraceEvent[]; history: RouterMsg[]; todos?: Todo[] }) => {
+        seen = new Set();
+        memoryShown = new Set();
+        set({
+          trace: state.trace,
+          events: projectUiEvents(state.trace),
+          history: state.history,
+          todos: state.todos ?? [],
+          report: null,
+          pendingChangeSet: null,
+        });
+      };
+
       return {
         status: "idle",
         bootNote: "",
         wsKind: null,
+        project: null,
         trace: [],
         events: [],
         running: false,
         history: [],
+        todos: [],
+        report: null,
         paths: [],
         changedMap: {},
         activePath: null,
         buffer: "",
         savedBuffer: "",
         terminal: [],
+        shells: [],
         changes: [],
         checkpoints: [],
+
         modelId: "",
         setModelId: (id) => set({ modelId: id }),
+        reviewerModelId: "",
+        setReviewerModelId: (id) => set({ reviewerModelId: id }),
+        verify: true,
+        setVerify: (v) => set({ verify: v }),
+        review: false,
+        setReview: (v) => set({ review: v }),
 
-        mode: "agent",
+        mode: "acceptEdits",
         setMode: (m) => set({ mode: m }),
-        pendingPlan: null,
 
-        toolPolicy: DEFAULT_POLICY,
+        toolPolicy: {},
         setToolDecision: (tool, d) =>
-          set((s) => ({ toolPolicy: { ...s.toolPolicy, [tool]: d } })),
+          set((s) => {
+            const next = { ...s.toolPolicy };
+            if (d) next[tool] = d;
+            else delete next[tool];
+            return { toolPolicy: next };
+          }),
         hooks: DEFAULT_HOOKS,
         setHooks: (hooks) => set({ hooks }),
 
-        task: null,
-        pendingClarify: null,
-        pendingTodos: null,
+        pendingApproval: null,
+        resolveApproval(allow, always) {
+          const pa = get().pendingApproval;
+          if (!pa) return;
+          if (allow && always) set((s) => ({ toolPolicy: { ...s.toolPolicy, [pa.name]: "allow" } }));
+          set({ pendingApproval: null });
+          approvalResolve?.(allow);
+          approvalResolve = null;
+        },
+
+        pendingPlan: null,
+        resolvePlan(decision) {
+          if (!get().pendingPlan) return;
+          set({ pendingPlan: null });
+          setTrace((t) =>
+            t.map((e) =>
+              e.kind === "plan" && e.status === "pending"
+                ? { ...e, status: decision.approved ? "approved" : "rejected", feedback: decision.feedback }
+                : e,
+            ),
+          );
+          planResolve?.(decision);
+          planResolve = null;
+        },
+
+        pendingQuestion: null,
+        answerQuestion(answer) {
+          const q = get().pendingQuestion;
+          if (!q) return;
+          set({ pendingQuestion: null });
+          setTrace((t) => t.map((e) => (e.kind === "question" && e.answer == null ? { ...e, answer } : e)));
+          questionResolve?.(answer);
+          questionResolve = null;
+        },
+
         pendingChangeSet: null,
-        pendingAtlasMd: null,
-        resolveChangeSet(hunks) {
-          changeSetResolve?.(hunks);
+        async resolveChangeSet(hunks) {
+          const cs = get().pendingChangeSet;
+          if (!cs || !ws) return;
+          set({ pendingChangeSet: null });
+          if (hunks === null) {
+            await get().rewind(cs.checkpointId, "code");
+            pushTrace({ kind: "changeset", id: uid(), changeSetId: cs.id, label: cs.label, status: "reverted" });
+            return;
+          }
+          if (hunks.every((h) => h.accepted)) {
+            pushTrace({ kind: "changeset", id: uid(), changeSetId: cs.id, label: cs.label, status: "applied" });
+            return;
+          }
+          const nets = netChanges(cs.records);
+          const skipped: string[] = [];
+          for (const net of nets) {
+            const fileHunks = hunks.filter((h) => h.path === net.path);
+            if (fileHunks.every((h) => h.accepted)) continue;
+            const current = await ws.readFile(net.path).catch(() => null);
+            // Changed again since the turn (by hand, or a command): the hunks
+            // no longer describe the file, so it is left alone.
+            if (current !== net.after) {
+              skipped.push(net.path);
+              continue;
+            }
+            const next = applyHunkDecisions(net.before ?? "", fileHunks);
+            if (net.before === null && fileHunks.every((h) => !h.accepted)) await ws.deleteFile(net.path);
+            else await ws.writeFile(net.path, next);
+            const change: ChangeRecord = { id: uid(), path: net.path, before: current, after: next, tool: "editor", ts: Date.now() };
+            set((s) => {
+              const changes = [...s.changes, change];
+              return { changes, changedMap: recomputeChanged(changes) };
+            });
+          }
+          await get().refreshTree();
+          await syncOpenFile();
+          pushTrace({ kind: "changeset", id: uid(), changeSetId: cs.id, label: cs.label, status: "applied" });
+          if (skipped.length)
+            systemNote(`Left ${skipped.join(", ")} as it is: it changed after the turn, so its hunks no longer apply.`, "error");
         },
-        resolveAtlasMd(text) {
-          atlasMdResolve?.(text);
+
+        composerDraft: null,
+        takeComposerDraft() {
+          const d = get().composerDraft;
+          if (d !== null) set({ composerDraft: null });
+          return d;
         },
+
         runCostUsd: 0,
         runTokens: 0,
         costCeilingUsd: 0,
@@ -368,117 +508,112 @@ export const useCodeStore = create<CodeState>()(
           pushTrace({ kind: "steering", id: uid(), text: clean });
         },
 
-        paused: false,
-        setPaused(v) {
-          set({ paused: v });
-          if (!v) {
-            for (const release of pauseWaiters.splice(0)) release();
-          }
-        },
-
-        stopAfterStep: false,
-        setStopAfterStep: (v) => set({ stopAfterStep: v }),
-
-        pendingApproval: null,
-        resolveApproval(allow, always) {
-          const pa = get().pendingApproval;
-          if (!pa) return;
-          if (allow && always)
-            set((s) => ({ toolPolicy: { ...s.toolPolicy, [pa.name]: "allow" } }));
-          set({ pendingApproval: null });
-          approvalResolve?.(allow);
-          approvalResolve = null;
-        },
-
         sessionId: null,
         sessions: [],
+        lastSession: {},
 
         async openSession(id) {
           if (get().running) return;
-          const loaded = await (await codeSessionsRepo())
-            .load(id)
-            .catch(() => null);
+          const loaded = await codeSessions.load(id).catch(() => null);
           if (!loaded) return;
-          // Pre-v2 sessions have no trace — lift their events into one.
-          const trace = loaded.state.trace ?? liftUiEventsToTrace(loaded.state.events);
-          set({
+          loadSessionState(loaded.state);
+          set((s) => ({
             sessionId: id,
-            trace,
-            events: projectUiEvents(trace),
-            history: loaded.state.history,
-            mode: loaded.meta.mode === "plan" ? "plan" : "agent",
+            lastSession: { ...s.lastSession, [loaded.meta.projectId]: id },
             pendingPlan: null,
             pendingApproval: null,
-          });
-          if (loaded.meta.modelId && getModelById(loaded.meta.modelId))
-            set({ modelId: loaded.meta.modelId });
+            pendingQuestion: null,
+          }));
+          if (loaded.meta.modelId && getModelById(loaded.meta.modelId)) set({ modelId: loaded.meta.modelId });
         },
 
         async renameSession(id, name) {
           const clean = name.trim();
           if (!clean) return;
-          set((s) => ({
-            sessions: s.sessions.map((m) => (m.id === id ? { ...m, name: clean } : m)),
-          }));
-          await (await codeSessionsRepo()).rename(id, clean).catch(() => {});
+          set((s) => ({ sessions: s.sessions.map((m) => (m.id === id ? { ...m, name: clean } : m)) }));
+          await codeSessions.rename(id, clean).catch(() => {});
         },
 
         async deleteSession(id) {
           set((s) => ({
             sessions: s.sessions.filter((m) => m.id !== id),
-            // Deleting the active session detaches it; the on-screen
-            // conversation stays and re-saves as a new session on next run.
             ...(s.sessionId === id ? { sessionId: null } : {}),
           }));
-          await (await codeSessionsRepo()).remove(id).catch(() => {});
+          await codeSessions.remove(id).catch(() => {});
         },
 
         previewUrl: null,
         dismissPreview: () => set({ previewUrl: null }),
 
-        async boot() {
-          if (get().status === "booting" || get().status === "ready" || get().status === "fallback")
-            return;
-          set({ status: "booting" });
+        async boot(pid) {
+          const st = get();
+          if (st.project?.id === pid && (st.status === "booting" || st.status === "ready" || st.status === "fallback")) return;
+          set({ status: "booting", bootNote: "", project: null });
           try {
-            const { workspace, note } = await getWorkspace();
-            ws = workspace;
-            workspace.onServerReady((port, url) => {
-              set({ previewUrl: url });
-              appendTerminal(`[server ready on port ${port}] ${url}\n`);
-              systemNote(`Dev server ready on port ${port} — preview available.`);
+            const meta = await getProject(pid);
+            if (!meta) {
+              set({ status: "missing", bootNote: "This project does not exist in this browser." });
+              return;
+            }
+            const files = await readProjectFiles(pid);
+            const boot = await getWorkspace();
+            raw = boot.workspace;
+            await raw.reset(files);
+            ws = persistWorkspace(raw, files, (c) => applyFileChanges(pid, c), {
+              onError: (e) => systemNote(`Could not save a file to browser storage: ${(e as Error).message}`, "error"),
             });
+            // Commands, Python and the agent all change files; whatever reaches
+            // storage refreshes the tree and the open editor.
+            ws.onPersisted((changed) => {
+              void get().refreshTree();
+              const open = get().activePath;
+              if (open && changed.includes(open) && !get().running) void syncOpenFile();
+            });
+            shells?.killAll();
+            shells = new ShellManager(() => ws!, appendTerminal);
+            shells.subscribe((list) => set({ shells: list }));
+            if (!serverListener) {
+              serverListener = true;
+              raw.onServerReady((port, url) => {
+                set({ previewUrl: url });
+                appendTerminal(`[server ready on port ${port}] ${url}\n`);
+              });
+            }
+            void updateProject(pid, { openedAt: Date.now() });
             set({
-              status: workspace.kind === "webcontainer" ? "ready" : "fallback",
-              bootNote: note,
-              wsKind: workspace.kind,
+              project: meta,
+              status: raw.kind === "webcontainer" ? "ready" : "fallback",
+              bootNote: boot.note,
+              wsKind: raw.kind,
+              changes: [],
+              changedMap: {},
+              terminal: [],
+              shells: [],
+              activePath: null,
+              buffer: "",
+              savedBuffer: "",
+              previewUrl: null,
             });
             await get().refreshTree();
-            const first = get().paths.includes("README.md")
-              ? "README.md"
-              : get().paths[0];
-            if (first && !get().activePath) await get().selectFile(first);
+            const first = get().paths.includes("README.md") ? "README.md" : get().paths.includes("ATLAS.md") ? "ATLAS.md" : get().paths[0];
+            if (first) await get().selectFile(first);
 
-            // Restore the last session + the saved-sessions index.
             await afterHydration();
-            try {
-              const repo = await codeSessionsRepo();
-              const [list, sid] = [await repo.list(), get().sessionId];
-              set({ sessions: list });
-              if (sid && get().trace.length === 0) {
-                const loaded = await repo.load(sid);
-                if (loaded) {
-                  const trace =
-                    loaded.state.trace ?? liftUiEventsToTrace(loaded.state.events);
-                  set({
-                    trace,
-                    events: projectUiEvents(trace),
-                    history: loaded.state.history,
-                  });
-                } else set({ sessionId: null });
+            // Sessions saved by the old localStorage driver join the first project opened.
+            for (const legacy of takeLegacySessions(pid)) await codeSessions.save(legacy.meta, legacy.state).catch(() => {});
+            const list = await codeSessions.list(pid).catch(() => []);
+            set({ sessions: list, sessionId: null, trace: [], events: [], history: [], todos: [], report: null });
+            const last = get().lastSession[pid];
+            if (last && list.some((s) => s.id === last)) await get().openSession(last);
+            await refreshCheckpoints();
+
+            // Dependencies are not saved with the project; put them back.
+            if (raw.kind === "webcontainer" && files["package.json"]) {
+              const pkg = typeof files["package.json"] === "string" ? files["package.json"] : null;
+              if (needsInstall(pkg, false)) {
+                appendTerminal("Installing dependencies (they are not saved with the project)…\n");
+                await shells.start("npm install");
               }
-            } catch (e) {
-              console.warn("[code] session restore failed", e);
             }
           } catch (e) {
             set({ status: "error", bootNote: (e as Error).message });
@@ -486,24 +621,18 @@ export const useCodeStore = create<CodeState>()(
         },
 
         async refreshTree() {
-          const w = await ensureWs();
-          if (!w) return;
-          const files = await w.listFiles();
+          if (!ws) return;
+          const files = await ws.listFiles();
           set({ paths: files.map((f) => f.path) });
         },
 
         async selectFile(path) {
-          const w = await ensureWs();
-          if (!w) return;
+          if (!ws) return;
           try {
-            const content = isTextPath(path) ? await w.readFile(path) : "(binary file)";
+            const content = isTextPath(path) ? await ws.readFile(path) : "(binary file)";
             set({ activePath: path, buffer: content, savedBuffer: content });
           } catch (e) {
-            set({
-              activePath: path,
-              buffer: `// failed to read ${path}: ${(e as Error).message}`,
-              savedBuffer: "",
-            });
+            set({ activePath: path, buffer: `// failed to read ${path}: ${(e as Error).message}`, savedBuffer: "" });
           }
         },
 
@@ -513,687 +642,392 @@ export const useCodeStore = create<CodeState>()(
 
         async saveActiveFile() {
           const { activePath, buffer, savedBuffer } = get();
-          const w = await ensureWs();
-          if (!w || !activePath || buffer === savedBuffer) return;
-          await w.writeFile(activePath, buffer);
-          const change: ChangeRecord = {
-            id: uid(),
-            path: activePath,
-            before: savedBuffer,
-            after: buffer,
-            tool: "editor",
-            ts: Date.now(),
-          };
+          if (!ws || !activePath || buffer === savedBuffer) return;
+          await ws.writeFile(activePath, buffer);
+          const change: ChangeRecord = { id: uid(), path: activePath, before: savedBuffer, after: buffer, tool: "editor", ts: Date.now() };
           set((s) => {
             const changes = [...s.changes, change];
             return { savedBuffer: buffer, changes, changedMap: recomputeChanged(changes) };
           });
         },
 
+        async flushFiles() {
+          await ws?.flush();
+        },
+
         async runTask(rawGoal, keyHeaders) {
-          const w = await ensureWs();
-          if (!w || get().running || !rawGoal.trim()) return;
+          const pid = projectId();
+          const w = ws;
+          if (!w || !pid || !shells || get().running || !rawGoal.trim()) return;
           const modelId = get().modelId;
           if (!modelId) return;
-          const mode = get().mode;
 
-          // B.4 task templates: expand a /slash command into a tuned goal.
-          const tmpl = isEnabled("taskLoop") ? matchTemplateInput(rawGoal) : null;
-          const goal = tmpl ? expandTemplate(tmpl.template, tmpl.arg) : rawGoal;
-
-          // A new message supersedes an unapproved plan.
-          if (get().pendingPlan) set({ pendingPlan: null });
-
-          // ATLAS.md = persistent project memory, injected every run.
-          const projectMemory = await w.readFile("ATLAS.md").catch(() => null);
-
-          // Role registry: built-ins + user-defined .atlas/agents/*.md (A.5).
-          let roles: Record<string, AgentRole> = mergeRoles([]);
-          try {
-            const agentFiles = (await w.listFiles())
-              .map((f) => f.path)
-              .filter((p) => p.startsWith(".atlas/agents/") && p.endsWith(".md"));
-            const loaded = await Promise.all(
-              agentFiles.map(async (path) => ({
-                path,
-                content: await w.readFile(path).catch(() => ""),
-              })),
-            );
-            roles = mergeRoles(loaded.filter((f) => f.content));
-          } catch {
-            /* role loading is best-effort */
+          const typed = rawGoal.trim();
+          if (typed === "/clear") return get().clearConversation();
+          if (typed === "/compact") {
+            const res = compactHistory(get().history, { keepLastTurns: 6 });
+            if (res.compacted) {
+              set({ history: res.history });
+              pushTrace({ kind: "compaction", id: uid(), beforeTokens: res.beforeTokens, afterTokens: res.afterTokens, note: "compacted on request" });
+              await persistSession();
+            } else systemNote("Nothing to compact yet.");
+            return;
           }
+          const tmpl = matchTemplateInput(typed);
+          const goal = typed.startsWith("/init") ? INIT_GOAL : tmpl ? expandTemplate(tmpl.template, tmpl.arg) : typed;
 
           steeringBuf = [];
-          ceilingTripped = false;
-          set({
-            running: true,
-            runCostUsd: 0,
-            runTokens: 0,
-            task: null,
-            paused: false,
-            stopAfterStep: false,
-          });
-          // Show what the user typed (the raw slash command), run the expanded goal.
-          pushTrace({ kind: "user", id: uid(), text: rawGoal });
-          abortCtrl = new AbortController();
+          const turnId = uid();
+          const changeMark = get().changes.length;
+          set({ running: true, runCostUsd: 0, runTokens: 0, report: null, pendingChangeSet: null });
 
-          /** Shared runAgent event wiring (streaming, tools, changes, cost). */
-          const makeOnEvent =
-            (onDone: (summary: string) => void, onError: () => void) =>
-            (ev: AgentUiEvent) => {
-              switch (ev.type) {
-                case "assistant_start":
-                  pending.set(ev.id, { text: "", reasoning: "" });
-                  pushTrace({
-                    kind: "assistant",
-                    id: ev.id,
-                    text: "",
-                    reasoning: "",
-                    streaming: true,
-                  });
-                  break;
-                case "text": {
-                  const p = pending.get(ev.id);
-                  if (p) p.text += ev.delta;
-                  scheduleFlush();
-                  break;
-                }
-                case "reasoning": {
-                  const p = pending.get(ev.id);
-                  if (p) p.reasoning += ev.delta;
-                  scheduleFlush();
-                  break;
-                }
-                case "assistant_done": {
-                  const p = pending.get(ev.id);
-                  pending.delete(ev.id);
-                  // The trace keeps empty tool-call-only turns (source of
-                  // truth); projectUiEvents applies the pre-v2 display rule
-                  // that hides them.
-                  setTrace((t) =>
-                    patchTraceEvent(t, ev.id, (e) =>
-                      e.kind === "assistant"
-                        ? {
-                            ...e,
-                            text: p?.text ?? e.text,
-                            reasoning: p?.reasoning ?? e.reasoning,
-                            streaming: false,
-                            promptTokens: ev.promptTokens,
-                            completionTokens: ev.completionTokens,
-                          }
-                        : e,
-                    ),
-                  );
-                  // Live aggregate spend for the status line / report card.
-                  if (ev.promptTokens || ev.completionTokens) {
-                    set((s) => ({
-                      runTokens:
-                        s.runTokens + (ev.promptTokens ?? 0) + (ev.completionTokens ?? 0),
-                      runCostUsd:
-                        s.runCostUsd +
-                        messageCostUsd(get().modelId, ev.promptTokens, ev.completionTokens),
-                    }));
-                    // Cost guard (A.5): breach the ceiling ⇒ abort the run.
-                    const ceiling = get().costCeilingUsd;
-                    if (ceiling > 0 && get().runCostUsd > ceiling && !ceilingTripped) {
-                      ceilingTripped = true;
-                      systemNote(
-                        `Cost ceiling $${ceiling.toFixed(2)} exceeded (spent $${get().runCostUsd.toFixed(4)}) — stopping the run.`,
-                        "error",
-                      );
-                      abortCtrl?.abort();
-                    }
-                  }
-                  break;
-                }
-                case "tool_start":
-                  pushTrace({
-                    kind: "tool",
-                    id: ev.id,
-                    name: ev.name,
-                    args: ev.args,
-                    status: "running",
-                  });
-                  break;
-                case "usage":
-                  // A subagent's tokens: no row of their own, but the same
-                  // meters and the same ceiling as the main agent's.
-                  if (ev.promptTokens || ev.completionTokens) {
-                    set((st) => ({
-                      runTokens: st.runTokens + (ev.promptTokens ?? 0) + (ev.completionTokens ?? 0),
-                      runCostUsd:
-                        st.runCostUsd +
-                        messageCostUsd(get().modelId, ev.promptTokens, ev.completionTokens),
-                    }));
-                    const ceiling = get().costCeilingUsd;
-                    if (ceiling > 0 && get().runCostUsd > ceiling && !ceilingTripped) {
-                      ceilingTripped = true;
-                      systemNote(
-                        "Cost ceiling exceeded by a subagent — stopping the run.",
-                        "error",
-                      );
-                      abortCtrl?.abort();
-                    }
-                  }
-                  break;
-                case "tool_progress":
-                  setTrace((t) =>
-                    patchTraceEvent(t, ev.id, (e) =>
-                      e.kind === "tool" ? { ...e, display: ev.note } : e,
-                    ),
-                  );
-                  break;
-                case "tool_done":
-                  setTrace((t) =>
-                    patchTraceEvent(t, ev.id, (e) =>
-                      e.kind === "tool"
-                        ? {
-                            ...e,
-                            result: ev.result,
-                            status: ev.isError ? "error" : "done",
-                            display: ev.display,
-                            change: ev.change,
-                          }
-                        : e,
-                    ),
-                  );
-                  if (ev.change) {
-                    set((s) => {
-                      const changes = [...s.changes, ev.change!];
-                      return { changes, changedMap: recomputeChanged(changes) };
-                    });
-                    // Refresh tree + open editor buffer after FS mutations.
-                    get().refreshTree();
-                    const { activePath } = get();
-                    if (ev.change.path === activePath && ev.change.after !== null) {
-                      set({ buffer: ev.change.after, savedBuffer: ev.change.after });
-                    } else if (ev.change.after !== null) {
-                      get().selectFile(ev.change.path);
-                    }
-                  }
-                  break;
-                case "done":
-                  onDone(ev.summary ?? "");
-                  break;
-                case "error":
-                  pushTrace({
-                    kind: "system",
-                    id: uid(),
-                    text: ev.message,
-                    tone: ev.code === "aborted" ? "info" : "error",
-                  });
-                  if (ev.code !== "aborted") onError();
-                  break;
-              }
-            };
-
-          /** One phase-scoped agent run — the TaskPorts.agent implementation. */
-          const agentPort = async (run: AgentPhaseRun): Promise<AgentPhaseResult> => {
-            let summary = "";
-            let ok = true;
-
-            // A.4 auto-compaction: when the session history nears ~70% of the
-            // model's context window, summarize consumed exchanges into terse
-            // references and keep the plan verbatim.
-            let baseHistory = (run.history as RouterMsg[] | undefined) ?? get().history;
-            if (run.history === undefined) {
-              const ctxWindow = getModelById(get().modelId)?.contextWindow ?? 128_000;
-              if (estimateTokens(baseHistory) > ctxWindow * 0.7) {
-                const t = get().task;
-                const res = compactHistory(baseHistory, {
-                  factBlock: t ? taskFactBlock(t) : undefined,
-                });
-                if (res.compacted) {
-                  baseHistory = res.history;
-                  set({ history: res.history });
-                  pushTrace({
-                    kind: "compaction",
-                    id: uid(),
-                    beforeTokens: res.beforeTokens,
-                    afterTokens: res.afterTokens,
-                    note: "auto-compacted near context budget",
-                  });
-                }
-              }
-            }
-
-            const history = await runAgent({
-              goal: run.goal,
-              history: baseHistory,
-              modelId: get().modelId,
-              workspace: w,
-              keyHeaders,
-              signal: abortCtrl!.signal,
-              onTerminal: appendTerminal,
-              mode: run.readonly ? "plan" : "execute",
-              policy: get().toolPolicy,
-              hooks: get().hooks,
-              projectMemory,
-              systemPromptOverride: run.systemPrompt,
-              extraTools: run.extraTools,
-              onCustomTool: run.onCustomTool,
-              maxIterations: run.maxIterations,
-              roles,
-              // A.6: queued user messages join at the next model iteration.
-              injectMessages: run.readonly
-                ? undefined
-                : () =>
-                    steeringBuf
-                      .splice(0)
-                      .map((text) => ({
-                        role: "user" as const,
-                        content: `[User update mid-run — take into account]: ${text}`,
-                      })),
-              requestApproval: (name, args) =>
-                new Promise<boolean>((resolve) => {
-                  approvalResolve = resolve;
-                  set({ pendingApproval: { name, args } });
-                }),
-              onEvent: makeOnEvent(
-                (s) => (summary = s),
-                () => (ok = false),
-              ),
+          // Checkpoint before anything changes: the files, and how far the
+          // conversation had got.
+          let checkpointId: string | null = null;
+          try {
+            await w.flush();
+            await w.reconcile();
+            const cp = captureCheckpoint({
+              id: uid(),
+              projectId: pid,
+              sessionId: get().sessionId,
+              turnId,
+              label: shortLabel(typed),
+              files: await readProjectFiles(pid),
+              historyLength: get().history.length,
             });
-            // Session continuity: runs on the session history persist it back.
-            if (run.history === undefined) set({ history });
-            return { summary, ok };
-          };
+            await saveCheckpoint(cp);
+            checkpointId = cp.id;
+            await refreshCheckpoints();
+          } catch (e) {
+            systemNote(`No checkpoint for this turn: ${(e as Error).message}`, "error");
+          }
+
+          pushTrace({ kind: "user", id: turnId, text: rawGoal });
+          abortCtrl = new AbortController();
+          const signal = abortCtrl.signal;
 
           try {
-            if (!isEnabled("taskLoop")) {
-              // ── Legacy single-call path (pre-v2 behavior, unchanged) ──────
-              if (mode === "agent") await get().snapshot(goal.slice(0, 60));
-              const res = await agentPort({
-                goal,
-                phase: mode === "plan" ? "plan" : "execute",
-                readonly: mode === "plan",
+            const listed = await w.listFiles();
+            const paths = listed.map((f) => f.path);
+            const { content: message, attached } = await expandMentions(goal, paths, (p) => w.readFile(p).catch(() => null));
+            for (const p of attached) seen.add(p);
+
+            // Between-turn compaction near the context window.
+            let history = get().history;
+            const ctxWindow = getModelById(modelId)?.contextWindow ?? 128_000;
+            if (estimateTokens(history) > ctxWindow * 0.6) {
+              const res = compactHistory(history);
+              if (res.compacted) {
+                history = res.history;
+                set({ history });
+                pushTrace({ kind: "compaction", id: uid(), beforeTokens: res.beforeTokens, afterTokens: res.afterTokens, note: "compacted near the context limit" });
+              }
+            }
+
+            // Project notes, the repository map and sub-agent roles.
+            const notes = await w.readFile("ATLAS.md").catch(() => null);
+            const mapFiles = await Promise.all(
+              listed.slice(0, MAX_MAP_FILES).map(async (f) => ({
+                path: f.path,
+                content: isTextPath(f.path) && f.size <= MAX_MAP_FILE_BYTES ? await w.readFile(f.path).catch(() => undefined) : undefined,
+              })),
+            );
+            let roles: Record<string, AgentRole> = mergeRoles([]);
+            const agentFiles = paths.filter((p) => p.startsWith(".atlas/agents/") && p.endsWith(".md"));
+            if (agentFiles.length) {
+              const loaded = await Promise.all(agentFiles.map(async (path) => ({ path, content: await w.readFile(path).catch(() => "") })));
+              roles = mergeRoles(loaded.filter((f) => f.content));
+            }
+
+            const askApproval = (name: string, args: string) =>
+              new Promise<boolean>((resolve) => {
+                approvalResolve = resolve;
+                set({ pendingApproval: { name, args } });
               });
-              if (mode === "plan" && res.summary.trim())
-                set({ pendingPlan: { goal, text: res.summary } });
-            } else {
-              // ── Task Loop (Depth v2 A.1) ──────────────────────────────────
-              await get().snapshot(goal.slice(0, 60));
-              const ports: TaskPorts = {
-                agent: agentPort,
-                llm: async (system, user, maxTokens = 600) => {
-                  let text = "";
-                  for await (const ev of postSSE<any>(
+
+            const external = await loadExternalTools({
+              web: true,
+              searchKey: useKeysStore.getState().searchKey,
+              searchProvider: useSettingsStore.getState().searchProvider,
+              signal,
+              requestApproval: (p) => askApproval(p.toolName, formatArgsForReview(p.args)),
+            }).catch(() => null);
+
+            const system = buildSystemPrompt({
+              projectName: get().project?.name ?? "project",
+              runtime: raw?.kind ?? "memory",
+              mode: get().mode,
+              notes,
+              repoMap: buildRepoMap(mapFiles),
+              shells: shells.describeRunning(),
+              roles: Object.values(roles).map((r) => ({ id: r.id, name: r.name, readonly: r.readonly })),
+              extra: external?.promptBlocks,
+            });
+
+            const maxTokens = outputBudget(getModelById(modelId)?.maxOutput, 8_192);
+            const result = await runCodeTurn(
+              {
+                stream: (mid, messages, tools) =>
+                  postSSE<WireEvent>(
                     "/api/v1/router/chat",
                     {
-                      modelId: get().modelId,
-                      messages: [
-                        { role: "system", content: system },
-                        { role: "user", content: user },
-                      ],
-                      temperature: 0,
+                      modelId: mid,
+                      messages,
+                      temperature: 0.2,
                       maxTokens,
+                      ...(tools?.length ? { tools, toolChoice: "auto" } : {}),
                     },
-                    abortCtrl!.signal,
+                    signal,
                     keyHeaders,
-                  )) {
-                    if (ev.type === "delta") text += ev.text;
-                    else if (ev.type === "usage")
-                      set((s) => ({
-                        runTokens:
-                          s.runTokens + (ev.promptTokens ?? 0) + (ev.completionTokens ?? 0),
-                        runCostUsd:
-                          s.runCostUsd +
-                          messageCostUsd(get().modelId, ev.promptTokens, ev.completionTokens),
-                      }));
-                  }
-                  return text;
-                },
-                exec: async (cmd, timeoutMs) => {
-                  appendTerminal(`$ ${cmd}\n`);
-                  return w.exec(cmd, appendTerminal, timeoutMs);
-                },
-                readFile: (p) => w.readFile(p).catch(() => null),
-                listPaths: async () => (await w.listFiles()).map((f) => f.path),
-                changes: () =>
-                  get().changes.map((c) => ({ path: c.path, before: c.before, after: c.after })),
-                changeCount: () => get().changes.length,
-                changesSince: (marker) => get().changes.slice(marker),
-                lastCheckpointId: () => get().checkpoints[0]?.id ?? null,
-                reviewChangeSet: isEnabled("changeSets")
-                  ? (records, label, checkpointId, todoId) =>
-                      new Promise<void>((resolve) => {
-                        const cs = buildChangeSet(uid(), uid(), checkpointId, label, records, todoId);
-                        if (cs.hunks.length === 0) {
-                          resolve();
-                          return;
-                        }
-                        pushTrace({
-                          kind: "changeset",
-                          id: uid(),
-                          changeSetId: cs.id,
-                          label,
-                          status: "staged",
-                        });
-                        changeSetResolve = async (hunks) => {
-                          changeSetResolve = null;
-                          set({ pendingChangeSet: null });
-                          try {
-                            if (hunks === null) {
-                              // Revert all → restore the pre-todo checkpoint.
-                              if (checkpointId) await get().restoreCheckpoint(checkpointId);
-                              pushTrace({
-                                kind: "changeset",
-                                id: uid(),
-                                changeSetId: cs.id,
-                                label,
-                                status: "reverted",
-                              });
-                            } else if (hunks.some((h) => !h.accepted)) {
-                              // Reverse-patch rejected hunks per file.
-                              const byPath = new Map<string, Hunk[]>();
-                              for (const h of hunks) {
-                                const list = byPath.get(h.path) ?? [];
-                                list.push(h);
-                                byPath.set(h.path, list);
-                              }
-                              for (const [path, fileHunks] of byPath) {
-                                if (fileHunks.every((h) => h.accepted)) continue;
-                                const current = await w.readFile(path).catch(() => null);
-                                if (current === null) continue;
-                                const next = applyHunkDecisions(current, fileHunks);
-                                if (next !== current) await w.writeFile(path, next);
-                              }
-                              await get().refreshTree();
-                              pushTrace({
-                                kind: "changeset",
-                                id: uid(),
-                                changeSetId: cs.id,
-                                label,
-                                status: "applied",
-                              });
-                            } else {
-                              pushTrace({
-                                kind: "changeset",
-                                id: uid(),
-                                changeSetId: cs.id,
-                                label,
-                                status: "applied",
-                              });
-                            }
-                          } finally {
-                            resolve();
-                          }
-                        };
-                        set({ pendingChangeSet: cs });
-                      })
-                  : undefined,
-                proposeAtlasMd: isEnabled("atlasMdLearning")
-                  ? async (summary) => {
-                      // A focused read-only call drafts ≤5 lines of conventions.
-                      const existing = (await w.readFile("ATLAS.md").catch(() => "")) || "";
-                      const draft = await (async () => {
-                        let text = "";
-                        for await (const ev of postSSE<any>(
-                          "/api/v1/router/chat",
-                          {
-                            modelId: get().modelId,
-                            messages: [
-                              {
-                                role: "system",
-                                content:
-                                  "You maintain ATLAS.md, a project's durable memory. Given a task summary and the current ATLAS.md, propose AT MOST 5 lines of NEW durable conventions worth remembering (build/test commands, structure, gotchas). Output ONLY the lines to append (markdown bullets), or exactly 'NONE' if nothing durable was learned. Never repeat what ATLAS.md already says.",
-                              },
-                              {
-                                role: "user",
-                                content: `Task summary:\n${summary}\n\nCurrent ATLAS.md:\n${existing.slice(0, 4000) || "(empty)"}`,
-                              },
-                            ],
-                            temperature: 0,
-                            maxTokens: 300,
-                          },
-                          abortCtrl!.signal,
-                          keyHeaders,
-                        )) {
-                          if (ev.type === "delta") text += ev.text;
-                        }
-                        return text.trim();
-                      })();
-                      if (!draft || /^none$/i.test(draft)) return false;
-                      return new Promise<boolean>((resolve) => {
-                        atlasMdResolve = async (edited) => {
-                          atlasMdResolve = null;
-                          set({ pendingAtlasMd: null });
-                          if (edited?.trim()) {
-                            const next =
-                              existing.trim()
-                                ? `${existing.trim()}\n${edited.trim()}\n`
-                                : `# ATLAS.md — project memory\n\n${edited.trim()}\n`;
-                            await w.writeFile("ATLAS.md", next).catch(() => {});
-                            await get().refreshTree();
-                            systemNote("Saved durable conventions to ATLAS.md.");
-                            resolve(true);
-                          } else {
-                            resolve(false);
-                          }
-                        };
-                        set({ pendingAtlasMd: { additions: draft } });
-                      });
-                    }
-                  : undefined,
-                snapshot: (label) => get().snapshot(label),
-                trace: (input) => pushTrace(input),
-                // Ask-mode plan approval only when the user chose plan mode.
-                approvePlan:
-                  mode === "plan"
-                    ? (todos) =>
-                        new Promise<Todo[] | null>((resolve) => {
-                          todosResolve = (v) => {
-                            todosResolve = null;
-                            set({ pendingTodos: null });
-                            resolve(v);
-                          };
-                          set({ pendingTodos: todos });
-                        })
-                    : undefined,
-                clarify: (questions) =>
-                  new Promise<string | null>((resolve) => {
-                    clarifyResolve = (v) => {
-                      clarifyResolve = null;
-                      set({ pendingClarify: null });
-                      resolve(v);
-                    };
-                    set({ pendingClarify: { questions } });
+                  ),
+                ws: w,
+                shells,
+                seen,
+                memoryShown,
+                onTerminal: appendTerminal,
+                runPython: (code) => runPython(code, w),
+                externalTool: external?.run,
+                externalToolDefs: external?.defs,
+                askUser: (q) =>
+                  new Promise<string>((resolve) => {
+                    questionResolve = resolve;
+                    set({ pendingQuestion: q });
+                    pushTrace({ kind: "question", id: uid(), question: q.question, options: q.options });
                   }),
-                smoke: async () => {
-                  const url = get().previewUrl;
-                  if (!url) return null;
-                  const started = Date.now();
-                  const res = await w.exec(
-                    `node -e "fetch('${url}').then(r=>{console.log('HTTP',r.status);process.exit(r.ok?0:1)}).catch(e=>{console.error(String(e));process.exit(1)})"`,
-                    undefined,
-                    20_000,
-                  );
-                  return {
-                    check: "smoke",
-                    command: `GET ${url}`,
-                    pass: !res.timedOut && res.code === 0,
-                    evidence: res.output.slice(-500).trim() || "(no output)",
-                    durationMs: Date.now() - started,
-                    ts: started,
-                  };
-                },
-                usage: () => ({ costUsd: get().runCostUsd, tokens: get().runTokens }),
-                drainSteering: () => steeringBuf.splice(0),
-                gate: () =>
-                  get().paused
-                    ? new Promise<void>((resolve) => pauseWaiters.push(resolve))
-                    : Promise.resolve(),
-                shouldStopAfterStep: () => {
-                  if (!get().stopAfterStep) return false;
-                  set({ stopAfterStep: false });
-                  return true;
-                },
-                hasCheckpoints: () => get().checkpoints.length > 0,
+                approvePlan: (plan) =>
+                  new Promise<PlanDecision>((resolve) => {
+                    planResolve = resolve;
+                    set({ pendingPlan: { plan } });
+                    pushTrace({ kind: "plan", id: uid(), plan, status: "pending" });
+                  }),
+                requestApproval: (name, args) => askApproval(name, args),
+                costOf: (mid, p, c) => messageCostUsd(mid, p, c),
                 uid,
-              };
-              await runTaskLoop({
-                taskId: uid(),
-                goal,
-                ports,
-                signal: abortCtrl.signal,
-                onState: (t) => set({ task: t }),
-              });
+              },
+              {
+                message,
+                history: history as LoopMessage[],
+                system,
+                projectName: get().project?.name ?? "project",
+                modelId,
+                getMode: () => get().mode,
+                setMode: (m) => set({ mode: m }),
+                policy: get().toolPolicy,
+                hooks: get().hooks,
+                roles,
+                verify: get().verify,
+                review: get().review,
+                reviewerModelId: get().reviewerModelId || undefined,
+                costCeilingUsd: get().costCeilingUsd,
+                drainSteering: () =>
+                  steeringBuf.splice(0).map((text) => ({
+                    role: "user" as const,
+                    content: `[The user added, while you were working]: ${text}`,
+                  })),
+                signal,
+                onEvent: (ev) => {
+                  switch (ev.type) {
+                    case "assistant_start":
+                      pending.set(ev.id, { text: "", reasoning: "" });
+                      pushTrace({ kind: "assistant", id: ev.id, text: "", reasoning: "", streaming: true });
+                      break;
+                    case "text": {
+                      const p = pending.get(ev.id);
+                      if (p) p.text += ev.delta;
+                      scheduleFlush();
+                      break;
+                    }
+                    case "reasoning": {
+                      const p = pending.get(ev.id);
+                      if (p) p.reasoning += ev.delta;
+                      scheduleFlush();
+                      break;
+                    }
+                    case "assistant_done": {
+                      const p = pending.get(ev.id);
+                      pending.delete(ev.id);
+                      setTrace((t) =>
+                        patchTraceEvent(t, ev.id, (e) =>
+                          e.kind === "assistant"
+                            ? {
+                                ...e,
+                                text: p?.text ?? e.text,
+                                reasoning: p?.reasoning ?? e.reasoning,
+                                streaming: false,
+                                promptTokens: ev.promptTokens,
+                                completionTokens: ev.completionTokens,
+                              }
+                            : e,
+                        ),
+                      );
+                      if (ev.promptTokens || ev.completionTokens) {
+                        set((s) => ({
+                          runTokens: s.runTokens + (ev.promptTokens ?? 0) + (ev.completionTokens ?? 0),
+                          runCostUsd: s.runCostUsd + messageCostUsd(modelId, ev.promptTokens, ev.completionTokens),
+                        }));
+                      }
+                      break;
+                    }
+                    case "usage":
+                      set((s) => ({
+                        runTokens: s.runTokens + (ev.promptTokens ?? 0) + (ev.completionTokens ?? 0),
+                        runCostUsd: s.runCostUsd + messageCostUsd(ev.modelId, ev.promptTokens, ev.completionTokens),
+                      }));
+                      break;
+                    case "tool_start":
+                      pushTrace({ kind: "tool", id: ev.id, name: ev.name, args: ev.args, status: "running" });
+                      break;
+                    case "tool_progress":
+                      setTrace((t) => patchTraceEvent(t, ev.id, (e) => (e.kind === "tool" ? { ...e, display: ev.note } : e)));
+                      break;
+                    case "tool_done":
+                      setTrace((t) =>
+                        patchTraceEvent(t, ev.id, (e) =>
+                          e.kind === "tool"
+                            ? {
+                                ...e,
+                                result: ev.result,
+                                status: ev.isError ? "error" : "done",
+                                display: ev.display,
+                                change: ev.changes?.[0],
+                                changes: ev.changes,
+                              }
+                            : e,
+                        ),
+                      );
+                      if (ev.changes?.length) {
+                        const recs = ev.changes;
+                        set((s) => {
+                          const changes = [...s.changes, ...recs];
+                          return { changes, changedMap: recomputeChanged(changes) };
+                        });
+                        void get().refreshTree();
+                        const last = recs[recs.length - 1];
+                        if (last.path === get().activePath && last.after !== null) {
+                          set({ buffer: last.after, savedBuffer: last.after });
+                        } else if (last.after !== null) {
+                          void get().selectFile(last.path);
+                        }
+                      }
+                      break;
+                    case "todos":
+                      set({ todos: ev.todos });
+                      break;
+                    case "status":
+                      systemNote(ev.text, ev.tone);
+                      break;
+                    case "verdict":
+                      pushTrace({ kind: "verdict", id: uid(), verdict: ev.verdict });
+                      break;
+                    case "mode":
+                      set({ mode: ev.mode });
+                      break;
+                    case "review":
+                      pushTrace({ kind: "review", id: uid(), outcome: ev.outcome, text: ev.text, modelId: ev.modelId });
+                      break;
+                    case "done":
+                      set({ report: ev.report });
+                      pushTrace({ kind: "report", id: uid(), report: ev.report });
+                      break;
+                    case "error":
+                      pushTrace({ kind: "system", id: uid(), text: ev.message, tone: ev.code === "aborted" ? "info" : "error" });
+                      break;
+                  }
+                },
+              },
+            );
+
+            set({ history: [...history, ...(result.messages as RouterMsg[])] });
+
+            // The turn's edits, reviewable hunk by hunk until the next turn.
+            if (checkpointId && result.report.files.length) {
+              const sinceTurn = get().changes.slice(changeMark).filter((c) => c.tool !== "editor");
+              const cs = buildChangeSet(uid(), turnId, checkpointId, shortLabel(typed), sinceTurn);
+              if (cs.hunks.length) set({ pendingChangeSet: cs });
             }
+          } catch (e) {
+            if ((e as Error).name !== "AbortError") systemNote((e as Error).message, "error");
           } finally {
             if (flushTimer != null) {
               clearTimeout(flushTimer);
               flushPending();
             }
-            set({
-              running: false,
-              pendingApproval: null,
-              pendingClarify: null,
-              pendingTodos: null,
-              pendingChangeSet: null,
-              pendingAtlasMd: null,
-            });
+            set({ running: false, pendingApproval: null, pendingPlan: null, pendingQuestion: null });
             approvalResolve = null;
-            clarifyResolve = null;
-            todosResolve = null;
-            changeSetResolve = null;
-            atlasMdResolve = null;
+            planResolve = null;
+            questionResolve = null;
             abortCtrl = null;
+            await w.flush().catch(() => {});
+            await syncOpenFile();
             await persistSession();
           }
         },
 
-        resolveClarify(answer) {
-          clarifyResolve?.(answer);
-        },
-
-        resolveTodos(todos) {
-          todosResolve?.(todos);
-        },
-
-        async approvePlan(keyHeaders) {
-          const plan = get().pendingPlan;
-          if (!plan || get().running) return;
-          // Approval flips to execute mode — the plan is already in history,
-          // so the agent picks it up from conversation context.
-          set({ pendingPlan: null, mode: "agent" });
-          await get().runTask(
-            "The plan is approved. Execute it now, step by step, verifying as you go.",
-            keyHeaders,
-          );
-        },
-
-        discardPlan() {
-          if (!get().pendingPlan) return;
-          set({ pendingPlan: null });
-          systemNote("Plan discarded. Refine the goal and plan again, or switch to Agent mode.");
-        },
-
         stop() {
-          // Unblock paused gates first so the loop can observe the abort.
-          if (approvalResolve) {
-            approvalResolve(false);
-            approvalResolve = null;
-          }
-          clarifyResolve?.(null);
-          todosResolve?.(null);
-          changeSetResolve?.(null);
-          atlasMdResolve?.(null);
-          // Release a paused loop so it can observe the abort.
-          for (const release of pauseWaiters.splice(0)) release();
-          set({
-            pendingApproval: null,
-            pendingClarify: null,
-            pendingTodos: null,
-            pendingChangeSet: null,
-            pendingAtlasMd: null,
-            paused: false,
-          });
+          approvalResolve?.(false);
+          approvalResolve = null;
+          planResolve?.({ approved: false });
+          planResolve = null;
+          questionResolve?.("");
+          questionResolve = null;
+          set({ pendingApproval: null, pendingPlan: null, pendingQuestion: null });
           abortCtrl?.abort();
           ws?.killActive();
           set({ running: false });
         },
 
         clearConversation() {
-          // Start fresh: the previous session stays saved and listed.
-          set({
-            trace: [],
-            events: [],
-            history: [],
-            sessionId: null,
-            pendingPlan: null,
-            task: null,
-          });
+          seen = new Set();
+          memoryShown = new Set();
+          set({ trace: [], events: [], history: [], todos: [], report: null, sessionId: null, pendingChangeSet: null });
         },
 
         handoff() {
-          // A.4 /handoff: emit a resume-brief and start a fresh session seeded
-          // with it, so a new context (or another model) continues cleanly.
-          const { task, changes, runCostUsd } = get();
-          const brief = buildHandoffBrief(task, {
-            changedFiles: [...new Set(changes.map((c) => c.path))],
-            costUsd: runCostUsd || undefined,
-          });
+          const { changes, runCostUsd, todos } = get();
+          const brief =
+            buildHandoffBrief(null, {
+              changedFiles: [...new Set(changes.map((c) => c.path))],
+              costUsd: runCostUsd || undefined,
+            }) + (todos.length ? `\n## Checklist\n${todos.map((t) => `- [${t.status === "completed" ? "x" : " "}] ${t.content}`).join("\n")}\n` : "");
           get().clearConversation();
           set({
             history: [
-              {
-                role: "user",
-                content: `Resume from this handoff brief (produced by the previous session):\n\n${brief}`,
-              },
-              {
-                role: "assistant",
-                content:
-                  "Understood — I have the handoff brief and will continue from that state.",
-              },
+              { role: "user", content: `Resume from this handoff brief (produced by the previous session):\n\n${brief}` },
+              { role: "assistant", content: "Understood. I have the handoff brief and will continue from that state." },
             ] as RouterMsg[],
           });
-          systemNote("Session handed off — resume brief seeded into a fresh session.");
+          systemNote("Session handed off: a resume brief seeds this fresh session.");
           return brief;
         },
 
         async ingestEscalation(payload, keyHeaders) {
-          const w = await ensureWs();
-          if (!w) return;
-          for (const art of payload.artifacts) {
-            await w.writeFile(art.filename, art.content).catch(() => {});
-          }
-          for (const att of payload.attachments) {
-            if (att.text) await w.writeFile(att.name, att.text).catch(() => {});
-          }
+          if (!ws) return;
+          for (const art of payload.artifacts) await ws.writeFile(art.filename, art.content).catch(() => {});
+          for (const att of payload.attachments) if (att.text) await ws.writeFile(att.name, att.text).catch(() => {});
           await get().refreshTree();
-          const goal = [
-            payload.brief,
-            payload.conversationSummary ? `\n\nConversation context:\n${payload.conversationSummary}` : "",
-          ].join("");
-          systemNote(`Escalated from Chat — ${payload.artifacts.length} artifact(s) seeded.`);
+          const goal = [payload.brief, payload.conversationSummary ? `\n\nConversation context:\n${payload.conversationSummary}` : ""].join("");
+          systemNote(`Brought over from Chat: ${payload.artifacts.length} artifact(s).`);
           await get().runTask(goal, keyHeaders);
         },
 
         async runManualCommand(cmd) {
-          const w = await ensureWs();
-          if (!w || !cmd.trim()) return;
-          appendTerminal(`$ ${cmd}\n`);
-          const res = await w.exec(cmd, appendTerminal, MANUAL_CMD_TIMEOUT);
-          appendTerminal(
-            res.timedOut
-              ? `[timed out]\n`
-              : res.code !== 0
-                ? `[exit ${res.code}]\n`
-                : "",
-          );
-          await get().refreshTree();
-          const { activePath } = get();
-          if (activePath) {
-            // A command may have rewritten the open file (e.g. a formatter).
-            try {
-              const content = await w.readFile(activePath);
-              if (content !== get().savedBuffer)
-                set({ buffer: content, savedBuffer: content });
-            } catch {
-              /* file may have been deleted */
-            }
+          if (!ws || !shells || !cmd.trim()) return;
+          const command = cmd.trim();
+          // A dev server typed by hand must not hold the terminal hostage.
+          if (/^(npm|pnpm|yarn)\s+(run\s+)?(dev|start|serve|preview)\b|^npx\s+(vite|serve|http-server)|^node\s+\S*server/.test(command)) {
+            await shells.start(command);
+            return;
           }
+          appendTerminal(`$ ${command}\n`);
+          const res = await ws.exec(command, appendTerminal, MANUAL_CMD_TIMEOUT);
+          appendTerminal(res.timedOut ? `[timed out]\n` : res.code !== 0 ? `[exit ${res.code}]\n` : "");
+          await get().refreshTree();
+          await syncOpenFile();
+        },
+
+        killShell(id) {
+          shells?.kill(id);
         },
 
         clearTerminal() {
@@ -1201,88 +1035,91 @@ export const useCodeStore = create<CodeState>()(
         },
 
         async revertChange(id) {
-          const w = await ensureWs();
-          if (!w) return;
+          if (!ws) return;
           const change = get().changes.find((c) => c.id === id);
           if (!change) return;
-          if (change.before === null) await w.deleteFile(change.path).catch(() => {});
-          else await w.writeFile(change.path, change.before);
+          if (change.before === null) await ws.deleteFile(change.path).catch(() => {});
+          else await ws.writeFile(change.path, change.before);
           set((s) => {
             const changes = s.changes.filter((c) => c.id !== id);
             return { changes, changedMap: recomputeChanged(changes) };
           });
           await get().refreshTree();
-          if (get().activePath === change.path) {
-            if (change.before === null) set({ activePath: null, buffer: "", savedBuffer: "" });
-            else set({ buffer: change.before, savedBuffer: change.before });
-          }
+          await syncOpenFile();
         },
 
-        async snapshot(label) {
-          const w = await ensureWs();
-          if (!w) return;
-          const entries = await w.listFiles();
-          const files: Record<string, string> = {};
-          for (const e of entries) {
-            if (!isTextPath(e.path) || e.size > MAX_SNAPSHOT_FILE) continue;
-            try {
-              files[e.path] = await w.readFile(e.path);
-            } catch {
-              /* skip unreadable */
+        async rewind(checkpointId, what) {
+          const pid = projectId();
+          if (!ws || !pid || get().running) return;
+          const cp = await getCheckpoint(checkpointId);
+          if (!cp) {
+            systemNote("That checkpoint is no longer stored.", "error");
+            return;
+          }
+          if (what !== "conversation") {
+            await ws.flush();
+            const plan = planRestore(await readProjectFiles(pid), cp);
+            for (const p of plan.remove) await ws.deleteFile(p).catch(() => {});
+            for (const [p, c] of Object.entries(plan.write)) await ws.writeFile(p, c);
+            await ws.flush();
+            set({ changes: [], changedMap: {}, pendingChangeSet: null });
+            await get().refreshTree();
+            await syncOpenFile();
+          }
+          if (what !== "code") {
+            const cut = cp.turnId ? rewindConversation(get().trace, get().history, cp.turnId, cp.historyLength) : null;
+            if (!cut || (cp.sessionId && cp.sessionId !== get().sessionId)) {
+              systemNote("That checkpoint belongs to another conversation, so only its files can be restored.", "error");
+            } else {
+              const userEv = get().trace.find((e) => e.id === cp.turnId);
+              set({ composerDraft: userEv && userEv.kind === "user" ? userEv.text : null });
+              loadSessionState({ trace: cut.trace, history: cut.history, todos: [] });
+              // Later checkpoints of this conversation now point at turns that are gone.
+              const later = (await listCheckpoints(pid)).filter((c) => c.ts > cp.ts && c.sessionId === cp.sessionId);
+              await deleteCheckpoints([...later.map((c) => c.id), cp.id]);
+              await refreshCheckpoints();
+              // Rewound to before its first turn, the conversation is empty:
+              // delete it rather than leave the stored copy with the old turns.
+              const sid = get().sessionId;
+              if (cut.trace.length === 0 && sid) await get().deleteSession(sid);
+              else await persistSession();
             }
           }
-          const cp: Checkpoint = { id: uid(), label: label || "checkpoint", ts: Date.now(), files };
-          set((s) => ({ checkpoints: [cp, ...s.checkpoints].slice(0, MAX_CHECKPOINTS) }));
+          const label = what === "both" ? "code and conversation" : what;
+          systemNote(`Rewound the ${label} to before "${cp.label}".`);
         },
 
         async restoreCheckpoint(id) {
-          // Note: callable during a task-loop run (change-set revert-all fires
-          // at a safe loop boundary). The UI restore button is separately
-          // disabled while running.
-          const w = await ensureWs();
-          if (!w) return;
-          const cp = get().checkpoints.find((c) => c.id === id);
-          if (!cp) return;
-          const current = await w.listFiles();
-          for (const e of current) {
-            if (!(e.path in cp.files) && isTextPath(e.path)) {
-              await w.deleteFile(e.path).catch(() => {});
-            }
-          }
-          for (const [path, content] of Object.entries(cp.files)) {
-            await w.writeFile(path, content);
-          }
-          set({ changes: [], changedMap: {} });
-          systemNote(`Workspace restored to checkpoint "${cp.label}"`);
-          await get().refreshTree();
-          const { activePath } = get();
-          if (activePath) {
-            if (cp.files[activePath] !== undefined) {
-              set({ buffer: cp.files[activePath], savedBuffer: cp.files[activePath] });
-            } else {
-              set({ activePath: null, buffer: "", savedBuffer: "" });
-            }
-          }
+          await get().rewind(id, "code");
         },
       };
     },
     {
       name: "atlas-code",
-      // v2: the catalog is now a daily-synced snapshot, so a persisted agent
-      // model can name something no provider serves. Clearing it hands the
-      // choice back to the post-hydration self-heal in
-      // `components/code/agent-panel.tsx`.
-      version: 2,
+      // v3: permission modes replace agent/plan, the per-tool policy became
+      // overrides only (the old map set every tool to "allow", which would
+      // now silence every mode), and run_command is now bash.
+      version: 3,
       migrate: (state, version) => {
         const s = (state ?? {}) as Record<string, unknown>;
-        return (version < 2 ? { ...s, modelId: "" } : s) as never;
+        if (version < 2) s.modelId = "";
+        if (version < 3) {
+          s.mode = s.mode === "plan" ? "plan" : "acceptEdits";
+          s.toolPolicy = {};
+          s.hooks = Array.isArray(s.hooks) ? migrateHooks(s.hooks as Hook[]) : DEFAULT_HOOKS;
+          delete s.sessionId;
+        }
+        return s as never;
       },
       partialize: (s) => ({
         modelId: s.modelId,
+        reviewerModelId: s.reviewerModelId,
         mode: s.mode,
+        verify: s.verify,
+        review: s.review,
         toolPolicy: s.toolPolicy,
         hooks: s.hooks,
-        sessionId: s.sessionId,
+        lastSession: s.lastSession,
         costCeilingUsd: s.costCeilingUsd,
       }),
     },

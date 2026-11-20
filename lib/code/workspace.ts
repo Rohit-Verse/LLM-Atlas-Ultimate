@@ -1,16 +1,24 @@
 "use client";
 
-// The Atlas Code workspace — a real, browser-side filesystem + runtime the
-// agent operates on (§6). Two backends behind one interface:
+// The Atlas Code workspace: a browser-side filesystem and runtime the agent
+// works in. Two backends behind one interface:
 //
-//  - WebContainerWorkspace: StackBlitz WebContainer (real Node 20 + jsh shell,
-//    npm works). Requires cross-origin isolation (COOP/COEP on /code).
-//  - MemoryWorkspace: plain in-memory FS fallback when isolation/browser
-//    support is missing. File tools + Python (Pyodide) still work; Node
-//    command execution reports unavailable instead of pretending.
+//  - WebContainerWorkspace: StackBlitz WebContainer (Node 20 and the jsh
+//    shell; npm works). Needs cross-origin isolation (COOP/COEP on /code).
+//  - MemoryWorkspace: an in-memory filesystem, used when isolation or browser
+//    support is missing, and by the tests. File tools and Python still work;
+//    shell commands say they are unavailable instead of pretending.
 //
-// Everything is capped and truncated defensively: agent tool results feed
-// straight back into model context.
+// The workspace holds no project of its own. The store mounts a project's
+// files into it with `reset`, and `persistWorkspace` writes every change back
+// to the project's storage.
+//
+// Everything is capped defensively: tool results feed straight back into the
+// model's context.
+
+import { inSkippedDir, isTextPath, SKIP_DIRS, type FileContent } from "./project/files";
+
+export { isTextPath } from "./project/files";
 
 export interface FileEntry {
   path: string;
@@ -23,110 +31,69 @@ export interface ExecResult {
   timedOut?: boolean;
 }
 
+export interface ExecOptions {
+  /** Project-relative directory to run in. */
+  cwd?: string;
+}
+
+/** A process left running: a dev server, a watcher, a long build. */
+export interface ProcessHandle {
+  /** Resolves with the exit code. */
+  exit: Promise<number>;
+  kill(): void;
+}
+
 export interface Workspace {
   readonly kind: "webcontainer" | "memory";
   listFiles(): Promise<FileEntry[]>;
+  /** A text file. Refuses a binary one. */
   readFile(path: string): Promise<string>;
-  writeFile(path: string, content: string): Promise<void>;
+  /** Any file: text as a string, anything else as bytes. */
+  readRaw(path: string): Promise<FileContent>;
+  writeFile(path: string, content: FileContent): Promise<void>;
   deleteFile(path: string): Promise<void>;
   exists(path: string): Promise<boolean>;
-  /** Run a shell command (jsh). onChunk receives live output for the terminal. */
+  /** Replace the whole filesystem with these files. */
+  reset(files: Record<string, FileContent>): Promise<void>;
+  /** Run a shell command (jsh) to completion. `onChunk` receives live output. */
   exec(
     command: string,
     onChunk?: (text: string) => void,
     timeoutMs?: number,
+    opts?: ExecOptions,
   ): Promise<ExecResult>;
-  /** Kill the currently running exec, if any. */
+  /** Start a command and return at once; it keeps running until it exits or is killed. */
+  spawn(command: string, onChunk: (text: string) => void, opts?: ExecOptions): Promise<ProcessHandle>;
+  /** Kill the foreground exec, if any. */
   killActive(): void;
-  /**
-   * Subscribe to dev servers coming up inside the workspace (WebContainer
-   * `server-ready`). No-op on backends without a runtime.
-   */
+  /** Dev servers coming up inside the workspace. No-op without a runtime. */
   onServerReady(cb: (port: number, url: string) => void): void;
 }
 
-/** Directories never listed, read, snapshotted, or synced to Python. */
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", ".next", "__pycache__"]);
+export const MAX_FILE_BYTES = 2_000_000;
 
-const TEXT_EXT = new Set([
-  "js", "mjs", "cjs", "jsx", "ts", "tsx", "json", "md", "txt", "css", "html",
-  "htm", "svg", "py", "yml", "yaml", "toml", "xml", "csv", "env", "gitignore",
-  "sh", "lock",
-]);
-
-export function isTextPath(path: string): boolean {
-  const base = path.split("/").pop() ?? "";
-  const ext = base.includes(".") ? base.split(".").pop()!.toLowerCase() : "";
-  return ext === "" || TEXT_EXT.has(ext);
-}
-
-export const MAX_FILE_BYTES = 400_000;
-
-/** ANSI escape + cursor control stripper for shell output. */
+/** ANSI escape and cursor-control stripper for shell output. */
 export function stripAnsi(s: string): string {
   // eslint-disable-next-line no-control-regex
-  return s.replace(/\[[0-9;?]*[a-zA-Z]/g, "").replace(/\][^]*/g, "");
+  return s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
 }
 
-// ── Starter project ──────────────────────────────────────────────────────────
-
-export const STARTER_FILES: Record<string, string> = {
-  "README.md": `# Atlas workspace
-
-A small Node.js project the Atlas Code agent can explore, modify, and run.
-
-- \`npm start\` → runs index.js
-- \`npm test\` → runs test.js (plain node asserts)
-
-Python is also available via the agent's run_python tool (Pyodide).
-`,
-  "package.json": `{
-  "name": "atlas-workspace",
-  "version": "1.0.0",
-  "type": "module",
-  "scripts": {
-    "start": "node index.js",
-    "test": "node test.js"
-  }
-}
-`,
-  "index.js": `import { mean, median } from "./lib/stats.js";
-
-const samples = [4, 8, 15, 16, 23, 42];
-console.log("samples:", samples.join(", "));
-console.log("mean:", mean(samples));
-console.log("median:", median(samples));
-`,
-  "lib/stats.js": `/** Arithmetic mean of a non-empty number array. */
-export function mean(xs) {
-  return xs.reduce((a, b) => a + b, 0) / xs.length;
+function sizeOf(c: FileContent): number {
+  return typeof c === "string" ? c.length : c.byteLength;
 }
 
-/** Median of a non-empty number array. */
-export function median(xs) {
-  const s = [...xs].sort((a, b) => a - b);
-  const mid = Math.floor(s.length / 2);
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+function checkSize(path: string, content: FileContent) {
+  const n = sizeOf(content);
+  if (n > MAX_FILE_BYTES) throw new Error(`${path} is too large (${n} bytes, max ${MAX_FILE_BYTES})`);
 }
-`,
-  "test.js": `import assert from "node:assert";
-import { mean, median } from "./lib/stats.js";
-
-assert.equal(mean([2, 4, 6]), 4);
-assert.equal(median([1, 2, 3]), 2);
-assert.equal(median([1, 2, 3, 4]), 2.5);
-
-console.log("all tests passed");
-`,
-};
 
 // ── WebContainer backend ─────────────────────────────────────────────────────
 
 type WC = import("@webcontainer/api").WebContainer;
 
-/** Convert flat {path: content} into WebContainer's nested FileSystemTree. */
-function toFsTree(files: Record<string, string>): any {
-  const root: any = {};
+/** Flat {path: content} → WebContainer's nested FileSystemTree. */
+function toFsTree(files: Record<string, FileContent>): Record<string, unknown> {
+  const root: Record<string, any> = {};
   for (const [path, contents] of Object.entries(files)) {
     const parts = path.split("/");
     let node = root;
@@ -156,10 +123,9 @@ class WebContainerWorkspace implements Workspace {
         } else {
           let size = 0;
           try {
-            const data = await this.wc.fs.readFile(full);
-            size = data.byteLength;
+            size = (await this.wc.fs.readFile(full)).byteLength;
           } catch {
-            /* unreadable — list with size 0 */
+            /* unreadable: listed with size 0 */
           }
           out.push({ path: full.slice(1), size });
         }
@@ -170,13 +136,17 @@ class WebContainerWorkspace implements Workspace {
   }
 
   async readFile(path: string): Promise<string> {
-    if (!isTextPath(path)) throw new Error(`${path} is not a text file`);
+    if (!isTextPath(path)) throw new Error(`${path} is a binary file`);
     return this.wc.fs.readFile(`/${path}`, "utf-8");
   }
 
-  async writeFile(path: string, content: string): Promise<void> {
-    if (content.length > MAX_FILE_BYTES)
-      throw new Error(`content too large (${content.length} chars, max ${MAX_FILE_BYTES})`);
+  async readRaw(path: string): Promise<FileContent> {
+    if (isTextPath(path)) return this.wc.fs.readFile(`/${path}`, "utf-8");
+    return this.wc.fs.readFile(`/${path}`);
+  }
+
+  async writeFile(path: string, content: FileContent): Promise<void> {
+    checkSize(path, content);
     const dir = path.split("/").slice(0, -1).join("/");
     if (dir) await this.wc.fs.mkdir(`/${dir}`, { recursive: true });
     await this.wc.fs.writeFile(`/${path}`, content);
@@ -195,37 +165,47 @@ class WebContainerWorkspace implements Workspace {
     }
   }
 
+  async reset(files: Record<string, FileContent>): Promise<void> {
+    for (const name of await this.wc.fs.readdir("/")) {
+      await this.wc.fs.rm(`/${name}`, { recursive: true, force: true }).catch(() => {});
+    }
+    await this.wc.mount(toFsTree(files) as never);
+  }
+
+  private pipe(proc: { output: ReadableStream<string> }, sink: (s: string) => void) {
+    proc.output
+      .pipeTo(new WritableStream<string>({ write: (data) => sink(stripAnsi(data)) }))
+      .catch(() => {});
+  }
+
   async exec(
     command: string,
     onChunk?: (text: string) => void,
     timeoutMs = 60_000,
+    opts: ExecOptions = {},
   ): Promise<ExecResult> {
-    const proc = await this.wc.spawn("jsh", ["-c", command]);
+    const proc = await this.wc.spawn("jsh", ["-c", command], opts.cwd ? { cwd: `/${opts.cwd}` } : undefined);
     let output = "";
     let timedOut = false;
     this.active = { kill: () => proc.kill() };
-
     const timer = setTimeout(() => {
       timedOut = true;
       proc.kill();
     }, timeoutMs);
-
-    proc.output
-      .pipeTo(
-        new WritableStream<string>({
-          write: (data) => {
-            const clean = stripAnsi(data);
-            output += clean;
-            onChunk?.(clean);
-          },
-        }),
-      )
-      .catch(() => {});
-
+    this.pipe(proc, (s) => {
+      output += s;
+      onChunk?.(s);
+    });
     const code = await proc.exit;
     clearTimeout(timer);
     this.active = null;
     return { code, output, timedOut };
+  }
+
+  async spawn(command: string, onChunk: (text: string) => void, opts: ExecOptions = {}): Promise<ProcessHandle> {
+    const proc = await this.wc.spawn("jsh", ["-c", command], opts.cwd ? { cwd: `/${opts.cwd}` } : undefined);
+    this.pipe(proc, onChunk);
+    return { exit: proc.exit, kill: () => proc.kill() };
   }
 
   killActive() {
@@ -238,36 +218,46 @@ class WebContainerWorkspace implements Workspace {
   }
 }
 
-// ── In-memory fallback backend ───────────────────────────────────────────────
+// ── In-memory backend ────────────────────────────────────────────────────────
 
 /** A workspace with no runtime behind it: the fallback, and what tests run on. */
-export function createMemoryWorkspace(files: Record<string, string> = STARTER_FILES): Workspace {
+export function createMemoryWorkspace(files: Record<string, FileContent> = {}): Workspace {
   return new MemoryWorkspace(files);
 }
 
+const NO_SHELL =
+  "Shell unavailable: this browser session lacks cross-origin isolation, so the Node runtime (WebContainer) could not start. File tools and run_python still work.";
+
 class MemoryWorkspace implements Workspace {
   readonly kind = "memory" as const;
-  private files: Map<string, string>;
+  private files: Map<string, FileContent>;
 
-  constructor(files: Record<string, string> = STARTER_FILES) {
+  constructor(files: Record<string, FileContent>) {
     this.files = new Map(Object.entries(files));
   }
 
   async listFiles(): Promise<FileEntry[]> {
     return [...this.files.entries()]
-      .map(([path, c]) => ({ path, size: c.length }))
+      .filter(([path]) => !inSkippedDir(path))
+      .map(([path, c]) => ({ path, size: sizeOf(c) }))
       .sort((a, b) => a.path.localeCompare(b.path));
   }
 
   async readFile(path: string): Promise<string> {
     const f = this.files.get(path);
     if (f === undefined) throw new Error(`ENOENT: ${path} does not exist`);
+    if (typeof f !== "string") throw new Error(`${path} is a binary file`);
     return f;
   }
 
-  async writeFile(path: string, content: string): Promise<void> {
-    if (content.length > MAX_FILE_BYTES)
-      throw new Error(`content too large (${content.length} chars, max ${MAX_FILE_BYTES})`);
+  async readRaw(path: string): Promise<FileContent> {
+    const f = this.files.get(path);
+    if (f === undefined) throw new Error(`ENOENT: ${path} does not exist`);
+    return f;
+  }
+
+  async writeFile(path: string, content: FileContent): Promise<void> {
+    checkSize(path, content);
     this.files.set(path, content);
   }
 
@@ -279,12 +269,17 @@ class MemoryWorkspace implements Workspace {
     return this.files.has(path);
   }
 
+  async reset(files: Record<string, FileContent>): Promise<void> {
+    this.files = new Map(Object.entries(files));
+  }
+
   async exec(): Promise<ExecResult> {
-    return {
-      code: 127,
-      output:
-        "Shell unavailable: this browser session lacks cross-origin isolation, so the Node runtime (WebContainer) could not start. File tools and run_python still work.",
-    };
+    return { code: 127, output: NO_SHELL };
+  }
+
+  async spawn(_command: string, onChunk: (text: string) => void): Promise<ProcessHandle> {
+    onChunk(NO_SHELL + "\n");
+    return { exit: Promise.resolve(127), kill() {} };
   }
 
   killActive() {}
@@ -296,43 +291,41 @@ class MemoryWorkspace implements Workspace {
 
 export interface WorkspaceBoot {
   workspace: Workspace;
-  /** Human-readable note about the runtime that actually started. */
+  /** What actually started, for the status line. */
   note: string;
 }
 
 declare global {
-  // Survives HMR + React strict-mode double effects: WebContainer.boot() may
-  // only ever be called once per page.
+  // Survives HMR and strict-mode double effects: WebContainer.boot() may only
+  // be called once per page.
   // eslint-disable-next-line no-var
   var __atlasWorkspace: Promise<WorkspaceBoot> | undefined;
 }
 
 async function bootInner(): Promise<WorkspaceBoot> {
-  if (typeof window === "undefined")
-    throw new Error("workspace is browser-only");
+  if (typeof window === "undefined") throw new Error("workspace is browser-only");
 
   if (!crossOriginIsolated) {
     return {
-      workspace: new MemoryWorkspace(),
-      note: "In-memory FS (no cross-origin isolation — reload /code directly to enable the Node runtime)",
+      workspace: new MemoryWorkspace({}),
+      note: "In-memory files (no cross-origin isolation, so no Node runtime). Reload this page to retry.",
     };
   }
 
   try {
     const { WebContainer } = await import("@webcontainer/api");
     const wc = await WebContainer.boot();
-    await wc.mount(toFsTree(STARTER_FILES));
     return { workspace: new WebContainerWorkspace(wc), note: "Node (WebContainer) + jsh + Python (Pyodide)" };
   } catch (e) {
-    console.warn("[code] WebContainer boot failed, using in-memory FS", e);
+    console.warn("[code] WebContainer boot failed, using in-memory files", e);
     return {
-      workspace: new MemoryWorkspace(),
-      note: `In-memory FS (WebContainer boot failed: ${(e as Error).message?.slice(0, 120)})`,
+      workspace: new MemoryWorkspace({}),
+      note: `In-memory files (WebContainer did not start: ${(e as Error).message?.slice(0, 120)})`,
     };
   }
 }
 
-/** Boot (or reuse) the page-wide workspace singleton. */
+/** Boot (or reuse) the page-wide workspace. It starts empty; mount a project with `reset`. */
 export function getWorkspace(): Promise<WorkspaceBoot> {
   if (!globalThis.__atlasWorkspace) globalThis.__atlasWorkspace = bootInner();
   return globalThis.__atlasWorkspace;

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { FileDiff, RotateCcw, ChevronRight, Pencil, FilePlus2, Trash2 } from "lucide-react";
+import { FileDiff, RotateCcw, ChevronRight, Pencil, FilePlus2, Trash2, Undo2, Terminal } from "lucide-react";
 import { DiffViewer, diffLines, diffStat } from "@/components/diff-viewer";
 import type { ChangeRecord } from "@/lib/code/tools";
 import { cn, timeAgo } from "@/lib/utils";
@@ -9,8 +9,11 @@ import { cn, timeAgo } from "@/lib/utils";
 const TOOL_ICON = {
   write_file: FilePlus2,
   edit_file: Pencil,
+  multi_edit: Pencil,
   delete_file: Trash2,
+  run_python: Terminal,
   editor: Pencil,
+  restore: Undo2,
 } as const;
 
 /** Every change the agent (or the editor) made this session, with diffs. */

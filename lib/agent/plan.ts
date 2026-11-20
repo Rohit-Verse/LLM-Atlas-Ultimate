@@ -3,8 +3,8 @@ import type { Todo, TodoStatus } from "@/lib/engine/types";
 /**
  * Plan-and-approve for Atlas Chat (spec §4, agentic execution).
  *
- * `lib/engine/task-loop.ts` already implements the full
- * INTAKE → PLAN → (approve) → EXECUTE ⇄ VERIFY cycle, and the gap report called
+ * Code's turn engine (`lib/code/engine/turn.ts`) already runs the full
+ * PLAN → (approve) → EXECUTE ⇄ VERIFY cycle, and the gap report called
  * for promoting it into chat. Most of it does not transfer, and pretending
  * otherwise would be the wrong kind of reuse: that loop's EXECUTE and VERIFY
  * phases operate on a **workspace** — reading files, applying changesets, running
