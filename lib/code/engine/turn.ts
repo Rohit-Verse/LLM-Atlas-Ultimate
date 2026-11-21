@@ -25,7 +25,7 @@ import { describeFailures, detectChecks, runChecks, type CheckDef } from "@/lib/
 import type { AgentRole } from "@/lib/engine/orchestrator";
 import type { Verdict } from "@/lib/engine/types";
 import type { FileContent } from "../project/files";
-import { CODE_READ_TOOLS, CODE_TOOL_DEFS, CODE_TOOL_NAMES, runCodeTool, type ChangeRecord } from "../tools";
+import { CODE_READ_TOOLS, CODE_TOOL_DEFS, CODE_TOOL_NAMES, GIT_TOOL_DEF, runCodeTool, type ChangeRecord } from "../tools";
 import type { ShellManager } from "../tools/shells";
 import type { Workspace } from "../workspace";
 import {
@@ -282,6 +282,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
 
   const toolDefs: ToolDef[] = [
     ...CODE_TOOL_DEFS.filter((d) => d.function.name !== "run_python" || ports.runPython),
+    ...("git" in ports.ws && typeof (ports.ws as { git?: unknown }).git === "function" ? [GIT_TOOL_DEF] : []),
     TODO_DEF,
     ...(ports.askUser ? [ASK_DEF] : []),
     ...(ports.approvePlan ? [EXIT_PLAN_DEF] : []),
@@ -364,7 +365,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     const taskReadOnly = (args: string) => roleOf(o.roles, args)?.readonly !== false;
     const withHooks = withGate(gated, {
       decide: (name, args) => {
-        const v = decide(o.getMode(), name, o.policy, { taskReadOnly: taskReadOnly(args) });
+        const v = decide(o.getMode(), name, o.policy, { taskReadOnly: taskReadOnly(args), args });
         return v === "plan" ? "deny" : v;
       },
       preHook: (name, args) => {
@@ -389,7 +390,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
       signal,
     });
     return async (name: string, args: string, callId: string): Promise<AgentToolResult> => {
-      const v = decide(o.getMode(), name, o.policy, { taskReadOnly: taskReadOnly(args) });
+      const v = decide(o.getMode(), name, o.policy, { taskReadOnly: taskReadOnly(args), args });
       if (v === "plan") return { content: PLAN_MODE_REFUSAL, isError: true, display: "plan mode" };
       return withHooks(name, args, callId);
     };

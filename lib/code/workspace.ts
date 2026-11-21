@@ -52,7 +52,7 @@ export interface ShellSession {
 }
 
 export interface Workspace {
-  readonly kind: "webcontainer" | "memory";
+  readonly kind: "webcontainer" | "memory" | "local";
   listFiles(): Promise<FileEntry[]>;
   /** A text file. Refuses a binary one. */
   readFile(path: string): Promise<string>;

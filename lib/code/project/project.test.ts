@@ -117,7 +117,7 @@ describe("persistWorkspace", () => {
 
   it("reports what reached storage", async () => {
     const ws = persistWorkspace(createMemoryWorkspace({}), {}, async () => {}, { delayMs: 1 });
-    const seen: string[][] = [];
+    const seen: (string[] | null)[] = [];
     ws.onPersisted((p) => seen.push(p));
     await ws.writeFile("x.txt", "x");
     await ws.flush();

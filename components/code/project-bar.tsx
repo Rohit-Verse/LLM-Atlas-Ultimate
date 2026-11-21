@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ChevronLeft, Download, Loader2 } from "lucide-react";
+import { ChevronLeft, Download, HardDrive, Loader2 } from "lucide-react";
 import { useCodeStore } from "@/lib/store/code-store";
 import { downloadProject } from "@/lib/code/project/actions";
 import { toast } from "@/components/ui/toast";
@@ -36,9 +36,11 @@ export function ProjectBar() {
       >
         <ChevronLeft className="size-4" />
       </AppLink>
-      <p className="min-w-0 flex-1 truncate text-xs font-medium" title={project?.name}>
-        {project?.name ?? "…"}
+      <p className="flex min-w-0 flex-1 items-center gap-1 truncate text-xs font-medium" title={project?.local?.root ?? project?.name}>
+        {project?.local && <HardDrive className="size-3.5 shrink-0 text-muted-foreground" aria-label="On this computer" />}
+        <span className="truncate">{project?.name ?? "…"}</span>
       </p>
+      {!project?.local && (
       <button
         onClick={exportZip}
         disabled={!project || busy}
@@ -48,6 +50,7 @@ export function ProjectBar() {
       >
         {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
       </button>
+      )}
     </div>
   );
 }

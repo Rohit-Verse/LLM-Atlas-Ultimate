@@ -10,6 +10,7 @@ import { AgentTimeline } from "@/components/code/agent/agent-timeline";
 import { AgentComposer } from "@/components/code/agent/agent-composer";
 import { useShallow } from "zustand/react/shallow";
 import { useCodeStore, type UiEvent } from "@/lib/store/code-store";
+import { commandRule } from "@/lib/code/engine/permissions";
 import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
 import { getModelById } from "@/lib/catalog";
@@ -107,9 +108,11 @@ export function AgentPanel({ keyHeaders, onReview }: { keyHeaders: Record<string
                 <Button size="sm" variant="primary" onClick={() => store.resolveApproval(true)}>
                   Allow once
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => store.resolveApproval(true, true)}>
-                  Always allow {pendingApproval.name}
-                </Button>
+                {!isPush(pendingApproval) && (
+                  <Button size="sm" variant="secondary" onClick={() => store.resolveApproval(true, true)}>
+                    {alwaysLabel(pendingApproval)}
+                  </Button>
+                )}
                 <Button size="sm" variant="ghost" onClick={() => store.resolveApproval(false)}>
                   Deny
                 </Button>
@@ -209,11 +212,33 @@ function EmptyState() {
   );
 }
 
+/** A push asks every time, so it offers no "always". */
+function isPush(p: { name: string; args: string }): boolean {
+  if (p.name !== "git") return false;
+  try {
+    return JSON.parse(p.args).args?.[0] === "push";
+  } catch {
+    return false;
+  }
+}
+
+/** What "always" would allow: a family of commands, or the whole tool. */
+function alwaysLabel(p: { name: string; args: string }): string {
+  if (p.name !== "bash") return `Always allow ${p.name}`;
+  try {
+    const rule = commandRule(String(JSON.parse(p.args).command ?? ""));
+    return `Always allow ${rule.slice(5, -3)} …`;
+  } catch {
+    return "Always allow this command";
+  }
+}
+
 /** Pretty-print raw tool-call JSON for the approval card. */
 function formatArgs(argsJson: string): string {
   try {
     const v = JSON.parse(argsJson);
     if (v && typeof v.command === "string") return v.command;
+    if (v && Array.isArray(v.args)) return `git ${v.args.join(" ")}`;
     return JSON.stringify(v, null, 1).slice(0, 1200);
   } catch {
     return argsJson.slice(0, 1200) || "(no arguments)";

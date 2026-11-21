@@ -24,7 +24,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { getWorkspace, isTextPath, type ShellSession, type Workspace } from "@/lib/code/workspace";
-import { persistWorkspace, type PersistedWorkspace } from "@/lib/code/project/persist";
+import { directWorkspace, persistWorkspace, type PersistedWorkspace } from "@/lib/code/project/persist";
+import { connectLocalWorkspace, type RunnerCreds, type RunnerInfo } from "@/lib/code/env/local-runner";
 import {
   applyFileChanges,
   getCheckpoint,
@@ -36,7 +37,13 @@ import {
   updateProject,
   type ProjectMeta,
 } from "@/lib/code/project/repo";
-import { captureCheckpoint, planRestore, rewindConversation } from "@/lib/code/project/checkpoint";
+import {
+  captureCheckpoint,
+  capturePartialCheckpoint,
+  planPartialRestore,
+  planRestore,
+  rewindConversation,
+} from "@/lib/code/project/checkpoint";
 import { normalizeProjectPath } from "@/lib/code/project/files";
 import { needsInstall } from "@/lib/code/project/templates";
 import { runPython } from "@/lib/code/pyodide";
@@ -48,6 +55,7 @@ import { loadExternalTools } from "@/lib/code/engine/external";
 import { netChanges, type NetChange } from "@/lib/code/engine/review";
 import {
   DEFAULT_HOOKS,
+  commandRule,
   migrateHooks,
   type Hook,
   type PermissionMode,
@@ -73,7 +81,28 @@ import { useKeysStore } from "@/lib/store/keys-store";
 import { useSettingsStore } from "@/lib/store/settings-store";
 import { formatArgsForReview } from "@/lib/mcp/approval";
 
-export type WsStatus = "idle" | "booting" | "ready" | "fallback" | "missing" | "error";
+export type WsStatus = "idle" | "booting" | "ready" | "fallback" | "missing" | "disconnected" | "error";
+
+/** This tab's pairing with a project's runner. Never stored beyond the tab. */
+const runnerKey = (projectId: string) => `atlas-runner:${projectId}`;
+
+export function saveRunnerCreds(projectId: string, creds: RunnerCreds): void {
+  try {
+    sessionStorage.setItem(runnerKey(projectId), JSON.stringify(creds));
+  } catch {
+    /* storage blocked: the pairing lasts until reload */
+  }
+}
+
+function loadRunnerCreds(projectId: string): RunnerCreds | null {
+  try {
+    const raw = sessionStorage.getItem(runnerKey(projectId));
+    const v = raw ? JSON.parse(raw) : null;
+    return v && typeof v.url === "string" && typeof v.token === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
 
 export type UiEvent = LegacyUiEvent;
 
@@ -113,8 +142,12 @@ const SHELL_SETTLE_MS = 1_200;
 interface CodeState {
   status: WsStatus;
   bootNote: string;
-  wsKind: "webcontainer" | "memory" | null;
+  wsKind: "webcontainer" | "memory" | "local" | null;
   project: ProjectMeta | null;
+  /** The runner, when the project is a folder on this computer. */
+  local: RunnerInfo | null;
+  /** Pair this tab with the project's runner, then open it. */
+  connectRunner: (creds: RunnerCreds) => Promise<void>;
 
   trace: TraceEvent[];
   /** Projection of `trace` for the row components (kept in lockstep). */
@@ -252,6 +285,8 @@ interface CodeState {
 // ── Module plumbing (not reactive) ──────────────────────────────────────────
 
 let raw: Workspace | null = null;
+/** The project last asked to boot, so a runner pairing can resume it. */
+let lastBootId: string | null = null;
 let ws: PersistedWorkspace | null = null;
 let shells: ShellManager | null = null;
 let shell: ShellSession | null = null;
@@ -447,6 +482,15 @@ export const useCodeStore = create<CodeState>()(
         bootNote: "",
         wsKind: null,
         project: null,
+        local: null,
+        async connectRunner(creds) {
+          const pid = get().project?.id ?? null;
+          const target = pid ?? lastBootId;
+          if (!target) return;
+          saveRunnerCreds(target, creds);
+          set({ status: "idle", project: null });
+          await get().boot(target);
+        },
         trace: [],
         events: [],
         running: false,
@@ -495,7 +539,19 @@ export const useCodeStore = create<CodeState>()(
         resolveApproval(allow, always) {
           const pa = get().pendingApproval;
           if (!pa) return;
-          if (allow && always) set((s) => ({ toolPolicy: { ...s.toolPolicy, [pa.name]: "allow" } }));
+          if (allow && always) {
+            // A command is allowed by its family (`npm test`, any arguments), not
+            // every command: "always" for one test run must not mean `rm`.
+            let key = pa.name;
+            if (pa.name === "bash") {
+              try {
+                key = commandRule(String(JSON.parse(pa.args).command ?? ""));
+              } catch {
+                key = pa.name;
+              }
+            }
+            set((s) => ({ toolPolicy: { ...s.toolPolicy, [key]: "allow" } }));
+          }
           set({ pendingApproval: null });
           approvalResolve?.(allow);
           approvalResolve = null;
@@ -596,25 +652,57 @@ export const useCodeStore = create<CodeState>()(
               set({ status: "missing", bootNote: "This project does not exist in this browser." });
               return;
             }
-            const files = await readProjectFiles(pid);
-            const boot = await getWorkspace();
-            raw = boot.workspace;
+            lastBootId = pid;
             shell?.kill();
             shell = null;
-            await raw.reset(files);
-            ws = persistWorkspace(raw, files, (c) => applyFileChanges(pid, c), {
-              onError: (e) => systemNote(`Could not save a file to browser storage: ${(e as Error).message}`, "error"),
-            });
+            let files: Record<string, import("@/lib/code/project/files").FileContent> = {};
+            let note: string;
+            let local: RunnerInfo | null = null;
+            if (meta.local) {
+              // A folder on this computer: its runner, paired in this tab.
+              const creds = loadRunnerCreds(pid);
+              if (!creds) {
+                set({ project: meta, status: "disconnected", bootNote: "Not connected to the runner in this tab.", local: null });
+                return;
+              }
+              try {
+                const lw = await connectLocalWorkspace(creds);
+                if (lw.info.root !== meta.local.root) {
+                  set({
+                    project: meta,
+                    status: "disconnected",
+                    bootNote: `That runner serves ${lw.info.root}, not ${meta.local.root}.`,
+                  });
+                  return;
+                }
+                raw = lw;
+                local = lw.info;
+              } catch (e) {
+                set({ project: meta, status: "disconnected", bootNote: (e as Error).message, local: null });
+                return;
+              }
+              ws = directWorkspace(raw);
+              note = `${local.root}${local.readOnly ? " · read-only" : local.noExec ? " · no commands" : ""}`;
+            } else {
+              files = await readProjectFiles(pid);
+              const boot = await getWorkspace();
+              raw = boot.workspace;
+              await raw.reset(files);
+              ws = persistWorkspace(raw, files, (c) => applyFileChanges(pid, c), {
+                onError: (e) => systemNote(`Could not save a file to browser storage: ${(e as Error).message}`, "error"),
+              });
+              note = boot.note;
+            }
             // Commands, Python and the agent all change files; whatever reaches
             // storage refreshes the tree and the open tabs.
             ws.onPersisted((changed) => {
               void get().refreshTree();
-              if (!get().running) void syncTabs(changed);
+              if (!get().running) void syncTabs(changed ?? undefined);
             });
             shells?.killAll();
             shells = new ShellManager(() => ws!, appendTerminal);
             shells.subscribe((list) => set({ shells: list }));
-            if (!runtimeListeners) {
+            if (!runtimeListeners && raw.kind !== "local") {
               runtimeListeners = true;
               raw.onServerReady((port, url) => {
                 set((s) => ({
@@ -643,13 +731,14 @@ export const useCodeStore = create<CodeState>()(
             terminalBus.clear();
             set({
               project: meta,
-              status: raw.kind === "webcontainer" ? "ready" : "fallback",
-              bootNote: boot.note,
+              local,
+              status: raw.kind === "memory" ? "fallback" : "ready",
+              bootNote: note,
               wsKind: raw.kind,
               changes: [],
               changedMap: {},
               shells: [],
-              shellState: raw.kind === "webcontainer" ? "off" : "unavailable",
+              shellState: raw.kind === "memory" ? "unavailable" : "off",
               tabs: [],
               activePath: null,
               extraDirs: [],
@@ -672,7 +761,7 @@ export const useCodeStore = create<CodeState>()(
             await refreshCheckpoints();
 
             // Dependencies are not saved with the project; put them back.
-            if (raw.kind === "webcontainer" && files["package.json"]) {
+            if (raw.kind === "webcontainer" && files["package.json"] !== undefined) {
               const pkg = typeof files["package.json"] === "string" ? files["package.json"] : null;
               if (needsInstall(pkg, false)) {
                 appendTerminal("Installing dependencies (they are not saved with the project)…\n");
@@ -844,7 +933,7 @@ export const useCodeStore = create<CodeState>()(
 
         async startShell(cols, rows) {
           if (!raw || shell || get().shellState === "starting") return;
-          if (raw.kind !== "webcontainer") {
+          if (raw.kind === "memory") {
             set({ shellState: "unavailable" });
             return;
           }
@@ -917,12 +1006,17 @@ export const useCodeStore = create<CodeState>()(
 
           steeringBuf = [];
           const turnId = uid();
+          const changeMark = get().changes.length;
           const turnVerdicts: Verdict[] = [];
           set({ running: true, runCostUsd: 0, runTokens: 0, report: null, problems: [] });
 
+          const isLocal = !!get().project?.local;
+          const turnSession = get().sessionId;
+          const turnHistory = get().history.length;
           // Checkpoint before anything changes: the files, and how far the
-          // conversation had got.
-          try {
+          // conversation had got. A folder on this computer is not copied
+          // whole; its checkpoint is made from the turn's edits afterwards.
+          if (!isLocal) try {
             await w.flush();
             await w.reconcile();
             const cp = captureCheckpoint({
@@ -994,6 +1088,15 @@ export const useCodeStore = create<CodeState>()(
             const system = buildSystemPrompt({
               projectName: get().project?.name ?? "project",
               runtime: raw?.kind ?? "memory",
+              local: get().local
+                ? {
+                    root: get().local!.root,
+                    platform: get().local!.platform,
+                    git: get().local!.git,
+                    readOnly: get().local!.readOnly,
+                    noExec: get().local!.noExec,
+                  }
+                : undefined,
               mode: get().mode,
               notes,
               repoMap: buildRepoMap(mapFiles),
@@ -1023,7 +1126,8 @@ export const useCodeStore = create<CodeState>()(
                 seen,
                 memoryShown,
                 onTerminal: appendTerminal,
-                runPython: (code) => runPython(code, w),
+                // A real machine has its own Python, through the shell.
+                runPython: isLocal ? undefined : (code) => runPython(code, w),
                 externalTool: external?.run,
                 externalToolDefs: external?.defs,
                 askUser: (q) =>
@@ -1193,8 +1297,22 @@ export const useCodeStore = create<CodeState>()(
             questionResolve = null;
             abortCtrl = null;
             await w.flush().catch(() => {});
+            if (isLocal) {
+              const nets = netChanges(get().changes.slice(changeMark).filter((c) => c.tool !== "editor"));
+              const cp = capturePartialCheckpoint({
+                id: uid(),
+                projectId: pid,
+                sessionId: turnSession ?? get().sessionId,
+                turnId,
+                label: shortLabel(typed),
+                historyLength: turnHistory,
+                changes: nets.map((n) => ({ path: n.path, before: n.before })),
+              });
+              if (cp) await saveCheckpoint(cp).catch(() => {});
+            }
             await syncTabs();
             await persistSession();
+            await refreshCheckpoints();
           }
         },
 
@@ -1321,7 +1439,9 @@ export const useCodeStore = create<CodeState>()(
           }
           if (what !== "conversation") {
             await ws.flush();
-            const plan = planRestore(await readProjectFiles(pid), cp);
+            const plan = cp.partial
+              ? planPartialRestore(await listCheckpoints(pid), cp)
+              : planRestore(await readProjectFiles(pid), cp);
             for (const p of plan.remove) await ws.deleteFile(p).catch(() => {});
             for (const [p, c] of Object.entries(plan.write)) await ws.writeFile(p, c);
             await ws.flush();

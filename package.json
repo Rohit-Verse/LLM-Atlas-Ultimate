@@ -21,6 +21,7 @@
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc --noEmit",
     "doctor": "node scripts/doctor.mjs",
+    "runner": "node runner/atlas-runner.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "verify": "npm run typecheck && npm run test"

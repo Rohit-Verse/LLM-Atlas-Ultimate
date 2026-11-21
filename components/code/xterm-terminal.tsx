@@ -79,6 +79,13 @@ export function XtermTerminal({ visible }: { visible: boolean }) {
         st.shellInput(d);
       });
       const resize = term.onResize(({ cols, rows }) => useCodeStore.getState().shellResize(cols, rows));
+      // The workspace may have become ready while the terminal was still
+      // loading (a local folder connects in milliseconds); the effect below
+      // only fires on a change, so start the shell from here too.
+      const st = useCodeStore.getState();
+      if ((st.status === "ready" || st.status === "fallback") && st.shellState === "off") {
+        void st.startShell(term.cols, term.rows);
+      }
       const observer = new ResizeObserver(() => {
         if (!host.current?.offsetParent) return;
         try {

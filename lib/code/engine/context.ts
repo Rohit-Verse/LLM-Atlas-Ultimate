@@ -136,7 +136,9 @@ export async function expandMentions(
 
 export interface PromptInput {
   projectName: string;
-  runtime: "webcontainer" | "memory";
+  runtime: "webcontainer" | "memory" | "local";
+  /** For a folder on the user's computer. */
+  local?: { root: string; platform: string; git: boolean; readOnly: boolean; noExec: boolean };
   mode: PermissionMode;
   /** Root ATLAS.md, when the project has one. */
   notes?: string | null;
@@ -166,7 +168,9 @@ When the user approves it you can carry it out in the same turn. If they reject 
 
 export function buildSystemPrompt(p: PromptInput): string {
   const runtime =
-    p.runtime === "webcontainer"
+    p.runtime === "local"
+      ? `The user's own computer (${p.local?.platform ?? "unknown OS"}), folder ${p.local?.root ?? "?"}. Changes are real and immediate: there is no sandbox. Commands run in the system shell (${p.local?.platform === "win32" ? "cmd.exe: use Windows syntax" : "sh"}), with the user's installed tools.${p.local?.git ? " Use the git tool for version control; do not commit or push unless the user asks." : ""}${p.local?.readOnly ? " The runner is READ-ONLY: you can read and search but not change anything." : p.local?.noExec ? " Commands are turned off: you can read and edit files but not run anything." : ""}`
+      : p.runtime === "webcontainer"
       ? "Node.js 20 in a WebContainer, with the jsh shell (node, npm, npx, ls, cat, grep, mkdir, mv, rm). `npm install` works but is slow; there is no `python`, `git` or `sudo`. Python 3 runs through run_python (Pyodide)."
       : "No shell: this browser could not start the Node runtime, so bash returns exit 127. File tools and run_python (Pyodide) work.";
 
@@ -174,8 +178,7 @@ export function buildSystemPrompt(p: PromptInput): string {
     `You are Atlas Code, an autonomous coding agent working on the user's project "${p.projectName}". The project lives in the user's browser and every file you write is saved.`,
     `# Environment
 - Runtime: ${runtime}
-- Dependencies (node_modules) are not saved with the project and are reinstalled when it is opened.
-- A dev server started in the background opens a live preview the user can see.${p.shells ? `\n- Still running in the background:\n${p.shells}` : ""}`,
+${p.runtime === "local" ? "- Files are the user's own; leave anything unrelated to the task alone." : "- Dependencies (node_modules) are not saved with the project and are reinstalled when it is opened.\n- A dev server started in the background opens a live preview the user can see."}${p.shells ? `\n- Still running in the background:\n${p.shells}` : ""}`,
     `# How to work
 1. Find the relevant code before changing it: glob and grep to locate, read_file to read. Delegate broad exploration to the task tool so your own context stays small.
 2. For work with several steps, keep a todo_write checklist and update it as you go.

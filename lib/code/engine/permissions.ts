@@ -67,6 +67,64 @@ export function callKind(name: string, opts: { taskReadOnly?: boolean } = {}): C
 
 export type Verdict = PolicyDecision | "plan";
 
+/** Git subcommands that change nothing. */
+const GIT_READ = new Set(["status", "diff", "log", "show", "branch", "rev-parse", "ls-files", "blame", "remote", "tag"]);
+
+function argsOf(raw?: string): Record<string, unknown> {
+  try {
+    const v = raw ? JSON.parse(raw) : {};
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+function gitSub(raw?: string): string {
+  const a = argsOf(raw).args;
+  return Array.isArray(a) && typeof a[0] === "string" ? a[0] : "";
+}
+
+/**
+ * A rule for a family of commands: `bash(npm test:*)` covers `npm test` and
+ * anything after it; `bash(git status)` covers exactly that. Rules live in
+ * the same policy map as per-tool overrides.
+ */
+export function bashRuleMatches(rule: string, command: string): boolean {
+  const m = /^bash\((.+)\)$/.exec(rule);
+  if (!m) return false;
+  const body = m[1].trim();
+  const cmd = command.trim().replace(/\s+/g, " ");
+  if (body.endsWith(":*")) {
+    const prefix = body.slice(0, -2).trim();
+    return cmd === prefix || cmd.startsWith(`${prefix} `);
+  }
+  return cmd === body;
+}
+
+/** Tools whose first word does not say enough: the rule keeps the second too. */
+const TWO_WORD = new Set(["npm", "npx", "pnpm", "yarn", "bun", "node", "python", "python3", "pip", "cargo", "go", "git", "make", "dotnet", "deno"]);
+
+/** The rule an "always allow" on this command adds: its command, any arguments. */
+export function commandRule(command: string): string {
+  const words = command.trim().split(/\s+/).filter(Boolean);
+  const head = TWO_WORD.has(words[0]) && words[1] && !words[1].startsWith("-") ? words.slice(0, 2) : words.slice(0, 1);
+  return `bash(${head.join(" ")}:*)`;
+}
+
+/** The most specific command rule that matches, if any. */
+function bashRule(policy: ToolPolicy, rawArgs?: string): PolicyDecision | undefined {
+  const command = String(argsOf(rawArgs).command ?? "");
+  if (!command) return undefined;
+  let best: { len: number; d: PolicyDecision } | undefined;
+  for (const [rule, d] of Object.entries(policy)) {
+    if (!rule.startsWith("bash(") || !bashRuleMatches(rule, command)) continue;
+    // A deny always wins; otherwise the longer (more specific) rule.
+    if (d === "deny") return "deny";
+    if (!best || rule.length > best.len) best = { len: rule.length, d };
+  }
+  return best?.d;
+}
+
 /**
  * The decision for one call. `"plan"` is a refusal with its own message: the
  * call is not forbidden, only early.
@@ -75,12 +133,15 @@ export function decide(
   mode: PermissionMode,
   name: string,
   policy: ToolPolicy = {},
-  opts: { taskReadOnly?: boolean } = {},
+  opts: { taskReadOnly?: boolean; args?: string } = {},
 ): Verdict {
-  const kind = callKind(name, opts);
-  const override = policy[name];
+  const sub = name === "git" ? gitSub(opts.args) : "";
+  const kind = name === "git" ? (GIT_READ.has(sub) ? "read" : "exec") : callKind(name, opts);
+  const override = (name === "bash" ? bashRule(policy, opts.args) : undefined) ?? policy[name];
   if (override === "deny") return "deny";
   if (mode === "plan" && kind !== "read") return "plan";
+  // Publishing is never automatic: a push always asks, in every mode.
+  if (name === "git" && sub === "push") return "ask";
   if (override) return override;
   if (kind === "read" || mode === "auto") return "allow";
   if (mode === "acceptEdits") return kind === "edit" ? "allow" : "ask";

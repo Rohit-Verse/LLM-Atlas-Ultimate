@@ -199,7 +199,15 @@ export const CODE_TOOL_DEFS: ToolDef[] = [
   ),
 ];
 
-export const CODE_TOOL_NAMES = CODE_TOOL_DEFS.map((d) => d.function.name);
+/** Only on a real machine (the local runner): git, run without a shell, from a fixed list. */
+export const GIT_TOOL_DEF = fn(
+  "git",
+  "Run git in the project. Pass the arguments as a list, e.g. [\"status\"], [\"diff\", \"--stat\"], [\"log\", \"--oneline\", \"-10\"], [\"add\", \"src/a.ts\"], [\"commit\", \"-m\", \"Fix the parser\"]. Allowed: status, diff, log, show, branch, rev-parse, ls-files, blame, remote -v, tag -l, add, commit, restore, checkout, switch, stash, reset, rm, mv, merge, fetch, pull, push. push always asks the user. Commit only when the user asked for it.",
+  { args: { type: "array", items: { type: "string" } } },
+  ["args"],
+);
+
+export const CODE_TOOL_NAMES = [...CODE_TOOL_DEFS.map((d) => d.function.name), "git"];
 
 /** Tools that change nothing, and so may run alongside each other. */
 export const CODE_READ_TOOLS = new Set(["list_files", "read_file", "glob", "grep", "bash_output"]);
@@ -454,6 +462,22 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
       case "grep":
         return await grep(args, ctx);
 
+      case "git": {
+        const git = (ctx.ws as Workspace & { git?: (a: string[]) => Promise<{ code: number; stdout: string; stderr: string }> }).git;
+        if (!git) return { result: "git is only available when Atlas works on a folder on your computer.", isError: true };
+        const list = Array.isArray(args.args) ? args.args.map(String) : [];
+        if (!list.length) return { result: "args must be a non-empty list, e.g. [\"status\"].", isError: true };
+        ctx.onTerminal?.(`$ git ${list.join(" ")}\n`);
+        const res = await git(list);
+        const out = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join("\n");
+        if (out) ctx.onTerminal?.(`${out}\n`);
+        return {
+          result: `${cap(out || "(no output)")}\n\n[exit code ${res.code}]`,
+          isError: res.code !== 0,
+          display: `git ${list.slice(0, 3).join(" ")} → exit ${res.code}`,
+        };
+      }
+
       case "bash": {
         const command = str(args.command).trim();
         if (!command) return { result: "command is required.", isError: true };
@@ -563,6 +587,33 @@ async function grep(args: Record<string, unknown>, ctx: CodeToolContext): Promis
   const ctxLines = Math.max(0, Math.min(10, Number(args.context) || 0));
   const fileGlob = args.glob ? globToRegExp(str(args.glob)) : null;
   const scope = args.path ? normalizeProjectPath(args.path) : undefined;
+
+  // On a real machine the runner searches the disk itself (ripgrep when
+  // installed) instead of every file crossing to the browser to be read.
+  const remote = (ctx.ws as Workspace & {
+    grep?: (q: { pattern: string; path?: string; glob?: string; ignoreCase?: boolean; maxResults?: number }) => Promise<{ path: string; line: number; text: string }[]>;
+  }).grep;
+  if (remote && !args.multiline && !ctxLines) {
+    let hits: { path: string; line: number; text: string }[];
+    try {
+      hits = await remote({ pattern: source, path: scope, glob: args.glob ? str(args.glob) : undefined, ignoreCase: !!args.case_insensitive, maxResults: 2_000 });
+    } catch (e) {
+      return { result: (e as Error).message, isError: true };
+    }
+    if (!hits.length) return { result: `No matches for /${source}/.`, display: "0 matches" };
+    const files = [...new Set(hits.map((h) => h.path))];
+    const lines =
+      mode === "content"
+        ? hits.map((h) => `${h.path}:${h.line}: ${h.text}`)
+        : mode === "count"
+          ? files.map((f) => `${f}:${hits.filter((h) => h.path === f).length}`)
+          : files;
+    const cut = lines.length > limit ? `\n… (stopped at ${limit}; narrow with path or glob)` : "";
+    return {
+      result: cap(lines.slice(0, limit).join("\n")) + cut,
+      display: mode === "files_with_matches" ? `${files.length} files` : `${hits.length} matches in ${files.length} files`,
+    };
+  }
 
   const files = (await ctx.ws.listFiles())
     .filter((f) => isTextPath(f.path) && f.size <= 1_000_000)

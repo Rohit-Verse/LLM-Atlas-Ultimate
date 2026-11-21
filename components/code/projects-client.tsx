@@ -8,6 +8,7 @@ import {
   FolderOpen,
   FolderPlus,
   Github,
+  HardDrive,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -31,6 +32,7 @@ import { PROJECT_TEMPLATES } from "@/lib/code/project/templates";
 import { filesFromFolder, filesFromZip, nameFrom, type ImportResult } from "@/lib/code/project/transfer";
 import { downloadProject, fetchGithubRepo, newProject, projectHref } from "@/lib/code/project/actions";
 import { useKeysStore } from "@/lib/store/keys-store";
+import { ConnectFolderDialog } from "@/components/code/connect-folder";
 import { cn, timeAgo } from "@/lib/utils";
 
 function fmtBytes(n: number): string {
@@ -41,7 +43,8 @@ function fmtBytes(n: number): string {
 
 const ORIGIN_LABEL: Record<string, string> = Object.fromEntries(PROJECT_TEMPLATES.map((t) => [t.id, t.name]));
 
-function originLabel(origin: string): string {
+function originLabel(origin: string, p?: ProjectMeta): string {
+  if (p?.local) return `On this computer · ${p.local.root}`;
   if (origin.startsWith("github:")) return `GitHub · ${origin.slice(7)}`;
   if (origin === "zip") return "Imported zip";
   if (origin === "folder") return "Imported folder";
@@ -54,6 +57,7 @@ export function ProjectsClient() {
   const [error, setError] = React.useState<string | null>(null);
   const [newOpen, setNewOpen] = React.useState(false);
   const [githubOpen, setGithubOpen] = React.useState(false);
+  const [folderOpen, setFolderOpen] = React.useState(false);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [deleting, setDeleting] = React.useState<ProjectMeta | null>(null);
   const [renaming, setRenaming] = React.useState<string | null>(null);
@@ -105,6 +109,10 @@ export function ProjectsClient() {
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => setGithubOpen(true)}>
           <Github className="size-4" /> A GitHub repository
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => setFolderOpen(true)}>
+          <HardDrive className="size-4" /> Work on a folder on this computer
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -199,7 +207,9 @@ export function ProjectsClient() {
                   </a>
                 )}
                 <p className="truncate text-2xs text-muted-foreground">
-                  {originLabel(p.origin)} · {p.fileCount} file{p.fileCount === 1 ? "" : "s"} · {fmtBytes(p.bytes)} · opened {timeAgo(p.openedAt)}
+                  {p.local
+                    ? `${originLabel(p.origin, p)} · opened ${timeAgo(p.openedAt)}`
+                    : `${originLabel(p.origin)} · ${p.fileCount} file${p.fileCount === 1 ? "" : "s"} · ${fmtBytes(p.bytes)} · opened ${timeAgo(p.openedAt)}`}
                 </p>
               </div>
               <Button variant="ghost" size="sm" onClick={() => open(p.id)}>
@@ -218,9 +228,11 @@ export function ProjectsClient() {
                   <DropdownMenuItem onSelect={() => setRenaming(p.id)}>
                     <Pencil className="size-4" /> Rename
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => void run("Exporting…", () => downloadProject(p.id, p.name))}>
-                    <Download className="size-4" /> Download .zip
-                  </DropdownMenuItem>
+                  {!p.local && (
+                    <DropdownMenuItem onSelect={() => void run("Exporting…", () => downloadProject(p.id, p.name))}>
+                      <Download className="size-4" /> Download .zip
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem className="text-danger" onSelect={() => setDeleting(p)}>
                     <Trash2 className="size-4" /> Delete
@@ -237,6 +249,7 @@ export function ProjectsClient() {
         onOpenChange={setNewOpen}
         onCreate={(name, t) => run("Creating…", async () => open(await newProject(name, t.id, t.files)))}
       />
+      <ConnectFolderDialog open={folderOpen} onOpenChange={setFolderOpen} />
       <GithubDialog
         open={githubOpen}
         onOpenChange={setGithubOpen}
@@ -251,9 +264,13 @@ export function ProjectsClient() {
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(v) => !v && setDeleting(null)}
-        title={`Delete “${deleting?.name ?? ""}”?`}
-        description="Its files, conversations and checkpoints are removed from this browser. This cannot be undone. Download it first if you want a copy."
-        confirmLabel="Delete project"
+        title={deleting?.local ? `Remove “${deleting.name}” from Atlas?` : `Delete “${deleting?.name ?? ""}”?`}
+        description={
+          deleting?.local
+            ? "Its conversations and checkpoints are removed from this browser. The folder and its files on your computer are not touched."
+            : "Its files, conversations and checkpoints are removed from this browser. This cannot be undone. Download it first if you want a copy."
+        }
+        confirmLabel={deleting?.local ? "Remove" : "Delete project"}
         destructive
         onConfirm={async () => {
           const p = deleting;

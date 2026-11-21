@@ -23,8 +23,48 @@ export interface PersistedWorkspace extends Workspace {
   flush(): Promise<void>;
   /** Compare the workspace with what was persisted, and save the difference. */
   reconcile(): Promise<string[]>;
-  /** Called after any change reaches storage, with the changed paths. */
-  onPersisted(cb: (paths: string[]) => void): void;
+  /** Called after any change reaches storage, with the changed paths (null: unknown, re-read everything). */
+  onPersisted(cb: (paths: string[] | null) => void): void;
+}
+
+/**
+ * A workspace whose own storage is the source of truth (a folder on the
+ * user's computer): nothing to copy, but the same change notices, so the tree
+ * and the editor follow along.
+ */
+export function directWorkspace(inner: Workspace): PersistedWorkspace {
+  const listeners: ((paths: string[] | null) => void)[] = [];
+  const notify = (paths: string[] | null) => listeners.forEach((l) => l(paths));
+  return Object.assign(Object.create(inner) as Workspace, inner, {
+    async writeFile(path: string, content: FileContent) {
+      await inner.writeFile(path, content);
+      notify([path]);
+    },
+    async deleteFile(path: string) {
+      await inner.deleteFile(path);
+      notify([path]);
+    },
+    async exec(command: string, onChunk?: (t: string) => void, timeoutMs?: number, execOpts?: ExecOptions): Promise<ExecResult> {
+      try {
+        return await inner.exec(command, onChunk, timeoutMs, execOpts);
+      } finally {
+        notify(null);
+      }
+    },
+    async spawn(command: string, onChunk: (t: string) => void, execOpts?: ExecOptions): Promise<ProcessHandle> {
+      const handle = await inner.spawn(command, onChunk, execOpts);
+      void handle.exit.then(() => notify(null));
+      return handle;
+    },
+    flush: async () => {},
+    reconcile: async () => {
+      notify(null);
+      return [] as string[];
+    },
+    onPersisted(cb: (paths: string[] | null) => void) {
+      listeners.push(cb);
+    },
+  }) as PersistedWorkspace;
 }
 
 function same(a: FileContent | undefined, b: FileContent): boolean {
@@ -47,7 +87,7 @@ export function persistWorkspace(
   let pending: Record<string, FileContent | null> = {};
   let timer: ReturnType<typeof setTimeout> | null = null;
   let chain: Promise<void> = Promise.resolve();
-  const listeners: ((paths: string[]) => void)[] = [];
+  const listeners: ((paths: string[] | null) => void)[] = [];
 
   const push = (): Promise<void> => {
     if (timer) {

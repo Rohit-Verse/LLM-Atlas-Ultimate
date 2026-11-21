@@ -180,7 +180,30 @@ export function ConfigDialog({
               </div>
             ))}
           </div>
+          {Object.keys(toolPolicy).some((k) => k.startsWith("bash(")) && (
+            <div className="mt-2 divide-y divide-border overflow-hidden rounded-xl border border-border">
+              {Object.entries(toolPolicy)
+                .filter(([k]) => k.startsWith("bash("))
+                .map(([rule, d]) => (
+                  <div key={rule} className="flex items-center justify-between gap-3 px-3 py-1.5">
+                    <code className="truncate text-xs">{rule.endsWith(":*)") ? `${rule.slice(5, -3)} …` : rule.slice(5, -1)}</code>
+                    <span className="flex items-center gap-2">
+                      <span className={cn("text-2xs capitalize", DECISION_STYLE[d])}>{d}</span>
+                      <button
+                        onClick={() => setToolDecision(rule, null)}
+                        className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-danger"
+                        title="Remove rule"
+                        aria-label={`Remove the rule for ${rule}`}
+                      >
+                        <Trash2 className="size-3" />
+                      </button>
+                    </span>
+                  </div>
+                ))}
+            </div>
+          )}
           <p className="mt-1.5 text-2xs text-muted-foreground">
+            Command rules come from &ldquo;Always allow&rdquo; on a command: they cover that command with any arguments.{" "}
             <span className="text-foreground">Mode</span> follows the permission mode chosen in the composer;{" "}
             <span className="text-amber">ask</span> pauses for your approval; <span className="text-danger">deny</span> refuses
             the call and tells the agent why. Plan mode refuses edits whatever is set here.

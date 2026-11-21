@@ -37,6 +37,8 @@ export default tseslint.config(
       "public/artifact-runtime/**",
       "agent/**",
       "next-env.d.ts",
+      // Type declarations for runner/atlas-runner.mjs; tsc checks them.
+      "runner/*.d.mts",
       // Runs inside the artifact sandbox against globals that do not exist here.
       "scripts/artifact-shims.js",
     ],

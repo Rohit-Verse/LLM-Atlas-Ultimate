@@ -94,3 +94,60 @@ export function rewindConversation<E extends { id: string }, M>(
   if (at < 0 || historyLength == null) return null;
   return { trace: trace.slice(0, at), history: history.slice(0, Math.min(historyLength, history.length)) };
 }
+
+/**
+ * A checkpoint for a folder on the user's computer, made from the turn's own
+ * edits: what each changed file held before, and which files are new.
+ */
+export function capturePartialCheckpoint(input: {
+  id: string;
+  projectId: string;
+  sessionId: string | null;
+  turnId: string | null;
+  label: string;
+  historyLength: number | null;
+  changes: { path: string; before: string | null }[];
+  ts?: number;
+}): StoredCheckpoint | null {
+  if (!input.changes.length) return null;
+  const files: Record<string, FileContent> = {};
+  const created: string[] = [];
+  for (const c of input.changes) {
+    if (c.before === null) created.push(c.path);
+    else files[c.path] = c.before;
+  }
+  return {
+    id: input.id,
+    projectId: input.projectId,
+    sessionId: input.sessionId,
+    turnId: input.turnId,
+    label: input.label.slice(0, 80) || "checkpoint",
+    ts: input.ts ?? Date.now(),
+    files,
+    paths: Object.keys(files),
+    historyLength: input.historyLength,
+    partial: { created },
+  };
+}
+
+/**
+ * Undo partial checkpoints back to and including `target`, newest first, so
+ * a file changed in several turns ends up as it was before the oldest.
+ */
+export function planPartialRestore(newestFirst: StoredCheckpoint[], target: StoredCheckpoint): RestorePlan {
+  const write: Record<string, FileContent> = {};
+  const remove = new Set<string>();
+  for (const cp of newestFirst) {
+    if (cp.ts < target.ts || !cp.partial) continue;
+    for (const [path, content] of Object.entries(cp.files)) {
+      write[path] = content;
+      remove.delete(path);
+    }
+    for (const path of cp.partial.created) {
+      delete write[path];
+      remove.add(path);
+    }
+    if (cp.id === target.id) break;
+  }
+  return { write, remove: [...remove], untouched: [] };
+}

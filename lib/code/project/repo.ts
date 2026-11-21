@@ -41,6 +41,11 @@ export interface ProjectMeta {
   openedAt: number;
   fileCount: number;
   bytes: number;
+  /**
+   * A folder on the user's computer, reached through the runner. Its files
+   * are not kept in this database: the disk is the source of truth.
+   */
+  local?: { root: string; runnerUrl: string };
 }
 
 export interface StoredFile {
@@ -73,6 +78,14 @@ export interface StoredCheckpoint {
    * timeline back to the turn's own message.
    */
   historyLength: number | null;
+  /**
+   * A folder on the user's computer is not copied whole at every turn.
+   * Instead the checkpoint holds what the turn's edits replaced: `files` are
+   * the contents before, `created` the files the turn made. Restoring one
+   * puts those back, which is why a local rewind applies every partial
+   * checkpoint newer than its target too.
+   */
+  partial?: { created: string[] };
 }
 
 export interface StoredSession<M = unknown, S = unknown> {
@@ -179,6 +192,7 @@ export async function createProject(input: {
   origin: string;
   files: Record<string, FileContent>;
   now?: number;
+  local?: ProjectMeta["local"];
 }): Promise<ProjectMeta> {
   const now = input.now ?? Date.now();
   const entries = Object.entries(input.files);
@@ -191,6 +205,7 @@ export async function createProject(input: {
     openedAt: now,
     fileCount: entries.length,
     bytes: entries.reduce((n, [, c]) => n + byteLength(c), 0),
+    ...(input.local ? { local: input.local } : {}),
   };
   const db = await openDb();
   const tx = db.transaction([PROJECTS, FILES], "readwrite");

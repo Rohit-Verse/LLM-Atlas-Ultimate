@@ -33,6 +33,7 @@ import { popEscalation } from "@/lib/chat/escalate";
 import { ProjectBar } from "@/components/code/project-bar";
 import { Toaster } from "@/components/ui/toast";
 import { AppLink } from "@/components/nav/app-link";
+import { ConnectForm, RunnerInstructions } from "@/components/code/connect-folder";
 
 const LANG: Record<string, string> = {
   ts: "typescript", tsx: "typescript", js: "javascript", mjs: "javascript",
@@ -251,6 +252,8 @@ export function CodeClient({ projectId }: { projectId: string }) {
             <div className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground">
               <Loader2 className="size-3.5 animate-spin" /> starting…
             </div>
+          ) : status === "disconnected" ? (
+            <p className="px-3 py-4 text-xs text-muted-foreground">Not connected to this folder&rsquo;s runner.</p>
           ) : status === "missing" ? (
             <div className="space-y-2 px-3 py-4 text-xs text-muted-foreground">
               <p>This project is not in this browser. Projects are stored locally, per browser.</p>
@@ -340,7 +343,16 @@ export function CodeClient({ projectId }: { projectId: string }) {
         </div>
 
         <div className="min-h-0 flex-1">
-          {view === "preview" ? (
+          {status === "disconnected" ? (
+            <div className="h-full overflow-y-auto bg-code">
+              <div className="mx-auto max-w-lg space-y-4 px-6 py-10">
+                <h2 className="text-base font-semibold">Connect to {store.project?.local?.root ?? "the folder"}</h2>
+                <p className="text-sm text-muted-foreground">{bootNote}</p>
+                <RunnerInstructions />
+                <ConnectForm onConnected={() => void store.boot(projectId)} />
+              </div>
+            </div>
+          ) : view === "preview" ? (
             <PreviewPane
               onClose={() => {
                 store.dismissPreview();
