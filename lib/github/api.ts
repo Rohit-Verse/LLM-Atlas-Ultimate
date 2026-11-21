@@ -1,8 +1,7 @@
 /**
  * GitHub reading for Atlas Chat (spec §4, GitHub integration).
  *
- * Scope is deliberately **read-only**. The `gitExport` flag has been declared and
- * unread since before P0, and writing to a user's repositories — opening a PR,
+ * Scope is deliberately **read-only**. Writing to a user's repositories — opening a PR,
  * pushing a branch — is a side effect on a real account that needs the same
  * per-call approval design connectors got in P6. That is a phase of its own, not
  * a switch to flip, so this ships the half that is complete rather than a write

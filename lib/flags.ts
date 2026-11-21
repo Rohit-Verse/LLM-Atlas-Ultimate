@@ -1,5 +1,6 @@
-// Feature flags (Depth Spec v2, Part E mandate): every depth item lands dark
-// behind a flag and flips default-on once its phase passes verification.
+// Feature flags: a feature that is not ready for everyone lands behind one, and
+// the flag is deleted once the feature ships. Only flags something reads belong
+// here: one nothing reads is a switch in settings that does nothing.
 //
 // Pure definitions only — user overrides live in lib/store/flags-store.ts.
 
@@ -16,58 +17,10 @@ export const FLAG_DEFS = {
     description: "Promote a chat (context, attachments, artifacts) into an Atlas Code task.",
     defaultOn: false,
   },
-  evalLab: {
-    label: "Eval lab",
-    description: "Datasets, graders (incl. LLM-as-judge), scored model matrices, and regression tracking in Playground.",
-    defaultOn: false,
-  },
-  artifactsFileGen: {
-    label: "File artifacts",
-    description: "Generate real .docx/.xlsx/.pdf files from Chat artifacts.",
-    defaultOn: false,
-  },
   turnActions: {
     label: "Carry tool history",
     description:
       "Append a one-line record of what each recent turn did to its assistant message, so the model can see across turns what it already built. Bounded to 2000 characters per request.",
-    defaultOn: false,
-  },
-  repoIntel: {
-    label: "Repo intelligence",
-    description: "Symbol index, import graph, and codebase constellation map for Atlas Code workspaces.",
-    defaultOn: false,
-  },
-  gitExport: {
-    label: "Git export",
-    description: "Export agent change sets as a branch with conventional commits and a PR description.",
-    defaultOn: false,
-  },
-  promptOptimizer: {
-    label: "Prompt optimizer",
-    description: "Auto-optimize prompts against an eval suite with a cost cap and variant lineage.",
-    defaultOn: false,
-  },
-  promptCoaching: {
-    label: "Prompt coaching",
-    description: "Inline suggestions when a chat prompt is likely to underperform.",
-    defaultOn: false,
-  },
-  atlasGraph: {
-    label: "Atlas knowledge graph",
-    description:
-      "Build a graph over the catalog, benchmarks, providers and news so the agent can answer relational questions about Atlas's own data. Derived in the browser from the snapshot already loaded — no network, no key.",
-    defaultOn: false,
-  },
-  graphRag: {
-    label: "Graph retrieval",
-    description:
-      "Retrieve from the knowledge graph alongside project files, and cite the nodes an answer rests on. Falls back to text retrieval when a question names no entity.",
-    defaultOn: false,
-  },
-  agentConsole: {
-    label: "Agent console",
-    description:
-      "A Map tab beside Run and Files showing what the agent retrieved, which sub-agents are working, and what the run has spent.",
     defaultOn: false,
   },
   atlasDock: {
@@ -81,18 +34,6 @@ export const FLAG_DEFS = {
     // the flag whose whole purpose is to be reachable from anywhere, which a
     // control nobody can find is not.
     defaultOn: true,
-  },
-  mcpServer: {
-    label: "Serve Atlas over MCP",
-    description:
-      "Expose the catalog, graph, cost and news tools to external MCP clients. Public, read-only data only, and also requires ATLAS_MCP_SERVER_ENABLED on the server.",
-    defaultOn: false,
-  },
-  voiceCapture: {
-    label: "Voice turn-taking",
-    description:
-      "Detect speech and silence so the microphone closes when you stop talking, instead of waiting for a click.",
-    defaultOn: false,
   },
   voiceLexicon: {
     label: "Voice vocabulary",
