@@ -2,7 +2,8 @@
 /**
  * Atlas runner: lets Atlas Code work on a folder on this computer.
  *
- *   npm run runner -- --root ~/code/my-app
+ *   node runner/atlas-runner.mjs --root ~/code/my-app
+ *   (or: npm run runner -- --root ~/code/my-app)
  *
  * A small HTTP server with no dependencies. It binds 127.0.0.1 only, so
  * nothing else on the network can reach it, and every request must carry the
@@ -488,7 +489,8 @@ function parseArgs(argv) {
 
 const HELP = `Atlas runner: let Atlas Code work on a folder on this computer.
 
-  npm run runner -- --root <folder> [options]
+  node runner/atlas-runner.mjs --root <folder> [options]
+  (npm run runner -- --root <folder> also works where npm scripts may run)
 
   --root <folder>   The folder Atlas may use (default: the current folder)
   --port <n>        Port on 127.0.0.1 (default ${DEFAULT_PORT})

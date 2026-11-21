@@ -15,8 +15,11 @@ import { saveRunnerCreds } from "@/lib/store/code-store";
 
 export const DEFAULT_RUNNER_URL = "http://127.0.0.1:4377";
 
-/** The runner command for the instructions, with the folder in place. */
-export const RUNNER_COMMAND = "npm run runner -- --root <folder>";
+/**
+ * The runner command for the instructions. `node` directly rather than
+ * `npm run runner`, which PowerShell blocks when scripts are disabled.
+ */
+export const RUNNER_COMMAND = "node runner/atlas-runner.mjs --root <folder>";
 
 /** `#runner=…&token=…` from the link the runner prints. */
 export function credsFromHash(hash: string): RunnerCreds | null {
