@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BuildBudget, limitsFor } from "@/lib/chat/build-budget";
-import type { WireEvent } from "@/lib/chat/tool-loop";
+import type { WireEvent } from "@/lib/agent-core/loop";
 import type { ToolContext } from "@/lib/chat/tools";
 import { makeChatToolRunner, type ChatToolRunnerOptions } from "./tool-runner";
 

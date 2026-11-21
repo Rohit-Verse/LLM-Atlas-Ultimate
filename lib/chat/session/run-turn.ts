@@ -27,7 +27,8 @@ import {
   type ProseFile,
 } from "@/lib/chat/prose-fallback";
 import { summarizeRun } from "@/lib/chat/run-model";
-import { runToolLoop, type LoopMessage } from "@/lib/chat/tool-loop";
+import { runAgentLoop, type LoopMessage } from "@/lib/agent-core/loop";
+import { snapshotEvents } from "@/lib/agent-core/snapshots";
 import { TOOL_DOWNGRADE_NOTE } from "@/lib/chat/tool-support";
 import { trimPolicyFor, trimToolTranscript } from "@/lib/chat/transcript-trim";
 import type { Attachment, ChatMessage, StoredToolCall, WebSource } from "@/lib/chat/types";
@@ -200,7 +201,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         parts: snapshotParts(liveParts),
       });
     };
-    const outcome = await runToolLoop(
+    const outcome = await runAgentLoop(
       (prefix
         ? [
             ...routerMessages,
@@ -250,7 +251,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // use up the rounds the work needs.
         isFreeCall: isBookkeepingTool,
       },
-      {
+      snapshotEvents({
         // A tool starting or finishing changes the parts without changing
         // the text, so it needs its own nudge to reach the screen.
         onEvent: (ev) => {
@@ -354,7 +355,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // before any text, so waiting for the turn to end would leave the
         // user watching an empty bubble for the whole generation.
         onImages: (imgs) => sink.patch({ attachments: toGeneratedAttachments(imgs) }),
-      },
+      }),
     );
 
     acc = prefix ? stitch(prefix, outcome.content) : outcome.content;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WireEvent } from "@/lib/chat/tool-loop";
+import type { WireEvent } from "@/lib/agent-core/loop";
 import { cleanTitle, generateTitle } from "./title";
 
 describe("cleanTitle", () => {

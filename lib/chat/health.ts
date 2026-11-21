@@ -69,7 +69,7 @@ export interface HealthExtras {
   /**
    * The in-turn tool transcript, live from the loop.
    *
-   * The big one, and the reason this signature changed. `runToolLoop` re-sends
+   * The big one, and the reason this signature changed. The agent loop re-sends
    * every prior round's calls and results on every round, so a fifteen-round
    * build's request is many times the conversation it started from — and none of
    * it was visible here, so a build could report "ok" right up until the

@@ -5,7 +5,7 @@
  * names most conversations "Can you help me with…". One short completion after
  * the first reply does better, and runs after the turn so it never delays it.
  */
-import type { WireEvent } from "@/lib/chat/tool-loop";
+import type { WireEvent } from "@/lib/agent-core/loop";
 
 const MAX_TITLE = 60;
 

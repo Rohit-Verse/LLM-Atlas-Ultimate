@@ -1,13 +1,13 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import type { WireEvent } from "@/lib/chat/tool-loop";
+import type { WireEvent } from "@/lib/agent-core/loop";
 
 const postSSEMock = vi.fn();
 vi.mock("@/lib/sse-client", () => ({
   postSSE: (...args: unknown[]) => postSSEMock(...args),
 }));
 
-// Imported after the mock so `session.ts` picks up the mocked module.
-const { runSessionTurn, DEFAULT_ORCHESTRA_BUDGET_USD } = await import("./session");
+// Imported after the mock so `ask-turn.ts` picks up the mocked module.
+const { runAskTurn, DEFAULT_ORCHESTRA_BUDGET_USD } = await import("./ask-turn");
 
 interface FakeBody {
   messages: { role: string; content: unknown }[];
@@ -42,7 +42,7 @@ function scriptedTransport(spawnArgs: string) {
       ]);
     }
     // A sub-agent's own turn: its system message is the role's prompt, not
-    // `SESSION_SYSTEM`.
+    // `ASK_SYSTEM`.
     return events([
       { type: "delta", text: "sub-agent finding" },
       { type: "done", finishReason: "stop" },
@@ -50,7 +50,7 @@ function scriptedTransport(spawnArgs: string) {
   });
 }
 
-describe("runSessionTurn — sub-agent fan-out", () => {
+describe("runAskTurn — sub-agent fan-out", () => {
   beforeEach(() => {
     postSSEMock.mockReset();
   });
@@ -66,9 +66,9 @@ describe("runSessionTurn — sub-agent fan-out", () => {
     );
 
     const runs: { status: string; events: number }[] = [];
-    const result = await runSessionTurn(
+    const result = await runAskTurn(
       { modelId: "gpt-oss-120b", question: "investigate model X from two angles" },
-      { onRun: (r) => runs.push({ status: r.status, events: r.events.length }), onApproval: () => true },
+      { onRun: (r) => runs.push({ status: r.status, events: r.events.length }), requestApproval: async () => true },
     );
 
     expect(result.errored).toBe(false);
@@ -89,9 +89,9 @@ describe("runSessionTurn — sub-agent fan-out", () => {
       }),
     );
 
-    const result = await runSessionTurn(
+    const result = await runAskTurn(
       { modelId: "gpt-oss-120b", question: "three angles" },
-      { onApproval: () => true },
+      { requestApproval: async () => true },
     );
     const roles = result.run?.events.filter((e) => e.kind === "agent_start").map((e) => e.role);
     expect(roles).toBeDefined();
@@ -108,7 +108,7 @@ describe("runSessionTurn — sub-agent fan-out", () => {
       return events([{ type: "delta", text: "no tools needed" }, { type: "done", finishReason: "stop" }]);
     });
 
-    const result = await runSessionTurn({
+    const result = await runAskTurn({
       modelId: "gpt-oss-120b",
       question: "hello",
       availability: { atlasTools: false },
@@ -121,9 +121,9 @@ describe("runSessionTurn — sub-agent fan-out", () => {
   it("respects a caller's own budget ceiling", async () => {
     scriptedTransport(JSON.stringify({ tasks: [{ title: "a", instruction: "a" }] }));
 
-    const result = await runSessionTurn(
+    const result = await runAskTurn(
       { modelId: "gpt-oss-120b", question: "one angle, tiny budget", subagentsBudgetUsd: 0.5 },
-      { onApproval: () => true },
+      { requestApproval: async () => true },
     );
     expect(result.run).not.toBeNull();
 
@@ -134,9 +134,9 @@ describe("runSessionTurn — sub-agent fan-out", () => {
   it("fails closed: a spend-classed tool never runs without an approval hook", async () => {
     scriptedTransport(JSON.stringify({ tasks: [{ title: "a", instruction: "a" }] }));
 
-    // No `onApproval` supplied at all - the default for a surface with no way
+    // No `requestApproval` supplied at all - the default for a surface with no way
     // to ask the user anything.
-    const result = await runSessionTurn({ modelId: "gpt-oss-120b", question: "one angle" });
+    const result = await runAskTurn({ modelId: "gpt-oss-120b", question: "one angle" });
 
     // The model's tool call ran, but `spawn_subagents` itself refused rather
     // than silently spending: no agents actually started, and refusing a
@@ -146,14 +146,14 @@ describe("runSessionTurn — sub-agent fan-out", () => {
     expect(result.errored).toBe(false);
   });
 
-  it("fails closed: a decline through onApproval is honoured, not overridden", async () => {
+  it("fails closed: a decline through requestApproval is honoured, not overridden", async () => {
     scriptedTransport(JSON.stringify({ tasks: [{ title: "a", instruction: "a" }] }));
     const approvals: string[] = [];
 
-    const result = await runSessionTurn(
+    const result = await runAskTurn(
       { modelId: "gpt-oss-120b", question: "one angle" },
       {
-        onApproval: ({ name }) => {
+        requestApproval: async ({ name }) => {
           approvals.push(name);
           return false;
         },
@@ -162,5 +162,31 @@ describe("runSessionTurn — sub-agent fan-out", () => {
 
     expect(approvals).toEqual(["spawn_subagents"]);
     expect(result.run).toBeNull();
+  });
+
+  it("records the turn as ordered parts: the call, then the answer", async () => {
+    scriptedTransport(JSON.stringify({ tasks: [{ title: "a", instruction: "a" }] }));
+    const painted: number[] = [];
+    const result = await runAskTurn(
+      { modelId: "gpt-oss-120b", question: "one angle" },
+      { requestApproval: async () => true, onParts: (p) => painted.push(p.length) },
+    );
+    expect(result.parts.map((p) => p.type)).toEqual(["tool", "text"]);
+    const tool = result.parts[0];
+    expect(tool.type === "tool" && tool.name).toBe("spawn_subagents");
+    expect(tool.type === "tool" && tool.status).toBe("done");
+    // Painted while it ran, not only at the end.
+    expect(painted.length).toBeGreaterThan(0);
+  });
+
+  it("passes the call id and arguments to the approval prompt", async () => {
+    const args = JSON.stringify({ tasks: [{ title: "a", instruction: "a" }] });
+    scriptedTransport(args);
+    const seen: { callId: string; args: string; title: string }[] = [];
+    await runAskTurn(
+      { modelId: "gpt-oss-120b", question: "one angle" },
+      { requestApproval: async (r) => (seen.push(r), false) },
+    );
+    expect(seen).toEqual([{ callId: "call_1", name: "spawn_subagents", title: expect.any(String), args }]);
   });
 });

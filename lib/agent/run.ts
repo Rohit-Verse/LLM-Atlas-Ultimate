@@ -4,7 +4,7 @@ import { abortPlan, nextStep, setStepStatus, startPlan, type ChatPlan } from "./
 /**
  * Driving an approved plan to completion.
  *
- * Extracted from the chat client for the same reason `lib/chat/tool-loop.ts`
+ * Extracted from the chat client for the same reason the tool loop
  * was: this is where plan mode's risky behaviour lives — running an unapproved
  * plan, running past a failure, running past Stop — and none of it is reachable
  * by a node-only test suite while it sits inside a React component.

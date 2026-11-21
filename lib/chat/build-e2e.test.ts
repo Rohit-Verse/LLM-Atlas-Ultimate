@@ -3,7 +3,12 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import * as Babel from "@babel/standalone";
 
-import { runToolLoop, type LoopMessage, type WireEvent } from "./tool-loop";
+import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
+import { snapshotEvents, type SnapshotCallbacks } from "@/lib/agent-core/snapshots";
+import type { AgentLoopDeps } from "@/lib/agent-core/loop";
+
+const runLoop = (start: LoopMessage[], deps: AgentLoopDeps, cb: SnapshotCallbacks) =>
+  runAgentLoop(start, deps, snapshotEvents(cb));
 import { executeTool, toolDefsFor, type ToolAvailability } from "./tools";
 import { bindWorkspace } from "./workspace/fs";
 import { resetWorkspaceRepo, workspaceSnapshot } from "./workspace/repo";
@@ -103,7 +108,7 @@ async function drive(rounds: WireEvent[][], deps: { toolDefs: ToolDef[]; run: (n
     { role: "system", content: "sys" },
     { role: "user", content: "Build me a landing page" },
   ];
-  return runToolLoop(start, { stream, runTool: deps.run, toolDefs: deps.toolDefs, maxRounds: 20 });
+  return runAgentLoop(start, { stream, runTool: deps.run, toolDefs: deps.toolDefs, maxRounds: 20 });
 }
 
 describe("a multi-file build, end to end", () => {
@@ -575,7 +580,7 @@ describe("budget over a build", () => {
       })();
     };
 
-    const outcome = await runToolLoop(
+    const outcome = await runLoop(
       [{ role: "user", content: "build" }],
       {
         stream,
@@ -634,7 +639,7 @@ describe("budget over a build", () => {
       })();
     };
 
-    const outcome = await runToolLoop(
+    const outcome = await runLoop(
       [{ role: "user", content: "research then build" }],
       {
         stream,

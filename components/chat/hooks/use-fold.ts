@@ -9,7 +9,7 @@ import { lexicalEmbedder } from "@/lib/chat/embed";
 import { loadFoldSummary, saveFoldSummary } from "@/lib/chat/fold-repo";
 import { indexFoldedTurns } from "@/lib/chat/recall";
 import { runFoldSummary } from "@/lib/chat/summarize-run";
-import type { WireEvent } from "@/lib/chat/tool-loop";
+import type { WireEvent } from "@/lib/agent-core/loop";
 import { postSSE } from "@/lib/sse-client";
 import { useChatStore } from "@/lib/store/chat-store";
 import { useUIStore } from "@/lib/store/ui-store";

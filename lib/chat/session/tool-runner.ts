@@ -28,7 +28,7 @@ import {
   type SubagentTask,
   type SubagentTurnState,
 } from "@/lib/chat/subagent";
-import { runToolLoop, type LoopMessage, type WireEvent } from "@/lib/chat/tool-loop";
+import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
 import { executeTool, toolDefsFor, type ToolContext, type ToolResult } from "@/lib/chat/tools";
 import { bindWorkspace, toRelativePath, toWorkspacePath } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
@@ -126,7 +126,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
   const subagentTurn: SubagentTurnState = { calls: 0, agents: 0 };
 
   /**
-   * One read-only sub-agent: a `runToolLoop` over the restricted toolset, with
+   * One read-only sub-agent: a core loop over the restricted toolset, with
    * its own small budget, paid for out of the parent's.
    */
   const runOneSubagent = async (task: SubagentTask): Promise<SubagentOutcome> => {
@@ -138,7 +138,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       maxContinuations: 0,
     });
     let spent = 0;
-    const result = await runToolLoop(
+    const result = await runAgentLoop(
       [
         { role: "system", content: subagentPrompt(task) },
         { role: "user", content: task.instruction },
@@ -183,12 +183,11 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
         maxContinuations: 0,
         shouldStop: () => agentBudget.stop(),
       },
-      {
-        onUsage: (u) => {
-          const cost = opts.costOf(u);
-          spent += cost;
-          agentBudget.chargeUsd(cost);
-        },
+      (ev) => {
+        if (ev.type !== "usage") return;
+        const cost = opts.costOf(ev);
+        spent += cost;
+        agentBudget.chargeUsd(cost);
       },
     );
     return {

@@ -8,6 +8,7 @@
  * what that printed, or the file it wrote. Pure, so every rule is testable.
  */
 import { isMcpToolName } from "@/lib/mcp/protocol";
+import { classify } from "@/lib/tools/spec";
 
 export type StepIcon =
   | "search"
@@ -117,7 +118,28 @@ function fsStep(
   };
 }
 
+/**
+ * The gate's refusals (`lib/agent-core/gate.ts`) say so in `display`. A call
+ * that was never run did not fail, so it is labelled with the reason instead.
+ */
+const REFUSALS = new Set(["declined by user", "denied by policy", "blocked by hook"]);
+
 export function describeToolCall(call: {
+  name: string;
+  arguments?: string;
+  result?: string;
+  status: StepStatus;
+  /** The tool's short label for its outcome, when it gave one. */
+  display?: string;
+}): StepView {
+  const view = describeRun(call);
+  if (call.status === "error" && call.display && REFUSALS.has(call.display)) {
+    return { ...view, label: `${classify(call.name).title}: ${call.display}` };
+  }
+  return view;
+}
+
+function describeRun(call: {
   name: string;
   arguments?: string;
   result?: string;
@@ -299,17 +321,21 @@ export function describeToolCall(call: {
  * web twice · ran Python". Counts like actions, in the order they first ran.
  */
 export function summarizeSteps(
-  steps: { type: "thinking"; ms?: number }[] | { type: string; ms?: number; name?: string }[],
+  steps:
+    | { type: "thinking"; ms?: number }[]
+    | { type: string; ms?: number; name?: string; status?: string; display?: string }[],
 ): string {
   let thinkingMs = 0;
   let thought = false;
   const order: string[] = [];
   const counts = new Map<string, number>();
-  for (const s of steps as { type: string; ms?: number; name?: string }[]) {
+  for (const s of steps as { type: string; ms?: number; name?: string; status?: string; display?: string }[]) {
     if (s.type === "thinking") {
       thought = true;
       thinkingMs += s.ms ?? 0;
     } else if (s.type === "tool" && s.name) {
+      // A call the gate refused did not happen; the summary lists what did.
+      if (s.status === "error" && s.display && REFUSALS.has(s.display)) continue;
       const label = describeToolCall({ name: s.name, status: "done" }).label;
       const key = label.charAt(0).toLowerCase() + label.slice(1);
       if (!counts.has(key)) order.push(key);

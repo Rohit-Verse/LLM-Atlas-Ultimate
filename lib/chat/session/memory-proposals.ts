@@ -11,7 +11,7 @@
  * Cheap by construction: a prefilter skips messages with no first-person
  * signal at all, so a question about TCP never pays for an extra request.
  */
-import type { WireEvent } from "@/lib/chat/tool-loop";
+import type { WireEvent } from "@/lib/agent-core/loop";
 
 export const MAX_PROPOSALS = 3;
 const MAX_FACT = 140;

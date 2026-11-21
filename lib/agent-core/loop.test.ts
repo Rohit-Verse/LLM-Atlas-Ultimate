@@ -11,7 +11,7 @@ import {
 import type { AgentEvent, AgentToolResult } from "./types";
 
 // What the core adds over the loop it grew out of. Everything it inherited is
-// pinned by `lib/chat/tool-loop.test.ts`, which runs through this same function.
+// pinned by `loop-harness.test.ts`, which runs through this same function.
 
 const DEFS: ToolDef[] = [
   { type: "function", function: { name: "read", parameters: {} } },

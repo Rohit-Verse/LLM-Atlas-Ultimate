@@ -28,7 +28,7 @@ import { makeChatToolRunner, type ChatPost } from "@/lib/chat/session/tool-runne
 import { createTurnSink } from "@/lib/chat/session/turn-sink";
 import { shouldOfferTools, toolSupportFor } from "@/lib/chat/tool-support";
 import type { FetchedPage } from "@/lib/chat/tools";
-import type { WireEvent } from "@/lib/chat/tool-loop";
+import type { WireEvent } from "@/lib/agent-core/loop";
 import { uuid, type Attachment, type ChatMessage, type WebSource } from "@/lib/chat/types";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import type { WorkspaceSnapshot } from "@/lib/chat/workspace/types";

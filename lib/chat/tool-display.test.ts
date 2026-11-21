@@ -18,6 +18,16 @@ describe("describeToolCall", () => {
   it("uses the present tense while running and says when it failed", () => {
     expect(describeToolCall({ name: "web_search", status: "running" }).label).toBe("Searching the web");
     expect(describeToolCall({ name: "run_python", status: "error" }).label).toBe("Ran Python (failed)");
+    expect(
+      summarizeSteps([
+        { type: "tool", name: "run_python", status: "error", display: "declined by user" },
+        { type: "tool", name: "web_search", status: "done" },
+      ]),
+    ).toBe("Searched the web");
+    // A call the gate refused never ran, so it did not fail.
+    expect(describeToolCall({ name: "run_python", status: "error", display: "declined by user" }).label).toBe(
+      "Run Python: declined by user",
+    );
   });
 
   it("shows code and output for Python, targeting its first real line", () => {

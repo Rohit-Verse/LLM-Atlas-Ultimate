@@ -181,7 +181,7 @@ interface SettingsState {
    * failure - an assistant inside a model catalog that answers "what does this
    * cost" from recollection, about a catalog that changes weekly.
    *
-   * `lib/orchestra/session.ts` already defaults them on for the Ask Atlas dock,
+   * `lib/agent/ask-turn.ts` already defaults them on for the Ask Atlas dock,
    * so off here would have meant the same question getting a worse answer on
    * the page built for asking it.
    */

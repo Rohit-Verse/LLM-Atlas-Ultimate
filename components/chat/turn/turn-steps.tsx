@@ -185,6 +185,7 @@ function stepHeadline(part: Extract<MessagePart, { type: "tool" }>): string {
     name: part.name,
     arguments: part.arguments,
     status: part.status as StepStatus,
+    display: part.display,
   });
   return v.target ? `${v.label} · ${v.target}` : v.label;
 }
@@ -228,6 +229,7 @@ function StepRow({ part, live, output }: { part: MessagePart; live: boolean; out
     arguments: part.arguments,
     result: part.result,
     status,
+    display: part.display,
   });
   const Icon = ICONS[view.icon];
   const busy = status === "writing" || status === "running";

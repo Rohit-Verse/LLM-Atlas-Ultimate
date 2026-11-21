@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { WireEvent } from "@/lib/chat/tool-loop";
+import type { WireEvent } from "@/lib/agent-core/loop";
 import type { ChatMessage } from "@/lib/chat/types";
 import { EMPTY_SNAPSHOT } from "@/lib/chat/workspace/types";
 import { SSEHttpError } from "@/lib/sse-client";

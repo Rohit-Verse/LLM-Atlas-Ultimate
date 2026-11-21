@@ -7,11 +7,12 @@ import type { AgentEvent, AgentToolResult, MessagePart, ToolPart } from "./types
  * The agent loop: stream → if the model asked for tools, run them, feed the
  * results back, stream again.
  *
- * This is `lib/chat/tool-loop.ts` generalised, not rewritten: the continuation
+ * This is chat's original tool loop generalised, not rewritten: the continuation
  * rules, the budget stop, the transcript trimming and the capability handling
  * are the same code, because they were the tested half of the two loops this
- * replaces. `runToolLoop` is now an adapter over this function, so its tests are
- * the regression harness for everything here.
+ * replaces. Chat's original loop tests now run against this function
+ * (`loop-harness.test.ts`), so they are the regression harness for everything
+ * here; `snapshots.ts` gives callers that want running totals their callbacks.
  *
  * What it adds:
  *  - **Ordered parts.** The turn is recorded as it happened — thinking, text,

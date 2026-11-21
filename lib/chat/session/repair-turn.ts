@@ -22,7 +22,8 @@ import { applyFold, type FoldSummary } from "@/lib/chat/compact";
 import { outputBudget } from "@/lib/chat/continuation";
 import { messageCostUsd } from "@/lib/chat/cost";
 import { callSignature, classifyRound } from "@/lib/chat/progress";
-import { runToolLoop, type LoopMessage } from "@/lib/chat/tool-loop";
+import { runAgentLoop, type LoopMessage } from "@/lib/agent-core/loop";
+import { snapshotEvents } from "@/lib/agent-core/snapshots";
 import { executeTool, toolDefsFor } from "@/lib/chat/tools";
 import type { ChatMessage } from "@/lib/chat/types";
 import { buildRequest } from "./prepare-turn";
@@ -108,7 +109,7 @@ export async function runRepairTurn(
   let toolWrote = false;
 
   try {
-    const outcome = await runToolLoop(
+    const outcome = await runAgentLoop(
       messages as LoopMessage[],
       {
         stream: (msgs, toolDefs) =>
@@ -183,7 +184,7 @@ export async function runRepairTurn(
         maxContinuations: budget.limits.maxContinuations,
         shouldStop: () => budget.stop(),
       },
-      {
+      snapshotEvents({
         onText: (t) => {
           text = t;
         },
@@ -211,7 +212,7 @@ export async function runRepairTurn(
         onError: () => {
           errored = true;
         },
-      },
+      }),
     );
     text = outcome.content || text;
   } catch {

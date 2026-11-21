@@ -1,8 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
-import { NO_MORE_TOOLS_NOTE, runToolLoop, type LoopMessage, type WireEvent } from "./tool-loop";
+import { NO_MORE_TOOLS_NOTE, runAgentLoop, type AgentLoopDeps, type LoopMessage, type WireEvent } from "./loop";
+import { snapshotEvents, type SnapshotCallbacks } from "./snapshots";
 import type { ToolDef } from "@/lib/router";
-import type { ToolResult } from "./tools";
-import { DEFAULT_TRIM, isStub, trimToolTranscript } from "./transcript-trim";
+import type { ToolResult } from "@/lib/chat/tools";
+import { DEFAULT_TRIM, isStub, trimToolTranscript } from "@/lib/chat/transcript-trim";
+
+// The loop's behaviour, observed the way most callers observe it: through
+// running snapshots. Chat's original loop tests, kept as the core's harness.
+const runLoop = (start: LoopMessage[], deps: AgentLoopDeps, cb: SnapshotCallbacks = {}) =>
+  runAgentLoop(start, deps, snapshotEvents(cb));
 
 const DEFS: ToolDef[] = [
   { type: "function", function: { name: "web_search", description: "d", parameters: {} } },
@@ -34,7 +40,7 @@ const ok = (content: string, sources?: ToolResult["sources"]): ToolResult => ({ 
 describe("no tools offered", () => {
   it("streams once and returns the text", async () => {
     const s = scriptedStream([[{ type: "delta", text: "hello " }, { type: "delta", text: "world" }]]);
-    const r = await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
+    const r = await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
     expect(r.content).toBe("hello world");
     expect(r.rounds).toBe(0);
     expect(s.calls).toBe(1);
@@ -42,14 +48,14 @@ describe("no tools offered", () => {
 
   it("passes undefined for tools when the registry is empty", async () => {
     const s = scriptedStream([[{ type: "delta", text: "x" }]]);
-    await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
+    await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
     expect(s.seen[0].tools).toBeUndefined();
   });
 
   it("never calls a tool even if the model asks", async () => {
     const s = scriptedStream([[{ type: "tool_call", id: "1", name: "web_search", arguments: "{}" }]]);
     const runTool = vi.fn();
-    const r = await runToolLoop(START, { stream: s.stream, runTool, toolDefs: [] });
+    const r = await runLoop(START, { stream: s.stream, runTool, toolDefs: [] });
     expect(runTool).not.toHaveBeenCalled();
     expect(r.rounds).toBe(0);
   });
@@ -67,7 +73,7 @@ describe("single tool round", () => {
   it("executes the tool and streams a second time", async () => {
     const s = scriptedStream(script);
     const runTool = vi.fn(async () => ok("result body"));
-    const r = await runToolLoop(START, { stream: s.stream, runTool, toolDefs: DEFS });
+    const r = await runLoop(START, { stream: s.stream, runTool, toolDefs: DEFS });
     // The call id travels with the arguments so a streaming tool's output can
     // be routed to the right step in the UI rather than to the turn at large.
     expect(runTool).toHaveBeenCalledWith(
@@ -82,7 +88,7 @@ describe("single tool round", () => {
   // The preamble is narration of the research, not part of the answer.
   it("drops pre-tool preamble from the final content", async () => {
     const s = scriptedStream(script);
-    const r = await runToolLoop(START, {
+    const r = await runLoop(START, {
       stream: s.stream,
       runTool: async () => ok("body"),
       toolDefs: DEFS,
@@ -93,7 +99,7 @@ describe("single tool round", () => {
 
   it("echoes the assistant tool_calls before the tool result", async () => {
     const s = scriptedStream(script);
-    await runToolLoop(START, { stream: s.stream, runTool: async () => ok("body"), toolDefs: DEFS });
+    await runLoop(START, { stream: s.stream, runTool: async () => ok("body"), toolDefs: DEFS });
     const second = s.seen[1].messages;
     const asst = second[second.length - 2];
     const toolMsg = second[second.length - 1];
@@ -107,7 +113,7 @@ describe("single tool round", () => {
 
   it("records the result on the stored call for the UI", async () => {
     const s = scriptedStream(script);
-    const r = await runToolLoop(START, {
+    const r = await runLoop(START, {
       stream: s.stream,
       runTool: async () => ok("body"),
       toolDefs: DEFS,
@@ -122,7 +128,7 @@ describe("single tool round", () => {
       [{ type: "tool_call", id: "b", name: "web_search", arguments: "{}" }],
       [{ type: "delta", text: "done" }],
     ]);
-    const r = await runToolLoop(START, {
+    const r = await runLoop(START, {
       stream: s.stream,
       runTool: async () =>
         ok("x", [
@@ -145,7 +151,7 @@ describe("parallel calls in one round", () => {
       [{ type: "delta", text: "combined" }],
     ]);
     const runTool = vi.fn(async (_n: string, a: string) => ok(`for ${a}`));
-    const r = await runToolLoop(START, { stream: s.stream, runTool, toolDefs: DEFS });
+    const r = await runLoop(START, { stream: s.stream, runTool, toolDefs: DEFS });
 
     expect(runTool).toHaveBeenCalledTimes(2);
     const second = s.seen[1].messages;
@@ -163,7 +169,7 @@ describe("round cap", () => {
     const always: WireEvent[] = [{ type: "tool_call", id: "x", name: "web_search", arguments: "{}" }];
     const s = scriptedStream([always]);
     const runTool = vi.fn(async () => ok("again"));
-    const r = await runToolLoop(
+    const r = await runLoop(
       START,
       { stream: s.stream, runTool, toolDefs: DEFS, maxRounds: 2 },
       {},
@@ -182,7 +188,7 @@ describe("round cap", () => {
       [{ type: "tool_call", id: "a", name: "web_search", arguments: "{}" }],
       [{ type: "delta", text: "done" }],
     ]);
-    const r = await runToolLoop(START, {
+    const r = await runLoop(START, {
       stream: s.stream,
       runTool: async () => ok("r"),
       toolDefs: DEFS,
@@ -198,7 +204,7 @@ describe("failure paths", () => {
     const onError = vi.fn();
     const s = scriptedStream([[{ type: "error", message: "no credit", code: "no_credit" }]]);
     const runTool = vi.fn();
-    const r = await runToolLoop(
+    const r = await runLoop(
       START,
       { stream: s.stream, runTool, toolDefs: DEFS },
       { onError },
@@ -216,7 +222,7 @@ describe("failure paths", () => {
       ],
     ]);
     const runTool = vi.fn();
-    const r = await runToolLoop(START, { stream: s.stream, runTool, toolDefs: DEFS });
+    const r = await runLoop(START, { stream: s.stream, runTool, toolDefs: DEFS });
     expect(runTool).not.toHaveBeenCalled();
     expect(r.errored).toBe(true);
   });
@@ -226,7 +232,7 @@ describe("failure paths", () => {
       [{ type: "tool_call", id: "c1", name: "web_search", arguments: "{}" }],
       [{ type: "delta", text: "recovered" }],
     ]);
-    const r = await runToolLoop(START, {
+    const r = await runLoop(START, {
       stream: s.stream,
       runTool: async () => ({ content: "Tool failed: offline", isError: true }),
       toolDefs: DEFS,
@@ -240,7 +246,7 @@ describe("failure paths", () => {
   it("propagates an abort out of the loop", async () => {
     const s = scriptedStream([[{ type: "tool_call", id: "c1", name: "web_search", arguments: "{}" }]]);
     await expect(
-      runToolLoop(START, {
+      runLoop(START, {
         stream: s.stream,
         runTool: async () => {
           const e = new Error("aborted");
@@ -266,7 +272,7 @@ describe("callbacks", () => {
         { type: "usage", promptTokens: 10, completionTokens: 3 },
       ],
     ]);
-    await runToolLoop(
+    await runLoop(
       START,
       { stream: s.stream, runTool: vi.fn(), toolDefs: [] },
       { onText, onReasoning, onUsage },
@@ -287,7 +293,7 @@ describe("callbacks", () => {
       ],
       [{ type: "delta", text: "final" }],
     ]);
-    await runToolLoop(
+    await runLoop(
       START,
       { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS },
       { onText },
@@ -301,7 +307,7 @@ describe("callbacks", () => {
       [{ type: "delta", text: "done" }],
     ]);
     const start: LoopMessage[] = [...START];
-    await runToolLoop(start, { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS });
+    await runLoop(start, { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS });
     expect(start).toHaveLength(2);
   });
 });
@@ -322,7 +328,7 @@ describe("image output", () => {
       ],
     ]);
     const onImages = vi.fn();
-    const r = await runToolLoop(
+    const r = await runLoop(
       START,
       { stream: s.stream, runTool: vi.fn(), toolDefs: [] },
       { onImages },
@@ -340,13 +346,13 @@ describe("image output", () => {
       [{ type: "image", url: A }, { type: "delta", text: "one" }, { type: "done", finishReason: "length" }],
       [{ type: "image", url: A }, { type: "delta", text: " two" }, { type: "done", finishReason: "stop" }],
     ]);
-    const r = await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
+    const r = await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
     expect(r.images).toHaveLength(1);
   });
 
   it("returns an empty list for a text turn", async () => {
     const s = scriptedStream([[{ type: "delta", text: "x" }]]);
-    const r = await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
+    const r = await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
     expect(r.images).toEqual([]);
   });
 
@@ -362,7 +368,7 @@ describe("image output", () => {
         { type: "image", url: A },
       ],
     ]);
-    const r = await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
+    const r = await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
     expect(r.images.map((i) => i.url)).toEqual([A]);
   });
 });
@@ -373,7 +379,7 @@ describe("truncated answers", () => {
       [{ type: "delta", text: "<div cla" }, { type: "done", finishReason: "length" }],
       [{ type: "delta", text: 'ss="hero">' }, { type: "done", finishReason: "stop" }],
     ]);
-    const r = await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
+    const r = await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
     expect(r.content).toBe('<div class="hero">');
     expect(r.continuations).toBe(1);
     expect(r.truncated).toBe(false);
@@ -384,7 +390,7 @@ describe("truncated answers", () => {
       [{ type: "delta", text: "part one" }, { type: "done", finishReason: "length" }],
       [{ type: "delta", text: " and two" }, { type: "done", finishReason: "stop" }],
     ]);
-    await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
+    await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
     const second = s.seen[1].messages;
     expect(second).toHaveLength(4);
     expect(second[2]).toEqual({ role: "assistant", content: "part one" });
@@ -400,7 +406,7 @@ describe("truncated answers", () => {
       ],
       [{ type: "delta", text: "final" }],
     ]);
-    await runToolLoop(START, { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS });
+    await runLoop(START, { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS });
     // The third stream sees the original two messages, the model's tool request
     // and the tool result — not the resume scaffolding from the first round.
     const third = s.seen[2].messages;
@@ -409,7 +415,7 @@ describe("truncated answers", () => {
 
   it("stops at the cap and reports the answer as still truncated", async () => {
     const s = scriptedStream([[{ type: "delta", text: "x" }, { type: "done", finishReason: "length" }]]);
-    const r = await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
+    const r = await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
     expect(r.continuations).toBe(3);
     expect(r.truncated).toBe(true);
     expect(s.calls).toBe(4); // the first attempt plus three resumes
@@ -417,7 +423,7 @@ describe("truncated answers", () => {
 
   it("can be disabled", async () => {
     const s = scriptedStream([[{ type: "delta", text: "x" }, { type: "done", finishReason: "length" }]]);
-    const r = await runToolLoop(START, {
+    const r = await runLoop(START, {
       stream: s.stream,
       runTool: vi.fn(),
       toolDefs: [],
@@ -437,7 +443,7 @@ describe("truncated answers", () => {
       ],
       [{ type: "delta", text: "answer" }],
     ]);
-    const r = await runToolLoop(START, {
+    const r = await runLoop(START, {
       stream: s.stream,
       runTool: async () => ok("r"),
       toolDefs: DEFS,
@@ -453,7 +459,7 @@ describe("truncated answers", () => {
       [{ type: "delta", text: "b" }, { type: "done", finishReason: "length" }],
       [{ type: "delta", text: "c" }, { type: "done", finishReason: "stop" }],
     ]);
-    await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] }, { onContinue });
+    await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] }, { onContinue });
     expect(onContinue.mock.calls).toEqual([[1, 3], [2, 3]]);
   });
 });
@@ -482,7 +488,7 @@ describe("trimTranscript", () => {
   it("keeps a long build's request under the ceiling", async () => {
     const { script, runTool } = bigRounds(15, 8_000);
     const s = scriptedStream(script);
-    await runToolLoop(START, {
+    await runLoop(START, {
       stream: s.stream,
       runTool,
       toolDefs: DEFS,
@@ -502,7 +508,7 @@ describe("trimTranscript", () => {
   it("changes nothing when no policy is given", async () => {
     const { script, runTool } = bigRounds(6, 5_000);
     const withOut = scriptedStream(script.map((r) => [...r]));
-    await runToolLoop(START, { stream: withOut.stream, runTool, toolDefs: DEFS, maxRounds: 20 });
+    await runLoop(START, { stream: withOut.stream, runTool, toolDefs: DEFS, maxRounds: 20 });
     const last = withOut.seen[withOut.seen.length - 1].messages;
     expect(last.filter((m) => m.role === "tool").every((m) => !isStub(m.content))).toBe(true);
   });
@@ -511,7 +517,7 @@ describe("trimTranscript", () => {
     const { script, runTool } = bigRounds(4, 2_000);
     const s = scriptedStream(script);
     const sizes: number[] = [];
-    await runToolLoop(
+    await runLoop(
       START,
       { stream: s.stream, runTool, toolDefs: DEFS, maxRounds: 20 },
       { onContextGrowth: (n) => sizes.push(n) },
@@ -524,7 +530,7 @@ describe("trimTranscript", () => {
   it("never leaves a tool result without its call", async () => {
     const { script, runTool } = bigRounds(15, 8_000);
     const s = scriptedStream(script);
-    await runToolLoop(START, {
+    await runLoop(START, {
       stream: s.stream,
       runTool,
       toolDefs: DEFS,
@@ -557,7 +563,7 @@ describe("shouldStop", () => {
 
   it("does not interfere while it returns null", async () => {
     const s = scriptedStream(toolThenAnswer);
-    const r = await runToolLoop(START, {
+    const r = await runLoop(START, {
       stream: s.stream,
       runTool: async () => ok("result"),
       toolDefs: DEFS,
@@ -571,7 +577,7 @@ describe("shouldStop", () => {
   it("is not consulted before the first round, so a turn always runs once", async () => {
     const s = scriptedStream([[{ type: "delta", text: "answered" }]]);
     const shouldStop = vi.fn(() => ({ reason: "rounds", message: "stop now" }));
-    const r = await runToolLoop(START, {
+    const r = await runLoop(START, {
       stream: s.stream,
       runTool: vi.fn(),
       toolDefs: DEFS,
@@ -584,7 +590,7 @@ describe("shouldStop", () => {
   it("withholds tools and reports the reason once it fires", async () => {
     const s = scriptedStream(toolThenAnswer);
     let rounds = 0;
-    const r = await runToolLoop(START, {
+    const r = await runLoop(START, {
       stream: s.stream,
       runTool: async () => {
         rounds++;
@@ -606,7 +612,7 @@ describe("shouldStop", () => {
   it("reports each completed round's calls, so the caller can judge progress", async () => {
     const s = scriptedStream(toolThenAnswer);
     const seen: string[][] = [];
-    await runToolLoop(
+    await runLoop(
       START,
       { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS },
       { onRoundComplete: (calls) => seen.push(calls.map((c) => c.name)) },
@@ -627,7 +633,7 @@ describe("shouldStop", () => {
 describe("a stalled stream", () => {
   it("is reported rather than passed off as a finished answer", async () => {
     const s = scriptedStream([[{ type: "delta", text: "" }, { type: "done", finishReason: "stalled" }]]);
-    const r = await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: DEFS });
+    const r = await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: DEFS });
     expect(r.stalled).toBe(true);
     // Not truncation: there is nothing to resume and no fragment to stitch.
     expect(r.truncated).toBe(false);
@@ -635,14 +641,14 @@ describe("a stalled stream", () => {
 
   it("does not burn continuations trying to resume one", async () => {
     const s = scriptedStream([[{ type: "done", finishReason: "stalled" }]]);
-    const r = await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: DEFS });
+    const r = await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: DEFS });
     expect(r.continuations).toBe(0);
     expect(s.calls).toBe(1);
   });
 
   it("stays false for an ordinary answer", async () => {
     const s = scriptedStream([[{ type: "delta", text: "done" }, { type: "done", finishReason: "stop" }]]);
-    const r = await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: DEFS });
+    const r = await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: DEFS });
     expect(r.stalled).toBe(false);
   });
 });
@@ -652,7 +658,7 @@ describe("the round with no tools left", () => {
 
   it("tells the model its tools are gone, on the request only", async () => {
     const s = scriptedStream([call, [{ type: "delta", text: "final" }]]);
-    const r = await runToolLoop(
+    const r = await runLoop(
       START,
       { stream: s.stream, runTool: async () => ok("result"), toolDefs: DEFS, maxRounds: 1 },
     );
@@ -666,14 +672,14 @@ describe("the round with no tools left", () => {
 
   it("does not add the note while tools are still on offer", async () => {
     const s = scriptedStream([call, [{ type: "delta", text: "final" }]]);
-    await runToolLoop(START, { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS, maxRounds: 3 });
+    await runLoop(START, { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS, maxRounds: 3 });
     expect(s.seen[1].tools).toBeDefined();
     expect(s.seen[1].messages.some((m) => m.content === NO_MORE_TOOLS_NOTE)).toBe(false);
   });
 
   it("does not add it to a turn that never had tools", async () => {
     const s = scriptedStream([[{ type: "delta", text: "x" }]]);
-    await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
+    await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: [] });
     expect(s.seen[0].messages).toEqual(START);
   });
 });
@@ -690,7 +696,7 @@ describe("tool calls as they stream", () => {
       [{ type: "delta", text: "done" }],
     ]);
     const progress: string[] = [];
-    await runToolLoop(
+    await runLoop(
       START,
       { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS },
       { onToolCallProgress: (c) => progress.push(`${c.name}:${c.args}`) },
@@ -706,7 +712,7 @@ describe("tool calls as they stream", () => {
       ],
       [{ type: "delta", text: "done" }],
     ]);
-    const r = await runToolLoop(START, { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS });
+    const r = await runLoop(START, { stream: s.stream, runTool: async () => ok("r"), toolDefs: DEFS });
     const ids = r.toolCalls.map((c) => c.id);
     expect(ids.every(Boolean)).toBe(true);
     expect(new Set(ids).size).toBe(2);
@@ -723,7 +729,7 @@ describe("tool calls as they stream", () => {
     ]);
     const onToolProtocol = vi.fn();
     const onMeta = vi.fn();
-    await runToolLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: DEFS }, { onToolProtocol, onMeta });
+    await runLoop(START, { stream: s.stream, runTool: vi.fn(), toolDefs: DEFS }, { onToolProtocol, onMeta });
     expect(onToolProtocol).toHaveBeenCalledTimes(1);
     expect(onMeta).toHaveBeenCalledWith({ provider: "nvidia", model: "real-model" });
   });
