@@ -15,12 +15,12 @@ const SECTIONS = [
   },
   {
     title: "Concepts",
-    body: "The shared substrate: one catalog, one cost engine, one memory layer, one Atlas Brain runtime.",
+    body: "The shared substrate: one catalog, one cost engine, one router, and one agent core that Chat, Code and Ask Atlas all run on.",
     icon: BookOpen,
   },
   {
     title: "Contributing",
-    body: "MIT-licensed. Good-first-issues, ADR log, and a plugin model via Atlas Hub.",
+    body: "MIT-licensed. See CONTRIBUTING.md for the workflow and SECURITY.md for the threat model.",
     icon: Github,
   },
 ];
@@ -33,9 +33,10 @@ export default function Page() {
           Docs &amp; Help
         </h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">
-          LLM Atlas is fully open-source and self-hostable end-to-end. These
-          docs are a placeholder in this build — the full documentation site
-          lives in <code className="text-action">apps/docs</code>.
+          LLM Atlas is open-source and self-hostable. This page is a short
+          index; the technical docs live in the repository, in{" "}
+          <code className="text-action">docs/</code> and{" "}
+          <code className="text-action">PROJECT_OVERVIEW.md</code>.
         </p>
       </Reveal>
       <div className="mt-10 grid gap-4 sm:grid-cols-3">

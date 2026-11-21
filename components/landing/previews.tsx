@@ -5,7 +5,9 @@ import { motion, useReducedMotion, AnimatePresence } from "framer-motion";
 import {
   Check,
   GitCompareArrows,
-  Brain,
+  ClipboardList,
+  FilePen,
+  Play,
   Wrench,
   ShieldCheck,
   FileDiff,
@@ -80,8 +82,8 @@ export function PreviewCompare() {
   );
 }
 
-/* --------------------------- Atlas Brain trace ---------------------------- */
-export function PreviewBrainTrace() {
+/* ----------------------------- A Code turn -------------------------------- */
+export function PreviewCodeTurn() {
   const reduce = useReducedMotion();
   const [step, setStep] = React.useState(0);
   React.useEffect(() => {
@@ -93,12 +95,13 @@ export function PreviewBrainTrace() {
     return () => clearInterval(t);
   }, [reduce]);
 
+  // The stages of a real turn (lib/code/engine/turn.ts), in order.
   const steps = [
-    { icon: Brain, label: "Plan" },
-    { icon: Wrench, label: "Sub-agents" },
-    { icon: Wrench, label: "Tools" },
-    { icon: ShieldCheck, label: "Verify" },
-    { icon: FileDiff, label: "Diff" },
+    { icon: ClipboardList, label: "Plan" },
+    { icon: FilePen, label: "Edit files" },
+    { icon: Play, label: "Run the project's checks" },
+    { icon: Wrench, label: "Fix what failed" },
+    { icon: FileDiff, label: "Review the diff" },
   ];
 
   return (
@@ -106,7 +109,6 @@ export function PreviewBrainTrace() {
       <div className="space-y-2">
         {steps.map((s, i) => {
           const active = i <= step;
-          const isParallel = i === 1 || i === 2;
           return (
             <div key={i} className="flex items-center gap-2.5">
               <div
@@ -133,11 +135,6 @@ export function PreviewBrainTrace() {
                   >
                     {s.label}
                   </span>
-                  {isParallel && (
-                    <span className="rounded bg-accent/15 px-1 text-2xs uppercase text-accent">
-                      parallel
-                    </span>
-                  )}
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
                   <motion.div
@@ -153,7 +150,7 @@ export function PreviewBrainTrace() {
         })}
       </div>
       <div className="mt-3 flex items-center gap-1.5 rounded-lg border border-success/25 bg-success/5 px-2.5 py-1.5 text-2xs text-success">
-        <ShieldCheck className="size-3" /> Closed-loop verification passed
+        <ShieldCheck className="size-3" /> Checks passed
       </div>
     </div>
   );

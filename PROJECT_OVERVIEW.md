@@ -3,7 +3,9 @@
 > **An exhaustive technical reference for the LLM Atlas codebase.**
 > Companion to `README.md`. Where the README describes *what the product claims to do*, this document describes *how the code is actually organized, what every seam is, and which parts are real vs. seeded demo data*.
 >
-> Derived from a full read of the repository at commit `289049d` ("Initial commit: LLM Atlas Ultimate"). Every claim below was verified against source; §18 names the file that proves each gap.
+> First written from a full read of the repository at commit `289049d` ("Initial commit: LLM Atlas Ultimate").
+>
+> **Corrected on 2026-11-21, after the agent-platform rebuild.** Chat, Code and Ask Atlas now run on one engine, `lib/agent-core/`. These sections were rewritten against the current source: §1, §3, §4 (the `lib/` part), §9, §10, §11, the stores and flags in §13, browser storage in §14, §17, the affected rows of §18, and the glossary. The rest (routes, the API reference, the router, the catalog, design and configuration) still describes the initial commit and has **not** been re-checked line by line; counts there may be stale. For the engine itself, see [`docs/agent-core.md`](docs/agent-core.md).
 
 ---
 
@@ -17,7 +19,7 @@
 6. [API reference](#6-api-reference)
 7. [The Atlas Router](#7-the-atlas-router)
 8. [Model catalog](#8-model-catalog)
-9. [Atlas Brain — the agent engine](#9-atlas-brain--the-agent-engine)
+9. [The agent core](#9-the-agent-core)
 10. [Atlas Code — browser coding workspace](#10-atlas-code--browser-coding-workspace)
 11. [Atlas Chat](#11-atlas-chat)
 12. [The other modules](#12-the-other-modules)
@@ -42,26 +44,24 @@ It is built in a design language the README calls **"Cartographic Intelligence"*
 | Metric | Count | Source of truth |
 |---|---|---|
 | Product modules | 16 | `lib/modules.ts` (14 `live`, 2 `soon`) |
-| Page routes | 18 | 1 marketing + 17 workspace `page.tsx` files |
-| API endpoints | 8 | `app/api/v1/**/route.ts` |
+| Page routes | 27 | `page.tsx` files under `app/` |
+| API endpoints | 32 | `app/api/**/route.ts` |
 | Catalog models | 97 | `lib/catalog/models.ts` |
 | Model brands | 20 | derived from `provider` field |
 | Route providers | 5 | `lib/catalog/providers.ts` |
 | Benchmark suites | 8 | `lib/catalog/benchmarks.ts` |
 | Postgres tables | 13 | `supabase/migrations/` (9 + 4) |
-| Zustand stores | 11 | `lib/store/` |
-| Feature flags | 11 | `lib/flags.ts` (all default-off) |
-| Component files | 83 | `components/**/*.tsx` |
-| Library files | 83 | `lib/**/*.ts` |
-| Unit tests | 114 cases / 13 files | `lib/**/*.test.ts` |
+| Zustand stores | 19 | `lib/store/*-store.ts` |
+| Feature flags | 7 | `lib/flags.ts` (`atlasDock` on, the rest off) |
+| Tests | 5,046 passing, 40 skipped (2026-11-21) | `lib/**/*.test.ts` (node) + `components/**/*.test.tsx` (jsdom) |
 
 ### How the pieces fit
 
 A user lands on a marketing page (`app/(marketing)/`), then enters a workspace shell (`app/(workspace)/`) whose sidebar, top bar, and ⌘K palette are all generated from a single module registry (`lib/modules.ts`). Every workspace page is a thin server component that mounts one `"use client"` root from `components/<module>/`. Those client roots never talk to providers directly — they stream through `app/api/v1/` route handlers, which are the only code allowed to touch the server-only **Atlas Router** (`lib/router/`). The Router resolves a catalog model id to a concrete provider + upstream model id, decides whether the operator's key or the user's BYOK key pays for it, and normalizes five different providers into one typed event stream.
 
-Two subsystems sit beside that spine: **Atlas Brain** (`lib/engine/`), a framework-agnostic agent state machine that is unit-tested in a plain Node environment and reaches the app only through an injected `TaskPorts` interface; and **Atlas Code** (`lib/code/`), a browser-side coding workspace running real Node via WebContainer and real Python via Pyodide.
+Beside that spine sits the **agent core** (`lib/agent-core/`): one tool-use loop, one approval gate and one message vocabulary (ordered `parts`). Chat (`lib/chat/session/`), Code (`lib/code/engine/`) and the Ask Atlas dock and voice mode (`lib/agent/ask-turn.ts`) all run their turns on it. It is plain TypeScript with injected ports, tested under node. Code runs projects in WebContainer (real Node), Pyodide (Python), or a real folder on disk through the local runner (`runner/atlas-runner.mjs`).
 
-Persistence is optional everywhere. Chat, Playground, and Code sessions each expose a repo interface with two drivers — `localStorage` and Supabase — selected at runtime by whether Supabase env vars are set.
+Storage is local-first. Chat history lives in the `atlas-chat` IndexedDB database, attachments in `atlas-agent`, and Code projects, files, checkpoints and sessions in `atlas-code`. Supabase is an optional second driver for chat and playground.
 
 ---
 
@@ -132,7 +132,7 @@ graph TD
     subgraph Domain["DOMAIN — lib/"]
         CAT["catalog/<br/>97 models, 8 benchmarks"]
         RTR["router/<br/>server-only gateway"]
-        ENG["engine/<br/>Atlas Brain"]
+        ENG["agent-core/<br/>one agent loop"]
         CODE["code/<br/>workspace + agent"]
         CHAT["chat/<br/>message DAG"]
         COST["cost/<br/>pure functions"]
@@ -171,9 +171,9 @@ graph TD
 
 1. **`lib/router/` is server-only.** It reads `process.env` for operator keys and is imported exclusively by `app/api/v1/*/route.ts`. Nothing in `components/` can reach a provider directly. The browser's counterpart is `lib/sse-client.ts`, a 60-line `postSSE()` async generator.
 
-2. **`lib/engine/ports.ts` is the engine↔app boundary.** The `TaskPorts` interface (28 members) is the *only* way Atlas Brain touches the world — no React, no Zustand, no direct `runAgent` or workspace imports. `lib/store/code-store.ts` builds a real `TaskPorts` from its plumbing; tests build fakes. This is why the whole engine is testable under `environment: "node"`.
+2. **`lib/agent-core/` is the engine↔app boundary.** `runAgentLoop(messages, deps, emit)` takes everything that touches the world as `deps` (the model stream, the tool runner, budget and trimming hooks), and every surface wraps its tool runner in `withGate`, which fixes the order deny → pre-hook → ask → run → post-hook. No React, no store, no `fetch`, so the whole engine is testable under `environment: "node"`. See [`docs/agent-core.md`](docs/agent-core.md).
 
-3. **The dual-driver repo pattern.** `lib/chat/repo.ts`, `lib/playground/repo.ts`, and `lib/code/sessions.ts` each export an interface, a localStorage driver, a Supabase driver, and a selector function keyed on `isSupabaseConfigured()`. Callers never know which is active.
+3. **The dual-driver repo pattern.** `lib/chat/repo.ts` and `lib/playground/repo.ts` each export an interface, a local driver, a Supabase driver, and a selector keyed on `isSupabaseConfigured()`. Callers never know which is active. Code is local-only (`lib/code/project/repo.ts`, IndexedDB).
 
 ---
 
@@ -203,9 +203,11 @@ D:\claude\Llm Atlas Ultimate\
 ├── lib/                          # 83 .ts files — all domain logic
 │   ├── catalog/                  # models.ts (91 KB, 97 models), benchmarks, providers, selectors
 │   ├── router/                   # index.ts (server-only gateway) + sse.ts
-│   ├── engine/                   # Atlas Brain — 12 modules + 10 test files, framework-agnostic
-│   ├── code/                     # workspace (WebContainer/memory), tools, agent, policy, pyodide
-│   ├── chat/                     # message DAG, repo, attachments, memory, health, escalate
+│   ├── agent-core/               # THE agent loop, gate, part types, snapshots, text-protocol tools
+│   ├── agent/                    # Ask Atlas turn (dock + voice), surface context, dock errors
+│   ├── engine/                   # verify, debug, changeset, orchestrator roles, security, templates
+│   ├── code/                     # project storage, tools, engine (turn, permissions, review), env/local-runner
+│   ├── chat/                     # message DAG, session/ (prepare, run, tools), repo, attachments, memory
 │   ├── playground/               # config types, repo, cURL/TS/Python code generators
 │   ├── cost/engine.ts            # pure cost functions — API, self-host TCO, break-even
 │   ├── eval/graders.ts           # shared grading implementation
@@ -215,18 +217,20 @@ D:\claude\Llm Atlas Ultimate\
 │   ├── hooks/                    # useMediaQuery, useProviders, useUserKeyHeaders, useSpeech
 │   ├── flow/ learn/ news/        # static data modules for Flow, Learn, News
 │   ├── modules.ts                # THE module registry — drives all navigation
-│   ├── flags.ts                  # 11 feature-flag definitions
+│   ├── flags.ts                  # 7 feature-flag definitions
 │   ├── sse-client.ts             # postSSE() + SSEHttpError
 │   ├── diff.ts                   # LCS line diff, shared by 3 consumers
 │   ├── motion.ts                 # framer-motion easing/spring/variant tokens
 │   ├── atlas-events.ts           # app-wide event bus + ARIA announce()
 │   └── utils.ts                  # cn(), formatters, clamp, hash01
 │
+├── runner/atlas-runner.mjs       # the local runner: a dependency-free Node CLI for Code on a real folder
+├── docs/                         # agent-core.md, auth-setup.md, repo-setup.md
 ├── supabase/migrations/          # 0001_init.sql (9 tables), 0002_depth_v2.sql (4 tables)
 ├── .claude/launch.json           # two dev-server configs
 ├── next.config.mjs               # distDir override, COOP/COEP headers scoped to /code
 ├── tailwind.config.ts            # CSS-variable token system, 9 keyframes
-├── vitest.config.ts              # node env, lib/**/*.test.ts only
+├── vitest.config.ts              # two projects: lib (node) and components (jsdom)
 └── .env.example                  # 18 documented env vars
 ```
 
@@ -656,198 +660,89 @@ The file is sectioned by brand with a final `Upcoming` block, and its header not
 
 ---
 
-## 9. Atlas Brain — the agent engine
+## 9. The agent core
 
-**`lib/engine/`** implements the Depth Spec v2 agent architecture: a closed-loop autonomous task runner. Its defining property is stated in the header of `types.ts`:
+**`lib/agent-core/`** is the one tool-use loop every surface runs on. The full reference, including where to make a change so it reaches every surface, is [`docs/agent-core.md`](docs/agent-core.md). In short:
 
-> Framework-agnostic: NO React, NO zustand, NO browser globals.
-
-That discipline is why 10 of the repo's 13 test files live here and run under `environment: "node"` with no DOM.
-
-### The phase machine
-
-```mermaid
-stateDiagram-v2
-    [*] --> intake
-    intake --> clarify: complex + questions
-    intake --> explore
-    clarify --> explore
-    explore --> plan
-    plan --> execute: approved
-    plan --> stopped: rejected
-    execute --> verify
-    verify --> self_correct: verdict failed
-    self_correct --> execute: new strategy
-    self_correct --> review: budget exhausted
-    verify --> execute: next todo
-    verify --> review: all todos done
-    review --> deliver
-    deliver --> done
-    done --> [*]
-    stopped --> [*]
-```
-
-`Phase` is an 11-member union: `intake · clarify · explore · plan · execute · verify · self_correct · review · deliver · done · stopped`.
-
-### `TaskPorts` — the only seam
-
-`lib/engine/ports.ts` defines a 28-member interface. The Code store builds a real one; tests build fakes. Core members:
-
-| Port | Purpose |
+| File | What it is |
 |---|---|
-| `agent(run)` | Run one phase-scoped agent turn (wraps `lib/code/agent.ts`) |
-| `llm(system, user, maxTokens?)` | One cheap non-streaming completion (used for intake classification) |
-| `exec(cmd, timeoutMs?)` | Shell in the workspace — verification commands |
-| `readFile` / `listPaths` / `changes()` | Filesystem reads and the session change log |
-| `snapshot(label)` | Checkpoint before each execute todo |
-| `trace(input)` | Append to the event-sourced trace |
-| `approvePlan?(todos)` | Surface the plan; resolve edited todos or `null` to stop. Absent ⇒ auto-approve |
-| `clarify?(questions)` | Ask batched questions. Absent ⇒ never ask |
-| `drainSteering?()` | Pull queued mid-run user messages at loop boundaries |
-| `gate?()` | Pause gate — resolves when the user un-pauses |
-| `shouldStopAfterStep?()` | Graceful "finish this todo, then stop" |
-| `changesSince?` / `changeCount?` / `reviewChangeSet?` | Per-todo change-set grouping |
-| `proposeAtlasMd?(summary)` | Post-delivery durable-convention proposal |
-| `usage?()` | Live `{ costUsd, tokens }` for the report card |
+| `loop.ts` | `runAgentLoop`: stream → run the tools asked for → stream again. Ordered parts, parallel batches of concurrency-safe calls, mid-run steering, continuation after a length cut, capability fallback, a final tool-less round when a cap is hit, and no execution of half-written calls |
+| `gate.ts` | `withGate`: deny → pre-hook → ask → run → post-hook. A surface that cannot ask fails closed |
+| `types.ts` | `MessagePart` (text, thinking, tool, image), `AgentEvent` (deltas), `AgentToolResult` |
+| `snapshots.ts` | `snapshotEvents`: running totals ("the answer so far") for callers that repaint whole values |
+| `protocol/text-tools.ts` | Tool calls carried in the prompt for routes without reliable native function calling; applied by the router |
 
-The optional markers matter: an app that supplies none of the `?` ports still gets a working loop that auto-approves, never asks, and never pauses.
+The surfaces on top:
 
-### Module-by-module
-
-| Module | Lines | What it does |
+| Surface | Turn | Gate rules |
 |---|---|---|
-| `types.ts` | 196 | `Phase`, `TaskClassification`, `Todo`, `Verdict`, `ReportCard`, `TaskState`, `Hunk`, `ChangeSet`, `LegacyUiEvent`, `TraceEvent`, `TraceKind` |
-| `ports.ts` | 97 | The `TaskPorts` interface |
-| `task-loop.ts` | ~25 KB | `initialTaskState`, the pure `taskReducer`, `canAttempt`, and the `runTaskLoop` driver |
-| `intake.ts` | — | JSON-only classification prompt (≤3 questions), tolerant `parseIntake` that degrades to `bounded` |
-| `task-tools.ts` | — | `SET_TODOS_TOOL` / `UPDATE_TODO_TOOL` OpenAI function defs; `parseSetTodos` (max 12 todos) |
-| `verify.ts` | — | `detectChecks` + `runChecks` + `describeFailures` |
-| `debug.ts` | — | Hypothesis-driven debugging, stack-trace parsing, `ATLAS-DEBUG` marker |
-| `context.ts` | — | Token estimation, history compaction, handoff brief |
-| `orchestrator.ts` | — | Subagent roles, `.atlas/agents/*.md` parsing, `fanOut` |
-| `changeset.ts` | — | LCS hunk splitting, per-hunk accept/reject |
-| `trace.ts` | — | Event-sourcing helpers and the legacy UI projection |
-| `security.ts` | — | 11-rule secret scanner |
-| `templates.ts` | — | 7 slash-command task templates |
+| Chat | `lib/chat/session/run-turn.ts` (+ `prepare-turn`, `tool-runner`, `repair-turn`) | `lib/tools/policy.ts`; connector tools via `lib/mcp/bridge.ts` |
+| Code | `lib/code/engine/turn.ts`: loop → verify → fix (twice at most) → optional review on a second model | `lib/code/engine/permissions.ts`: modes `ask` / `acceptEdits` / `plan` / `auto`, per-tool rules, `bash(<prefix>:*)` rules |
+| Ask Atlas, voice | `lib/agent/ask-turn.ts`: graph retrieval, Atlas tools, the `lib/orchestra/run.ts` fan-out | Write and spend tools ask (`needsApproval`) |
 
-### Key behaviors worth knowing
+### What is left of `lib/engine/`
 
-**`Todo` carries its own definition of done.** Each has an `acceptance` string ("npm test passes for the new module"), a `verdicts` array, an `attempts` counter, and a `strategyLog`. A `Verdict` is *"a structured, auditable verification outcome — never vibes"*: `{ check, command, pass, evidence, durationMs, ts }` where `evidence` is a capped tail of real command output.
+The closed-loop task machine (intake → clarify → plan → execute ⇄ verify → deliver), its `TaskPorts` seam and its flags were deleted in the rebuild. Code's verification moved into its turn. The modules that remain are libraries the turn uses:
 
-**Self-correction requires a genuinely new strategy.** `canAttempt()` rejects a retry that repeats an identical strategy string or exceeds `attemptBudget` (default 3). Each attempt must state a different `STRATEGY:` line.
-
-**Classification changes the shape of the run.** `trivial` tasks degrade to a single legacy agent call with no loop. `bounded` tasks get one implicit todo. Only `complex` tasks get the full intake→clarify→plan cycle.
-
-**Verification is re-detected each iteration.** `detectChecks(pkgJsonText, paths)` reads the *project's own* `package.json` scripts and builds a ladder — typecheck → lint → unit → build. It rejects npm's placeholder test script (`"echo \"Error: no test specified\""`) and falls back to `npx tsc --noEmit` or `node test.js`. `runChecks` defaults to `stopOnFail: true`, a 120 s timeout, and a 2,000-character evidence tail.
-
-**Leftover instrumentation is itself a failure.** If the agent instrumented the code with `ATLAS-DEBUG` markers and didn't clean them up, `hasDebugMarkers()` turns that into a failing verdict. The loop also appends an extra "add minimal tests" todo when no unit check is detected.
-
-**Debug strategies escalate.** `nextStrategy(attempt, canBisect)` walks `minimal_fix → instrument → broaden → bisect → ask_user`. `parseStackTrace` handles V8, vitest/jest `❯` frames, and Python tracebacks, and **sorts workspace frames before `node_modules` noise**.
-
-**Context compaction preserves structure.** `compactHistory()` keeps the last N turns verbatim, truncates older tool results to 200 characters with a re-read reference note and prose to 1,500 characters, and can prepend a fact block. Critically, it **preserves message count and `tool_call` ↔ `tool` pairing** — breaking that pairing would make the conversation invalid to the provider.
-
-**Five built-in subagent roles** — `explorer`, `implementer`, `tester`, `reviewer`, `researcher` — each with a prompt, a readonly flag, and a `maxIterations` cap. Users can add roles in `.atlas/agents/*.md` with YAML-ish frontmatter (`name`, `model`, `tools: read-only|full`, `max-iterations`, capped at 12). `fanOut(jobs, concurrency = 3, signal?)` runs them in parallel with per-job error capture.
-
-**The trace is the source of truth.** `TraceEvent` extends the four legacy UI kinds (`user`, `assistant`, `tool`, `system`) with nine v2 kinds: `phase_change`, `todo`, `verdict`, `hypothesis`, `steering`, `compaction`, `subagent_span`, `cost`, `changeset`, `checkpoint_ref`. Events are append-only with a monotonic `seq`; `patchTraceEvent` makes `seq` and `ts` immutable once stamped. `projectUiEvents(trace)` projects back down to the pre-v2 `UiEvent[]` so old components and persisted sessions keep working.
-
-**The secret scanner has 11 rules** — AWS key id and secret, OpenAI `sk-`, Anthropic `sk-ant-`, GitHub `gh[pousr]_`, Google `AIza`, Slack `xox[baprs]-`, Stripe live keys, PRIVATE KEY blocks, JWTs, and a generic assigned-secret pattern. `shouldScanPath()` exempts `.env.example`, `.env.sample`, `*.md`, `*.mdx`, and `*.lock`.
-
-**Seven task templates** map slash commands to task shapes: `/fix-issue`, `/add-feature`, `/write-tests`, `/refactor`, `/review`, `/migrate`, `/document`. Each carries a `classifyAs`, a `roleBias`, guidance text, an arg hint, and a plan skeleton.
+| Module | What it does |
+|---|---|
+| `verify.ts` | `detectChecks` reads the project's own `package.json` scripts into a ladder (typecheck → lint → unit → build), rejects npm's placeholder test script, and falls back to `npx tsc --noEmit` or `node test.js`; `runChecks` returns `Verdict`s with a capped evidence tail |
+| `debug.ts` | Stack-trace parsing (V8, vitest/jest, Python), workspace frames first, and the fix protocol sent after a failed check |
+| `changeset.ts` | LCS hunk splitting and position-based per-hunk revert |
+| `orchestrator.ts` | Built-in sub-agent roles and `.atlas/agents/*.md` parsing |
+| `security.ts` | The 11-rule secret scanner that gates file writes |
+| `templates.ts` | Slash-command templates |
+| `context.ts`, `trace.ts`, `types.ts` | Token estimation and the shared `Verdict` / `Todo` types |
 
 ---
 
 ## 10. Atlas Code — browser coding workspace
 
-**`lib/code/` + `components/code/`** is a real coding agent that runs entirely in the browser: Node 20 via WebContainer, Python via Pyodide, Monaco as the editor.
+**`lib/code/` + `components/code/`.** `/code` is a project picker, and `/code/[projectId]` is the workspace: file tree, editor tabs (Monaco), a terminal (xterm), a preview, a Changes view, and the agent panel.
 
 ### Cross-origin isolation — the `/code` coupling
 
-WebContainer needs `SharedArrayBuffer`, which needs cross-origin isolation, which needs COOP + COEP headers. `next.config.mjs` sets them **only for `/code`**:
+WebContainer needs `SharedArrayBuffer`, which needs cross-origin isolation, which needs COOP + COEP. `next.config.mjs` sets them **only for `/code/:path*`**: `require-corp` applied globally would block every cross-origin subresource that lacks CORP/CORS across the app. Headers apply on a full document load only. Links into `/code` use `AppLink`, which does a document navigation, and `useCrossOriginIsolationReload()` in `code-client.tsx` reloads once as a backstop. A browser that cannot isolate falls back to the in-memory workspace. Previews render in a plain iframe with `allow="cross-origin-isolated"`.
 
-```js
-headers: async () => [{
-  source: "/code",
-  headers: [
-    { key: "Cross-Origin-Opener-Policy",   value: "same-origin" },
-    { key: "Cross-Origin-Embedder-Policy", value: "require-corp" },
-  ],
-}]
-```
+### Projects and storage — `lib/code/project/`
 
-The scoping is deliberate: `require-corp` applied globally would block every cross-origin subresource lacking CORP/CORS and break external images across the app. Monaco and Pyodide load from jsDelivr, which does serve `Cross-Origin-Resource-Policy: cross-origin`.
+Projects live in the `atlas-code` IndexedDB database (stores `projects`, `files`, `checkpoints`, `sessions`). `persist.ts` writes every change through and reconciles with the workspace after each command, so a reload brings the project back. Starters: Node, Static, React + Vite, Python, Empty (`templates.ts`). Import from a zip, a folder or a GitHub repository (through `/api/v1/github`); export as a zip (`transfer.ts`, fflate).
 
-This creates a real coupling with a real consequence. Headers apply on a **full document load** only, so arriving at `/code` via client-side navigation from another page leaves the document non-isolated and WebContainer cannot boot. `components/code/code-client.tsx` handles this with `useCrossOriginIsolationReload()`, which performs exactly one `sessionStorage`-guarded `window.location.reload()`, then proceeds. On browsers that can't isolate at all, it falls through to the in-memory filesystem.
+A **local folder** project stores no files in the browser at all: the disk is the source of truth, and the pairing token stays in the tab's sessionStorage.
 
-### Two workspace backends — `lib/code/workspace.ts`
+### Three workspaces — `lib/code/workspace.ts`, `lib/code/env/local-runner.ts`
 
-Both implement the same `Workspace` interface (`listFiles`, `readFile`, `writeFile`, `deleteFile`, `exists`, `exec`, `killActive`, `onServerReady`):
+All three implement `Workspace` (files, `exec`, `spawn`, `openShell`, ports):
 
-| Backend | When | Capability |
+| Workspace | When | What you get |
 |---|---|---|
-| `WebContainerWorkspace` | `crossOriginIsolated === true` | Real Node 20 + `jsh`, 60 s default exec timeout, ANSI stripping, `server-ready` events driving the preview pane |
-| `MemoryWorkspace` | fallback | In-memory FS; `exec` returns code `127` with an explanatory message |
+| WebContainer | the page is cross-origin isolated | Real Node 20 + `jsh`, a persistent shell, dev-server ports for the preview |
+| In-memory | fallback | Files only; commands explain why they cannot run |
+| Local runner | a folder connected through `node runner/atlas-runner.mjs --root <folder>` | Your real disk, your shell, server-side search (ripgrep when present), git. The terminal is line-based: no full-screen programs |
 
-Constants: `MAX_FILE_BYTES = 400_000`, `SKIP_DIRS = [node_modules, .git, dist, .next, __pycache__]`, plus `STARTER_FILES` (a README, `package.json`, `index.js`, `lib/stats.js`, `test.js`). `getWorkspace()` returns a singleton cached on `globalThis.__atlasWorkspace` so it survives HMR and React StrictMode double-effects.
+The runner binds 127.0.0.1 only and requires a pairing token, an allowed origin and a matching Host header. It confines every path to the folder by real path, refuses writes inside `.git`, and runs git from a fixed list of commands without a shell. `--read-only` and `--no-exec` restrict it further. `SECURITY.md` has the threat model.
 
-### The tool belt — `lib/code/tools.ts`
+### Tools — `lib/code/tools/`
 
-| Tool | Notes |
-|---|---|
-| `list_files` | read-only |
-| `read_file` | read-only, capped at `MAX_READ = 24_000` |
-| `write_file` | **secret-scanned** before write |
-| `edit_file` | Requires a **unique** `old_string` unless `replace_all`. Secret scan flags only *newly introduced* secrets |
-| `delete_file` | |
-| `run_command` | output capped at `MAX_EXEC_OUTPUT = 8_000` |
-| `run_python` | via Pyodide |
-| `spawn_subagent` | exported separately as `SUBAGENT_TOOL`; `READONLY_TOOLS` = `list_files` + `read_file` |
+`list_files`, `read_file` (line ranges, numbered), `write_file`, `edit_file` (unique match), `multi_edit`, `delete_file`, `glob`, `grep`, `bash` (with `run_in_background`, `bash_output`, `kill_shell`), `run_python` (two-way file sync), and `git` on a local folder. The engine adds `todo_write`, `task` (sub-agents), `ask_user` and `exit_plan_mode`, and `engine/external.ts` adds chat's web search, web fetch, skills and MCP connector tools. File writes are secret-scanned.
 
-`executeTool()` **never throws** — every failure comes back as a structured `ToolExecution`. Path normalization rejects `..` traversal.
+### The turn — `lib/code/engine/turn.ts`
 
-### The gating pipeline — `lib/code/agent.ts`
+`runCodeTurn` runs the agent loop, then runs the project's checks. On a failure it sends the failures back for at most two more attempts. It can then run a reviewer, which gets a real diff and can use a different model. The result is a `TurnReport` with an explicit verification state, including "unverified" when there are no checks. Each user turn saves a checkpoint (a partial one for local folders), and **rewind** restores the code, the conversation, or both.
 
-Every tool call passes through five stages before it runs:
+### Permissions — `lib/code/engine/permissions.ts`
 
-```
-policy (allow/ask/deny) → pre-hook regex block → user approval → custom tool handler → executeTool → post-hooks
-```
-
-`runAgent()` caps at `MAX_ITERATIONS = 12` and carries three built-in system prompts (EXECUTE / PLAN / SUBAGENT), with `systemPromptOverride` and `ATLAS.md` project memory appended under an 8,000-character cap. `spawn_subagent` runs a nested depth-1 agent with a resolved role — read-only unless the role is `implementer` or `tester` — bubbling filesystem changes up and reporting a summary. Depth-v2 seams (`extraTools`, `onCustomTool`, `injectMessages` for steering, `roles`, `allowMutation`) are what let the task loop drive it.
-
-### Policy & hooks — `lib/code/policy.ts`
-
-`POLICY_TOOLS` covers 8 tools; `DEFAULT_POLICY` sets every one to `allow`. Four default hooks ship:
-
-| Hook | Type | Default | Blocks / runs |
-|---|---|---|---|
-| `guard-destructive` | pre | **on** | `rm -rf`, `--force`, `curl \| sh`, `wget \| sh` |
-| `guard-test-deletion` | pre | **on** | Deleting test files |
-| `guard-empty-catch` | pre | **on** | Writing empty catch blocks |
-| `test-after-edit` | post | off | Runs `npm test` after edits |
-
-`safeRegex()` guards against malformed user-supplied patterns.
-
-### Python — `lib/code/pyodide.ts`
-
-Pyodide `0.26.4` from jsDelivr, cached on `globalThis.__atlasPyodide` so globals persist REPL-style across runs. Before each run, workspace text files are one-way synced into `/home/pyodide` (`MAX_SYNC_FILE = 200_000`). `runPython()` captures stdout/stderr up to `MAX_OUTPUT = 16_000`, auto-loads packages inferred from imports, and restores default handlers afterward.
-
-### Sessions & checkpoints
-
-`lib/code/sessions.ts` persists `{ events, history, trace }` via the dual-driver pattern — localStorage (`atlas-code-sessions` index + `atlas-code-session:<id>` blobs, `MAX_SESSIONS = 20` with stalest-first eviction) or Supabase (`code_sessions`). The code store keeps `MAX_CHECKPOINTS = 12` workspace snapshots (`MAX_SNAPSHOT_FILE = 200_000`) for restore, and every file mutation produces a `ChangeRecord` with a revertible diff.
+Modes `ask` / `acceptEdits` / `plan` / `auto`, per-tool allow/ask/deny, and command rules such as `bash(npm test:*)`, which "Always allow" adds for that kind of command only. Reading git never asks, changing it follows the mode, and `git push` always asks. Pre-hooks (for example blocking `rm -rf`) and post-hooks come from settings.
 
 ### The UI — `components/code/`
 
-`code-client.tsx` (332 lines) is a three-pane shell: file tree · Monaco · terminal, with `view: "editor" | "changes" | "preview"`. `Ctrl/Cmd+S` saves; `dirty = buffer !== savedBuffer`. When WebContainer emits `server-ready`, `previewUrl` changes and the pane auto-switches to a sandboxed iframe (`allow-scripts allow-same-origin allow-forms allow-modals`) with a nonce-keyed reload button.
-
-`agent-panel.tsx` (844 lines) is the conversation and timeline, destructuring ~35 fields from the code store. Two behaviors are worth calling out: the default model is chosen **only after Zustand persist rehydration** (`persist.hasHydrated()` / `onFinishHydration`) so a saved choice isn't clobbered by the pre-hydration empty value; and **typing during a run queues steering** (`queueSteering`) rather than blocking. A slash-command menu appears when the input matches `/^\/[a-z-]*$/i` and the `taskLoop` flag is on.
-
-Supporting components: `task-widgets.tsx` (9 timeline widgets — `PhaseBadge`, `TaskStatusStrip`, `TodoList`, `VerdictRow`, `ClarifyCard`, `TodosApprovalCard`, `ReportCardView`, …), `config-dialog.tsx` (policy + hooks + cost ceiling), `changeset-review.tsx` (per-hunk accept/reject), `atlas-md-proposal.tsx`, `file-tree.tsx`, `terminal.tsx`, `editor.tsx`, `changes-view.tsx`.
+`projects-client.tsx` (picker), `code-client.tsx` (workspace shell), `file-tree.tsx` (context menus, inline rename), `editor-tabs.tsx` + `editor.tsx`, `bottom-panel.tsx` (terminal, Problems fed by verification, output), `xterm-terminal.tsx`, `changes-view.tsx` (Monaco diff, per-hunk revert), `preview-pane.tsx` (port picker), `connect-folder.tsx` (runner pairing), and `agent/` (panel, header with the mode switcher and context meter, timeline, composer).
 
 ---
 
 ## 11. Atlas Chat
 
-**`lib/chat/` + `components/chat/`.** `chat-client.tsx` is 1,683 lines — the largest file in the repo — and contains 12 private sub-components alongside the main export.
+**`lib/chat/` + `components/chat/`.** Routes are `/chat` and `/chat/[id]`. The client is split into `components/chat/hooks/` and `components/chat/shell/`, and the send path lives outside React in `lib/chat/session/`, so a reply keeps streaming when you switch conversations. A message carries ordered `parts` (thinking, text, tool steps, images) next to its denormalised `content`, and `components/chat/turn/turn-steps.tsx` renders them inline.
 
 ### The message DAG — `lib/chat/tree.ts`
 
@@ -866,17 +761,14 @@ This is what makes both branching gestures fall out naturally:
 
 `siblingsOf(tree, id)` then drives the `‹ n/m ›` navigator rendered in each message bubble. Which sibling is being viewed persists separately in `localStorage` under `atlas-chat-branch` (`lib/chat/branch-state.ts`), independent of whichever persistence driver is active.
 
-### `streamInto()` — the single streaming path
+### The send path — `lib/chat/session/`
 
-First-send, regenerate, and edit-branch all funnel through one function. It:
+First send, regenerate, edit and resume all go through it:
 
-1. Reads the *current* active path from `useChatStore.getState()` (not a stale closure).
-2. Builds the system prompt via `buildSystemPrompt()` — style preset + `aboutYou` + `responseGuidance` + `displayName` + project instructions + recalled memories.
-3. Recalls memories with `recallMemories(items, lastUser, 4)`.
-4. Converts history with `toRouterMessages()`, which inlines attachment text and — for vision models — attaches `image_url` parts **only on the last message**.
-5. Iterates `postSSE("/api/v1/router/chat", …)`, handling `delta` / `reasoning` / `tool_call` / `usage` / `error`.
-6. **Coalesces token updates on a 48 ms timer** (`schedule()` / `flush()` / `clearFlush()`) so the store isn't patched per token.
-7. On abort, keeps partial output. On `key_required` or HTTP 402, opens the key modal. Always persists in `finally`.
+1. `prepare-turn.ts` builds the request: system prompt, recalled memories, history with attachments, the tools offered, and a `BuildBudget`.
+2. `run-turn.ts` runs `runAgentLoop` with `snapshotEvents`, paints the message on a 48 ms timer while it streams, saves it with its `parts` as it goes, and retries with backoff (`retry.ts`).
+3. `tool-runner.ts` executes tools behind `withGate`: web search and fetch, Python, artifacts, the build workspace, skills, MCP connectors, `ask_user`, `todo_write` and read-only sub-agents.
+4. `after-turn.ts` names the conversation, records the reply's artifacts, mirrors a build's workspace and indexes the thread for search. Memory proposals and artifact repairs are their own modules (`memory-proposals.ts`, `repair-turn.ts`).
 
 ### Attachments — `lib/chat/attachments.ts`
 
@@ -897,8 +789,8 @@ Text is truncated at `MAX_CHARS = 24_000`. **Parsing never throws** — a failur
 
 | Module | What it does |
 |---|---|
-| `repo.ts` | Dual-driver persistence — localStorage `atlas-chat-v1` or Supabase `conversations`/`messages` (upsert by id). `pinned` is deliberately not persisted |
-| `memory.ts` | Keyless local recall. `recallMemories` scores token overlap normalized by fact length, with a ~30-day-halflife recency prior. `extractMemory` conservatively captures "remember …" / "note …" / "fyi …" phrasings, 3–500 chars |
+| `repo.ts` | Dual-driver persistence — IndexedDB `atlas-chat` (v12, with full-text chunks for search) or Supabase `conversations`/`messages`. Attachment bytes live in `atlas-agent` (`lib/agent-db.ts`), referenced from the row |
+| `memory.ts` | Keyless local recall. `recallMemories` scores token overlap normalized by fact length, with a ~30-day-halflife recency prior. New memories are *proposed* by a model after a turn (`session/memory-proposals.ts`) and saved only when the user accepts |
 | `health.ts` | `measureHealth(messages, modelId, systemChars)` → estimated tokens ÷ context window. `ok` < 0.6, `warning` ≥ 0.6, `critical` ≥ 0.8. Summarising lives in `compact.ts`, which folds messages in place rather than replacing the transcript |
 | `escalate.ts` | Chat → Code promotion. Extracts fenced code blocks into `artifact_N.<ext>`, builds a brief from the last 3 user messages, compacts a summary, filters to ≤10 text/code/csv attachments. Stashes via sessionStorage `atlas-escalation-payload`. **Gated behind the `chatEscalation` flag** |
 | `cost.ts` | `messageCostUsd` / `sessionCostUsd` from catalog pricing; `formatUsd` with adaptive precision |
@@ -937,12 +829,12 @@ When enabled, the client POSTs to `/api/v1/search`, takes the top 5 sources, and
 
 **Zustand only.** No React Query, no SWR, no Redux, no Context beyond `next-themes` and Radix's `TooltipProvider` (both in `components/providers.tsx`).
 
-### The 11 stores
+### The main stores
 
 | Store | Persist key | Holds |
 |---|---|---|
 | `chat-store.ts` | **not persisted** — backed by `chatRepo()` | Conversations, the message `tree`, derived `messages` active path. Folds derived `costUsd` in via `withCost` |
-| `code-store.ts` | `atlas-code` | The Atlas Code state machine — ~50 KB, the largest store. `trace` is the source of truth with `events` kept in lockstep via `projectUiEvents`. File tree, buffers, terminal, changes, checkpoints, policy, hooks, pending dialogs, task-loop state, cost ceiling, steering queue, pause gate, sessions, `previewUrl`. Builds the `TaskPorts` that drives `runTaskLoop` |
+| `code-store.ts` | `atlas-code` *(settings only; projects are in IndexedDB)* | The open project: files, editor tabs, shell, servers and preview port, problems, the agent session and its timeline, permission mode and rules, checkpoints, and the Changes review. Supplies the ports `runCodeTurn` runs on |
 | `settings-store.ts` | `atlas-chat-settings` | `StyleId` + 6 `STYLE_PRESETS`, reasoning effort, aboutYou/responseGuidance/displayName, webSearch/memory/voiceAutoRead toggles, and `buildSystemPrompt(ctx)` |
 | `keys-store.ts` | `atlas-keys` *(partialized to `openrouterKey`)* | The BYOK key, key-modal state, `getOpenrouterKey()`, `hasOpenrouterKey()`, `maskKey()` |
 | `ui-store.ts` | `atlas-ui` *(partialized: `sidebarCollapsed`, `activeModelId`)* | Sidebar, command palette, mobile nav. Default model `"gpt-oss-120b"` |
@@ -957,7 +849,7 @@ When enabled, the client POSTs to `/api/v1/search`, takes the top 5 sources, and
 
 Selector-function subscriptions (`useX((s) => s.field)`) are the norm; `useX.getState()` is used inside async handlers to read fresh state rather than a stale closure. **Ephemeral streaming output deliberately stays out of the stores** — Playground columns and Compare columns live in plain `React.useState`.
 
-**The hydration gotcha.** `components/code/agent-panel.tsx` waits on `persist.hasHydrated()` / `onFinishHydration` before choosing a default model, because reading a persisted value before rehydration returns the initial empty state and would silently overwrite the user's saved choice.
+**The hydration gotcha.** Components that pick a default model wait on `persist.hasHydrated()` / `onFinishHydration` before choosing a default model, because reading a persisted value before rehydration returns the initial empty state and would silently overwrite the user's saved choice.
 
 ### Cross-cutting event bus — `lib/atlas-events.ts`
 
@@ -965,23 +857,19 @@ A tiny pub/sub for UI events that shouldn't own store state: `AtlasEvent` is `ne
 
 ### Feature flags — `lib/flags.ts`
 
-The header states the policy: *every depth item lands dark behind a flag and flips default-on once its phase passes verification.*
+A flag covers a feature that is not ready for everyone, and is deleted once the feature ships. Only flags something reads are kept: the rebuild deleted 22 (the 8 whose features became the default, the 3 that belonged to the deleted task loop, and 11 that nothing read).
 
-| Flag | `defaultOn` | Description |
+| Flag | `defaultOn` | Read by |
 |---|---|---|
-| `taskLoop` | `false` | Closed-loop autonomy in Atlas Code |
-| `changeSets` | `false` | Atomic change sets with per-hunk review |
-| `atlasMdLearning` | `false` | Post-task `ATLAS.md` convention proposals |
-| `chatEscalation` | `false` | Promote a chat into an Atlas Code task |
-| `evalLab` | `false` | Datasets, graders, scored matrices in Playground |
-| `deepResearch` | `false` | Multi-step agentic search with parallel queries |
-| `artifactsFileGen` | `false` | Real `.docx`/`.xlsx`/`.pdf` from Chat artifacts |
-| `repoIntel` | `false` | Symbol index + import graph for Atlas Code |
-| `gitExport` | `false` | Export change sets as a branch with a PR description |
-| `promptOptimizer` | `false` | Auto-optimize prompts against an eval suite |
-| `promptCoaching` | `false` | Inline suggestions for weak prompts |
+| `chatEscalation` | `false` | Chat's "Continue in Atlas Code" |
+| `turnActions` | `false` | `lib/chat/session/prepare-turn.ts` |
+| `atlasDock` | **`true`** | `components/agent/agent-dock-mount.tsx` |
+| `voiceMode` | `false` | `agent-dock-mount.tsx` |
+| `voiceWake` | `false` | `agent-dock-mount.tsx`, `voice-mode.tsx` |
+| `voiceLexicon` | `false` | `components/voice/voice-mode.tsx` |
+| `voiceCommands` | `false` | `voice-mode.tsx` |
 
-**All 11 are `false`.** See §18.
+The Serve-over-MCP route is switched by the server environment (`ATLAS_MCP_SERVER_ENABLED=1`), not by a flag.
 
 ---
 
@@ -995,9 +883,17 @@ Three subsystems implement it identically — interface, localStorage driver, Su
 |---|---|---|---|---|
 | Chat | `lib/chat/repo.ts` | `chatRepo()` | `atlas-chat-v1` | `conversations` + `messages` |
 | Playground | `lib/playground/repo.ts` | `playgroundRepo()` | `atlas-playground-presets`, `atlas-playground-runs` | `playground_experiments` + `playground_runs` |
-| Code sessions | `lib/code/sessions.ts` | `codeSessionsRepo()` | `atlas-code-sessions` + `atlas-code-session:<id>` | `code_sessions` |
 
 The selector reads `isSupabaseConfigured()`. **The app is fully functional with zero Supabase configuration.**
+
+### IndexedDB databases
+
+| Database | Owner | Holds |
+|---|---|---|
+| `atlas-chat` (v12) | `lib/chat/idb.ts` | Conversations, messages, artifacts and their versions, project and search chunks, memory files, skills, connectors, plugins, the chat build workspace, folded context, the graph overlay and sub-agent runs. **Pinned at v12**: a tab still running the old code would otherwise fall back to localStorage and appear to lose history |
+| `atlas-agent` | `lib/agent-db.ts` | Attachment and generated-file bytes |
+| `atlas-code` (v1) | `lib/code/project/repo.ts` | Code projects, files (`[projectId, path]`), checkpoints, sessions |
+| `atlas-crypto` | `lib/crypto/secret-box.ts` | The non-extractable AES-GCM key that encrypts browser-held provider keys |
 
 ### Supabase clients
 
@@ -1090,9 +986,7 @@ Both files carry the same header warning: *"RLS is enabled with permissive polic
 | `atlas-playground-config` | `lib/store/playground-store.ts` |
 | `atlas-playground-presets` | `lib/playground/repo.ts` |
 | `atlas-playground-runs` | `lib/playground/repo.ts` (`MAX_RUNS = 100`; starred runs never evicted) |
-| `atlas-code` | `lib/store/code-store.ts` |
-| `atlas-code-sessions` | `lib/code/sessions.ts` (index) |
-| `atlas-code-session:<id>` | `lib/code/sessions.ts` (blobs, `MAX_SESSIONS = 20`) |
+| `atlas-code` | `lib/store/code-store.ts` (settings: model, mode, rules, hooks) |
 | `atlas-keys` | `lib/store/keys-store.ts` |
 | `atlas-vault` | `lib/store/vault-store.ts` |
 | `atlas-prompts` | `lib/store/prompt-store.ts` |
@@ -1100,6 +994,7 @@ Both files carry the same header warning: *"RLS is enabled with permissive polic
 | `atlas-ui` | `lib/store/ui-store.ts` |
 | `atlas-workspace` | `lib/code/workspace.ts` |
 | `atlas-escalation-payload` | `lib/chat/escalate.ts` — **sessionStorage**, not localStorage |
+| `atlas-runner:<projectId>` | `lib/store/code-store.ts` — **sessionStorage**: the local runner's address and pairing token, for this tab only |
 
 ---
 
@@ -1208,10 +1103,7 @@ All 18 are documented in `.env.example`. **None are strictly required** — the 
 
 ### `vitest.config.ts`
 
-```ts
-resolve: { alias: { "@": path.resolve(__dirname, ".") } },
-test:    { environment: "node", include: ["lib/**/*.test.ts"] }
-```
+Two projects: `lib` runs `lib/**/*.test.ts` in node, and `components` runs `components/**/*.test.tsx` in jsdom (setup in `components/test-setup.ts`).
 
 ### Dependencies
 
@@ -1223,30 +1115,26 @@ test:    { environment: "node", include: ["lib/**/*.test.ts"] }
 
 ## 17. Testing
 
-Vitest, `environment: "node"`, `include: ["lib/**/*.test.ts"]`. No jsdom, no React Testing Library, no setup file, no coverage config, and **no CI configuration anywhere in the repo**.
+Vitest with two projects: `lib` (node, `lib/**/*.test.ts`) and `components` (jsdom, `components/**/*.test.tsx`). On 2026-11-21: 5,046 passing, 40 skipped. `npm run verify` (typecheck + tests) is the gate after every change.
 
 ```bash
 npm run verify
 ```
 
-| Test file | Cases | Covers |
-|---|---|---|
-| `lib/engine/task-loop.test.ts` | 13 | Reducer transition table, strategy-repeat rejection, budget exhaustion, driver phases against fake `TaskPorts` |
-| `lib/engine/trace.test.ts` | 11 | Stamping, appending, seq/ts immutability, UI projection round-trip |
-| `lib/engine/verify.test.ts` | 10 | Check-ladder detection, placeholder-script rejection, `runChecks` behavior |
-| `lib/engine/changeset.test.ts` | 9 | LCS hunk splitting, reverse-apply of rejected hunks |
-| `lib/engine/context.test.ts` | 9 | Compaction preserving message count and tool pairing |
-| `lib/engine/debug.test.ts` | 9 | Stack parsing (V8 / vitest / Python), strategy escalation |
-| `lib/engine/orchestrator.test.ts` | 9 | Role merging, `.atlas/agents/*.md` parsing, `fanOut` error capture |
-| `lib/chat/escalate.test.ts` | 9 | Artifact extraction, brief building, attachment filtering |
-| `lib/engine/security.test.ts` | 8 | All 11 secret rules + path exemptions |
-| `lib/engine/templates.test.ts` | 8 | Command matching, template expansion |
-| `lib/chat/health.test.ts` | 8 | Health thresholds, continuation summary |
-| `lib/eval/graders.test.ts` | 7 | exact / contains / regex grading, fence stripping |
-| `lib/engine/intake.test.ts` | 4 | Tolerant JSON parsing, degradation to `bounded` |
-| **Total** | **114** | |
+The suites that guard the engine:
 
-**What is untested, by design.** Everything marked `"use client"` — stores, workspace, agent, pyodide, repos, hooks — and all 83 components. The `vitest.config.ts` comment states components are exercised through the app rather than jsdom. The practical consequence: the engine's pure logic is well covered, and the entire UI layer plus all persistence drivers have no automated coverage.
+| Tests | Cover |
+|---|---|
+| `lib/agent-core/loop-harness.test.ts` | Chat's original loop tests, run against the core through `snapshotEvents`: rounds, caps, continuation, trimming, capability fallback |
+| `lib/agent-core/loop.test.ts`, `gate.test.ts` | Parts, parallel batches, steering, truncated calls; the gate order and fail-closed behaviour |
+| `lib/agent-core/protocol/text-tools.test.ts` | Parsing tool calls out of text, including Nemotron's markup |
+| `lib/chat/session/*.test.ts` | Whole chat turns with a scripted model and `fake-indexeddb` |
+| `lib/code/engine/turn.test.ts` | Edit → verify → fix → checkpoint → rewind |
+| `lib/code/env/runner.test.ts`, `local.test.ts` | The local runner against a real folder: auth, origin and Host checks, path confinement (symlinks and junctions), git rules |
+| `lib/agent/ask-turn.test.ts` | The dock's fan-out, approvals and parts |
+| `components/**/*.test.tsx` | Smoke tests for the chat transcript, composer and turn steps |
+
+`lib/catalog/sync/live.test.ts` and `lib/news/sync/live.test.ts` call real third parties. They fail when listings change, so a failure there is not by itself a regression.
 
 ---
 
@@ -1275,7 +1163,7 @@ None of this is hidden — it is scaffolding for a product demo. It matters only
 
 ### 18.2 Security & production readiness
 
-**No authentication or rate limiting on any endpoint.** There is no `middleware.ts`, no session check, and no bearer-token validation in any of the 8 route handlers. When `freeReady` is true (any operator provider configured), **any anonymous caller can spend the operator's provider budget** through `POST /api/v1/router/chat` or `POST /api/v1/compare`. The compare endpoint amplifies this — one request fans out to N models concurrently plus a synthesis pass. If `OPERATOR_SERVE_PAID=true` is also set, that exposure extends to frontier models. This is a reasonable posture for the intended single-operator/local deploy and a serious one for a public one.
+**No authentication on the API routes.** `middleware.ts` exists but sets `gatingEnabled = false`, and the route handlers do no session or bearer-token check of their own. When `freeReady` is true (any operator provider configured), **any anonymous caller can spend the operator's provider budget** through `POST /api/v1/router/chat` or `POST /api/v1/compare`. The compare endpoint amplifies this — one request fans out to N models concurrently plus a synthesis pass. If `OPERATOR_SERVE_PAID=true` is also set, that exposure extends to frontier models. This is a reasonable posture for the intended single-operator/local deploy and a serious one for a public one.
 
 **Permissive RLS on all 13 tables.** Every table gets `for all using (true) with check (true)`. Both migrations carry the warning themselves — *"HARDEN every policy to scope rows by `user_id = auth.uid()` and wire an auth layer"* — and no such hardening exists in the repo. Note also that `user_id` is nullable on every table and nothing ever populates it, because there is no auth layer to populate it from. Combined with `SUPABASE_SERVICE_ROLE_KEY` (which bypasses RLS entirely) being the server client's credential, a multi-user Supabase deploy today would give every user every row.
 
@@ -1290,15 +1178,15 @@ None of this is hidden — it is scaffolding for a product demo. It matters only
 | Issue | Detail | File |
 |---|---|---|
 | **Zero error/loading boundaries** | No `error.tsx`, `loading.tsx`, `not-found.tsx`, `global-error.tsx`, or `template.tsx` in any of the 18 pages. An uncaught render error hits Next's default error page; `/typo` hits the default 404 | `app/**` |
-| **All 11 feature flags default off** | `taskLoop`, `changeSets`, `atlasMdLearning`, `chatEscalation`, `evalLab`, `deepResearch`, `artifactsFileGen`, `repoIntel`, `gitExport`, `promptOptimizer`, `promptCoaching` — every one is `defaultOn: false`. The entire Depth Spec v2 feature set, including the task loop that most of `lib/engine/` implements, is dark until a user flips it | `lib/flags.ts` |
-| **`code_sessions.trace` column is unused** | Migration 0002 adds a dedicated `trace jsonb` column, but `sessions.ts` writes the trace **inside** the `state` jsonb (`state: { events, history, trace }`). The column is never written or read | `supabase/migrations/0002_depth_v2.sql:68` vs. `lib/code/sessions.ts:173` |
+| **`code_sessions` is unused** | Code sessions moved to the `atlas-code` IndexedDB database; nothing writes the Supabase `code_sessions` table (or its `trace` column) any more | `supabase/migrations/` vs. `lib/code/sessions.ts` |
 | **Row types lag the schema** | `lib/supabase/types.ts` exports 11 types covering migration 0001 only. There are **no** row types for `eval_datasets`, `eval_suites`, `eval_runs`, or `prompt_versions`, and `CodeSession` has no `trace` field | `lib/supabase/types.ts` |
 | **`catalogStats()` hard-codes a number** | Returns `modelsTracked: 195` with the comment *"headline number rounds up to a 'tracked' figure incl. variants"* — while `MODELS.length` is **97**. The landing proof strip separately hardcodes `195` too | `lib/catalog/index.ts:100`, `components/landing/proof-strip.tsx:7` |
 | **`/docs` is unreachable from nav** | The route exists at `app/(workspace)/docs/page.tsx`, but `docs` is not in `MODULES`. Since the sidebar, command palette, and ecosystem map are all generated from that registry, the page is only reachable by the sidebar footer link or direct URL | `lib/modules.ts` |
 | **Three endpoints have no consumer** | `GET /api/v1/models`, `POST /api/v1/cost/estimate`, and `GET /api/v1/persistence` are never called by any in-repo client. The first two are self-described as public/SDK surface; `/persistence` appears to be genuinely orphaned since browser code reads `lib/supabase/client.ts` directly | `app/api/v1/` |
 | **`dev:preview` is Windows-only** | `set NEXT_DIST_DIR=.next-preview&& next dev -p 3105` uses cmd.exe syntax. It fails on macOS and Linux, where `NEXT_DIST_DIR=.next-preview next dev -p 3105` would be needed | `package.json` |
 | **No CI configuration** | There is no `.github/workflows/`, no CI config of any kind. `npm run verify` exists but nothing runs it automatically | repo root |
-| **`/code` is fragile under client-side nav** | COOP/COEP apply on full document load only, so reaching `/code` via in-app navigation lands non-isolated. Mitigated by one forced reload, but the first visit costs a full page reload | `next.config.mjs`, `components/code/code-client.tsx` |
+| **`/code` needs a document navigation** | COOP/COEP apply on full document load only. Links into `/code` use `AppLink`, which navigates the document; a client-side `Link` would land non-isolated and cost a forced reload | `next.config.mjs`, `components/nav/app-link.tsx` |
+| **A hosted Atlas reaching the local runner is unverified** | The runner was tested with Atlas on localhost. From an https deployment, Chrome may prompt for local-network access and Safari blocks it | `SECURITY.md`, "The local runner" |
 
 ---
 
@@ -1417,9 +1305,9 @@ independent), `speech-plan.ts` (what to say versus what to leave on screen),
 
 `components/chat/console/` renders Map, Agents and Log with an always-visible
 ledger; `components/agent/agent-dock.tsx` is Ask Atlas, mounted once in the
-workspace layout, driven by `lib/orchestra/session.ts` so it never imports
-`chat-client.tsx`. `app/api/v1/mcp/server/` exposes the four read-only Atlas tools
-to external MCP clients, behind both a flag and `ATLAS_MCP_SERVER_ENABLED`.
+workspace layout. Its turn is `lib/agent/ask-turn.ts`, on the agent core, and its
+steps render with chat's `TurnSteps`. `app/api/v1/mcp/server/` exposes the four
+read-only Atlas tools to external MCP clients when `ATLAS_MCP_SERVER_ENABLED=1`.
 
 ---
 
@@ -1427,19 +1315,17 @@ to external MCP clients, behind both a flag and `ATLAS_MCP_SERVER_ENABLED`.
 
 | Term | Meaning |
 |---|---|
-| **Atlas Brain** | The agent engine in `lib/engine/` — a framework-agnostic task state machine reaching the app only through `TaskPorts` |
+| **Agent core** | `lib/agent-core/`: the one tool-use loop, gate and part vocabulary Chat, Code and Ask Atlas run on |
+| **Atlas Brain** | Older name, still used in some copy, for the shared platform layer. The task state machine it once named was deleted |
 | **Atlas Router** | The server-only inference gateway in `lib/router/` that normalizes 5 providers into one OpenAI-compatible typed event stream |
-| **Task Loop** | The closed-loop phase machine: intake → clarify → explore → plan → execute ⇄ verify → self-correct → review → deliver. Gated behind the `taskLoop` flag |
 | **Verdict** | A structured, auditable verification outcome — `{ check, command, pass, evidence, durationMs, ts }`. Never a subjective judgment |
 | **Report Card** | The delivery summary: files touched, commands run, verdicts, what was *verified* vs. merely *assumed*, what was left undone, cost, tokens |
-| **Change Set** | A group of agent edits bound to one todo, with a pre-state checkpoint and per-hunk accept/reject review |
+| **Parts** | The ordered pieces of an assistant turn — thinking, text, tool (call + result), image — as `MessagePart[]` |
 | **Hunk** | One contiguous diff region from `splitHunks()` (LCS with 2 lines of context), individually acceptable or rejectable |
-| **Checkpoint** | A workspace snapshot taken before each execute todo. Max 12 retained, restorable |
-| **`ATLAS.md`** | Per-project agent memory, appended to the system prompt (8,000-char cap). The agent can propose additions post-delivery, gated behind `atlasMdLearning` |
+| **Checkpoint** | A snapshot of a Code project saved per user turn (the files that turn changed, for a local folder); rewind restores code, conversation or both |
+| **Local runner** | `runner/atlas-runner.mjs`: a dependency-free Node CLI that lets Atlas Code work on a folder on your computer |
+| **`ATLAS.md`** | Per-project agent memory, appended to Code's system prompt |
 | **Steering** | A mid-run user message queued rather than blocking, injected at the next loop boundary |
-| **Handoff** | A generated resume brief (`buildHandoffBrief`) that lets a fresh session pick up an in-flight task |
-| **Trace** | The append-only event-sourced log that is the single source of truth for an Atlas Code session. `projectUiEvents()` projects it down to the legacy UI event list |
-| **Depth Spec v2** | The internal design document referenced throughout `lib/engine/` and the migrations (Parts A–E). All of its features ship dark behind flags |
 | **BYOK** | Bring Your Own Key. Closed/paid models run on the *user's* OpenRouter key, held in the browser and sent per-request as `x-openrouter-key` |
 | **Operator key** | A server-side provider key in `.env.local`. Serves free/open models for all users; serves paid models only if `OPERATOR_SERVE_PAID=true` |
 | **Flagship module** | One of the five marked `flagship: true` in `lib/modules.ts`: Chat, Compare, Leaderboard, Cost, Hub |

@@ -5,22 +5,22 @@ import { useInView, useReducedMotion } from "framer-motion";
 import { Check, GitFork, Lock, Plug, Scale, Server } from "lucide-react";
 import { Reveal } from "@/components/motion/reveal";
 
+// What getting started actually is: one Next.js app, no database required.
 const LINES: { text: string; tone?: "muted" | "ok" | "ridge" }[] = [
-  { text: "$ git clone https://github.com/llm-atlas/atlas", tone: "ridge" },
+  { text: "$ git clone https://github.com/RohitSinghMcKvian/LLM-Atlas-Ultimate", tone: "ridge" },
+  { text: "$ npm install", tone: "ridge" },
   { text: "$ cp .env.example .env.local   # add a provider key", tone: "muted" },
-  { text: "$ docker compose up", tone: "ridge" },
-  { text: "✔ postgres        ready", tone: "ok" },
-  { text: "✔ redis           ready", tone: "ok" },
-  { text: "✔ atlas-api       listening :4000", tone: "ok" },
-  { text: "✔ atlas-workers   news · price · bench", tone: "ok" },
-  { text: "✔ atlas-brain     sandbox runners online", tone: "ok" },
-  { text: "✔ web             http://localhost:3000", tone: "ok" },
-  { text: "→ Atlas is live. The whole ecosystem, on your infra.", tone: "ridge" },
+  { text: "$ npm run dev", tone: "ridge" },
+  { text: "✔ ready          http://localhost:3000", tone: "ok" },
+  { text: "# optional: let Atlas Code work on a folder", tone: "muted" },
+  { text: "$ node runner/atlas-runner.mjs --root ~/my-app", tone: "ridge" },
+  { text: "✔ runner         http://127.0.0.1:4377", tone: "ok" },
+  { text: "→ Atlas is live, on your own machine.", tone: "ridge" },
 ];
 
 const POINTS = [
   { icon: Scale, title: "MIT licensed", body: "Code is MIT; course content is open too. No lock-in." },
-  { icon: Server, title: "Self-host everything", body: "One docker compose brings up the entire stack — including the agent runtime." },
+  { icon: Server, title: "Self-host everything", body: "One Next.js app. Chats and projects stay in your browser; a database is optional." },
   { icon: Plug, title: "MCP-native", body: "Tools and data sources speak the Model Context Protocol, first-class." },
   { icon: GitFork, title: "Provider-neutral", body: "Frontier APIs and open weights on equal footing, via Atlas Router." },
 ];
@@ -56,7 +56,7 @@ function Terminal() {
         <span className="size-3 rounded-full bg-amber/70" />
         <span className="size-3 rounded-full bg-success/70" />
         <span className="ml-3 font-mono text-2xs text-muted-foreground">
-          atlas — docker compose
+          atlas — getting started
         </span>
       </div>
       <div className="min-h-[280px] space-y-1 p-4 font-mono text-sm leading-relaxed">
