@@ -59,6 +59,9 @@ import { reviewCounts } from "@/lib/learn/practice";
 import { useLearnStore } from "@/lib/store/learn-store";
 import { announce } from "@/lib/atlas-events";
 import { cn } from "@/lib/utils";
+import { useEntitlements } from "@/lib/store/entitlements-store";
+import { hasFeature, lowestPlanWith } from "@/lib/billing/entitlements";
+import { PlanLock } from "@/components/billing/plan-lock";
 
 type View = "roadmap" | "lesson" | "practice" | "transcript";
 
@@ -82,6 +85,7 @@ const VIEWS: { id: View; label: string; icon: typeof Map }[] = [
 export function LearnClient() {
   const [view, setView] = React.useState<View>("roadmap");
   const [railOpen, setRailOpen] = React.useState(true);
+  const canCertify = hasFeature(useEntitlements(), "learnCertificates");
 
   // Subscribing field-by-field rather than to the whole store keeps a keystroke
   // in the notes box from re-rendering the reader's block tree.
@@ -242,15 +246,26 @@ export function LearnClient() {
               );
             })}
           </div>
-          <CertificateDialog
-            progress={progress}
-            trigger={
-              <Button variant="secondary" size="sm">
-                <Award className="size-4" />
-                <span className="hidden sm:inline">Certificate</span>
-              </Button>
-            }
-          />
+          {canCertify ? (
+            <CertificateDialog
+              progress={progress}
+              trigger={
+                <Button variant="secondary" size="sm">
+                  <Award className="size-4" />
+                  <span className="hidden sm:inline">Certificate</span>
+                </Button>
+              }
+            />
+          ) : (
+            // Verifiable certificates are a paid feature where plans are sold.
+            // Progress is still recorded, so upgrading issues the certificate
+            // for work already done.
+            <PlanLock
+              plan={lowestPlanWith("learnCertificates")}
+              label="Certificate"
+              className="h-8 rounded-lg px-2.5 text-xs"
+            />
+          )}
         </div>
       </header>
 

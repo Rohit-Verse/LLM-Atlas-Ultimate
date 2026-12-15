@@ -39,6 +39,24 @@ export type WebhookResult =
   | { ok: true; applied: number; duplicates: number; stale: number }
   | { ok: false; status: 400 | 401; error: string };
 
+/**
+ * Whether an incoming change is older than the stored state and must not be applied.
+ *
+ * Strictly older events are stale. Equal timestamps are the hard case: Razorpay
+ * stamps events in whole seconds and fires `subscription.authenticated`,
+ * `.activated` and `.charged` within the same second, in no guaranteed order.
+ * Applying the last one to arrive would let a late `authenticated` (incomplete)
+ * overwrite `active` and lock a paying customer out, so on a tie a subscription
+ * that has left `incomplete` never goes back to it.
+ */
+export function isStale(current: StoredSubscription, next: SubscriptionState, occurredAt: string): boolean {
+  const have = Date.parse(current.providerUpdatedAt);
+  const got = Date.parse(occurredAt);
+  if (have > got) return true;
+  if (have < got) return false;
+  return next.status === "incomplete" && current.status !== "incomplete";
+}
+
 /** Verify, parse and apply one webhook delivery. */
 export async function handleWebhook(
   provider: BillingProvider,
@@ -67,7 +85,7 @@ export async function handleWebhook(
     try {
       if (ev.kind === "subscription") {
         const current = await store.getSubscription(provider.id, ev.state.providerSubscriptionId);
-        if (current && Date.parse(current.providerUpdatedAt) > Date.parse(ev.occurredAt)) {
+        if (current && isStale(current, ev.state, ev.occurredAt)) {
           stale++;
         } else {
           await store.upsertSubscription({ ...ev.state, provider: provider.id, providerUpdatedAt: ev.occurredAt });

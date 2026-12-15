@@ -14,6 +14,9 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useCodeStore } from "@/lib/store/code-store";
 import { useFlagsStore } from "@/lib/store/flags-store";
+import { useEntitlements } from "@/lib/store/entitlements-store";
+import { FLAG_FEATURE, flagAllowed, lowestPlanWith } from "@/lib/billing/entitlements";
+import { PlanLock } from "@/components/billing/plan-lock";
 import { FLAG_DEFS, FLAG_IDS } from "@/lib/flags";
 import {
   POLICY_TOOLS,
@@ -273,5 +276,17 @@ export function ConfigDialog({
 function FlagSwitch({ id }: { id: (typeof FLAG_IDS)[number] }) {
   const on = useFlagsStore((s) => s.overrides[id] ?? FLAG_DEFS[id].defaultOn);
   const setFlag = useFlagsStore((s) => s.setFlag);
+  const ent = useEntitlements();
+  const feature = FLAG_FEATURE[id];
+  // A plan-gated lab the plan doesn't include: shown off and locked, with the
+  // plan that unlocks it. The stored switch is kept, so upgrading restores it.
+  if (feature && !flagAllowed(ent, id)) {
+    return (
+      <div className="flex items-center gap-2">
+        <PlanLock plan={lowestPlanWith(feature)} />
+        <Switch checked={false} disabled aria-label={`${FLAG_DEFS[id].label} (needs a higher plan)`} />
+      </div>
+    );
+  }
   return <Switch checked={on} onCheckedChange={(v) => setFlag(id, v)} />;
 }

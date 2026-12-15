@@ -18,6 +18,8 @@ import { callerKey, compareLimiter } from "@/lib/compare/rate-limit";
 import { MAX_LANES, type LaneEvent } from "@/lib/compare/types";
 import { guardApi, MODEL_KEY_HEADERS } from "@/lib/auth/api-guard";
 import { readUserKeys } from "@/lib/router/user-keys";
+import { TEST_PLAN_COOKIE, lowestPlanWithLanes } from "@/lib/billing/entitlements";
+import { resolveEntitlements, testPlanFromCookies } from "@/lib/billing/entitlements-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -97,6 +99,23 @@ export async function POST(req: NextRequest) {
     return Response.json(
       { error: `A run may compare at most ${MAX_LANES} models.`, code: "too_many_lanes" },
       { status: 400 },
+    );
+  }
+
+  // The plan's lane allowance. Only binding where plans are sold: a
+  // self-hosted deployment resolves to open entitlements, which allow MAX_LANES.
+  const ent = await resolveEntitlements({
+    userId: access.user?.id,
+    testPlan: testPlanFromCookies(req.headers.get("cookie"), TEST_PLAN_COOKIE),
+  });
+  if (body.lanes.length > ent.compareLanes) {
+    const up = lowestPlanWithLanes(body.lanes.length);
+    return Response.json(
+      {
+        error: `Your plan compares up to ${ent.compareLanes} models at once. ${up.name} runs ${up.allowance.compareLanes}.`,
+        code: "plan_lane_limit",
+      },
+      { status: 403 },
     );
   }
 

@@ -44,6 +44,12 @@ describe("validatePlans catches bad edits", () => {
     expect(validatePlans(plans).join()).toMatch(/RBI/);
   });
 
+  it("flags an allowance that would cost more than half the plan's price", () => {
+    const plans = clone();
+    plans[3] = { ...plans[3], allowance: { ...plans[3].allowance, periodMicroUsd: 40_000_000 } };
+    expect(validatePlans(plans).join()).toMatch(/max: allowance exceeds half/);
+  });
+
   it("flags a higher tier that drops a feature", () => {
     const plans = clone();
     plans[3] = { ...plans[3], features: plans[3].features.filter((f) => f !== "deepResearch") };
@@ -88,7 +94,7 @@ describe("helpers", () => {
 
   it("reports usage as a multiple of Free", () => {
     expect(usageMultiple(free)).toBe(1);
-    expect(usageMultiple(pro)).toBe(16);
+    expect(usageMultiple(pro)).toBe(10);
   });
 
   it("computes the yearly saving", () => {
@@ -103,9 +109,9 @@ describe("helpers", () => {
   });
 
   it("shows yearly plans as a per-month figure", () => {
-    expect(displayMonthly(pro, "USD", "month")).toBe(20_00);
-    expect(displayMonthly(pro, "USD", "year")).toBe(17_00);
-    expect(displayMonthly(pro, "INR", "year")).toBe(1_667_00);
+    expect(displayMonthly(pro, "USD", "month")).toBe(11_00);
+    expect(displayMonthly(pro, "USD", "year")).toBe(9_00);
+    expect(displayMonthly(pro, "INR", "year")).toBe(625_00);
   });
 
   it("reads the pricing page switch", () => {
