@@ -133,7 +133,7 @@ export function ReasoningViz() {
         {p.question}
       </p>
 
-      <div className="grid gap-2 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
         {/* Direct answer */}
         <div className="rounded-xl border border-danger/30 bg-danger/[0.04] p-3">
           <p className="mb-1.5 flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-danger">

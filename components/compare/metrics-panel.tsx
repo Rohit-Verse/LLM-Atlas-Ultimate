@@ -210,7 +210,7 @@ export function MetricsPanel({ run }: { run: CompareRun }) {
 
 function Heading({ children }: { children: React.ReactNode }) {
   return (
-    <h3 className="mb-2 flex flex-wrap items-baseline gap-x-2 text-2xs uppercase tracking-legend text-muted-foreground/70">
+    <h3 className="mb-2 flex flex-wrap items-baseline gap-x-2 text-2xs uppercase tracking-legend text-faint">
       {children}
     </h3>
   );

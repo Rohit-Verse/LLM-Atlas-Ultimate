@@ -53,7 +53,7 @@ export function FilesTab({
 
   if (!files.length && !produced.length) {
     return (
-      <p className="px-4 py-8 text-center text-2xs text-muted-foreground/70">
+      <p className="px-4 py-8 text-center text-2xs text-faint">
         Files Atlas writes — pages, scripts, spreadsheets, documents — appear here.
       </p>
     );
@@ -99,7 +99,7 @@ function Section({
 }) {
   return (
     <section className="mb-3">
-      <h3 className="mb-1 flex items-center gap-1.5 px-1.5 text-2xs font-medium uppercase tracking-wide text-muted-foreground/70">
+      <h3 className="mb-1 flex items-center gap-1.5 px-1.5 text-2xs font-medium uppercase tracking-wide text-faint">
         {title}
         <span className="tnum ml-auto normal-case tracking-normal">{count}</span>
       </h3>
@@ -184,7 +184,7 @@ function WorkspaceRow({
       >
         {rel}
       </button>
-      <span className="tnum shrink-0 text-muted-foreground/60">{formatSize(size)}</span>
+      <span className="tnum shrink-0 text-faint">{formatSize(size)}</span>
       {tabular && (
         <button
           onClick={toXlsx}
@@ -247,7 +247,7 @@ function ProducedRow({
     >
       <Icon className={cn("size-3.5 shrink-0", failed ? "text-danger" : "text-accent")} />
       <span className="min-w-0 flex-1 truncate font-mono text-foreground/80">{file.path}</span>
-      <span className="tnum shrink-0 text-muted-foreground/60">{formatSize(file.size)}</span>
+      <span className="tnum shrink-0 text-faint">{formatSize(file.size)}</span>
       <button
         onClick={save}
         disabled={busy}

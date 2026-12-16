@@ -209,7 +209,7 @@ export function PluginsDialog({
                         v{p.version}
                       </span>
                     )}
-                    <span className="text-2xs text-muted-foreground/60">
+                    <span className="text-2xs text-faint">
                       {timeAgo(p.installedAt)}
                     </span>
                     <button
@@ -222,7 +222,7 @@ export function PluginsDialog({
                     </button>
                   </div>
                   <p className="mt-1 text-2xs text-muted-foreground">{p.description}</p>
-                  <p className="mt-0.5 text-2xs text-muted-foreground/70">
+                  <p className="mt-0.5 text-2xs text-faint">
                     {p.skillIds.length} skill{p.skillIds.length === 1 ? "" : "s"},{" "}
                     {p.connectorIds.length} connector{p.connectorIds.length === 1 ? "" : "s"}
                   </p>

@@ -165,7 +165,7 @@ export function ConnectorsDialog({
               spellCheck={false}
               className="h-9 w-full rounded-lg border border-border bg-surface-2/50 px-3 font-mono text-xs outline-none focus:border-action/40"
             />
-            <p className="text-2xs text-muted-foreground/70">
+            <p className="text-2xs text-faint">
               The token is encrypted in this browser and sent only to this connector.
               It is never stored on an Atlas server.
             </p>
@@ -238,7 +238,7 @@ export function ConnectorsDialog({
                         authorised
                       </span>
                     )}
-                    <span className="text-2xs text-muted-foreground/60">
+                    <span className="text-2xs text-faint">
                       {timeAgo(c.updatedAt)}
                     </span>
                     <button
@@ -275,7 +275,7 @@ export function ConnectorsDialog({
                     </button>
                   </div>
 
-                  <p className="mt-0.5 truncate pl-6 font-mono text-2xs text-muted-foreground/70">
+                  <p className="mt-0.5 truncate pl-6 font-mono text-2xs text-faint">
                     {c.url}
                   </p>
 
@@ -327,7 +327,7 @@ export function ConnectorsDialog({
               ))}
             </div>
 
-            <p className="text-2xs text-muted-foreground/70">
+            <p className="text-2xs text-faint">
               A connector runs tools against your real accounts. Add only servers you
               trust — a connector can see the arguments Atlas sends it.
             </p>

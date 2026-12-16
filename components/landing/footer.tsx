@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { AppLink } from "@/components/nav/app-link";
-import { Github, Twitter, MessageCircle } from "lucide-react";
+import { Github } from "lucide-react";
 import { BrandLockup } from "@/components/brand/logo";
 import { MODULE_GROUPS, modulesByGroup } from "@/lib/modules";
 
@@ -14,7 +14,6 @@ const RESOURCES = [
 
 const COMMUNITY = [
   { label: "GitHub", href: "https://github.com" },
-  { label: "Discord", href: "#" },
   { label: "Contributing", href: "/docs" },
   { label: "Atlas Hub", href: "/hub" },
 ];
@@ -22,20 +21,17 @@ const COMMUNITY = [
 export function Footer() {
   return (
     <footer className="relative border-t border-border bg-surface/30">
-      <div className="h-px w-full bg-gradient-to-r from-transparent via-action/50 to-transparent" />
       <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
-        <div className="grid gap-10 lg:grid-cols-[1.4fr_2.6fr]">
+        <div className="grid grid-cols-1 gap-10 lg:grid-cols-[1.4fr_2.6fr]">
           <div>
             <BrandLockup size={30} />
             <p className="mt-4 max-w-xs text-sm text-muted-foreground">
-              The open ecosystem for everything LLM — learn, research, compare,
+              The open ecosystem for everything LLM. Learn, research, compare,
               cost, and build in one workspace you can self-host.
             </p>
             <div className="mt-5 flex gap-2">
               {[
                 { icon: Github, href: "https://github.com", label: "GitHub" },
-                { icon: Twitter, href: "#", label: "X" },
-                { icon: MessageCircle, href: "#", label: "Discord" },
               ].map((s) => (
                 <a
                   key={s.label}
@@ -74,7 +70,7 @@ export function Footer() {
           </div>
         </div>
 
-        <div className="mt-12 grid gap-8 border-t border-border pt-8 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-12 grid grid-cols-1 gap-8 border-t border-border pt-8 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <p className="mb-3 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
               Resources

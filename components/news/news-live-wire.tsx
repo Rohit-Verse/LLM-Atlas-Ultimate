@@ -56,7 +56,7 @@ export function NewsLiveWire({
         {article.title}
       </span>
       {mounted && (
-        <span className="shrink-0 text-2xs text-muted-foreground/70">
+        <span className="shrink-0 text-2xs text-faint">
           {relativeTime(article.publishedAt)}
         </span>
       )}

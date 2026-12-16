@@ -136,7 +136,7 @@ export function ContextWindowViz() {
         </p>
       )}
 
-      <div className="mt-4 grid gap-x-4 gap-y-3 sm:grid-cols-2">
+      <div className="mt-4 grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
         <VizSlider
           label="System prompt"
           value={values.system}

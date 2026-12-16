@@ -54,7 +54,7 @@ export function EvidencePanel({ run }: { run: CompareRun }) {
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground">
-        <span className="uppercase tracking-legend text-muted-foreground/70">Shared evidence</span>
+        <span className="uppercase tracking-legend text-faint">Shared evidence</span>
         <span>Every lane answered from this list, in this order.</span>
       </header>
 
@@ -101,7 +101,7 @@ export function EvidencePanel({ run }: { run: CompareRun }) {
               </div>
               <div className="flex shrink-0 items-center gap-1" title={citedBy(users, run)}>
                 {users.length === 0 ? (
-                  <span className="text-2xs text-muted-foreground/60">unused</span>
+                  <span className="text-2xs text-faint">unused</span>
                 ) : (
                   users.map((laneId) => {
                     const lane = run.lanes.find((l) => l.id === laneId);
@@ -125,7 +125,7 @@ export function EvidencePanel({ run }: { run: CompareRun }) {
 
       {pack.documents.length > 0 && (
         <div className="space-y-2">
-          <p className="text-2xs uppercase tracking-legend text-muted-foreground/70">Your files</p>
+          <p className="text-2xs uppercase tracking-legend text-faint">Your files</p>
           {pack.documents.map((doc) => (
             <div
               key={doc.name}

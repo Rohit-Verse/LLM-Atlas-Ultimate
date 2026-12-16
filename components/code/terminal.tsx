@@ -56,7 +56,7 @@ export function Terminal({
         <span className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
           Terminal
         </span>
-        <span className="ml-auto truncate font-mono text-2xs text-muted-foreground/60">
+        <span className="ml-auto truncate font-mono text-2xs text-faint">
           {runtimeLabel}
         </span>
         {onClear && lines.length > 0 && (
@@ -64,7 +64,7 @@ export function Terminal({
             title="Clear terminal"
             onClick={onClear}
             onDoubleClick={(e) => e.stopPropagation()}
-            className="shrink-0 text-muted-foreground/60 hover:text-foreground"
+            className="shrink-0 text-faint hover:text-foreground"
           >
             <Eraser className="size-3.5" />
           </button>
@@ -76,7 +76,7 @@ export function Terminal({
             aria-expanded={!collapsed}
             onClick={onToggleCollapsed}
             onDoubleClick={(e) => e.stopPropagation()}
-            className="shrink-0 text-muted-foreground/60 hover:text-foreground"
+            className="shrink-0 text-faint hover:text-foreground"
           >
             {collapsed ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
           </button>
@@ -87,8 +87,8 @@ export function Terminal({
         className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-3 font-mono text-xs leading-relaxed"
       >
         {lines.length === 0 && (
-          <div className="text-muted-foreground/50">
-            $ <span className="opacity-60">run a command, or let the agent work…</span>
+          <div className="text-faint">
+            $ <span>run a command, or let the agent work…</span>
           </div>
         )}
         {lines.map((l, i) => (
@@ -99,7 +99,7 @@ export function Terminal({
               l.tone === "ok" && "text-success",
               l.tone === "err" && "text-danger",
               l.tone === "cmd" && "text-action",
-              l.tone === "dim" && "text-muted-foreground/60",
+              l.tone === "dim" && "text-faint",
               !l.tone && "text-foreground/85",
             )}
           >
@@ -137,7 +137,7 @@ export function Terminal({
             }}
             placeholder="npm test"
             spellCheck={false}
-            className="h-6 flex-1 bg-transparent font-mono text-xs outline-none placeholder:text-muted-foreground/40"
+            className="h-6 flex-1 bg-transparent font-mono text-xs outline-none placeholder:text-faint"
           />
         </div>
       )}

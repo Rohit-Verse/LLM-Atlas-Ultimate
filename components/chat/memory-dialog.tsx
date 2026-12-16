@@ -134,10 +134,10 @@ export function MemoryDialog({
                         <h3 className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
                           {cat.label}
                         </h3>
-                        <span className="text-2xs text-muted-foreground/50">{cat.hint}</span>
+                        <span className="text-2xs text-faint">{cat.hint}</span>
                         <button
                           onClick={() => clearCategory(cat.id)}
-                          className="ml-auto text-2xs text-muted-foreground/60 hover:text-danger"
+                          className="ml-auto text-2xs text-faint hover:text-danger"
                         >
                           Clear
                         </button>
@@ -180,7 +180,7 @@ export function MemoryDialog({
                                 className="min-w-0 flex-1 text-left text-sm"
                               >
                                 {it.content}
-                                <span className="ml-2 text-2xs text-muted-foreground/60">
+                                <span className="ml-2 text-2xs text-faint">
                                   {timeAgo(it.createdAt)}
                                 </span>
                               </button>
@@ -220,7 +220,7 @@ export function MemoryDialog({
                 <h3 className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
                   Summary
                 </h3>
-                <span className="text-2xs text-muted-foreground/50">
+                <span className="text-2xs text-faint">
                   Sent with every chat
                 </span>
                 <button
@@ -271,7 +271,7 @@ export function MemoryDialog({
                       <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm">
                         <FileText className="size-3.5 shrink-0 text-action" />
                         <span className="min-w-0 flex-1 truncate">{f.path}</span>
-                        <span className="text-2xs text-muted-foreground/60">
+                        <span className="text-2xs text-faint">
                           {timeAgo(f.updatedAt)}
                         </span>
                         <button

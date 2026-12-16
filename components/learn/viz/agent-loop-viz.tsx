@@ -117,7 +117,7 @@ export function AgentLoopViz() {
       }
       footer="Step 8 fails verification and the loop revises its hypothesis rather than retrying the same edit. That branch is the difference between an agent and a retry loop."
     >
-      <div className="grid gap-4 sm:grid-cols-[minmax(0,13rem)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,13rem)_minmax(0,1fr)]">
         <svg
           viewBox="0 0 200 184"
           className="w-full rounded-lg border border-border bg-[rgb(var(--surface-2))]"

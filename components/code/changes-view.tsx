@@ -69,7 +69,7 @@ export function ChangesView({
                       <span className="text-danger">-{removed}</span>
                     </span>
                   )}
-                  <span className="ml-auto shrink-0 text-muted-foreground/60">
+                  <span className="ml-auto shrink-0 text-faint">
                     {c.tool === "editor" ? "manual edit" : c.tool} · {timeAgo(c.ts)}
                   </span>
                 </button>

@@ -64,7 +64,7 @@ export function VerdictCard({
       </header>
 
       {hasAwards && (
-        <div className="mb-4 grid gap-2 sm:grid-cols-3">
+        <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
           <Award
             icon={Trophy}
             label="Best overall"
@@ -106,7 +106,7 @@ export function VerdictCard({
       )}
 
       {(synthesis?.agreements.length || synthesis?.divergences.length) && (
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           {synthesis.agreements.length > 0 && (
             <Points
               tone="success"
@@ -167,7 +167,7 @@ function Award({
   if (!laneId) {
     return (
       <div className="rounded-xl border border-dashed border-border px-3 py-2.5">
-        <p className="text-2xs uppercase tracking-legend text-muted-foreground/70">{label}</p>
+        <p className="text-2xs uppercase tracking-legend text-faint">{label}</p>
         {/* Saying nothing was awarded is more useful than omitting the slot and
             leaving the reader to wonder whether it was won. */}
         <p className="mt-0.5 text-sm text-muted-foreground">Not awarded</p>
@@ -183,7 +183,7 @@ function Award({
         onClick && "hover:border-border-strong",
       )}
     >
-      <p className="flex items-center gap-1.5 text-2xs uppercase tracking-legend text-muted-foreground/70">
+      <p className="flex items-center gap-1.5 text-2xs uppercase tracking-legend text-faint">
         <Icon className="size-3" />
         {label}
       </p>

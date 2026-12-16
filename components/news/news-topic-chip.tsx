@@ -47,7 +47,7 @@ export function NewsTopicChip({
           )}
         >
           {def?.label ?? topic}
-          <span className={cn("tnum text-2xs", active ? "opacity-80" : "text-muted-foreground/70")}>
+          <span className={cn("tnum text-2xs", active ? "opacity-80" : "text-faint")}>
             {count}
           </span>
         </button>

@@ -201,7 +201,7 @@ function BandLegend({ lanes, blind }: { lanes: LaneState[]; blind: boolean }) {
   if (lanes.length < 2) return null;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-1">
-      <span className="text-2xs uppercase tracking-legend text-muted-foreground/70">Lanes</span>
+      <span className="text-2xs uppercase tracking-legend text-faint">Lanes</span>
       {lanes.map((lane) => {
         const model = getModelById(lane.modelId);
         return (

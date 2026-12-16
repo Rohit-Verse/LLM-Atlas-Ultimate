@@ -175,7 +175,7 @@ export function MemoryTiersViz() {
         </span>
       </div>
 
-      <div className="grid gap-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 lg:grid-cols-3">
         <Tier
           icon={MessageSquare}
           title="Working"

@@ -78,7 +78,7 @@ function TurnRow({
           <span className="sr-only">{expanded ? "Collapse" : "Expand"} turn {index + 1}</span>
         </button>
 
-        <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/70">
+        <span className="shrink-0 font-mono text-2xs tabular-nums text-faint">
           {index + 1}
         </span>
 

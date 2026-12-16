@@ -34,7 +34,7 @@ export function CompareBlock({
         </p>
       )}
 
-      <div className="grid gap-px bg-border sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-px bg-border sm:grid-cols-2">
         <Side side={bad} kind="bad" />
         <Side side={good} kind="good" />
       </div>

@@ -201,7 +201,7 @@ export function RouterClient() {
       </div>
 
       {/* Providers */}
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
         {PROVIDER_LIST.map((p) => {
           const configured =
             providers.providers.find((x) => x.id === p.id)?.configured ?? false;
@@ -245,7 +245,7 @@ export function RouterClient() {
         })}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Routing policy */}
         <Card className="p-5">
           <div className="mb-4 flex items-center gap-2 text-sm font-medium">

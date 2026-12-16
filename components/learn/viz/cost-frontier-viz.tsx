@@ -87,7 +87,7 @@ export function CostFrontierViz() {
         ))}
       </div>
 
-      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-3">
         <VizSlider
           label="Routed to small model"
           value={routedPct}

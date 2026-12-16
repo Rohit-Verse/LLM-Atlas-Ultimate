@@ -75,7 +75,7 @@ export function AuthPlate({ stats }: { stats: PlateStats }) {
           ))}
         </ul>
         {stats.syncedLabel && (
-          <p className="mt-4 font-mono text-2xs text-muted-foreground/80">
+          <p className="mt-4 font-mono text-2xs text-faint">
             Catalog synced {stats.syncedLabel}
           </p>
         )}

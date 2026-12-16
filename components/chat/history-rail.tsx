@@ -87,7 +87,7 @@ export function HistoryRail({
                       {c.pinned && <Pin className="size-3 shrink-0 text-amber" />}
                       <span className="truncate">{c.title}</span>
                     </span>
-                    <span className="text-2xs text-muted-foreground/70">
+                    <span className="text-2xs text-faint">
                       {timeAgo(c.updatedAt)}
                     </span>
                   </span>

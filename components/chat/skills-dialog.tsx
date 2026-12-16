@@ -173,7 +173,7 @@ export function SkillsDialog({
                         {s.allowedTools.length === 0 ? "no tools" : s.allowedTools.length}
                       </span>
                     )}
-                    <span className="text-2xs text-muted-foreground/60">
+                    <span className="text-2xs text-faint">
                       {timeAgo(s.updatedAt)}
                     </span>
                     <button
@@ -198,7 +198,7 @@ export function SkillsDialog({
               ))}
             </div>
 
-            <p className="text-2xs text-muted-foreground/70">
+            <p className="text-2xs text-faint">
               A skill is instructions Atlas will follow. Only install ones you wrote or
               trust — a skill from elsewhere can tell Atlas to behave in ways you did not
               intend.

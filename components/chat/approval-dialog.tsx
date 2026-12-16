@@ -102,7 +102,7 @@ export function ApprovalDialog({
               </div>
             </div>
 
-            <p className="text-2xs text-muted-foreground/70">
+            <p className="text-2xs text-faint">
               &ldquo;Always&rdquo; and &ldquo;never&rdquo; apply to this one tool only. Change
               them any time in {atlas ? "Settings" : "Connectors"}.
             </p>

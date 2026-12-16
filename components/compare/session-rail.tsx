@@ -155,7 +155,7 @@ export function SessionRail({
                               />
                             ))}
                           </span>
-                          <span className="truncate text-2xs text-muted-foreground/70">
+                          <span className="truncate text-2xs text-faint">
                             {describeSession(s)} · {timeAgo(s.updatedAt)}
                           </span>
                         </span>

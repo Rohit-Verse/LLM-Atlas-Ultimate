@@ -42,6 +42,9 @@ const config: Config = {
           DEFAULT: "rgb(var(--muted) / <alpha-value>)",
           foreground: "rgb(var(--muted-foreground) / <alpha-value>)",
         },
+        // Third text tier. Use instead of `text-muted-foreground/NN`, which
+        // fails contrast once the opacity drops below ~85%.
+        faint: "rgb(var(--faint-foreground) / <alpha-value>)",
         primary: {
           DEFAULT: "rgb(var(--primary) / <alpha-value>)",
           foreground: "rgb(var(--primary-foreground) / <alpha-value>)",
