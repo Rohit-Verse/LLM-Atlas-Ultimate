@@ -29,6 +29,16 @@ export const NUDGE_HOLD_MS = 1_500;
 export const RAIL_SEEN_KEY = "atlas-rail-seen";
 
 /**
+ * Window event that opens the agent panel from outside the dock.
+ *
+ * Below `lg` the rail is hidden: page content runs to the screen edge there,
+ * and a 50px tab fixed mid-right sat on top of real controls (Prompt's Delete
+ * button, the Hub rails' last card). The mobile drawer offers "Ask Atlas"
+ * instead and fires this, so the shell never imports the agent bundle.
+ */
+export const OPEN_AGENT_EVENT = "atlas:open-agent";
+
+/**
  * Whether to play the one-time "here I am" nudge.
  *
  * A control that hides itself by default has a discovery problem, and the

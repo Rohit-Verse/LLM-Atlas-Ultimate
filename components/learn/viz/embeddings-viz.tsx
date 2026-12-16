@@ -92,7 +92,7 @@ export function EmbeddingsViz() {
       hint="Click any word"
       footer="A real embedding has hundreds of dimensions; this is two, so the geometry is legible. Cosine similarity here is exactly the cosine of the on-screen angle."
     >
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_11rem]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_11rem]">
         <svg
           viewBox={`0 0 ${W} ${H}`}
           className="w-full rounded-lg border border-border bg-[rgb(var(--surface-2))]"

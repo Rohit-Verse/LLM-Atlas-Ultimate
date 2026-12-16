@@ -239,8 +239,10 @@ function Ledger({
   return (
     <div className="flex items-stretch gap-px overflow-hidden rounded-xl border border-border bg-border">
       {cells.map((c) => (
-        <div key={c.label} className="flex-1 bg-surface px-2 py-1.5">
-          <p className="font-mono text-2xs uppercase tracking-legend text-muted-foreground">
+        // min-w-0 + normal tracking below sm: five legend-tracked labels need
+        // ~390px, so on a phone the last cell ("Spend") was clipped off.
+        <div key={c.label} className="min-w-0 flex-1 bg-surface px-2 py-1.5">
+          <p className="truncate font-mono text-2xs uppercase tracking-normal text-muted-foreground sm:tracking-legend">
             {c.label}
           </p>
           <p className="font-mono text-xs tabular-nums text-foreground">{c.value}</p>

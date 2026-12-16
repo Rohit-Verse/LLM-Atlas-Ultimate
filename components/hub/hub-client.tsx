@@ -15,6 +15,8 @@ import {
   MessagesSquare,
   GitCompareArrows,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ModelLifecycleBadge } from "@/components/catalog/model-lifecycle-badge";
@@ -68,9 +70,9 @@ export function HubClient() {
   return (
     <div className="mx-auto max-w-[1500px] px-4 py-8 sm:px-6 lg:py-10">
       {/* Hero */}
-      <div className="mb-8 overflow-hidden rounded-3xl border border-border bg-action/10 p-6 sm:p-8">
+      <div className="mb-8 overflow-hidden rounded-3xl border border-border bg-surface p-6 sm:p-8">
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <Badge variant="primary">
+          <Badge>
             <Sparkles className="size-3" /> Orchestrator home
           </Badge>
           {/* Where the catalog comes from, said out loud. The counts above are a
@@ -156,6 +158,31 @@ function Rail({
   cta?: { label: string; href: string };
   onConnect?: () => void;
 }) {
+  const scroller = React.useRef<HTMLDivElement>(null);
+  const [edge, setEdge] = React.useState({ start: true, end: false });
+
+  // The rail hides its scrollbar, which left mouse and keyboard users no way
+  // to reach the cards past the fold. These buttons page it by one viewport,
+  // and disable themselves at either end.
+  const measure = React.useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    setEdge({
+      start: el.scrollLeft <= 2,
+      end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 2,
+    });
+  }, []);
+  React.useEffect(() => {
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [measure, models.length]);
+  const page = (dir: 1 | -1) => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * el.clientWidth * 0.9, behavior: "smooth" });
+  };
+
   if (models.length === 0) return null;
   const toneCls = { ...ACCENT_TEXT, success: "text-success" }[tone];
 
@@ -171,6 +198,7 @@ function Rail({
             <p className="text-xs text-muted-foreground">{subtitle}</p>
           </div>
         </div>
+        <div className="flex shrink-0 items-center gap-3">
         {onConnect ? (
           <button
             onClick={onConnect}
@@ -183,9 +211,34 @@ function Rail({
             {cta.label} →
           </AppLink>
         ) : null}
+          <div className="hidden items-center gap-1 sm:flex">
+            <button
+              type="button"
+              onClick={() => page(-1)}
+              disabled={edge.start}
+              aria-label={`Scroll ${title} back`}
+              className="grid size-7 place-items-center rounded-md border border-border text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+            >
+              <ChevronLeft className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => page(1)}
+              disabled={edge.end}
+              aria-label={`Scroll ${title} forward`}
+              className="grid size-7 place-items-center rounded-md border border-border text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+            >
+              <ChevronRight className="size-4" />
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div className="flex snap-x gap-3 overflow-x-auto pb-2 no-scrollbar">
+      <div
+        ref={scroller}
+        onScroll={measure}
+        className="flex snap-x gap-3 overflow-x-auto pb-2 no-scrollbar"
+      >
         {models.map((m, i) => (
           <ModelCard key={m.id} model={m} index={i} />
         ))}
@@ -235,12 +288,14 @@ function ModelCard({ model, index }: { model: CatalogModel; index: number }) {
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        <Button asChild variant="primary" size="sm">
+        {/* Secondary, not primary: a rail of twelve orange buttons spends the
+            one chrome hue twelve times and leaves the hero CTA with nothing. */}
+        <Button asChild variant="secondary" size="sm">
           <Link href={`/chat?model=${model.id}`}>
             <MessagesSquare className="size-3.5" /> Chat
           </Link>
         </Button>
-        <Button asChild variant="secondary" size="sm">
+        <Button asChild variant="outline" size="sm">
           <Link href={`/compare?models=${model.id}`}>
             <GitCompareArrows className="size-3.5" /> Compare
           </Link>

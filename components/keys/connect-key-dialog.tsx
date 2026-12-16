@@ -151,7 +151,7 @@ export function ConnectKeyButton({ className }: { className?: string }) {
       <KeyRound className="size-4" />
       <Badge
         variant={connected ? "success" : "outline"}
-        className="hidden md:inline-flex"
+        className="hidden whitespace-nowrap xl:inline-flex"
       >
         {connected ? "BYOK on" : "Connect key"}
       </Badge>

@@ -410,7 +410,7 @@ export function Composer({
             }}
             rows={1}
             placeholder="Message Atlas…  (Enter to send, Shift+Enter for newline)"
-            className="max-h-52 w-full resize-none bg-transparent px-2 py-1.5 text-body outline-none placeholder:text-muted-foreground/60"
+            className="max-h-52 w-full resize-none bg-transparent px-2 py-1.5 text-body outline-none placeholder:text-faint"
           />
 
           {/* Pills get their own line rather than sharing the control row: the

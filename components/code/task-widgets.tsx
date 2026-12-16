@@ -127,7 +127,7 @@ export function TodoList({ todos, compact }: { todos: Todo[]; compact?: boolean 
               {t.text}
             </p>
             {!compact && (
-              <p className="text-2xs text-muted-foreground/70">done when: {t.acceptance}</p>
+              <p className="text-2xs text-faint">done when: {t.acceptance}</p>
             )}
             {t.attempts > 0 && (
               <p className="text-2xs text-amber">
@@ -180,7 +180,7 @@ export function VerdictRow({ verdict }: { verdict: Verdict }) {
 /** Timeline row: phase transition marker. */
 export function PhaseRow({ to, note }: { to: Phase; note?: string }) {
   return (
-    <div className="flex items-center gap-2 px-1 text-2xs uppercase tracking-wide text-muted-foreground/70">
+    <div className="flex items-center gap-2 px-1 text-2xs uppercase tracking-wide text-faint">
       <span className="h-px flex-1 bg-border" />
       <Compass className="size-3" />
       {PHASE_LABEL[to]}
@@ -267,7 +267,7 @@ export function TodosApprovalCard({
               <li key={t.id} className="flex items-start gap-2 rounded-lg bg-surface/70 px-2 py-1.5 text-xs">
                 <div className="min-w-0 flex-1">
                   <p>{t.text}</p>
-                  <p className="text-2xs text-muted-foreground/70">done when: {t.acceptance}</p>
+                  <p className="text-2xs text-faint">done when: {t.acceptance}</p>
                 </div>
                 <button
                   title="Drop this todo"

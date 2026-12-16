@@ -30,8 +30,10 @@ import { cn } from "@/lib/utils";
  * The bar's two control shapes. Both were spelled out inline at five call
  * sites, so a change to the chrome meant editing all five and missing one.
  */
+// shrink-0: between md and lg the search field is the one element that should
+// give up width. Without it the icon buttons were squeezed from 36px to 24px.
 const CONTROL =
-  "border border-border bg-surface-2/60 text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground";
+  "shrink-0 border border-border bg-surface-2/60 text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground";
 const ICON_BUTTON = `grid size-9 place-items-center rounded-lg ${CONTROL}`;
 const PILL_BUTTON = `inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 ${CONTROL}`;
 
@@ -67,17 +69,17 @@ export function Topbar() {
           <AtlasMark size={18} />
           Atlas
         </Link>
-        <ChevronRight className="hidden size-3.5 text-muted-foreground/60 sm:block" />
+        <ChevronRight className="hidden size-3.5 text-faint sm:block" />
         <span className="truncate font-display font-semibold">{title}</span>
       </div>
 
       {/* ⌘K search */}
       <button
         onClick={() => setCommandOpen(true)}
-        className="group ml-auto hidden h-9 w-full max-w-xs items-center gap-2 rounded-xl border border-border bg-surface-2/50 px-3 text-sm text-muted-foreground transition-colors hover:border-border-strong md:flex"
+        className="group ml-auto hidden h-9 w-full min-w-0 max-w-xs items-center gap-2 rounded-xl border border-border bg-surface-2/50 px-3 text-sm text-muted-foreground transition-colors hover:border-border-strong md:flex"
       >
-        <Search className="size-4" />
-        <span>Search or jump to…</span>
+        <Search className="size-4 shrink-0" />
+        <span className="truncate">Search or jump to…</span>
         <kbd className="ml-auto inline-flex items-center gap-0.5 rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-2xs">
           ⌘K
         </kbd>
@@ -107,29 +109,30 @@ export function Topbar() {
       {/* Renders nothing when Supabase isn't configured. */}
       <SyncButton className={cn(PILL_BUTTON)} />
 
-      {/* Notifications */}
+      {/* What's new. This used to list three hardcoded "notifications" under a
+          permanent unread dot. There is no notification feed yet, so the menu
+          now points at the two places that really do change daily. */}
       <DropdownMenu>
-        <DropdownMenuTrigger className={cn(ICON_BUTTON, "relative")}>
+        <DropdownMenuTrigger className={ICON_BUTTON} aria-label="What's new">
           <Bell className="size-[18px]" />
-          <span className="absolute right-2 top-2 size-1.5 rounded-full bg-amber" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-72">
-          <DropdownMenuLabel>Notifications</DropdownMenuLabel>
-          <DropdownMenuItem className="flex-col items-start gap-0.5">
-            <span className="font-medium text-foreground">
-              DeepSeek R1 added to catalog
-            </span>
-            <span className="text-xs text-muted-foreground">
-              Open reasoning model · 12m ago
-            </span>
+          <DropdownMenuLabel>What&apos;s new</DropdownMenuLabel>
+          <DropdownMenuItem asChild className="flex-col items-start gap-0.5">
+            <Link href="/news">
+              <span className="font-medium text-foreground">Atlas News</span>
+              <span className="text-xs text-muted-foreground">
+                Releases, papers and price changes from the labs
+              </span>
+            </Link>
           </DropdownMenuItem>
-          <DropdownMenuItem className="flex-col items-start gap-0.5">
-            <span className="font-medium text-foreground">
-              GPT-4o price drop detected
-            </span>
-            <span className="text-xs text-muted-foreground">
-              Cost engine updated · 1h ago
-            </span>
+          <DropdownMenuItem asChild className="flex-col items-start gap-0.5">
+            <Link href="/hub">
+              <span className="font-medium text-foreground">New models</span>
+              <span className="text-xs text-muted-foreground">
+                Models a provider added this week, tagged New
+              </span>
+            </Link>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

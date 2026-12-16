@@ -206,7 +206,7 @@ function Field({
   return (
     <div className="space-y-1.5">
       <label className="text-xs font-medium text-muted-foreground">{label}</label>
-      {hint && <p className="text-2xs text-muted-foreground/80">{hint}</p>}
+      {hint && <p className="text-2xs text-faint">{hint}</p>}
       {children}
     </div>
   );

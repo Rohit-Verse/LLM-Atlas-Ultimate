@@ -327,7 +327,7 @@ function GradeCard({
       </ul>
 
       {(result.strengths.length > 0 || result.improvements.length > 0) && (
-        <div className="grid gap-3 border-t border-border px-4 py-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 border-t border-border px-4 py-3 sm:grid-cols-2">
           {result.strengths.length > 0 && (
             <div>
               <p className="mb-1 text-2xs font-semibold uppercase tracking-wider text-success">

@@ -216,7 +216,7 @@ export function CostClient({ initialModelId }: { initialModelId?: string }) {
         </p>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
         {/* Workload form */}
         <aside className="space-y-4 lg:sticky lg:top-20 lg:self-start">
           <Card className="p-5">
@@ -306,7 +306,7 @@ export function CostClient({ initialModelId }: { initialModelId?: string }) {
         {/* Results */}
         <div className="space-y-6">
           {/* Summary cards */}
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <SummaryCard
               icon={Coins}
               tone="ridge"

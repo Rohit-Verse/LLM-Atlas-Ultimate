@@ -331,7 +331,7 @@ export function LeaderboardClient({
           {/* Mobile filters */}
           <Dialog>
             <DialogTrigger asChild>
-              <Button variant="secondary" className="lg:hidden">
+              <Button variant="secondary" className="lg:hidden" aria-label="Filters">
                 <SlidersHorizontal className="size-4" />
                 {activeFilterCount > 0 && (
                   <span className="ml-0.5 rounded bg-action/20 px-1.5 text-xs text-action">
@@ -350,7 +350,7 @@ export function LeaderboardClient({
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[248px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[248px_minmax(0,1fr)]">
         {/* Filter rail (desktop) */}
         <aside className="hidden lg:block">
           <div className="sticky top-20 rounded-2xl border border-border bg-surface/50 p-4">
@@ -387,7 +387,7 @@ export function LeaderboardClient({
           </div>
 
           {/* Column header */}
-          <div className="hidden gap-3 border-b border-border px-3 pb-2 text-2xs font-medium uppercase tracking-wider text-muted-foreground md:grid md:grid-cols-[1.6rem_minmax(0,1fr)_8rem_5rem_7.5rem_4.5rem_1.6rem] md:items-center">
+          <div className="hidden gap-3 border-b border-border px-3 pb-2 text-2xs font-medium uppercase tracking-wider text-muted-foreground md:grid grid-cols-1 md:grid-cols-[1.6rem_minmax(0,1fr)_8rem_5rem_7.5rem_4.5rem_1.6rem] md:items-center">
             <span>#</span>
             <span>Model</span>
             <span>Intelligence</span>
@@ -449,7 +449,10 @@ export function LeaderboardClient({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 80, opacity: 0 }}
             transition={{ type: "spring", stiffness: 380, damping: 32 }}
-            className="fixed inset-x-0 bottom-0 z-40 px-4 pb-4 lg:pb-6"
+            // Below lg the mobile tab bar (z-40, ~4rem) owns the bottom edge; at
+            // bottom-0 this tray slid in underneath it and its Compare button
+            // could not be reached.
+            className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 px-4 pb-3 lg:bottom-0 lg:pb-6"
           >
             <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-2xl border border-border bg-popover/95 p-3 pl-4 shadow-float backdrop-blur-xl">
               <span className="text-sm font-medium">
@@ -462,7 +465,10 @@ export function LeaderboardClient({
                   return (
                     <Badge key={id} variant="primary" className="gap-1">
                       {m.name}
-                      <button onClick={() => toggleCompare(id)}>
+                      <button
+                        onClick={() => toggleCompare(id)}
+                        aria-label={`Remove ${m.name} from compare`}
+                      >
                         <X className="size-3" />
                       </button>
                     </Badge>
@@ -547,6 +553,7 @@ const ModelRow = React.memo(function ModelRow({
                 : "border-border-strong text-transparent hover:border-action",
             )}
             aria-label="Add to compare"
+            aria-pressed={inCompare}
           >
             <GitCompareArrows className="size-3" />
           </button>

@@ -48,10 +48,20 @@ const ACCENT_HEX = {
 
 type RunStatus = "idle" | "running" | "done";
 
+// Before paint in the browser; a no-op on the server (React 18 warns otherwise).
+const useIsoLayoutEffect =
+  typeof window === "undefined" ? React.useEffect : React.useLayoutEffect;
+
 export function FlowClient() {
   const [nodes, setNodes] = React.useState<FlowNode[]>(SEED_NODES);
   const [edges, setEdges] = React.useState<FlowEdge[]>(SEED_EDGES);
   const [selected, setSelected] = React.useState<string | null>("planner");
+  // Pre-selecting a node fills the desktop inspector column, but below lg the
+  // inspector is a bottom sheet, so the same default opened a sheet over half
+  // the canvas before anyone had touched it. Start with nothing selected there.
+  useIsoLayoutEffect(() => {
+    if (!window.matchMedia("(min-width: 1024px)").matches) setSelected(null);
+  }, []);
   const [run, setRun] = React.useState<Record<string, RunStatus>>({});
   const [activeEdges, setActiveEdges] = React.useState<Set<string>>(new Set());
   const [running, setRunning] = React.useState(false);
@@ -379,7 +389,7 @@ export function FlowClient() {
             className="fixed inset-x-0 bottom-16 z-40 max-h-[55vh] overflow-y-auto rounded-t-2xl border-t border-border bg-surface shadow-float lg:hidden"
           >
             <div className="flex justify-end p-2">
-              <Button variant="ghost" size="icon-sm" onClick={() => setSelected(null)}>
+              <Button variant="ghost" size="icon-sm" onClick={() => setSelected(null)} aria-label="Close inspector">
                 <X className="size-4" />
               </Button>
             </div>
@@ -506,7 +516,7 @@ function Inspector({
         </span>
         <span className="text-sm font-semibold">{meta.label}</span>
         {node.kind !== "trigger" && node.kind !== "output" && (
-          <Button variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground hover:text-danger" onClick={onDelete}>
+          <Button variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground hover:text-danger" onClick={onDelete} aria-label="Delete step">
             <Trash2 className="size-4" />
           </Button>
         )}

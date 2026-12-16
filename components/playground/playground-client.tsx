@@ -374,7 +374,7 @@ export function PlaygroundClient({ initialPrompt }: { initialPrompt?: string }) 
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
         {/* Config */}
         <aside className="space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:self-start lg:pb-8 lg:pr-1">
           {/* Conversation */}

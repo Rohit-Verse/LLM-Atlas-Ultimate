@@ -56,7 +56,7 @@ export function PreviewCompare() {
                   repeat: reduce ? 0 : Infinity,
                   delay: i * 0.25 + j * 0.3,
                 }}
-                className="h-1.5 origin-left rounded-full bg-gradient-to-r from-action/60 to-accent/40"
+                className="h-1.5 origin-left rounded-full bg-border-strong"
               />
             ))}
           </div>
@@ -128,7 +128,7 @@ export function PreviewBrainTrace() {
                   <span
                     className={cn(
                       "text-2xs font-medium",
-                      active ? "text-foreground" : "text-muted-foreground/60",
+                      active ? "text-foreground" : "text-faint",
                     )}
                   >
                     {s.label}
@@ -160,11 +160,14 @@ export function PreviewBrainTrace() {
 }
 
 /* --------------------------- Leaderboard FLIP ----------------------------- */
+// Bar colour follows the product-wide data convention rather than decorating:
+// open / free models are `accent` (shelf), closed / bring-your-own-key models
+// are `action` (ridge). The old per-row brand gradients carried no meaning.
 const LB = [
-  { name: "Claude 3.7", color: "from-action to-accent" },
-  { name: "DeepSeek R1", color: "from-accent to-action" },
-  { name: "Gemini 2.0", color: "from-action/80 to-accent/70" },
-  { name: "Llama 3.3", color: "from-amber/70 to-action/70" },
+  { name: "Claude Sonnet 4.6", color: "bg-action" },
+  { name: "DeepSeek V4 Pro", color: "bg-accent" },
+  { name: "Gemini 3.1 Pro", color: "bg-action" },
+  { name: "Qwen3.7 Max", color: "bg-accent" },
 ];
 
 export function PreviewLeaderboard() {
@@ -197,11 +200,11 @@ export function PreviewLeaderboard() {
             <span className="w-4 font-mono text-xs text-muted-foreground">
               {i + 1}
             </span>
-            <span className="w-20 truncate text-xs font-medium">{m.name}</span>
+            <span className="w-28 truncate text-xs font-medium">{m.name}</span>
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-3">
               <motion.div
                 layout
-                className={cn("h-full rounded-full bg-gradient-to-r", m.color)}
+                className={cn("h-full rounded-full", m.color)}
                 animate={{ width: `${Math.max(20, Math.min(100, m.score))}%` }}
               />
             </div>

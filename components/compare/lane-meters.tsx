@@ -119,7 +119,7 @@ function Flag({
         <span
           className={cn(
             "inline-flex cursor-help items-center",
-            tone === "warning" ? "text-amber" : "text-muted-foreground/70",
+            tone === "warning" ? "text-amber" : "text-faint",
           )}
         >
           <Icon className="size-3" />

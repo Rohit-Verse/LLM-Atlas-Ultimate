@@ -138,7 +138,7 @@ export function HistoryDialog({
                     {r.error ? r.error : r.output || "(no output)"}
                   </p>
 
-                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-2xs text-muted-foreground/70">
+                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-2xs text-faint">
                     {met.ttftMs != null && <span>TTFT {(met.ttftMs / 1000).toFixed(2)}s</span>}
                     {met.totalMs != null && <span>{(met.totalMs / 1000).toFixed(1)}s total</span>}
                     {met.tps != null && <span>{met.tps.toFixed(0)} tok/s</span>}

@@ -83,7 +83,7 @@ export function LatencyViz() {
       }
       footer="First-order model: wait = overhead + prompt/prefill_rate + output/decode_rate. The rates are illustrative round numbers, not measurements of any specific provider — but the shape they produce is the real one, and it is why streaming is not a cosmetic choice."
     >
-      <div className="mb-4 grid gap-x-4 gap-y-3 sm:grid-cols-2">
+      <div className="mb-4 grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
         <VizSlider
           label="Prompt tokens"
           value={promptTokens}

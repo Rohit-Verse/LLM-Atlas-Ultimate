@@ -30,6 +30,10 @@
     --foreground: 23 24 26; /* #17181A */
     --muted: 240 239 236;
     --muted-foreground: 94 96 102; /* #5E6066 — 5.9:1 on background */
+    /* The quiet third text tier (timestamps, hints, counts). Replaces the old
+       `muted-foreground/60–80` opacity trick, which composited down to
+       2.6–4.3:1. Floor: 4.5:1 on background, surface and surface-2. */
+    --faint-foreground: 104 106 112; /* #686A70 — 5.0:1 bg, 4.7:1 surface-2 */
 
     --border: 226 224 220; /* #E2E0DC */
     --border-strong: 207 204 199; /* #CFCCC7 */
@@ -43,10 +47,10 @@
     --primary-foreground: 255 255 255;
     --accent: 31 115 112; /* #1F7370 — the shelf, for secondary accents */
     --accent-foreground: 255 255 255;
-    --amber: 150 112 11; /* #96700B */
+    --amber: 128 97 10; /* #80610A — 5.3:1 on background; #96700B was 4.2 */
 
     --success: 53 112 44; /* #35702C */
-    --warning: 138 106 10; /* #8A6A0A */
+    --warning: 128 97 10; /* #80610A — same reason as amber */
     --danger: 184 29 51; /* #B81D33 */
 
     /* Elevation ramp — the only place colour is allowed to be plural.
@@ -77,6 +81,7 @@
     --foreground: 233 233 234; /* #E9E9EA */
     --muted: 26 27 29;
     --muted-foreground: 144 146 154; /* #90929A — 6.1:1 on background */
+    --faint-foreground: 136 138 145; /* #888A91 — 5.5:1 bg, 4.6:1 surface-2 */
 
     --border: 41 43 46; /* #292B2E */
     --border-strong: 58 61 66; /* #3A3D42 */

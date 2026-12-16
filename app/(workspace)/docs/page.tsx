@@ -38,7 +38,7 @@ export default function Page() {
           lives in <code className="text-action">apps/docs</code>.
         </p>
       </Reveal>
-      <div className="mt-10 grid gap-4 sm:grid-cols-3">
+      <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-3">
         {SECTIONS.map((s, i) => (
           <Reveal key={s.title} delay={i * 0.08}>
             <Card interactive className="h-full">

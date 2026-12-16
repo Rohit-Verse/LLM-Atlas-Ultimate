@@ -327,7 +327,7 @@ export const MessageBubble = React.memo(function MessageBubble({
 
         {/* Usage + cost */}
         {!isUser && message.completionTokens != null && view.showsDeliverables && (
-          <div className="mt-1 flex items-center gap-2 text-2xs text-muted-foreground/70">
+          <div className="mt-1 flex items-center gap-2 text-2xs text-faint">
             <span>
               {message.promptTokens != null && `${message.promptTokens} in · `}
               {message.completionTokens} out

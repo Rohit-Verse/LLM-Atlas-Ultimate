@@ -67,7 +67,7 @@ function CapChip({
       className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs ${
         on
           ? "border-action/30 bg-action/10 text-action"
-          : "border-border bg-surface-2/50 text-muted-foreground/60 line-through"
+          : "border-border bg-surface-2/50 text-faint line-through"
       }`}
     >
       <Icon className="size-3.5" />
@@ -92,7 +92,7 @@ export function ModelDetail({ model }: { model: CatalogModel }) {
   }));
 
   return (
-    <div className="grid gap-6 p-5 sm:p-6 lg:grid-cols-[1.1fr_0.9fr]">
+    <div className="grid grid-cols-1 gap-6 p-5 sm:p-6 lg:grid-cols-[1.1fr_0.9fr]">
       {/* Left: identity + benchmarks */}
       <div className="space-y-5">
         {/* Lifecycle first: "this arrived last week" and "this is on its way
@@ -155,7 +155,7 @@ export function ModelDetail({ model }: { model: CatalogModel }) {
                 </BarChart>
               </ResponsiveContainer>
             </div>
-            <p className="mt-1 text-2xs text-muted-foreground/70">
+            <p className="mt-1 text-2xs text-faint">
               Hover a bar for source &amp; measurement date. Elo shown on the
               same axis for layout.
             </p>
@@ -203,7 +203,7 @@ export function ModelDetail({ model }: { model: CatalogModel }) {
               </dd>
             </div>
           </dl>
-          <p className="mt-2 text-center text-2xs text-muted-foreground/70">
+          <p className="mt-2 text-center text-2xs text-faint">
             per 1M tokens
           </p>
         </div>

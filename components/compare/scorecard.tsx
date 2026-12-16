@@ -76,7 +76,7 @@ export function Scorecard({ run }: { run: CompareRun }) {
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="text-2xs uppercase tracking-legend text-muted-foreground/70">Scores</span>
+        <span className="text-2xs uppercase tracking-legend text-faint">Scores</span>
         {run.stages.analyse.modelId && (
           <span className="flex items-center gap-1 text-2xs text-muted-foreground">
             <Info className="size-3" />
@@ -116,7 +116,7 @@ export function Scorecard({ run }: { run: CompareRun }) {
               <Bar value={score.total} max={10} band={bandOf(score.laneId)} className="mt-2" />
 
               {criteria.length > 0 && (
-                <dl className="mt-2.5 grid gap-1.5 sm:grid-cols-2">
+                <dl className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   {criteria.map((c) => (
                     <div key={c.id} className="flex items-center gap-2">
                       <Tooltip>

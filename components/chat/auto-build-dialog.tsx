@@ -114,7 +114,7 @@ export function AutoBuildDialog({
           </Button>
         </div>
 
-        <p className="text-2xs text-muted-foreground/70">
+        <p className="text-2xs text-faint">
           Asked once. After this, Atlas decides per message and shows a banner above the
           composer before it spends anything — you can turn that off any time with the Agent
           control.

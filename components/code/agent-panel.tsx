@@ -485,7 +485,7 @@ export function AgentPanel({ keyHeaders }: { keyHeaders: Record<string, string> 
               }
             }}
             rows={2}
-            className="w-full resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground/60"
+            className="w-full resize-none bg-transparent text-sm outline-none placeholder:text-faint"
             placeholder={
               running
                 ? "Queue a message for the agent — it joins at the next step…  (Enter)"
@@ -741,7 +741,7 @@ function EventRow({ ev }: { ev: UiEvent }) {
           </div>
         )}
         {ev.completionTokens != null && !ev.streaming && (
-          <p className="mt-0.5 text-2xs text-muted-foreground/60">
+          <p className="mt-0.5 text-2xs text-faint">
             {ev.promptTokens != null && `${ev.promptTokens} in · `}
             {ev.completionTokens} out
           </p>

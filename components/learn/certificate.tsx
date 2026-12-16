@@ -50,7 +50,7 @@ export function TranscriptView({ progress }: { progress: ProgressState }) {
 
   return (
     <div className="space-y-5">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <SummaryTile
           label="Lessons"
           value={`${transcript.lessonsCompleted}/${transcript.lessonsTotal}`}
@@ -67,7 +67,7 @@ export function TranscriptView({ progress }: { progress: ProgressState }) {
         />
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="overflow-hidden rounded-2xl border border-border">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
@@ -420,7 +420,7 @@ export function CertificateDialog({
                 )}
               </div>
 
-              <p className="mt-4 text-2xs leading-relaxed text-muted-foreground/70">
+              <p className="mt-4 text-2xs leading-relaxed text-faint">
                 Atlas issues this credential itself. It is not accredited and is
                 not affiliated with any university. The id is derived from your
                 completed work, so anyone holding the verification data can

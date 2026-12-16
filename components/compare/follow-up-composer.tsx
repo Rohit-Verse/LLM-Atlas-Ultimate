@@ -55,7 +55,7 @@ export function FollowUpComposer({
     <div className="space-y-2">
       {suggestions.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-2xs uppercase tracking-legend text-muted-foreground/70">
+          <span className="text-2xs uppercase tracking-legend text-faint">
             They disagreed on
           </span>
           {suggestions.map((s) => (
@@ -87,7 +87,7 @@ export function FollowUpComposer({
           disabled={disabled}
           placeholder={placeholder}
           aria-label="Follow-up question"
-          className="w-full resize-none bg-transparent text-body outline-none placeholder:text-muted-foreground/60 disabled:opacity-60"
+          className="w-full resize-none bg-transparent text-body outline-none placeholder:text-faint disabled:opacity-60"
         />
 
         <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border pt-2">

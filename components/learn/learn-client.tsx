@@ -220,6 +220,7 @@ export function LearnClient() {
                   key={v.id}
                   role="tab"
                   aria-selected={view === v.id}
+                  aria-label={v.label}
                   onClick={() => setView(v.id)}
                   className={cn(
                     "relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
@@ -245,7 +246,7 @@ export function LearnClient() {
           <CertificateDialog
             progress={progress}
             trigger={
-              <Button variant="secondary" size="sm">
+              <Button variant="secondary" size="sm" aria-label="Certificate">
                 <Award className="size-4" />
                 <span className="hidden sm:inline">Certificate</span>
               </Button>

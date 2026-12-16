@@ -66,7 +66,7 @@ export function LandingNav() {
                           <m.icon className="size-4 text-muted-foreground group-hover:text-action" />
                           {m.label}
                           {m.status === "soon" && (
-                            <span className="ml-auto text-2xs uppercase text-muted-foreground/60">
+                            <span className="ml-auto text-2xs uppercase text-faint">
                               soon
                             </span>
                           )}

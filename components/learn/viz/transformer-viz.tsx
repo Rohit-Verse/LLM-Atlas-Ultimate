@@ -83,7 +83,7 @@ export function TransformerViz() {
       hint="Select a stage"
       footer="Blocks 2-5 repeat — a small model stacks ~30 of them, a frontier model far more. The shape never changes; only the representation flowing through it does."
     >
-      <div className="grid gap-4 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
         <ol className="space-y-1.5">
           {STAGES.map((s, i) => {
             const isActive = i === active;

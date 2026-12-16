@@ -3,7 +3,7 @@
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { AgentRail } from "./agent-rail";
-import { AGENT_PANEL_ID } from "@/lib/agent/rail";
+import { AGENT_PANEL_ID, OPEN_AGENT_EVENT } from "@/lib/agent/rail";
 import { useFlag } from "@/lib/store/flags-store";
 import { useVoiceStore } from "@/lib/store/voice-store";
 
@@ -77,6 +77,13 @@ export function AgentDockMount() {
     setEverOpened(true);
     setOpen(true);
   }, []);
+
+  // The mobile drawer's "Ask Atlas" entry, which stands in for the rail below lg.
+  React.useEffect(() => {
+    if (!enabled) return;
+    window.addEventListener(OPEN_AGENT_EVENT, openPanel);
+    return () => window.removeEventListener(OPEN_AGENT_EVENT, openPanel);
+  }, [enabled, openPanel]);
 
   // The one global gesture, checked against the shortcuts already in use:
   // `components/shortcuts.tsx` owns ⌘⇧O and ⌘/, and the palette owns ⌘K.

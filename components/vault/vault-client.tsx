@@ -96,7 +96,7 @@ export function VaultClient() {
       {!mounted ? (
         <VaultSkeleton />
       ) : (
-        <div className="mt-8 grid gap-6 lg:grid-cols-3">
+        <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="space-y-6 lg:col-span-2">
             <ByokKeyCard />
             <ProvidersPanel />
@@ -997,7 +997,7 @@ function SecurityRow({
 
 function VaultSkeleton() {
   return (
-    <div className="mt-8 grid gap-6 lg:grid-cols-3">
+    <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
       <div className="space-y-6 lg:col-span-2">
         <div className="h-52 animate-pulse rounded-2xl border border-border bg-surface/40" />
         <div className="h-64 animate-pulse rounded-2xl border border-border bg-surface/40" />

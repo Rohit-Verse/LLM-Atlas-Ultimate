@@ -117,7 +117,7 @@ export function ModulePlaceholder({ id }: { id: string }) {
           <p className="mb-4 text-sm font-medium uppercase tracking-wider text-muted-foreground">
             What&apos;s planned
           </p>
-          <ul className="grid gap-3 sm:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {features.map((f) => (
               <li key={f} className="flex items-start gap-2.5 text-sm">
                 <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-md bg-action/10">

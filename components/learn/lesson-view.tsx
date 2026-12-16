@@ -97,7 +97,7 @@ export function LessonView({
         onNavigate={onNavigate}
       />
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_16rem]">
         <div ref={topRef} className="min-w-0 scroll-mt-24">
           <article className="overflow-hidden rounded-3xl border border-border bg-surface/40">
             {/* Hero — the app's own aurora language, finally used here. */}

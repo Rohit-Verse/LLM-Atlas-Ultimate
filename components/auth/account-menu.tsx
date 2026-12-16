@@ -49,7 +49,7 @@ export function AccountMenu({ className }: { className?: string }) {
       <Link
         href={signInUrlFor(pathname)}
         className={cn(
-          "inline-flex h-9 items-center rounded-lg bg-action px-3.5 text-sm",
+          "inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-lg bg-action px-3.5 text-sm",
           "font-semibold text-action-foreground transition-all duration-200",
           "hover:brightness-110 active:scale-[0.98]",
           className,

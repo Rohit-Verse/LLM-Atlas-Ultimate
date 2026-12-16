@@ -205,7 +205,7 @@ export function BenchClient() {
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
         {/* Config */}
         <aside className="space-y-4 lg:sticky lg:top-20 lg:self-start">
           <Card className="p-4">

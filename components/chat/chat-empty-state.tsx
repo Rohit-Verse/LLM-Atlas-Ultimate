@@ -119,7 +119,7 @@ export function EmptyState({
           <span>· {Math.round(model.contextWindow / 1000)}k context</span>
         </p>
       )}
-      <div className="mt-8 grid w-full gap-3 sm:grid-cols-2">
+      <div className="mt-8 grid grid-cols-1 w-full gap-3 sm:grid-cols-2">
         {CAPABILITIES.map((c, i) => (
           <motion.button
             key={c.id}
@@ -135,7 +135,7 @@ export function EmptyState({
               {c.title}
             </div>
             <p className="text-xs text-muted-foreground">{c.blurb}</p>
-            <p className="mt-2 line-clamp-2 text-2xs text-muted-foreground/70 group-hover:text-muted-foreground">
+            <p className="mt-2 line-clamp-2 text-2xs text-faint group-hover:text-muted-foreground">
               &ldquo;{c.example}&rdquo;
             </p>
           </motion.button>

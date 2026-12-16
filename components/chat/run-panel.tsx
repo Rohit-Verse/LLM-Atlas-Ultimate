@@ -159,7 +159,7 @@ export function RunPanel({
           {streaming ? (
             <Loader2 className="size-3.5 shrink-0 animate-spin text-action" />
           ) : (
-            <CircleDot className="size-3.5 shrink-0 text-muted-foreground/60" />
+            <CircleDot className="size-3.5 shrink-0 text-faint" />
           )}
           <span className="min-w-0 flex-1 truncate text-foreground/90">
             {run.headline || (streaming ? "Working…" : "Idle")}
@@ -237,7 +237,7 @@ export function RunPanel({
         className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
       >
         {run.steps.length === 0 ? (
-          <p className="py-8 text-center text-2xs text-muted-foreground/70">
+          <p className="py-8 text-center text-2xs text-faint">
             Tool calls, file writes and command output appear here while Atlas works.
           </p>
         ) : (
@@ -298,7 +298,7 @@ function Meter({
 
 const TASK_TONE: Record<WorkspaceTask["status"], string> = {
   active: "border-l-action text-foreground",
-  done: "border-l-transparent text-muted-foreground/60 line-through decoration-muted-foreground/30",
+  done: "border-l-transparent text-faint line-through decoration-muted-foreground/30",
   blocked: "border-l-amber text-amber",
   pending: "border-l-transparent text-muted-foreground",
 };
@@ -320,7 +320,7 @@ function TaskRow({ task }: { task: WorkspaceTask }) {
       <span className="line-clamp-2 min-w-0 flex-1" title={task.title}>
         {task.title}
       </span>
-      {task.note && <span className="shrink-0 text-muted-foreground/60">{task.note}</span>}
+      {task.note && <span className="shrink-0 text-faint">{task.note}</span>}
     </li>
   );
 }
@@ -384,7 +384,7 @@ function StepRow({ step, last }: { step: RunStep; last: boolean }) {
         >
           <ChevronRight
             className={cn(
-              "size-3 shrink-0 text-muted-foreground/60 transition-transform",
+              "size-3 shrink-0 text-faint transition-transform",
               open && "rotate-90",
             )}
           />
@@ -429,10 +429,10 @@ function StepBody({ step }: { step: RunStep }) {
               rel="noopener noreferrer"
               className="group/src flex items-start gap-1.5 rounded-md px-1.5 py-1 hover:bg-surface-2/60"
             >
-              <span className="tnum mt-px shrink-0 text-2xs text-muted-foreground/60">{i + 1}</span>
+              <span className="tnum mt-px shrink-0 text-2xs text-faint">{i + 1}</span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-2xs text-foreground/90">{s.title}</span>
-                <span className="block truncate text-2xs text-muted-foreground/70">
+                <span className="block truncate text-2xs text-faint">
                   {hostOf(s.url)}
                 </span>
               </span>
@@ -502,7 +502,7 @@ function StepBody({ step }: { step: RunStep }) {
             </span>
             <span className="min-w-0 flex-1 truncate text-2xs text-foreground/80">{a.title}</span>
             {a.note && (
-              <span className="shrink-0 text-2xs text-muted-foreground/70">{a.note}</span>
+              <span className="shrink-0 text-2xs text-faint">{a.note}</span>
             )}
             <span className="shrink-0 font-mono text-2xs text-muted-foreground">
               {a.rounds > 0 && `${a.rounds}r `}
@@ -532,7 +532,7 @@ function StepBody({ step }: { step: RunStep }) {
 }
 
 function Empty({ children }: { children: React.ReactNode }) {
-  return <p className="mb-1.5 mt-1 px-1.5 text-2xs text-muted-foreground/70">{children}</p>;
+  return <p className="mb-1.5 mt-1 px-1.5 text-2xs text-faint">{children}</p>;
 }
 
 function hostOf(url: string): string {

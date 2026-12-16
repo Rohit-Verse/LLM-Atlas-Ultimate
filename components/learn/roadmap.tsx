@@ -243,7 +243,7 @@ function CourseHero({
           className="pointer-events-none absolute inset-0 bg-graticule opacity-50"
         />
 
-        <div className="relative grid gap-6 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+        <div className="relative grid grid-cols-1 gap-6 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
           <div className="min-w-0">
             <p className="text-2xs font-semibold uppercase tracking-[0.18em] text-action">
               {finished
@@ -569,7 +569,7 @@ function SearchResults({
       <h2 className="mb-3 font-display text-lg font-semibold tracking-tight">
         {lessons.length} lesson{lessons.length === 1 ? "" : "s"}
       </h2>
-      <ul className="grid gap-2 sm:grid-cols-2">
+      <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {lessons.map((l) => (
           <li key={l.id}>
             <LessonRow
@@ -903,7 +903,7 @@ function Achievements({ progress }: { progress: ProgressState }) {
                   "relative grid size-8 shrink-0 place-items-center rounded-lg",
                   earned
                     ? "bg-action text-action-foreground"
-                    : "bg-surface-3 text-muted-foreground/60",
+                    : "bg-surface-3 text-faint",
                 )}
               >
                 {earned ? <Icon className="size-4" /> : <Lock className="size-3" />}

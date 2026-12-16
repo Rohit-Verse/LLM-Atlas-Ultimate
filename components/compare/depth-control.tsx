@@ -35,7 +35,7 @@ export function DepthControl({
   const preset = DEPTH_PRESETS[value];
   return (
     <div className="flex items-center gap-2">
-      <span className="text-2xs uppercase tracking-legend text-muted-foreground/70">Depth</span>
+      <span className="text-2xs uppercase tracking-legend text-faint">Depth</span>
       <div
         role="radiogroup"
         aria-label="Depth"
@@ -65,7 +65,7 @@ export function DepthControl({
         {preset.researchRounds > 0 && (
           <>
             {" "}
-            <span className="text-muted-foreground/70">
+            <span className="text-faint">
               ({preset.researchRounds} research round{preset.researchRounds === 1 ? "" : "s"})
             </span>
           </>

@@ -85,7 +85,7 @@ function Terminal() {
 export function OpenSource() {
   return (
     <section className="relative border-y border-border bg-surface/30">
-      <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-20 sm:px-6 sm:py-28 lg:grid-cols-2 lg:gap-16">
+      <div className="mx-auto grid grid-cols-1 max-w-6xl items-center gap-10 px-4 py-20 sm:px-6 sm:py-28 lg:grid-cols-2 lg:gap-16">
         <Reveal>
           <p className="mb-3 text-sm font-medium uppercase tracking-wider text-action">
             Built for the open future
@@ -98,7 +98,7 @@ export function OpenSource() {
             end-to-end — including the agent runtime — and designed to run on
             free-tier infrastructure with local models.
           </p>
-          <div className="mt-8 grid gap-4 sm:grid-cols-2">
+          <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
             {POINTS.map((p) => (
               <div key={p.title} className="flex gap-3">
                 <div className="grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-surface">

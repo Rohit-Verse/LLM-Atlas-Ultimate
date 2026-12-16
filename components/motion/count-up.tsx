@@ -15,6 +15,11 @@ interface CountUpProps {
   separator?: boolean;
 }
 
+// Runs before paint in the browser (so an off-screen reset never shows), and is
+// a no-op on the server instead of React 18's useLayoutEffect SSR warning.
+const useIsoLayoutEffect =
+  typeof window === "undefined" ? React.useEffect : React.useLayoutEffect;
+
 /** Counts up from 0 to `value` when scrolled into view. */
 export function CountUp({
   value,
@@ -28,10 +33,31 @@ export function CountUp({
   const ref = React.useRef<HTMLSpanElement>(null);
   const inView = useInView(ref, { once: true, margin: "-40px" });
   const reduce = useReducedMotion();
-  const [display, setDisplay] = React.useState(0);
+  // Render the real figure first, so the server HTML, crawlers and anyone who
+  // never scrolls see "97 models", not "0 models". Only a counter that starts
+  // off-screen is reset to 0 for the count-up; one already on screen at mount
+  // keeps its value rather than flashing to 0 and back.
+  const [display, setDisplay] = React.useState(value);
+  const armed = React.useRef(false);
+
+  useIsoLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || reduce) return;
+    const r = el.getBoundingClientRect();
+    if (r.top >= window.innerHeight || r.bottom <= 0) {
+      armed.current = true;
+      setDisplay(0);
+    }
+    // Mount-only: decides once whether there is an entrance to animate.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   React.useEffect(() => {
     if (!inView) return;
+    if (!armed.current) {
+      setDisplay(value);
+      return;
+    }
     if (reduce) {
       setDisplay(value);
       return;
