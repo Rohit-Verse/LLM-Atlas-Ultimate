@@ -248,13 +248,17 @@ export function Sidebar() {
           <span
             ref={railRef}
             aria-hidden
-            className="pointer-events-none absolute left-0 top-0 h-5 w-[3px] rounded-full bg-action opacity-0 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+            // Flush with the sidebar's own edge (the nav's 12px padding), not
+            // with the item. At `left-0` it sat on the active pill's rounded
+            // corner and the two read as one broken bracket. The nav clips at
+            // its padding box, so -left-3 is still fully visible.
+            className="pointer-events-none absolute -left-3 top-0 h-5 w-[3px] rounded-r-full bg-action opacity-0 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
           />
           <div className="space-y-5">
             {MODULE_GROUPS.map((group) => (
               <div key={group} className="space-y-1">
                 {!collapsed && (
-                  <p className="px-2.5 pb-1 text-2xs font-medium uppercase tracking-wider text-muted-foreground/70">
+                  <p className="px-2.5 pb-1 text-2xs font-medium uppercase tracking-wider text-faint">
                     {group}
                   </p>
                 )}

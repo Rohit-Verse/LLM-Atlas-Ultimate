@@ -10,6 +10,7 @@ import { modelAvailability } from "@/lib/catalog/availability";
 import { isSelectable } from "@/lib/catalog";
 import { BENCHMARKS } from "@/lib/catalog/benchmarks";
 import { PROVIDER_LIST } from "@/lib/catalog/providers";
+import { brandDepth, heroLabels } from "@/lib/catalog/hero-labels";
 import { getCatalogSnapshot } from "@/lib/catalog/store";
 import { routeEnv } from "@/lib/router";
 
@@ -18,8 +19,11 @@ import { routeEnv } from "@/lib/router";
 // snapshot at build/revalidation time.
 //
 // ISR rather than a client fetch: the page stays statically served (no LCP cost,
-// no request waterfall) and literally implements "refresh every 24h" for the hero.
-export const revalidate = 86_400;
+// no request waterfall). Hourly, not daily: each regeneration is a cache hit on
+// the snapshot, and it is also what schedules the catalog sync once the
+// snapshot is stale (see `getCatalogSnapshot`). A finished sync revalidates "/"
+// directly too (`performSync`), so new models reach the hero without waiting.
+export const revalidate = 3_600;
 
 export default async function LandingPage() {
   const snapshot = await getCatalogSnapshot();
@@ -39,12 +43,11 @@ export default async function LandingPage() {
     benchmarks: snapshot.stats.benchmarks,
   };
 
-  // The constellation should name models that exist. Trending first, then the rest
-  // in catalog order, so the list is stable between revalidations.
-  const labels = [...selectable]
-    .sort((a, b) => Number(Boolean(b.trending)) - Number(Boolean(a.trending)))
-    .slice(0, 10)
-    .map((m) => m.name);
+  // The constellation names the newest release of each major lab in the live
+  // catalog. It used to sort on the hand-curated `trending` flag, which nobody
+  // updates, so the hero kept advertising models from the year before while
+  // the sync had already found this week's releases.
+  const labels = heroLabels(snapshot.models);
 
   // Coverage replaces the invented GitHub stats and testimonials that used to
   // sit here. Every figure is read off the same snapshot the rest of the page
@@ -57,6 +60,8 @@ export default async function LandingPage() {
     byok: snapshot.stats.byok,
     openWeights: selectable.filter((m) => m.license === "open").length,
     upcoming: snapshot.stats.upcoming,
+    brandDepth: brandDepth(selectable),
+    syncedAt: snapshot.syncedAt,
   };
 
   return (

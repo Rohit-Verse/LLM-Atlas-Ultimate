@@ -1,6 +1,6 @@
 import "server-only";
 import { after } from "next/server";
-import { revalidateTag, unstable_cache } from "next/cache";
+import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { getSupabaseServer, isSupabaseServerConfigured } from "@/lib/supabase/server";
 import { BASELINE_SNAPSHOT } from "./baseline";
 import {
@@ -249,6 +249,14 @@ export async function performSync(
     revalidateTag(CATALOG_CACHE_TAG);
   } catch {
     /* no cache to bust here */
+  }
+  // The landing page is ISR and, without Supabase, never reads the tagged
+  // cache, so the tag alone left its hero on the previous catalog until the
+  // page's own timer ran out. Separate try: one failing must not skip the other.
+  try {
+    revalidatePath("/");
+  } catch {
+    /* outside a request scope */
   }
 
   return record;
