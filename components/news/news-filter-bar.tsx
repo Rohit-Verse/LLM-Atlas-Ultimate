@@ -67,6 +67,9 @@ export interface NewsFilterBarProps {
 export function NewsFilterBar(props: NewsFilterBarProps) {
   const { filters, showing, total, onClear } = props;
   const [sheetOpen, setSheetOpen] = React.useState(false);
+  // The sheet is controlled and opened from a button outside the Dialog tree,
+  // so Radix had no trigger to hand focus back to and dropped it on <body>.
+  const filtersButton = React.useRef<HTMLButtonElement>(null);
   const active = hasActiveFilters(filters);
 
   return (
@@ -82,6 +85,7 @@ export function NewsFilterBar(props: NewsFilterBarProps) {
 
         {/* Below md the chips move into a bottom sheet with everything else. */}
         <Button
+          ref={filtersButton}
           variant="outline"
           size="sm"
           className="gap-1.5 md:hidden"
@@ -92,7 +96,7 @@ export function NewsFilterBar(props: NewsFilterBarProps) {
           {active && <span className="size-1.5 rounded-full bg-action" aria-hidden="true" />}
         </Button>
 
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+        <div className="ml-auto flex min-w-0 items-center gap-2">
           <SearchBox {...props} />
           <div className="hidden items-center gap-2 lg:flex">
             <SortSelect {...props} />
@@ -134,7 +138,12 @@ export function NewsFilterBar(props: NewsFilterBarProps) {
           worth the surface area — DialogContent already brings the focus trap,
           Esc handling and scroll lock that matter here. */}
       <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
-        <DialogContent className="inset-x-0 bottom-0 left-0 top-auto max-h-[80vh] w-full max-w-none translate-x-0 translate-y-0 overflow-y-auto rounded-b-none rounded-t-3xl data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom">
+        <DialogContent
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            filtersButton.current?.focus();
+          }}
+          className="inset-x-0 bottom-0 left-0 top-auto max-h-[80vh] w-full max-w-none translate-x-0 translate-y-0 overflow-y-auto rounded-b-none rounded-t-3xl data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom">
           <DialogTitle className="font-display text-base">Filter stories</DialogTitle>
 
           <div className="space-y-4">
@@ -213,7 +222,7 @@ function SearchBox({ filters, onChange, searchRef }: NewsFilterBarProps) {
   }, [value, filters.query, onChange]);
 
   return (
-    <div className="relative w-36 sm:w-52">
+    <div className="relative w-36 min-w-0 shrink sm:w-52">
       <Search
         className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
         aria-hidden="true"

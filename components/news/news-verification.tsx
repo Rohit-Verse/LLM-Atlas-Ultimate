@@ -51,7 +51,11 @@ export function VerificationBadge({
           className={cn("gap-1 backdrop-blur-sm", compact && "px-2 py-0 text-2xs", className)}
         >
           <Icon className={compact ? "size-3" : "size-3.5"} aria-hidden="true" />
-          <span>{compact ? presentation.short : presentation.label}</span>
+          {/* Compact rows keep the icon only on phones; the word stays for
+              screen readers. */}
+          <span className={cn(compact && "sr-only sm:not-sr-only")}>
+            {compact ? presentation.short : presentation.label}
+          </span>
           {/* Never colour alone, and never hover alone. */}
           <span className="sr-only">. {presentation.description}</span>
         </Badge>

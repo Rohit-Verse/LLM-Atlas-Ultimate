@@ -119,7 +119,7 @@ export function Composer({
         rows={collapsed ? 1 : 3}
         placeholder="Ask one question. Every model answers from the same evidence."
         aria-label="Question"
-        className="w-full resize-none bg-transparent text-body outline-none placeholder:text-muted-foreground/60"
+        className="w-full resize-none bg-transparent text-body outline-none placeholder:text-faint"
       />
 
       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
@@ -240,7 +240,12 @@ export function Composer({
           <AlertTriangle className="mt-px size-3.5 shrink-0" />
           <span>
             {blocked.map((l) => getModelById(l.modelId)?.name ?? l.modelId).join(", ")}{" "}
-            {blocked.length === 1 ? "cannot run here" : "cannot run here"} — {blocked[0].blocked?.message}
+            cannot run here.{" "}
+            {/* The reason is phrased for one model ("…to use this model."),
+                so it is pluralised when it covers several lanes. */}
+            {blocked.length === 1
+              ? blocked[0].blocked?.message
+              : blocked[0].blocked?.message?.replace("this model", "these models")}
           </span>
         </p>
       )}

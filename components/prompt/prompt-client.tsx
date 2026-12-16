@@ -96,7 +96,7 @@ export function PromptClient() {
         <NewPromptDialog onCreate={(p) => { add(p); setSelectedId(p.id); }} />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
         {/* Library list */}
         <aside className="lg:sticky lg:top-20 lg:self-start">
           <div className="relative mb-3">
@@ -218,7 +218,7 @@ export function PromptClient() {
                 )}
               </div>
               {detectedVars.length > 0 && (
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {detectedVars.map((v) => (
                     <div key={v}>
                       <label className="mb-1 block font-mono text-2xs text-muted-foreground">
@@ -325,24 +325,44 @@ function NewPromptDialog({
         <DialogHeader>
           <DialogTitle>New prompt</DialogTitle>
         </DialogHeader>
+        {/* Labels above fields, not placeholder-as-label: a placeholder
+            vanishes on the first keystroke and is a weak accessible name. */}
         <div className="space-y-3">
-          <Input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Title"
-          />
-          <Input
-            value={tags}
-            onChange={(e) => setTags(e.target.value)}
-            placeholder="Tags (comma-separated)"
-          />
-          <textarea
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            rows={5}
-            placeholder="Prompt body — use {{variables}} for fill-ins"
-            className="w-full resize-y rounded-xl border border-border bg-code p-3 font-mono text-sm outline-none focus:border-action/40"
-          />
+          <div className="space-y-1.5">
+            <label htmlFor="new-prompt-title" className="text-xs font-medium text-muted-foreground">
+              Title
+            </label>
+            <Input
+              id="new-prompt-title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Neutral summary"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="new-prompt-tags" className="text-xs font-medium text-muted-foreground">
+              Tags <span className="text-faint">(comma-separated, optional)</span>
+            </label>
+            <Input
+              id="new-prompt-tags"
+              value={tags}
+              onChange={(e) => setTags(e.target.value)}
+              placeholder="summary, rag"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="new-prompt-body" className="text-xs font-medium text-muted-foreground">
+              Prompt
+            </label>
+            <textarea
+              id="new-prompt-body"
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              rows={5}
+              placeholder="Use {{variables}} for fill-ins"
+              className="w-full resize-y rounded-xl border border-border bg-code p-3 font-mono text-sm outline-none placeholder:text-faint focus:border-action/40 focus-visible:ring-2 focus-visible:ring-ring/50"
+            />
+          </div>
         </div>
         <DialogFooter>
           <DialogClose asChild>

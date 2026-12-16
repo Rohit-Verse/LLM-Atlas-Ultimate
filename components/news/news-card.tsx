@@ -168,7 +168,9 @@ export const NewsCard = React.memo(function NewsCard({
         <SourceMark article={article} />
         <h3
           id={`news-title-${article.id}`}
-          className="min-w-0 flex-1 truncate text-sm font-medium group-hover:text-foreground"
+          // Two lines on phones: single-line truncation next to the badge and
+          // timestamp left ~14 characters of headline at 375px.
+          className="line-clamp-2 min-w-0 flex-1 text-sm font-medium group-hover:text-foreground sm:line-clamp-none sm:truncate"
         >
           <Title text={article.title} query={query} />
         </h3>

@@ -31,7 +31,7 @@ export function ThemeToggle({ className }: { className?: string }) {
       data-dark={mounted && isDark ? "" : undefined}
       onClick={() => setTheme(isDark ? "light" : "dark")}
       className={cn(
-        "group relative inline-flex size-9 items-center justify-center rounded-lg border border-border bg-surface-2/60 text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground",
+        "group relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-2/60 text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground",
         className,
       )}
     >

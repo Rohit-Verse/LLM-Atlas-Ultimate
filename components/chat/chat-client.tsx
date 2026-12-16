@@ -1675,7 +1675,11 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
       hasOpenArtifact: !!openArtifactRef,
     });
     const agentic = resolveAgentic(
-      settings.agenticMode,
+      // Read fresh too. The consent dialog's "Just answer" writes
+      // `agenticMode: "off"` and re-sends in the same tick; the render-time
+      // `settings` still said "auto", so the declined message ran as a build
+      // (20 rounds, $2 ceiling) anyway.
+      useSettingsStore.getState().agenticMode,
       // Read fresh, not from the render-time snapshot: "Just answer" sets the
       // override and immediately re-runs this turn, and a stale closure would
       // rebuild exactly the thing the user just declined.
@@ -3392,7 +3396,7 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
           </Button>
           <Dialog>
             <DialogTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className="lg:hidden">
+              <Button variant="ghost" size="icon-sm" className="lg:hidden" aria-label="Chat history">
                 <History className="size-4" />
               </Button>
             </DialogTrigger>
@@ -3425,7 +3429,7 @@ export function ChatClient({ initialModelId }: { initialModelId?: string }) {
             </button>
           )}
           {sessionCost > 0 && (
-            <span className="hidden text-2xs text-muted-foreground/70 sm:inline">
+            <span className="hidden text-2xs text-faint sm:inline">
               {formatUsd(sessionCost)} session
             </span>
           )}

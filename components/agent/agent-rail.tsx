@@ -24,10 +24,10 @@ import { cn } from "@/lib/utils";
  *
  * ### Why the right edge, vertically centred
  *
- * Left is the sidebar. Bottom-right on mobile is already a floating action
- * button for the command palette (`components/shell/mobile-nav.tsx`), and two
- * circles in one corner is clutter rather than choice — that collision is what
- * pushed the previous bottom-right pill off this spot. Mid-right is empty on
+ * Left is the sidebar. Bottom-right on mobile used to hold a floating action
+ * button for the command palette, and two circles in one corner was clutter
+ * rather than choice — that collision is what pushed the previous bottom-right
+ * pill off this spot. Mid-right is empty on
  * every module, is the edge the panel itself arrives from, and is the one place
  * a right-handed thumb and a mouse both reach without crossing content.
  *
@@ -80,7 +80,9 @@ export function AgentRail({
   return (
     <div
       className={cn(
-        "atlas-rail fixed right-0 top-1/2 z-30 -translate-y-1/2",
+        // Hidden below lg, where it covered page controls; the mobile drawer
+        // carries "Ask Atlas" there instead (see OPEN_AGENT_EVENT).
+        "atlas-rail fixed right-0 top-1/2 z-30 hidden -translate-y-1/2 lg:block",
         // While the panel is out it covers this edge completely, so the rail
         // is hidden rather than stacked underneath — a ghost showing through
         // a translucent panel is worse than either state.
