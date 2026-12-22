@@ -22,6 +22,10 @@ import { expireNegatives, NEGATIVE_TTL_MS } from "@/lib/chat/tool-support";
 interface ToolSupportState {
   /** Atlas model id → when the rejection was observed, in ms. */
   negatives: Record<string, number>;
+  /** Atlas model id → when it was last seen taking tools through the prompt. */
+  viaText: Record<string, number>;
+  /** Record that a turn ran in the text protocol. Idempotent. */
+  recordToolsViaText: (modelId: string) => void;
   /** Record a route's refusal. Idempotent; refreshes the timestamp. */
   recordToolsUnsupported: (modelId: string) => void;
   /**
@@ -38,12 +42,16 @@ export const useToolSupportStore = create<ToolSupportState>()(
   persist(
     (set) => ({
       negatives: {},
+      viaText: {},
+      recordToolsViaText: (modelId) =>
+        set((s) => ({ viaText: { ...s.viaText, [modelId]: Date.now() } })),
       recordToolsUnsupported: (modelId) =>
         set((s) => ({ negatives: { ...s.negatives, [modelId]: Date.now() } })),
       clearToolsUnsupported: (modelId) =>
         set((s) => {
           const { [modelId]: _drop, ...rest } = s.negatives;
-          return { negatives: rest };
+          const { [modelId]: _text, ...restText } = s.viaText;
+          return { negatives: rest, viaText: restText };
         }),
     }),
     {
@@ -55,6 +63,9 @@ export const useToolSupportStore = create<ToolSupportState>()(
         if (!state) return;
         const live = expireNegatives(state.negatives, Date.now(), NEGATIVE_TTL_MS);
         if (live !== state.negatives) state.negatives = live;
+        // Absent on a store persisted before the text protocol existed.
+        const text = expireNegatives(state.viaText ?? {}, Date.now(), NEGATIVE_TTL_MS);
+        if (text !== state.viaText) state.viaText = text;
       },
     },
   ),

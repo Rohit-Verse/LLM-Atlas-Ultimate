@@ -9,8 +9,7 @@ import {
   docFor,
   isExecutable,
   withCsp,
-  type Artifact,
-} from "./artifact-sandbox";
+  type Artifact, stripTailwindCdn } from "./artifact-sandbox";
 
 const ORIGIN = "https://atlas.test";
 
@@ -272,5 +271,37 @@ describe("usesTailwind", () => {
     const tags = optionalLibTags('<div class="flex gap-4 p-8">x</div>', ORIGIN);
     expect(tags).toContain("/artifact-runtime/tailwind.js");
     expect(detected('<div class="hero">x</div>')).toEqual([]);
+  });
+});
+
+describe("Tailwind CDN tags", () => {
+  const page = `<html><head><script src="https://cdn.tailwindcss.com"></script></head><body><p class="p-4">hi</p></body></html>`;
+
+  it("loads the local Tailwind for a page that asked for the CDN, even with few classes", () => {
+    expect(optionalLibTags(page, ORIGIN)).toContain("/artifact-runtime/tailwind.js");
+  });
+
+  it("removes the CDN tag, which could only ever fail offline", () => {
+    expect(stripTailwindCdn(page)).not.toContain("cdn.tailwindcss.com");
+    expect(stripTailwindCdn(page)).toContain('<p class="p-4">hi</p>');
+    const v4 = `<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script><p>x</p>`;
+    expect(stripTailwindCdn(v4)).toBe("<p>x</p>");
+  });
+
+  it("leaves other scripts alone", () => {
+    const other = `<script src="https://cdn.example.com/x.js"></script>`;
+    expect(stripTailwindCdn(other)).toBe(other);
+  });
+});
+
+describe("sandbox shims", () => {
+  it("lead every document, right after the CSP", () => {
+    const doc = withCsp("<html><head></head><body></body></html>", ORIGIN, "<script>head</script>");
+    const csp = doc.indexOf("Content-Security-Policy");
+    const shim = doc.indexOf("sessionStorage");
+    expect(csp).toBeGreaterThan(-1);
+    expect(shim).toBeGreaterThan(csp);
+    expect(shim).toBeLessThan(doc.indexOf("<script>head</script>"));
+    expect(doc).toContain("window.tailwind");
   });
 });

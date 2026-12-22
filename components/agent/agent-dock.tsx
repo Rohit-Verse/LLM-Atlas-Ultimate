@@ -3,17 +3,19 @@
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowUp, AudioLines, MessagesSquare, Square, X } from "lucide-react";
+import { ArrowUp, AudioLines, MessagesSquare, ShieldAlert, Square, X } from "lucide-react";
 import { AtlasMark } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
 import { ProviderBanner } from "@/components/provider-banner";
 import { ConsolePanel } from "@/components/chat/console/console-panel";
+import { TurnSteps } from "@/components/chat/turn/turn-steps";
 import { needsProviderBanner } from "@/lib/agent/dock-errors";
 import { atlasGraph } from "@/lib/graph/atlas-graph";
 import { cachedNewsCorpus, primeNewsCorpus } from "@/lib/news/client-corpus";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
-import { runSessionTurn, type SessionTurn } from "@/lib/orchestra/session";
+import { runAskTurn, type ApprovalRequest, type AskTurn } from "@/lib/agent/ask-turn";
+import type { MessagePart } from "@/lib/agent-core/types";
 import { describeSurface, useSurfaceStore } from "@/lib/agent/surface-context";
 import { useGraphStore } from "@/lib/store/graph-store";
 import { getOpenrouterKey } from "@/lib/store/keys-store";
@@ -30,10 +32,10 @@ import { cn } from "@/lib/utils";
  * "what changed" - arise while looking at the leaderboard or the cost page, and
  * routing to `/chat` to ask them loses the thing that prompted the question.
  *
- * It does not mount `ChatClient`. The turn is `lib/orchestra/session.ts`, built
- * from the same `runToolLoop` and `executeTool` the chat page uses; a panel that
- * mounted a 3,948-line component with a conversation tree and an artifact
- * workspace inside it would be a second chat page, not a panel.
+ * It does not mount the chat page. The turn is `lib/agent/ask-turn.ts`, on the
+ * same agent loop, gate and tools chat runs on, and its steps render with chat's
+ * own `TurnSteps`; a panel with a conversation tree and an artifact workspace
+ * inside it would be a second chat page, not a panel.
  *
  * ### The panel does not own its trigger
  *
@@ -62,7 +64,11 @@ export function AgentDock({
   onStartVoice?: () => void;
 }) {
   const [input, setInput] = React.useState("");
-  const [turns, setTurns] = React.useState<SessionTurn[]>([]);
+  const [turns, setTurns] = React.useState<AskTurn[]>([]);
+  /** A write or spend call waiting for a yes, shown under the answer it belongs to. */
+  const [pending, setPending] = React.useState<{ req: ApprovalRequest; resolve: (ok: boolean) => void } | null>(null);
+  const pendingRef = React.useRef(pending);
+  pendingRef.current = pending;
   const [streaming, setStreaming] = React.useState(false);
   const [error, setError] = React.useState<{ message: string; code?: string } | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
@@ -85,7 +91,25 @@ export function AgentDock({
   // not exist until the panel has been opened once, and a shortcut that only
   // works after you have already used the thing it opens is not a shortcut.
 
-  React.useEffect(() => () => abortRef.current?.abort(), []);
+  React.useEffect(
+    () => () => {
+      pendingRef.current?.resolve(false);
+      abortRef.current?.abort();
+    },
+    [],
+  );
+
+  const answer = React.useCallback((ok: boolean) => {
+    pendingRef.current?.resolve(ok);
+    setPending(null);
+  }, []);
+
+  const stop = React.useCallback(() => {
+    // An open prompt is answered "no" first, so the gate does not wait on it.
+    pendingRef.current?.resolve(false);
+    setPending(null);
+    abortRef.current?.abort();
+  }, []);
 
   // Only once the panel has been opened, which is the point of the split with
   // `agent-rail.tsx`: a workspace page that never summons the dock pays nothing.
@@ -109,25 +133,28 @@ export function AgentDock({
     // Coalesced like the chat page's own stream: patching per token would
     // re-render the panel a few hundred times for one answer.
     //
-    // `onDelta` hands back the *whole* answer accumulated so far on every
-    // call - `lib/chat/tool-loop.ts` documents `onText` as exactly that - so
-    // `buffer` is replaced, not appended to. Found live: appending turned
-    // every reply into a quadratically duplicated wall of repeated text from
-    // the second streamed chunk onward, in every dock answer.
+    // `onText` hands back the *whole* answer accumulated so far on every
+    // call, so `buffer` is replaced, not appended to. Found live: appending
+    // turned every reply into a quadratically duplicated wall of text.
     let buffer = "";
+    let parts: MessagePart[] = [];
     let timer: ReturnType<typeof setTimeout> | null = null;
     const flush = () => {
       timer = null;
       const text = buffer;
+      const steps = parts;
       setTurns((t) => {
         const next = [...t];
-        next[next.length - 1] = { role: "assistant", content: text };
+        next[next.length - 1] = { role: "assistant", content: text, parts: steps };
         return next;
       });
     };
+    const schedule = () => {
+      if (!timer) timer = setTimeout(flush, 48);
+    };
 
     try {
-      await runSessionTurn(
+      await runAskTurn(
         {
           modelId,
           question,
@@ -138,25 +165,33 @@ export function AgentDock({
           signal: ctrl.signal,
         },
         {
-          onDelta: (text) => {
+          onText: (text) => {
             buffer = text;
-            if (!timer) timer = setTimeout(flush, 48);
+            schedule();
+          },
+          onParts: (p) => {
+            parts = p;
+            schedule();
           },
           onGraph: (ctx) => publishGraph(question, ctx),
           onRun: (run) => setRun(run),
-          onApproval: ({ name, title }) =>
-            window.confirm(
-              `Atlas wants to use "${title}" (${name}), which can write or spend. Allow it?`,
-            ),
+          requestApproval: (req) =>
+            new Promise<boolean>((resolve) => {
+              if (ctrl.signal.aborted) return resolve(false);
+              setPending({ req, resolve });
+            }),
           onError: (message, code) => setError({ message, code }),
         },
       );
     } catch (e) {
+      // Stopped on purpose: what was written so far stays, with no error.
+      if (ctrl.signal.aborted) return;
       const code = e && typeof e === "object" && "code" in e ? String(e.code) : undefined;
       setError({ message: e instanceof Error ? e.message : "That did not go through.", code });
     } finally {
       if (timer) clearTimeout(timer);
       flush();
+      setPending(null);
       setStreaming(false);
       abortRef.current = null;
     }
@@ -236,15 +271,31 @@ export function AgentDock({
                     {t.content}
                   </p>
                 ) : (
-                  <div key={i} className="prose-atlas text-body">
+                  <div key={i}>
+                    {(!!t.parts?.length || (streaming && i === turns.length - 1)) && (
+                      <TurnSteps
+                        parts={t.parts}
+                        streaming={streaming && i === turns.length - 1}
+                        answering={!!t.content}
+                      />
+                    )}
                     {t.content ? (
-                      <Markdown streaming={streaming && i === turns.length - 1}>{t.content}</Markdown>
+                      <div className="prose-atlas text-body">
+                        <Markdown streaming={streaming && i === turns.length - 1}>{t.content}</Markdown>
+                      </div>
                     ) : (
-                      <span className="inline-block h-4 w-1.5 animate-caret-blink bg-action align-middle" />
+                      !t.parts?.length &&
+                      !(streaming && i === turns.length - 1) &&
+                      // The error under the last turn already says why.
+                      !(error && i === turns.length - 1) && (
+                        <p className="text-2xs text-muted-foreground">No answer.</p>
+                      )
                     )}
                   </div>
                 ),
               )}
+
+              {pending && <DockApproval req={pending.req} onAnswer={answer} />}
 
               {error && needsProviderBanner(error.code) && <ProviderBanner />}
               {error && !needsProviderBanner(error.code) && (
@@ -283,7 +334,7 @@ export function AgentDock({
                     type="button"
                     size="icon-sm"
                     variant="secondary"
-                    onClick={() => abortRef.current?.abort()}
+                    onClick={stop}
                     title="Stop"
                   >
                     <Square className="size-3.5" />
@@ -314,6 +365,43 @@ export function AgentDock({
         )}
       </AnimatePresence>
     </>
+  );
+}
+
+/** The gate's question, in the panel: what the call would do and its arguments. */
+function DockApproval({ req, onAnswer }: { req: ApprovalRequest; onAnswer: (ok: boolean) => void }) {
+  const args = React.useMemo(() => {
+    try {
+      return JSON.stringify(JSON.parse(req.args), null, 2);
+    } catch {
+      return req.args;
+    }
+  }, [req.args]);
+  return (
+    <div
+      role="alertdialog"
+      aria-label={`Allow ${req.title}?`}
+      className="rounded-xl border border-border bg-surface-2 p-3"
+    >
+      <p className="flex items-center gap-1.5 text-xs font-medium">
+        <ShieldAlert className="size-3.5 text-action" aria-hidden />
+        Allow {req.title}?
+      </p>
+      <p className="mt-1 text-2xs text-muted-foreground">This can write or spend. It runs only if you allow it.</p>
+      {args && args !== "{}" && (
+        <pre className="mt-2 max-h-32 overflow-auto rounded-lg bg-surface-3 p-2 font-mono text-2xs leading-relaxed">
+          {args}
+        </pre>
+      )}
+      <div className="mt-2.5 flex justify-end gap-1.5">
+        <Button size="sm" variant="ghost" onClick={() => onAnswer(false)}>
+          Decline
+        </Button>
+        <Button size="sm" variant="primary" onClick={() => onAnswer(true)} autoFocus>
+          Allow
+        </Button>
+      </div>
+    </div>
   );
 }
 

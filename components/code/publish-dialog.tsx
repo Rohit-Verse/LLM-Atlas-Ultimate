@@ -37,7 +37,7 @@ const KIND_STYLE: Record<FileChange["kind"], string> = {
  * until the Publish button is pressed. It never writes to the imported branch.
  */
 export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
-  const origin = useCodeStore((s) => s.origin);
+  const origin = useCodeStore((s) => s.project?.github ?? null);
   const running = useCodeStore((s) => s.running);
   const originChanges = useCodeStore((s) => s.originChanges);
   const markPublished = useCodeStore((s) => s.markPublished);
@@ -80,8 +80,8 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
           <DialogHeader>
             <DialogTitle>Publish to GitHub</DialogTitle>
             <DialogDescription>
-              Publishing works for a workspace opened from a GitHub repository. Use Open, then GitHub
-              repository, and the changes you make can be pushed back as a branch and pull request.
+              Publishing works for a project imported from a GitHub repository. Import one from Code
+              projects, and the changes you make can be pushed back as a branch and pull request.
             </DialogDescription>
           </DialogHeader>
         </DialogContent>

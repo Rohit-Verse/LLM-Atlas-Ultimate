@@ -91,19 +91,14 @@ export type { MountEntry };
  * Main thread second, unchanged, so a bundler or a CSP that refuses to construct
  * a worker leaves users with today's behaviour rather than none. `unavailable`
  * last, which `run_python` turns into an honest refusal.
- *
- * Behind `chatPyExecWorker` while it bakes — this changes where model-authored
- * code runs, which is not a change to make silently.
  */
-export async function createExecRuntime(useWorker: boolean): Promise<ExecRuntime> {
-  if (useWorker) {
-    try {
-      const { createWorkerRuntime } = await import("./worker-runtime");
-      const runtime = createWorkerRuntime();
-      if (runtime.kind !== "unavailable") return runtime;
-    } catch {
-      /* fall through to the main thread */
-    }
+export async function createExecRuntime(): Promise<ExecRuntime> {
+  try {
+    const { createWorkerRuntime } = await import("./worker-runtime");
+    const runtime = createWorkerRuntime();
+    if (runtime.kind !== "unavailable") return runtime;
+  } catch {
+    /* fall through to the main thread */
   }
   const { createPyodideRuntime } = await import("./pyodide-runtime");
   return createPyodideRuntime();

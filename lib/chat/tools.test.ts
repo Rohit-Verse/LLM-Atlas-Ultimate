@@ -26,6 +26,8 @@ const ALL: ToolAvailability = {
   hasFoldedContext: true,
   subagents: true,
   atlasTools: true,
+  askUser: true,
+  todos: true,
 };
 /** Every flag off. Written out rather than derived, so adding one fails here. */
 const NONE: ToolAvailability = {
@@ -40,6 +42,8 @@ const NONE: ToolAvailability = {
   hasFoldedContext: false,
   subagents: false,
   atlasTools: false,
+  askUser: false,
+  todos: false,
 };
 const names = (o: Partial<ToolAvailability>) =>
   toolDefsFor({ ...ALL, ...o }).map((d) => d.function.name);
@@ -128,6 +132,8 @@ describe("toolDefsFor", () => {
         hasFoldedContext: false,
         subagents: false,
         atlasTools: false,
+        askUser: false,
+        todos: false,
       }),
     ).toEqual([]);
   });
@@ -1426,31 +1432,66 @@ describe("artifact tool", () => {
   });
 });
 
-describe("web_fetch", () => {
-  it("rides the Web toggle", () => {
-    expect(toolDefsFor({ ...ALL, webSearch: true }).map((d) => d.function.name)).toContain("web_fetch");
-    expect(toolDefsFor({ ...ALL, webSearch: false }).map((d) => d.function.name)).not.toContain("web_fetch");
+describe("web_fetch, ask_user and todo_write", () => {
+  it("rides the web switch, and the other two their own", () => {
+    expect(names({ webSearch: false })).not.toContain("web_fetch");
+    expect(names({ askUser: false })).not.toContain("ask_user");
+    expect(names({ todos: false })).not.toContain("todo_write");
   });
 
-  it("returns the page and a source for the citations strip", async () => {
-    const r = await executeTool("web_fetch", JSON.stringify({ url: "https://e.com/a" }), {
-      fetchPage: async () => ({
-        page: {
-          url: "https://e.com/a", finalUrl: "https://e.com/a", status: 200, title: "A page",
-          contentType: "text/html", text: "Readable body", truncated: false, totalChars: 13,
-        },
-      }),
-    });
-    expect(r.isError).toBeFalsy();
-    expect(r.content).toContain("Readable body");
-    expect(r.sources).toEqual([{ title: "A page", url: "https://e.com/a", snippet: "Readable body" }]);
+  it("reads a long page in parts and cites it", async () => {
+    const content = "x".repeat(2500);
+    const fetchPage = vi.fn(async () => ({ url: "https://e.com/p", title: "P", content }));
+    const first = await executeTool(
+      "web_fetch",
+      JSON.stringify({ url: "https://e.com/p", max_chars: 1000 }),
+      { fetchPage },
+    );
+    expect(first.content).toContain("Characters 0–1000 of 2500");
+    expect(first.content).toContain("start_index 1000");
+    expect(first.sources?.[0].url).toBe("https://e.com/p");
+    const last = await executeTool(
+      "web_fetch",
+      JSON.stringify({ url: "https://e.com/p", start_index: 2000, max_chars: 1000 }),
+      { fetchPage },
+    );
+    expect(last.content).toContain("Characters 2000–2500 of 2500");
+    expect(last.content).not.toContain("more remains");
   });
 
-  it("reports a refused fetch as an error", async () => {
+  it("passes a fetch failure back as an error the model can relay", async () => {
     const r = await executeTool("web_fetch", JSON.stringify({ url: "http://10.0.0.1" }), {
-      fetchPage: async () => ({ error: "That host resolves to a private address." }),
+      fetchPage: async () => ({ error: "That address is on a private or loopback network." }),
     });
     expect(r.isError).toBe(true);
-    expect(r.content).toMatch(/private address/);
+    expect(r.content).toContain("private");
+  });
+
+  it("asks, and returns the answer", async () => {
+    const askUser = vi.fn(async () => "Blue");
+    const r = await executeTool(
+      "ask_user",
+      JSON.stringify({ question: "Which colour?", options: ["Blue", "Red"] }),
+      { askUser },
+    );
+    expect(askUser).toHaveBeenCalledWith({ question: "Which colour?", options: ["Blue", "Red"] });
+    expect(r.content).toBe("The user answered: Blue");
+  });
+
+  it("tells the model to decide when nobody can be asked", async () => {
+    const r = await executeTool("ask_user", JSON.stringify({ question: "Which?" }), {});
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("most reasonable choice");
+  });
+
+  it("hands the whole checklist to the host", async () => {
+    const onTodos = vi.fn();
+    const todos = [
+      { content: "Read the docs", status: "completed" },
+      { content: "Write the answer", status: "in_progress" },
+    ];
+    const r = await executeTool("todo_write", JSON.stringify({ todos }), { onTodos });
+    expect(onTodos).toHaveBeenCalledWith(todos);
+    expect(r.content).toBe("Checklist saved: 1 of 2 done. In progress: Write the answer.");
   });
 });

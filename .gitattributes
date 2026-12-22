@@ -1,0 +1,5 @@
+# Scripts with a shebang must keep LF on every platform: with CRLF the
+# interpreter line reads "node\r", which neither a shell nor vite can run.
+*.mjs text eol=lf
+*.sh text eol=lf
+.husky/* text eol=lf

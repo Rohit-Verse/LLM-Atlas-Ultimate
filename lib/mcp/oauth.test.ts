@@ -1,125 +1,142 @@
-import { describe, expect, it } from "vitest";
+import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
+import "fake-indexeddb/auto";
+import { IDBFactory } from "fake-indexeddb";
 import {
-  authServerMetadataUrls,
-  buildDiscovery,
-  canonicalResource,
-  checkIssuer,
-  chooseRegistration,
-  clientMetadata,
-  parseTokenResponse,
-  parseWwwAuthenticate,
-  protectedResourceMetadataUrls,
-} from "./oauth";
+  connectorRefreshToken,
+  connectorToken,
+  getConnector,
+  resetConnectorDb,
+  saveConnector,
+  updateConnector,
+  type Connector,
+} from "./registry";
+import { resetMasterKeyCache } from "@/lib/crypto/secret-box";
+import { resetIncognito } from "@/lib/chat/incognito";
+import { finishSignIn, freshToken, signOut, startSignIn } from "./oauth";
 
-describe("parseWwwAuthenticate", () => {
-  it("reads quoted and bare params from a Bearer challenge", () => {
+/** A localStorage and a window.location good enough for the flow. */
+function fakeBrowser() {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    get length() {
+      return store.size;
+    },
+    key: (i: number) => [...store.keys()][i] ?? null,
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  });
+  vi.stubGlobal("window", { location: { origin: "https://atlas.test" } });
+  return store;
+}
+
+/** The Atlas sign-in route, answering like a well-behaved MCP sign-in server. */
+function fakeRoute() {
+  const calls: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      calls.push(body);
+      const json =
+        body.op === "discover"
+          ? {
+              authorizationEndpoint: "https://auth.test/authorize",
+              tokenEndpoint: "https://auth.test/token",
+              registrationEndpoint: "https://auth.test/register",
+              resource: "https://mcp.test/mcp",
+              scopes: ["read"],
+            }
+          : body.op === "register"
+            ? { clientId: "client-123" }
+            : {
+                status: 200,
+                body: String(body.form).includes("grant_type=refresh_token")
+                  ? { access_token: "access-2", expires_in: 3600 }
+                  : { access_token: "access-1", refresh_token: "refresh-1", expires_in: 3600 },
+              };
+      return new Response(JSON.stringify(json), { status: 200 });
+    }),
+  );
+  return calls;
+}
+
+let connector: Connector;
+
+beforeEach(async () => {
+  globalThis.indexedDB = new IDBFactory();
+  resetConnectorDb();
+  resetMasterKeyCache();
+  resetIncognito();
+  fakeBrowser();
+  const saved = await saveConnector({ name: "Tracker", url: "https://mcp.test/mcp" });
+  if ("error" in saved) throw new Error(saved.error);
+  connector = saved;
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("connector sign-in", () => {
+  it("discovers, registers, and sends the browser to a PKCE sign-in for this connector", async () => {
+    const calls = fakeRoute();
+    const started = await startSignIn(connector, 'Bearer resource_metadata="https://mcp.test/.well-known/x"');
+    if ("error" in started) throw new Error(started.error);
+    const url = new URL(started.url);
+    expect(url.origin + url.pathname).toBe("https://auth.test/authorize");
+    expect(url.searchParams.get("client_id")).toBe("client-123");
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("resource")).toBe("https://mcp.test/mcp");
+    expect(url.searchParams.get("redirect_uri")).toBe("https://atlas.test/oauth/callback");
+    expect(calls[0]).toMatchObject({ op: "discover", wwwAuthenticate: expect.stringContaining("resource_metadata") });
+    expect((await getConnector(connector.id))?.oauth?.tokenEndpoint).toBe("https://auth.test/token");
+  });
+
+  it("finishes: exchanges the code with the verifier and seals the tokens", async () => {
+    const calls = fakeRoute();
+    const started = await startSignIn(connector);
+    if ("error" in started) throw new Error(started.error);
+    const state = new URL(started.url).searchParams.get("state")!;
+    const done = await finishSignIn(`https://atlas.test/oauth/callback?code=abc&state=${state}`);
+    expect(done).toEqual({ connectorId: connector.id });
+    const form = new URLSearchParams(String(calls.at(-1)!.form));
+    expect(form.get("code")).toBe("abc");
+    expect(form.get("code_verifier")).toBeTruthy();
+    expect(await connectorToken(connector.id)).toBe("access-1");
+    expect(await connectorRefreshToken(connector.id)).toBe("refresh-1");
+  });
+
+  it("refuses a callback it did not start, and a state used twice", async () => {
+    fakeRoute();
+    expect(await finishSignIn("https://atlas.test/oauth/callback?code=abc&state=forged")).toHaveProperty("error");
+    const started = await startSignIn(connector);
+    if ("error" in started) throw new Error(started.error);
+    const state = new URL(started.url).searchParams.get("state")!;
+    const cb = `https://atlas.test/oauth/callback?code=abc&state=${state}`;
+    expect(await finishSignIn(cb)).toEqual({ connectorId: connector.id });
+    expect(await finishSignIn(cb)).toHaveProperty("error");
+  });
+
+  it("relays a refusal from the sign-in page", async () => {
+    fakeRoute();
+    const started = await startSignIn(connector);
+    if ("error" in started) throw new Error(started.error);
+    const state = new URL(started.url).searchParams.get("state")!;
     expect(
-      parseWwwAuthenticate('Bearer realm="mcp", resource_metadata="https://api.x.com/.well-known/oauth-protected-resource/mcp", scope="files:read files:write", error=invalid_token'),
-    ).toEqual({
-      resourceMetadata: "https://api.x.com/.well-known/oauth-protected-resource/mcp",
-      scope: "files:read files:write",
-      error: "invalid_token",
-    });
+      await finishSignIn(`https://atlas.test/oauth/callback?error=access_denied&error_description=Denied&state=${state}`),
+    ).toEqual({ error: "Denied" });
   });
-  it("ignores other schemes and empty headers", () => {
-    expect(parseWwwAuthenticate('Basic realm="x"')).toEqual({});
-    expect(parseWwwAuthenticate(null)).toEqual({});
-  });
-});
 
-describe("discovery URLs", () => {
-  it("protected-resource metadata: path-inserted then root", () => {
-    expect(protectedResourceMetadataUrls("https://x.com/v1/mcp/")).toEqual([
-      "https://x.com/.well-known/oauth-protected-resource/v1/mcp",
-      "https://x.com/.well-known/oauth-protected-resource",
-    ]);
-    expect(protectedResourceMetadataUrls("https://x.com")).toEqual(["https://x.com/.well-known/oauth-protected-resource"]);
-  });
-  it("authorization-server metadata: RFC 8414 then OIDC variants", () => {
-    expect(authServerMetadataUrls("https://auth.x.com")).toEqual([
-      "https://auth.x.com/.well-known/oauth-authorization-server",
-      "https://auth.x.com/.well-known/openid-configuration",
-    ]);
-    expect(authServerMetadataUrls("https://x.com/tenant1")).toEqual([
-      "https://x.com/.well-known/oauth-authorization-server/tenant1",
-      "https://x.com/.well-known/openid-configuration/tenant1",
-      "https://x.com/tenant1/.well-known/openid-configuration",
-    ]);
-  });
-});
-
-const AS = {
-  issuer: "https://auth.x.com",
-  authorization_endpoint: "https://auth.x.com/authorize",
-  token_endpoint: "https://auth.x.com/token",
-  registration_endpoint: "https://auth.x.com/register",
-  code_challenge_methods_supported: ["S256"],
-};
-
-describe("buildDiscovery", () => {
-  it("combines metadata, preferring the challenge's scope and the PRM resource", () => {
-    const d = buildDiscovery(
-      "https://x.com/mcp",
-      { resource: "https://x.com/mcp", authorization_servers: ["https://auth.x.com"], scopes_supported: ["a", "b"] },
-      AS,
-      "https://auth.x.com/",
-      "a",
-    );
-    expect(d).toEqual({
-      resource: "https://x.com/mcp",
-      issuer: "https://auth.x.com",
-      authorizationEndpoint: "https://auth.x.com/authorize",
-      tokenEndpoint: "https://auth.x.com/token",
-      registrationEndpoint: "https://auth.x.com/register",
-      scope: "a",
-      cimdSupported: false,
-      issParameterSupported: false,
-    });
-  });
-  it("refuses an issuer mismatch and a server without S256", () => {
-    expect(buildDiscovery("https://x.com/mcp", null, { ...AS, issuer: "https://evil.com" }, "https://auth.x.com")).toHaveProperty("error");
-    expect(buildDiscovery("https://x.com/mcp", null, { ...AS, code_challenge_methods_supported: ["plain"] }, "https://auth.x.com")).toHaveProperty("error");
-  });
-  it("canonicalises the resource", () => {
-    expect(canonicalResource("https://x.com/#frag")).toBe("https://x.com");
-    expect(canonicalResource("https://x.com/mcp")).toBe("https://x.com/mcp");
-  });
-});
-
-describe("chooseRegistration", () => {
-  it("uses CIMD only on a public https origin, then DCR, then manual", () => {
-    expect(chooseRegistration({ cimdSupported: true, registrationEndpoint: "r" }, "https://atlas.example")).toBe("cimd");
-    expect(chooseRegistration({ cimdSupported: true, registrationEndpoint: "r" }, "http://localhost:3000")).toBe("dcr");
-    expect(chooseRegistration({ cimdSupported: true }, "https://localhost:3000")).toBe("manual");
-    expect(chooseRegistration({ cimdSupported: false }, "https://atlas.example")).toBe("manual");
-  });
-  it("registers as a public client with the callback", () => {
-    expect(clientMetadata("https://atlas.example/")).toMatchObject({
-      redirect_uris: ["https://atlas.example/connectors/callback"],
-      token_endpoint_auth_method: "none",
-    });
-  });
-});
-
-describe("parseTokenResponse", () => {
-  it("parses and computes expiry", () => {
-    expect(parseTokenResponse({ access_token: "a", token_type: "Bearer", expires_in: 3600, refresh_token: "r" }, 1000)).toEqual({
-      accessToken: "a",
-      refreshToken: "r",
-      expiresAt: 1000 + 3_600_000,
-    });
-  });
-  it("relays an OAuth error and refuses non-bearer tokens", () => {
-    expect(parseTokenResponse({ error: "invalid_grant", error_description: "Code expired" })).toEqual({ error: "Code expired" });
-    expect(parseTokenResponse({ access_token: "a", token_type: "mac" })).toHaveProperty("error");
-  });
-});
-
-describe("checkIssuer (RFC 9207)", () => {
-  it("accepts a match, refuses a mismatch, and enforces presence when advertised", () => {
-    expect(checkIssuer("https://a/cb?code=1&iss=https%3A%2F%2Fauth.x.com%2F", "https://auth.x.com", true)).toBeNull();
-    expect(checkIssuer("https://a/cb?code=1&iss=https%3A%2F%2Fevil.com", "https://auth.x.com", false)).toMatch(/different issuer/);
-    expect(checkIssuer("https://a/cb?code=1", "https://auth.x.com", true)).toMatch(/missing/);
-    expect(checkIssuer("https://a/cb?code=1", "https://auth.x.com", false)).toBeNull();
+  it("refreshes an expired token before using it, and signs out cleanly", async () => {
+    fakeRoute();
+    const started = await startSignIn(connector);
+    if ("error" in started) throw new Error(started.error);
+    const state = new URL(started.url).searchParams.get("state")!;
+    await finishSignIn(`https://atlas.test/oauth/callback?code=abc&state=${state}`);
+    await updateConnector(connector.id, { expiresAt: Date.now() - 1000 });
+    expect(await freshToken((await getConnector(connector.id))!)).toBe("access-2");
+    // The refresh token was not rotated, so the old one is kept.
+    expect(await connectorRefreshToken(connector.id)).toBe("refresh-1");
+    await signOut((await getConnector(connector.id))!);
+    expect(await connectorToken(connector.id)).toBeUndefined();
+    expect((await getConnector(connector.id))?.tools).toEqual([]);
   });
 });

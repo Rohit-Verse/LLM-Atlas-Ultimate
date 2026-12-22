@@ -98,7 +98,7 @@ export function debugProtocol(
   const lines = [
     frames.length
       ? `Stack frames to open FIRST (read these files at these lines):\n${describeFrames(frames)}`
-      : "No stack frames detected — reproduce the failure with run_command first and read its output.",
+      : "No stack frames detected — reproduce the failure with bash first and read its output.",
     `Escalation level ${attempt + 1}: ${STRATEGY_GUIDANCE[strategy]}`,
     `Then: fix, re-run the failing command yourself, and check the NEIGHBORING tests too (run the full suite, not just the failing case).`,
   ];

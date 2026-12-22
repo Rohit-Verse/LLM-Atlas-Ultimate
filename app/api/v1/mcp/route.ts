@@ -121,6 +121,10 @@ export async function POST(req: NextRequest) {
       status: upstream.status,
       contentType,
       sessionId: upstream.headers.get("mcp-session-id") ?? undefined,
+      // Relayed on a 401: it names where the connector's sign-in metadata
+      // lives (MCP authorization, RFC 9728). Not a credential.
+      wwwAuthenticate:
+        upstream.status === 401 ? (upstream.headers.get("www-authenticate") ?? undefined) : undefined,
       body: text,
     });
   } catch (e) {

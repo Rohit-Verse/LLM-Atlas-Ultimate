@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Plus, Trash2, ShieldCheck, Webhook, FlaskConical } from "lucide-react";
+import { Plus, Trash2, ShieldCheck, Webhook, FlaskConical, ScanSearch } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -15,15 +15,20 @@ import { Switch } from "@/components/ui/switch";
 import { useCodeStore } from "@/lib/store/code-store";
 import { useFlagsStore } from "@/lib/store/flags-store";
 import { FLAG_DEFS, FLAG_IDS } from "@/lib/flags";
+import { ModelPicker } from "@/components/catalog/model-picker";
 import {
   POLICY_TOOLS,
   describeHook,
   type PolicyDecision,
   type Hook,
-} from "@/lib/code/policy";
+} from "@/lib/code/engine/permissions";
 import { cn } from "@/lib/utils";
+import { ConfigExtensions } from "@/components/code/config-extensions";
 
-const DECISION_STYLE: Record<PolicyDecision, string> = {
+type Choice = PolicyDecision | "mode";
+
+const DECISION_STYLE: Record<Choice, string> = {
+  mode: "text-foreground",
   allow: "text-success",
   ask: "text-amber",
   deny: "text-danger",
@@ -33,12 +38,12 @@ function Segmented({
   value,
   onChange,
 }: {
-  value: PolicyDecision;
-  onChange: (d: PolicyDecision) => void;
+  value: Choice;
+  onChange: (d: Choice) => void;
 }) {
   return (
     <div className="flex shrink-0 overflow-hidden rounded-lg border border-border">
-      {(["allow", "ask", "deny"] as const).map((d) => (
+      {(["mode", "allow", "ask", "deny"] as const).map((d) => (
         <button
           key={d}
           onClick={() => onChange(d)}
@@ -49,7 +54,7 @@ function Segmented({
               : "text-muted-foreground hover:bg-surface-2",
           )}
         >
-          {d}
+          {d === "mode" ? "Mode" : d}
         </button>
       ))}
     </div>
@@ -76,6 +81,12 @@ export function ConfigDialog({
   const setToolDecision = useCodeStore((s) => s.setToolDecision);
   const setHooks = useCodeStore((s) => s.setHooks);
   const setCostCeiling = useCodeStore((s) => s.setCostCeiling);
+  const verify = useCodeStore((s) => s.verify);
+  const review = useCodeStore((s) => s.review);
+  const reviewerModelId = useCodeStore((s) => s.reviewerModelId);
+  const setVerify = useCodeStore((s) => s.setVerify);
+  const setReview = useCodeStore((s) => s.setReview);
+  const setReviewerModelId = useCodeStore((s) => s.setReviewerModelId);
 
   const [event, setEvent] = React.useState<"pre" | "post">("post");
   const [toolMatch, setToolMatch] = React.useState("write_file|edit_file");
@@ -100,11 +111,58 @@ export function ConfigDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Agent configuration</DialogTitle>
+          <DialogTitle>Agent settings</DialogTitle>
           <DialogDescription>
-            Per-tool permissions and hooks — enforced on every tool call the agent makes.
+            Checks, review, per-tool permissions and hooks. They apply to every call the agent makes.
           </DialogDescription>
         </DialogHeader>
+
+        <section>
+          <h3 className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <ScanSearch className="size-3.5" /> Checks and review
+          </h3>
+          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
+            <div className="flex items-center justify-between gap-3 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-xs">Run the project’s checks after each change</p>
+                <p className="text-2xs text-muted-foreground">
+                  Its own test, lint, typecheck and build scripts. A failure goes back to the agent to fix, twice at most.
+                </p>
+              </div>
+              <Switch checked={verify} onCheckedChange={setVerify} />
+            </div>
+            <div className="flex items-center justify-between gap-3 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-xs">Review the diff when the agent finishes</p>
+                <p className="text-2xs text-muted-foreground">A read-only reviewer with a fresh context reads the real diff.</p>
+              </div>
+              <Switch checked={review} onCheckedChange={setReview} />
+            </div>
+            {review && (
+              <div className="flex items-center justify-between gap-3 px-3 py-2">
+                <p className="text-xs">Reviewer model</p>
+                <div className="flex items-center gap-1.5">
+                  <ModelPicker
+                    value={reviewerModelId}
+                    onChange={setReviewerModelId}
+                    require={{ tools: true }}
+                    className="h-8 max-w-[13rem] text-xs"
+                  />
+                  {reviewerModelId && (
+                    <Button size="sm" variant="ghost" onClick={() => setReviewerModelId("")}>
+                      Same as agent
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+          {review && !reviewerModelId && (
+            <p className="mt-1.5 text-2xs text-muted-foreground">
+              The agent’s own model reviews. A different model catches different mistakes.
+            </p>
+          )}
+        </section>
 
         {/* Tool permissions */}
         <section>
@@ -116,15 +174,39 @@ export function ConfigDialog({
               <div key={tool} className="flex items-center justify-between gap-3 px-3 py-2">
                 <code className="text-xs">{tool}</code>
                 <Segmented
-                  value={toolPolicy[tool] ?? "allow"}
-                  onChange={(d) => setToolDecision(tool, d)}
+                  value={toolPolicy[tool] ?? "mode"}
+                  onChange={(d) => setToolDecision(tool, d === "mode" ? null : d)}
                 />
               </div>
             ))}
           </div>
+          {Object.keys(toolPolicy).some((k) => k.startsWith("bash(")) && (
+            <div className="mt-2 divide-y divide-border overflow-hidden rounded-xl border border-border">
+              {Object.entries(toolPolicy)
+                .filter(([k]) => k.startsWith("bash("))
+                .map(([rule, d]) => (
+                  <div key={rule} className="flex items-center justify-between gap-3 px-3 py-1.5">
+                    <code className="truncate text-xs">{rule.endsWith(":*)") ? `${rule.slice(5, -3)} …` : rule.slice(5, -1)}</code>
+                    <span className="flex items-center gap-2">
+                      <span className={cn("text-2xs capitalize", DECISION_STYLE[d])}>{d}</span>
+                      <button
+                        onClick={() => setToolDecision(rule, null)}
+                        className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-danger"
+                        title="Remove rule"
+                        aria-label={`Remove the rule for ${rule}`}
+                      >
+                        <Trash2 className="size-3" />
+                      </button>
+                    </span>
+                  </div>
+                ))}
+            </div>
+          )}
           <p className="mt-1.5 text-2xs text-muted-foreground">
-            <span className="text-amber">ask</span> pauses the run for your approval;{" "}
-            <span className="text-danger">deny</span> refuses the call and tells the agent why.
+            Command rules come from &ldquo;Always allow&rdquo; on a command: they cover that command with any arguments.{" "}
+            <span className="text-foreground">Mode</span> follows the permission mode chosen in the composer;{" "}
+            <span className="text-amber">ask</span> pauses for your approval; <span className="text-danger">deny</span> refuses
+            the call and tells the agent why. Plan mode refuses edits whatever is set here.
           </p>
         </section>
 
@@ -218,13 +300,15 @@ export function ConfigDialog({
           </div>
         </section>
 
+        <ConfigExtensions onClose={() => onOpenChange(false)} />
+
         {/* Cost guard (A.5) */}
         <section>
           <h3 className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
             <ShieldCheck className="size-3.5" /> Cost ceiling
           </h3>
           <div className="flex items-center gap-2 rounded-xl border border-border px-3 py-2">
-            <span className="text-xs text-muted-foreground">Abort a run past</span>
+            <span className="text-xs text-muted-foreground">Stop a turn past</span>
             <span className="text-xs">$</span>
             <Input
               type="number"
@@ -236,7 +320,7 @@ export function ConfigDialog({
               className="h-7 w-24 text-xs"
             />
             <span className="text-2xs text-muted-foreground">
-              Subagents inherit the same ceiling.
+              Sub-agents and the reviewer count toward it.
             </span>
           </div>
         </section>

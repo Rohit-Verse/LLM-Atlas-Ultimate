@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { runSessionTurn, type SessionTurn } from "@/lib/orchestra/session";
+import { runAskTurn, type AskTurn } from "@/lib/agent/ask-turn";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
 import { DEFAULT_VAD, initVad, levelOf, processFrame, type VadState } from "@/lib/voice/vad";
 import {
@@ -90,7 +90,26 @@ const FFT_SIZE = 1024;
  */
 const AUTO_APPROVE = new Set(["atlas_open"]);
 
+/**
+ * Runs one spoken turn and streams the answer back.
+ *
+ * Pluggable so the same voice session can talk through the Ask-Atlas dock's
+ * runner (the default) or through the chat page, where each spoken turn is an
+ * ordinary message in the conversation on screen.
+ */
+export type VoiceTurnRunner = (
+  input: { question: string; history: AskTurn[]; signal: AbortSignal },
+  cb: {
+    /** The whole answer so far, not the increment. */
+    onDelta: (whole: string) => void;
+    onApproval: (req: { name: string; title: string }) => Promise<boolean>;
+    onError: (message: string) => void;
+  },
+) => Promise<void>;
+
 export interface VoiceSessionOptions {
+  /** How a turn is run. Absent: the dock's runner, below. */
+  runTurn?: VoiceTurnRunner;
   modelId: string;
   openRouterKey?: string;
   atlas?: AtlasToolPorts;
@@ -138,7 +157,7 @@ export interface VoiceSessionApi {
   /** What is being heard right now, before it is committed. */
   partial: string;
   /** The conversation so far. */
-  turns: SessionTurn[];
+  turns: AskTurn[];
   /** Set when the session stopped for a reason worth showing. */
   note?: string;
   listening: boolean;
@@ -204,7 +223,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
 
   const [state, setState] = React.useState<VoiceState>(initVoice);
   const [level, setLevel] = React.useState(0);
-  const [turns, setTurns] = React.useState<SessionTurn[]>([]);
+  const [turns, setTurns] = React.useState<AskTurn[]>([]);
   const [chip, setChip] = React.useState<string | null>(null);
   const [spokenNow, setSpokenNow] = React.useState<SpokenNow | null>(null);
 
@@ -248,7 +267,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
   const voicesRef = React.useRef<SpeechSynthesisVoice[]>([]);
   /** Resolves the promise `onApproval` handed to the tool loop. */
   const confirmRef = React.useRef<((ok: boolean) => void) | null>(null);
-  const turnsRef = React.useRef<SessionTurn[]>([]);
+  const turnsRef = React.useRef<AskTurn[]>([]);
   turnsRef.current = turns;
 
   // --- speaking ------------------------------------------------------------
@@ -376,21 +395,32 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
         }
       }, 350);
 
+      const run: VoiceTurnRunner =
+        optsRef.current.runTurn ??
+        ((input, cb) =>
+          runAskTurn(
+            {
+              modelId: optsRef.current.modelId,
+              question: input.question,
+              history: input.history,
+              surface: optsRef.current.surface,
+              // Voice is a different mode, not a wrapper around the text one:
+              // an answer built for the eye is unusable read aloud, and no
+              // amount of post-processing fixes an answer shaped wrong.
+              systemExtra: VOICE_PROMPT,
+              atlas: optsRef.current.atlas,
+              openRouterKey: optsRef.current.openRouterKey,
+              signal: input.signal,
+            },
+            {
+              onText: cb.onDelta,
+              requestApproval: ({ name, title }) => cb.onApproval({ name, title }),
+              onError: (message) => cb.onError(message),
+            },
+          ).then(() => undefined));
       try {
-        await runSessionTurn(
-          {
-            modelId: optsRef.current.modelId,
-            question: text,
-            history,
-            surface: optsRef.current.surface,
-            // Voice is a different mode, not a wrapper around the text one: an
-            // answer built for the eye is unusable read aloud, and no amount of
-            // post-processing fixes an answer shaped wrong to begin with.
-            systemExtra: VOICE_PROMPT,
-            atlas: optsRef.current.atlas,
-            openRouterKey: optsRef.current.openRouterKey,
-            signal: ctrl.signal,
-          },
+        await run(
+          { question: text, history, signal: ctrl.signal },
           {
             onDelta: (whole) => {
               if (epoch !== epochRef.current) return;

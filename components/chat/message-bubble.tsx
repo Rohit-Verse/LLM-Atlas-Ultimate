@@ -12,6 +12,7 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Code2,
+  AlertTriangle,
   Copy,
   Download,
   GitFork,
@@ -20,17 +21,19 @@ import {
   Pencil,
   Pin,
   RefreshCw,
+  Scale,
   Table2,
   User,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import { AtlasMark } from "@/components/brand/logo";
-import { Markdown } from "@/components/markdown";
-import { ActivityTimeline } from "@/components/chat/activity-timeline";
+import { Markdown, StreamingMarkdown } from "@/components/markdown";
+import { TurnSteps } from "@/components/chat/turn/turn-steps";
+import { TodoList } from "@/components/chat/turn/todo-list";
+import { MemoryProposals } from "@/components/chat/turn/memory-proposals";
 import { BudgetStop } from "@/components/chat/budget-stop";
 import { FileChips } from "@/components/chat/file-chips";
-import { buildRun } from "@/lib/chat/run-model";
 import { Sources } from "@/components/chat/sources";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { extractArtifact, stripArtifactBlock } from "@/components/chat/artifact-panel";
@@ -69,7 +72,10 @@ export const MessageBubble = React.memo(function MessageBubble({
   onFork,
   onContinue,
   onOpenSettings,
+  onResume,
+  onSecondOpinion,
   conversationId,
+  toolOutput,
 }: {
   message: ChatMessage;
   modelName: string;
@@ -87,8 +93,17 @@ export const MessageBubble = React.memo(function MessageBubble({
   /** Resume a build that stopped at a budget. */
   onContinue?: (id: string) => void;
   onOpenSettings?: () => void;
+  /**
+   * Pick up a reply that was cut off (tab closed, page reloaded). Only passed
+   * for the newest reply, where carrying on still makes sense.
+   */
+  onResume?: (id: string) => void;
+  /** Hand this answer to another model for review. */
+  onSecondOpinion?: (id: string, modelId: string) => void;
   /** Needed to read produced files back out of the blob store. */
   conversationId?: string | null;
+  /** Live output of this turn's streaming tools, by call id. */
+  toolOutput?: Record<string, string>;
 }) {
   const isUser = message.role === "user";
   // The artifact is shown as a card and previewed in the panel, so its source is
@@ -157,6 +172,11 @@ export const MessageBubble = React.memo(function MessageBubble({
       >
         <div className="mb-1 flex items-center gap-2 text-2xs text-muted-foreground">
           <span>{isUser ? "You" : message.model ? getModelById(message.model)?.name ?? modelName : modelName}</span>
+          {message.secondOpinionOf && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5">
+              <Scale className="size-3" aria-hidden /> Second opinion
+            </span>
+          )}
           {message.pinned && <Pin className="size-3 text-amber" />}
           {siblingCount > 1 && (
             <span className="inline-flex items-center gap-0.5 rounded-md border border-border px-1 py-0.5">
@@ -187,9 +207,6 @@ export const MessageBubble = React.memo(function MessageBubble({
           )}
         </div>
 
-        {/* Sources (web search) */}
-        {message.sources && message.sources.length > 0 && <Sources sources={message.sources} />}
-
         {/* Attachments the user added — chips. */}
         {attachedChips.length > 0 && (
           <div className={cn("mb-1.5 flex flex-wrap gap-1.5", isUser && "justify-end")}>
@@ -203,22 +220,29 @@ export const MessageBubble = React.memo(function MessageBubble({
             at size rather than as a chip the user has to open. */}
         {generatedImages.length > 0 && <GeneratedImages images={generatedImages} />}
 
-        {/* Everything the turn did, folded into one collapsed row: thinking,
-            each tool call, resumed output, and any runtime error the artifact
-            reported. It used to be one bordered card per item, all expanded. */}
+        {/* Everything the turn did before its answer, in order: open while it
+            works, one summary line once the answer starts. */}
         {!isUser && (
-          <ActivityTimeline
+          <TurnSteps
             reasoning={message.reasoning}
             toolCalls={message.toolCalls}
+            parts={message.parts}
             continuations={message.continuations}
             truncated={message.truncated}
             artifactErrors={message.artifactErrors}
             capabilityDowngrade={message.capabilityNote}
             recovered={message.recoveryNote}
-            streaming={streaming && !message.content}
+            streaming={streaming}
+            answering={!!body}
             defaultOpen={detailedActivity}
+            toolOutput={toolOutput}
           />
         )}
+
+        {/* The model's own checklist, as it last wrote it. */}
+        {!isUser && message.todos?.length ? (
+          <TodoList todos={message.todos} live={streaming} />
+        ) : null}
 
         {/* Body / editor */}
         {isUser && editing ? (
@@ -283,18 +307,25 @@ export const MessageBubble = React.memo(function MessageBubble({
               ) : view.presentation === "user" ? (
                 <p className="whitespace-pre-wrap break-words">{message.content || "​"}</p>
               ) : view.presentation === "answer" ? (
-                <Markdown streaming={streaming}>{body}</Markdown>
-              ) : (
-                // Three dots for forty seconds reads as hung. During an agentic
-                // turn the bubble is empty for the whole run, so it says what is
-                // happening instead of implying nothing is.
-                <LiveStatus message={message} />
-              )}
+                // Only the tail re-parses while streaming; see `StreamingMarkdown`.
+                streaming ? (
+                  <StreamingMarkdown citations={message.sources}>{body}</StreamingMarkdown>
+                ) : (
+                  <Markdown citations={message.sources}>{body}</Markdown>
+                )
+              ) : // Nothing here while the reply has no text yet: `TurnSteps` above
+              // already says what the turn is doing, step by step.
+              null}
               {view.showsCaret && (
                 <span className="ml-0.5 inline-block h-4 w-1.5 animate-caret-blink bg-action align-text-bottom" />
               )}
             </div>
           )
+        )}
+
+        {/* The references, after the text that cites them. */}
+        {!isUser && message.sources && message.sources.length > 0 && view.showsDeliverables && (
+          <Sources sources={message.sources} />
         )}
 
         {/* What the turn actually produced. A generated spreadsheet that exists
@@ -303,6 +334,32 @@ export const MessageBubble = React.memo(function MessageBubble({
         {!isUser && conversationId && message.producedFiles?.length ? (
           <FileChips conversationId={conversationId} files={message.producedFiles} />
         ) : null}
+
+        {!isUser && !streaming && message.memoryProposals?.length ? (
+          <MemoryProposals messageId={message.id} facts={message.memoryProposals} />
+        ) : null}
+
+        {/* Saved mid-reply and never finished: the tab was closed or the page
+            reloaded while it was being written. Said plainly, so a partial
+            answer is not read as a complete one. */}
+        {!isUser && message.streamState === "streaming" && !streaming && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-warning">
+            <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+            <span>This reply was interrupted before it finished.</span>
+            {onResume ? (
+              <button
+                type="button"
+                disabled={!canAct}
+                onClick={() => onResume(message.id)}
+                className="rounded-md border border-border px-2 py-0.5 font-medium text-foreground transition-colors hover:border-action/50 hover:text-action disabled:opacity-50"
+              >
+                Resume
+              </button>
+            ) : (
+              <span className="text-muted-foreground">Retry to run it again.</span>
+            )}
+          </div>
+        )}
 
         {/* The turn ran out of budget before it ran out of work. A control, not
             a sentence: "ask again to continue" made carrying on something the
@@ -389,6 +446,11 @@ export const MessageBubble = React.memo(function MessageBubble({
                       onRegenerate={(modelId) => onRegenerate(message.id, modelId)}
                     />
                   )}
+                  {canAct && onSecondOpinion && !message.error && message.content.trim() && (
+                    <SecondOpinionControl
+                      onPick={(modelId) => onSecondOpinion(message.id, modelId)}
+                    />
+                  )}
                   <ActionBtn onClick={() => onPin(message.id, !!message.pinned)}>
                     <Pin className="size-3.5" /> Pin
                   </ActionBtn>
@@ -462,6 +524,31 @@ export function RegenControl({ onRegenerate }: { onRegenerate: (modelId?: string
         </PopoverContent>
       </Popover>
     </div>
+  );
+}
+
+/** Pick a model to review this answer. */
+export function SecondOpinionControl({ onPick }: { onPick: (modelId: string) => void }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-2xs text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+          title="Ask another model to review this answer"
+        >
+          <Scale className="size-3.5" /> Second opinion
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[min(26rem,calc(100vw-2rem))] p-0">
+        <ModelList
+          selected={NO_SELECTION}
+          onPick={onPick}
+          onAfterPick={() => setOpen(false)}
+          placeholder="Second opinion from…"
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -614,32 +701,5 @@ function FailureNotice({ text }: { text: string }) {
         </div>
       </div>
     </div>
-  );
-}
-
-function LiveStatus({ message }: { message: ChatMessage }) {
-  const headline = React.useMemo(
-    () =>
-      buildRun({
-        toolCalls: message.toolCalls,
-        reasoning: message.reasoning,
-        streaming: true,
-      }).headline,
-    [message.toolCalls, message.reasoning],
-  );
-
-  return (
-    <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-      <span className="inline-flex gap-1">
-        {[0, 1, 2].map((i) => (
-          <span
-            key={i}
-            className="size-1.5 animate-pulse-dot rounded-full bg-muted-foreground/60"
-            style={{ animationDelay: `${i * 0.18}s` }}
-          />
-        ))}
-      </span>
-      {headline && headline !== "Working…" && <span className="min-w-0 truncate">{headline}</span>}
-    </span>
   );
 }

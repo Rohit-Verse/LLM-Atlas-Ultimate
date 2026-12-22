@@ -202,7 +202,7 @@ export function foldFingerprint(messages: ChatMessage[]): string {
  * it from whatever currently carries `folded` means the only thing that has to
  * survive a reload is one boolean per message.
  *
- * This is the **fallback**. When `longContext` is on, a model writes a real
+ * This is the **fallback**. Once a fold lands, a model writes a real
  * summary and `applyFold` prefers it. The two headers are worded differently on
  * purpose: this one says outright that it is a mechanical excerpt, so the model
  * is never left to guess whether it is reading a summary of the earlier turns or

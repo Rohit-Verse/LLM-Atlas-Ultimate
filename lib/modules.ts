@@ -47,9 +47,9 @@ export const MODULES: ModuleDef[] = [
     id: "chat",
     label: "Chat",
     name: "Atlas Chat",
-    tagline: "Premium chat over any model",
+    tagline: "Chat with any model, free ones included",
     description:
-      "A Claude-chat-class conversational interface over any model, with artifacts, tools, MCP, and persistent memory.",
+      "Conversations with any model: web search, code execution, artifacts, connectors (MCP), memory and voice, with every step shown as it happens.",
     href: "/chat",
     icon: MessagesSquare,
     group: "Build",
@@ -63,7 +63,7 @@ export const MODULES: ModuleDef[] = [
     name: "Atlas Code",
     tagline: "Agentic coding workspace",
     description:
-      "An editor + terminal + agent that plans, edits, runs, and verifies code in a sandbox — with a live Atlas Brain trace.",
+      "Projects with an editor, terminal and preview, and an agent that edits, runs and checks the code, in a browser sandbox or a folder on your computer.",
     href: "/code",
     icon: SquareTerminal,
     group: "Build",

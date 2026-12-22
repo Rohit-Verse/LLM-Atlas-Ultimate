@@ -15,7 +15,7 @@ import { append, endRun, type OrchestraRun } from "./trace";
  *
  * Pure of React and of storage. Everything that touches the world arrives
  * through `OrchestraPorts`, so the whole loop is testable with fakes - the same
- * seam `TaskPorts` uses in `lib/engine/ports.ts`.
+ * seam `CodeTurnPorts` uses in `lib/code/engine/turn.ts`.
  */
 
 export interface AgentTask {

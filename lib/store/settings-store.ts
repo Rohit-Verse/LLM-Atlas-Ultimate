@@ -181,7 +181,7 @@ interface SettingsState {
    * failure - an assistant inside a model catalog that answers "what does this
    * cost" from recollection, about a catalog that changes weekly.
    *
-   * `lib/orchestra/session.ts` already defaults them on for the Ask Atlas dock,
+   * `lib/agent/ask-turn.ts` already defaults them on for the Ask Atlas dock,
    * so off here would have meant the same question getting a worse answer on
    * the page built for asking it.
    */
@@ -238,7 +238,8 @@ export const useSettingsStore = create<SettingsState>()(
       agenticMode: "auto",
       seenAutoBuild: false,
       autoContinueRounds: 0,
-      codeExecution: false,
+      // On: the interpreter loads only when a turn actually runs code.
+      codeExecution: true,
       detailedActivity: false,
       autoVerifyArtifacts: true,
       autoRepairAttempts: 1,
@@ -255,7 +256,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: "atlas-chat-settings",
-      version: 1,
+      version: 2,
       /**
        * `buildMode: boolean` became `agenticMode`.
        *
@@ -270,6 +271,9 @@ export const useSettingsStore = create<SettingsState>()(
           s.agenticMode = s.buildMode === true ? "always" : "auto";
         }
         delete s.buildMode;
+        // Code execution sat behind a feature flag that was off, so the switch
+        // did nothing for anyone; it is switched on once, with the feature.
+        if (version < 2) s.codeExecution = true;
         return s as unknown as SettingsState;
       },
     },

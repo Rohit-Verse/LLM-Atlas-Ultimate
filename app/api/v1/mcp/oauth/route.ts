@@ -1,142 +1,168 @@
+import { lookup } from "node:dns/promises";
 import { NextRequest } from "next/server";
-import { json, safeFetch } from "@/lib/mcp/safe-fetch";
+import { addressesArePublic, guardConnectorUrl } from "@/lib/mcp/url-guard";
 import {
-  authServerMetadata,
-  authServerMetadataUrls,
-  buildDiscovery,
-  clientMetadata,
-  parseTokenResponse,
-  parseWwwAuthenticate,
-  protectedResourceMetadata,
-  protectedResourceMetadataUrls,
-  type ProtectedResourceMetadata,
-} from "@/lib/mcp/oauth";
-import { initializeRequest, MCP_PROTOCOL_VERSION } from "@/lib/mcp/protocol";
+  authServerMetadataCandidates,
+  defaultAuthServer,
+  parseAuthServerMetadata,
+  parseResourceMetadata,
+  protectedResourceCandidates,
+  registrationRequest,
+  resourceMetadataUrlFrom,
+  type AuthServer,
+} from "@/lib/mcp/oauth-meta";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * The server half of connector sign-in (MCP authorization). Stateless: every
- * secret it handles (authorization code, PKCE verifier, tokens) passes through
- * once and is never stored or logged. Every outbound URL goes through
- * safeFetch's SSRF guard.
+ * The server half of connector sign-in: discovery, client registration and the
+ * token exchange.
  *
- *  - `discover`  { serverUrl } → OAuthDiscovery
- *  - `register`  { registrationEndpoint, origin } → { clientId }   (RFC 7591)
- *  - `token`     { tokenEndpoint, form } → Tokens                  (code or refresh)
+ * Server-side because sign-in servers rarely allow cross-origin calls to their
+ * metadata and token endpoints. That makes this an outbound-request primitive,
+ * so every URL — including ones named inside fetched documents — passes the same
+ * guard as the connector proxy: https only, no private or local hosts, every
+ * DNS answer public, no redirects followed, a short timeout and a size cap.
+ *
+ * Nothing is stored. The authorization code arrives from the browser, the
+ * tokens go straight back to it, and the browser seals them.
  */
 
-function fail(error: string, status = 400) {
+const TIMEOUT_MS = 15_000;
+const MAX_BYTES = 256 * 1024;
+
+function bad(error: string, status = 400) {
   return Response.json({ error }, { status });
 }
 
-async function discover(serverUrl: string) {
-  // 1. Probe the server unauthenticated; a compliant one answers 401 with a
-  //    pointer to its protected-resource metadata.
-  let challenge: ReturnType<typeof parseWwwAuthenticate> = {};
-  const probe = await safeFetch(serverUrl, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      "mcp-protocol-version": MCP_PROTOCOL_VERSION,
-    },
-    body: JSON.stringify(initializeRequest()),
-  });
-  if ("error" in probe) return fail(probe.error, 502);
-  if (probe.status !== 401 && probe.status !== 403) {
-    return fail(probe.status < 400 ? "This connector does not require sign-in." : `The connector answered HTTP ${probe.status}.`, 409);
-  }
-  challenge = parseWwwAuthenticate(probe.headers.get("www-authenticate"));
-
-  // 2. Protected-resource metadata: the advertised URL, else the well-known ones.
-  let prm: ProtectedResourceMetadata | null = null;
-  const prmUrls = challenge.resourceMetadata ? [challenge.resourceMetadata] : protectedResourceMetadataUrls(serverUrl);
-  for (const u of prmUrls) {
-    const r = await safeFetch(u);
-    if ("error" in r || r.status !== 200) continue;
-    const parsed = protectedResourceMetadata.safeParse(json(r.text));
-    if (parsed.success) {
-      prm = parsed.data;
-      break;
-    }
-  }
-  // Pre-2025-06 servers had no PRM and served AS metadata from their own origin.
-  const issuer = prm?.authorization_servers[0] ?? new URL(serverUrl).origin;
-
-  // 3. Authorization-server metadata, RFC 8414 then OIDC.
-  for (const u of authServerMetadataUrls(issuer)) {
-    const r = await safeFetch(u);
-    if ("error" in r || r.status !== 200) continue;
-    const parsed = authServerMetadata.safeParse(json(r.text));
-    if (!parsed.success) continue;
-    const d = buildDiscovery(serverUrl, prm, parsed.data, issuer, challenge.scope);
-    return "error" in d ? fail(d.error, 502) : Response.json(d);
-  }
-  return fail("Could not find the connector's authorization server metadata.", 502);
-}
-
-async function register(registrationEndpoint: string, origin: string) {
-  const r = await safeFetch(registrationEndpoint, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(clientMetadata(origin)),
-  });
-  if ("error" in r) return fail(r.error, 502);
-  const body = json(r.text) as { client_id?: unknown } | null;
-  if (r.status >= 300 || typeof body?.client_id !== "string") {
-    return fail(`Client registration was refused (HTTP ${r.status}). Enter a client ID registered for Atlas instead.`, 502);
-  }
-  return Response.json({ clientId: body.client_id });
-}
-
-async function token(tokenEndpoint: string, form: string) {
-  const params = new URLSearchParams(form);
-  const grant = params.get("grant_type");
-  if (grant !== "authorization_code" && grant !== "refresh_token") return fail("Unsupported grant type.");
-  if (params.has("client_secret")) return fail("Atlas is a public client and never sends a client secret.");
-  const r = await safeFetch(tokenEndpoint, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: params.toString(),
-  });
-  if ("error" in r) return fail(r.error, 502);
-  const parsed = parseTokenResponse(json(r.text));
-  if ("error" in parsed) return fail(parsed.error, r.status >= 400 ? 401 : 502);
-  return Response.json(parsed);
-}
-
-/** Same-origin check, with the scheme the browser actually used. */
-function trustedOrigin(req: NextRequest, claimed: string): string | null {
+async function guardedFetch(raw: string, init: RequestInit = {}): Promise<Response | { error: string }> {
+  const guard = guardConnectorUrl(raw);
+  if (!guard.ok || !guard.url) return { error: guard.reason ?? "Refused." };
   try {
-    const o = new URL(claimed);
-    return o.host === req.headers.get("host") ? o.origin : null;
+    const records = await lookup(guard.url.hostname, { all: true });
+    if (!addressesArePublic(records.map((r) => r.address))) {
+      return { error: `${guard.url.hostname} resolves to a private address.` };
+    }
+  } catch {
+    return { error: `Could not resolve ${guard.url.hostname}.` };
+  }
+  try {
+    const res = await fetch(guard.url, {
+      ...init,
+      redirect: "manual",
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (res.status >= 300 && res.status < 400) return { error: "The sign-in server redirected; not followed." };
+    return res;
+  } catch {
+    return { error: `Could not reach ${guard.url.hostname}.` };
+  }
+}
+
+async function readJson(res: Response): Promise<unknown> {
+  const text = await res.text();
+  if (text.length > MAX_BYTES) return null;
+  try {
+    return JSON.parse(text);
   } catch {
     return null;
   }
 }
 
-export async function POST(req: NextRequest) {
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
-    return fail("Invalid JSON body");
+/** The first candidate URL that answers 200 with JSON. */
+async function firstJson(urls: string[]): Promise<{ url: string; json: unknown } | null> {
+  for (const url of urls) {
+    const res = await guardedFetch(url, { headers: { accept: "application/json" } });
+    if ("error" in res || !res.ok) continue;
+    const json = await readJson(res);
+    if (json) return { url, json };
   }
-  switch (body.action) {
+  return null;
+}
+
+async function discover(mcpUrl: string, wwwAuthenticate?: string) {
+  const advertised = resourceMetadataUrlFrom(wwwAuthenticate);
+  const prm = await firstJson([...(advertised ? [advertised] : []), ...protectedResourceCandidates(mcpUrl)]);
+  const resourceMeta = prm ? parseResourceMetadata(prm.json) : null;
+
+  let server: AuthServer | { error: string };
+  if (resourceMeta) {
+    const meta = await firstJson(authServerMetadataCandidates(resourceMeta.authorizationServer));
+    server = meta
+      ? parseAuthServerMetadata(meta.json)
+      : { error: "The connector named a sign-in server whose metadata could not be read." };
+  } else {
+    // A server written to the earlier spec: metadata on its own origin, or
+    // the default endpoints.
+    const meta = await firstJson(authServerMetadataCandidates(new URL(mcpUrl).origin));
+    server = meta ? parseAuthServerMetadata(meta.json) : defaultAuthServer(mcpUrl);
+  }
+  if ("error" in server) return bad(server.error, 502);
+
+  // Every endpoint the documents named must pass the same guard before the
+  // browser is sent to it or this route calls it.
+  for (const u of [server.authorizationEndpoint, server.tokenEndpoint, server.registrationEndpoint]) {
+    if (u && !guardConnectorUrl(u).ok) return bad("The sign-in server named an endpoint Atlas will not use.", 502);
+  }
+  return Response.json({
+    ...server,
+    resource: resourceMeta?.resource ?? mcpUrl,
+    scopes: resourceMeta?.scopes ?? server.scopes,
+  });
+}
+
+async function register(registrationEndpoint: string, redirectUri: string) {
+  const res = await guardedFetch(registrationEndpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(registrationRequest(redirectUri)),
+  });
+  if ("error" in res) return bad(res.error, 502);
+  const json = (await readJson(res)) as { client_id?: string; error_description?: string; error?: string } | null;
+  if (!res.ok || !json?.client_id) {
+    return bad(
+      json?.error_description || json?.error ||
+        "The sign-in server would not register Atlas automatically. Paste an access token instead.",
+      502,
+    );
+  }
+  return Response.json({ clientId: json.client_id });
+}
+
+async function token(tokenEndpoint: string, form: string) {
+  const res = await guardedFetch(tokenEndpoint, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: form,
+  });
+  if ("error" in res) return bad(res.error, 502);
+  const json = await readJson(res);
+  // Relayed as-is: the browser parses it, and an OAuth error object carries the
+  // sentence the user needs ("code expired").
+  return Response.json({ status: res.status, body: json });
+}
+
+export async function POST(req: NextRequest) {
+  let p: Record<string, unknown>;
+  try {
+    p = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return bad("Body must be JSON.");
+  }
+  const str = (k: string) => (typeof p[k] === "string" ? (p[k] as string) : "");
+  switch (p.op) {
     case "discover":
-      return typeof body.serverUrl === "string" ? discover(body.serverUrl) : fail("serverUrl is required");
-    case "register": {
-      const origin = trustedOrigin(req, String(body.origin ?? ""));
-      if (!origin) return fail("origin must be this app's origin.");
-      return typeof body.registrationEndpoint === "string" ? register(body.registrationEndpoint, origin) : fail("registrationEndpoint is required");
-    }
+      if (!str("url")) return bad("url is required");
+      return discover(str("url"), str("wwwAuthenticate") || undefined);
+    case "register":
+      if (!str("registrationEndpoint") || !str("redirectUri")) return bad("registrationEndpoint and redirectUri are required");
+      return register(str("registrationEndpoint"), str("redirectUri"));
     case "token":
-      return typeof body.tokenEndpoint === "string" && typeof body.form === "string"
-        ? token(body.tokenEndpoint, body.form)
-        : fail("tokenEndpoint and form are required");
+      if (!str("tokenEndpoint") || !str("form")) return bad("tokenEndpoint and form are required");
+      return token(str("tokenEndpoint"), str("form"));
     default:
-      return fail("Unknown action.");
+      return bad("Unknown op.");
   }
 }

@@ -3,6 +3,7 @@ import { isSelectable } from "./stats";
 import { modelAvailability, type RouteEnv } from "./availability";
 import { browseModels, scoreModel, SEARCH_LIMIT, type BrowseRow } from "./search";
 import type { CatalogModel } from "./types";
+import { AUTO_FREE_MODEL_ID } from "./agent-tier";
 
 // The shape every model picker in Atlas renders.
 //
@@ -69,6 +70,15 @@ export interface PickerOptions {
 }
 
 export interface PickerSections {
+  /**
+   * The routed alias ("Auto (free)"), when the tier behind it is free here.
+   *
+   * Its own field rather than the first row of `free`: it is not a catalog
+   * model, so counting it there would make the Free heading disagree with the
+   * catalog, and a caller that maps `free` to ids would get one that is not a
+   * model.
+   */
+  auto?: BrowseRow;
   recent: BrowseRow[];
   /** Runnable at no cost right now. Flat, strongest first. */
   free: BrowseRow[];
@@ -168,6 +178,17 @@ export function pickerSections(
 
   // A search is a request for specific models, so it widens the caps and lets
   // relevance — which `browseModels` already sorted by — decide the order.
+  // The routed alias. Not a catalog row, so `browseModels` never returns it;
+  // offered only when the tier behind it is actually free here, and under a
+  // search only when the search is for it.
+  let auto: BrowseRow | undefined;
+  const alias = getModelById(AUTO_FREE_MODEL_ID);
+  if (alias && !seen.has(alias.id) && !require.vision && !require.reasoning) {
+    const availability = modelAvailability(alias, env);
+    const wanted = !searching || "auto (free)".includes(q.toLowerCase());
+    if (availability.kind === "free" && wanted) auto = { model: alias, availability };
+  }
+
   const free = freeAll.slice(0, searching ? SEARCH_LIMIT : FREE_LIMIT);
   const byok = groupByBrand(byokAll, searching, q);
 
@@ -177,6 +198,7 @@ export function pickerSections(
   for (const group of byok) for (const row of group.models) if (isNewModel(row.model)) fresh++;
 
   return {
+    ...(auto ? { auto } : {}),
     recent,
     free,
     byok,

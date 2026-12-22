@@ -10,7 +10,7 @@ A professional, fully responsive, animation-rich Next.js 15 application realizin
 
 ## ✨ What's inside
 
-**Landing page** — an interactive Canvas constellation of model nodes, count-up proof stats, an ecosystem constellation map of every module, scroll-pinned feature deep-dives with live animated previews, an animated `docker compose up` terminal, an architecture diagram, social proof, and a magnetic closing CTA.
+**Landing page** — an interactive Canvas constellation of model nodes, count-up proof stats, an ecosystem constellation map of every module, scroll-pinned feature deep-dives with live animated previews, an animated getting-started terminal, an architecture diagram, social proof, and a magnetic closing CTA.
 
 **Workspace shell** — collapsible icon-rail sidebar (Build · Research · Catalog · Learn), top bar with breadcrumbs, a model/router quick-switcher, theme toggle, and a global **⌘K command palette** (fuzzy nav + model switch + actions). Mobile gets a bottom tab bar, slide-over drawer, and a floating ⌘K button.
 
@@ -27,8 +27,8 @@ A professional, fully responsive, animation-rich Next.js 15 application realizin
 
 | Module | Highlights |
 |---|---|
-| **Code** | A **real browser-side coding agent**: Node 20 via WebContainer + Python via Pyodide, three-pane IDE (file tree · Monaco · live terminal). Seven-tool agent loop (read/write/edit/delete/run/python/**subagent**), **plan mode** (propose → approve → execute), per-tool **allow/ask/deny policy + hooks**, `ATLAS.md` project memory, auto-checkpoints with restore, per-change diffs with revert, persistent sessions, and a **dev-server preview** pane via WebContainer `server-ready` |
-| **News** | Live AI news from ~30 first-party, research and press feeds. Re-synced hourly with no API key, de-duplicated into cross-publisher clusters, scored for provenance (`verified` / `corroborated` / `reported`), and always linked to the original |
+| **Code** | A **coding agent on real projects**: projects saved in the browser (Node 20 via WebContainer, Python via Pyodide) or a **folder on your computer** through the local runner (`node runner/atlas-runner.mjs --root <folder>`). IDE with file tree, editor tabs, xterm terminal, preview and Problems. The agent reads, edits, searches and runs commands, then **runs the project's own checks and fixes what fails**; optional review on a second model. Permission modes (ask / accept edits / plan / auto) with `bash(npm test:*)`-style rules, sub-agents, checkpoints with **rewind**, per-hunk diff review, git on local folders (push always asks), zip/GitHub import and zip export. Built on the shared agent core — see [`docs/agent-core.md`](docs/agent-core.md) |
+| **News** | Live AI news from ~40 first-party, research and press feeds. Keeps itself current with no API key and no sync button, de-duplicated into cross-publisher clusters, scored for provenance (`verified` / `corroborated` / `reported`), illustrated from each publisher's own `og:image`, and always linked to the original. Optional daily brief by Web Push |
 | **Playground** | Multi-turn conversation editor streamed across models side-by-side — full parameter surface (top-k, penalties, stop, seed, reasoning effort, JSON mode), **function-calling tools**, `{{variables}}`, presets, starred run history, and **export as cURL/TypeScript/Python** with real TTFT/tokens/cost metrics |
 | **Learn** | Model-connected lessons with a live "Run this live" cell, auto-graded quizzes, a learning-path constellation, and a self-branded certificate |
 | **Flow** | An interactive multi-agent builder — draggable nodes, drag-to-connect ports, an inspector, and a Run that animates execution through the graph (parallel branches) |

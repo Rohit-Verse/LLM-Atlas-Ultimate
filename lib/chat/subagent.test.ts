@@ -255,7 +255,7 @@ describe("mergeSubagentReports", () => {
     expect(out).toContain("the short one");
   });
 
-  // Three sub-agents must not be able to undo what `transcriptTrim` deflates.
+  // Three sub-agents must not be able to undo what transcript trimming deflates.
   it("stays inside the combined budget", () => {
     const out = mergeSubagentReports(tasks(3), results(3, "y".repeat(REPORT_CLIP)));
     expect(out.length).toBeLessThanOrEqual(REPORTS_TOTAL + 400);

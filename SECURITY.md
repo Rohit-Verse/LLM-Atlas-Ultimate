@@ -62,6 +62,69 @@ unscrubbed upstream body is a vulnerability.
 - A key you put in your own `.env.local` being readable by code running on your
   own machine.
 
+## The local runner
+
+`runner/atlas-runner.mjs` lets Atlas Code work on a folder on the user's own
+computer. It is the one part of Atlas that can change files on disk and run
+commands outside a sandbox, so it has its own threat model.
+
+**What it protects, and from whom.** The asset is the user's computer: every
+file outside the chosen folder, and the ability to run programs. The runner is
+started by the user, by hand, for one folder. The attackers considered are:
+
+1. **Another program or person on the network.** The runner binds `127.0.0.1`
+   only, so it is not reachable from another machine.
+2. **Any web page the user visits.** A page can send requests to `127.0.0.1`.
+   Three checks stop it:
+   - every request must carry the **pairing token**, 24 random bytes printed at
+     start-up and compared in constant time; a page has no way to learn it;
+   - a request from a browser must come from an **allowed origin** (Atlas's own
+     address; `--origin` adds more), checked before the token;
+   - the **Host header** must name this machine (`127.0.0.1`, `localhost` or
+     `[::1]` with the runner's port), which defeats DNS rebinding: a page on a
+     hostile name that resolves to `127.0.0.1` still sends that name in Host.
+3. **The model.** Model output is untrusted: a prompt injection in a file or a
+   web page can steer it. The runner confines what any request can reach:
+   - every path is resolved against the folder and checked by its **real path**
+     (`realpath` of the nearest existing ancestor), so `..`, absolute paths,
+     drive letters and symlinks or junctions that lead out are refused;
+   - the folder listing never follows symlinks;
+   - `.git` internals cannot be written through the file API;
+   - git runs **without a shell**, limited to a fixed list of subcommands, and
+     options that point git elsewhere or run another program (`-c`, `-C`,
+     `--git-dir`, `--work-tree`, `--exec-path`, `--upload-pack`, …) are refused;
+   - `--read-only` refuses every write, delete, command and git change;
+     `--no-exec` allows file edits but no commands.
+
+   In Atlas itself, commands follow the permission mode (Ask asks before every
+   command), command rules cover one command family (`npm test`, any
+   arguments), and `git push` asks every time, in every mode.
+
+**What it does not protect against.**
+
+- **Commands are real.** With commands allowed, a command the user approves (or
+  that Auto mode runs) can do anything the user's account can, including
+  reaching files outside the folder. Path confinement applies to the file API,
+  not to what a program does once it runs. Use `--no-exec` or `--read-only`, or
+  stay in Ask mode, when that matters.
+- **Code running as the user.** Anything already running on the computer can
+  read the token from the runner's terminal or connect like Atlas does. The
+  runner does not defend the user from their own machine.
+- **A compromised Atlas page.** Script running in an allowed origin, with the
+  token in that tab, can use the runner as fully as Atlas can. The token is kept
+  in that tab's `sessionStorage` only (never in the project database, logs or
+  the URL that stays in history), and a new token is issued each time the runner
+  starts.
+- **Hosted Atlas.** Reaching `http://127.0.0.1` from an `https` Atlas depends
+  on the browser: Chrome needs the Private Network Access preflight (which the
+  runner answers) and may ask the user for permission; Safari blocks it as
+  mixed content. This has only been verified against Atlas on `localhost`.
+
+**In scope for reports:** any way for a web page without the token to make the
+runner act; any path, symlink or git argument that reaches outside the folder
+through the runner's own API; the token leaking into storage, logs, URLs or
+network requests other than to the runner itself.
+
 ## If you find a leaked key
 
 If you find a live credential committed anywhere in this repository or its

@@ -1,7 +1,7 @@
 /**
  * Keeping a long build's request from growing without bound.
  *
- * `runToolLoop` appends every assistant `tool_calls` message and every
+ * The agent loop (`lib/agent-core/loop.ts`) appends every assistant `tool_calls` message and every
  * `role:"tool"` result to one array and re-sends all of it on every round. One
  * `run_python` result is capped at 24k characters; `workspace view` returns whole
  * files. So round fifteen's request contains rounds one to fourteen in full, and

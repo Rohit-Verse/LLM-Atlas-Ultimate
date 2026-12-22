@@ -11,6 +11,7 @@
 // above the row. Defaults stay silent, so an ordinary turn shows a bare bar.
 
 import * as React from "react";
+import { ModeChip, chatModeOf, type ChatMode } from "@/components/chat/mode-chip";
 import {
   Activity,
   ArrowRightFromLine,
@@ -23,6 +24,7 @@ import {
   Loader2,
   Compass,
   Mic,
+  AudioLines,
   Paperclip,
   Plug,
   Plus,
@@ -34,6 +36,7 @@ import {
   VenetianMask,
   X,
   Zap,
+  Pencil,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
@@ -114,6 +117,12 @@ export function Composer({
   onFiles,
   onSend,
   onStop,
+  onModeChange,
+  researchAvailable = false,
+  editingLast = false,
+  onVoiceConversation,
+  onEditLast,
+  onCancelEdit,
 }: {
   input: string;
   setInput: (v: string) => void;
@@ -128,6 +137,17 @@ export function Composer({
   connectorCount: number;
   onOpenConnectors: () => void;
   research: boolean;
+  /** One choice for how the next turn runs; see `ModeChip`. */
+  onModeChange: (mode: ChatMode) => void;
+  /** Whether Research can be chosen (it is behind a feature flag). */
+  researchAvailable?: boolean;
+  /** The composer holds the last user message for editing (↑). */
+  editingLast?: boolean;
+  /** ↑ in an empty composer: edit the last message instead of writing a new one. */
+  onEditLast?: () => void;
+  onCancelEdit?: () => void;
+  /** Start a spoken conversation in this chat. */
+  onVoiceConversation?: () => void;
   github: boolean;
   planMode: boolean;
   /** Off / auto-detect / always. Replaces the old build switch. */
@@ -195,15 +215,6 @@ export function Composer({
   // Pills that only exist below `sm`. When they are the whole row, the row has
   // to disappear with them or it leaves a strip of dead space on desktop.
   let mobileOnlyPills = 0;
-  if (research && onToggleResearch)
-    pills.push(
-      <ModePill
-        key="research"
-        icon={<Telescope className="size-3.5" />}
-        label="Research"
-        onClear={onToggleResearch}
-      />,
-    );
   if (planMode)
     pills.push(
       <ModePill
@@ -212,19 +223,6 @@ export function Composer({
         label="Plan mode"
         tone="shelf"
         onClear={onTogglePlanMode}
-      />,
-    );
-  // Only the standing "always build" choice earns a pill. An auto-detected build
-  // has the pre-flight strip above, which says considerably more, and repeating
-  // it here would be the same fact twice in eighty pixels.
-  if (agenticMode === "always")
-    pills.push(
-      <ModePill
-        key="build"
-        icon={<Hammer className="size-3.5" />}
-        label="Always build"
-        tone="shelf"
-        onClear={() => onAgenticModeChange("auto")}
       />,
     );
   if (codeExecution)
@@ -367,6 +365,23 @@ export function Composer({
             </div>
           )}
 
+          {editingLast && (
+            <div className="mb-2 flex items-center gap-2 rounded-lg bg-action/10 px-2.5 py-1.5 text-2xs text-action">
+              <Pencil className="size-3.5 shrink-0" aria-hidden />
+              <span className="min-w-0">
+                Editing your last message. Enter sends it as a new version; the old one is kept.
+              </span>
+              {onCancelEdit && (
+                <button
+                  onClick={onCancelEdit}
+                  className="ml-auto shrink-0 rounded px-1.5 py-0.5 underline decoration-action/40 underline-offset-2 hover:bg-action/10"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          )}
+
           {(pending.length > 0 || parsing) && (
             <div className="mb-2 flex flex-wrap gap-1.5 px-1">
               {pending.map((a) => (
@@ -396,9 +411,17 @@ export function Composer({
             value={input + (dictation.listening && dictation.interim ? ` ${dictation.interim}` : "")}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 if (canSend && !streaming) onSend();
+              } else if (e.key === "ArrowUp" && !input && !streaming && onEditLast) {
+                // As in every chat app: ↑ in an empty box brings back your
+                // last message to fix and resend.
+                e.preventDefault();
+                onEditLast();
+              } else if (e.key === "Escape" && editingLast && onCancelEdit) {
+                e.preventDefault();
+                onCancelEdit();
               }
             }}
             onPaste={(e) => {
@@ -488,7 +511,12 @@ export function Composer({
 
             {/* The capabilities that stay out of the menu: chosen far more often
                 than the rest, and naming their own state saves a tooltip. */}
-            <AgentSegment value={agenticMode} onChange={onAgenticModeChange} auto={!!autoBuild} />
+            <ModeChip
+              mode={chatModeOf(agenticMode, research)}
+              autoBuilding={!!autoBuild}
+              researchAvailable={researchAvailable}
+              onChange={onModeChange}
+            />
             <ComposerToggle
               active={webSearch}
               onClick={onToggleWeb}
@@ -527,6 +555,15 @@ export function Composer({
                   <Mic className="size-4" />
                 </ComposerToggle>
               )}
+              {dictation.supported && onVoiceConversation && !streaming && (
+                <ComposerToggle
+                  active={false}
+                  onClick={onVoiceConversation}
+                  title="Voice conversation — talk, and hear the answers"
+                >
+                  <AudioLines className="size-4" />
+                </ComposerToggle>
+              )}
               {streaming ? (
                 <Button variant="danger" size="icon" onClick={onStop} aria-label="Stop">
                   <Square className="size-4" />
@@ -546,79 +583,6 @@ export function Composer({
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-// ── Agent mode ────────────────────────────────────────────────────────────────
-
-const AGENT_MODES: { id: AgenticMode; label: string; title: string }[] = [
-  { id: "off", label: "Off", title: "Never build — answer in one turn" },
-  { id: "auto", label: "Auto", title: "Build when the request calls for it" },
-  { id: "always", label: "Build", title: "Always build — workspace, plan, 20 rounds" },
-];
-
-/**
- * The Agent control.
- *
- * Replaces a switch buried in the overflow menu, which is where the single most
- * consequential setting in the composer used to live: build mode was off by
- * default, hidden, and its absence was the whole reason "develop this end to
- * end" produced four rounds and an apology.
- *
- * A segment rather than a toggle because there are genuinely three answers, and
- * because the middle one has to be able to *report*. When detection escalates a
- * turn, this fills in and reads `Auto → Build`: the control that made the
- * decision is the control that shows it made one.
- */
-function AgentSegment({
-  value,
-  onChange,
-  auto,
-}: {
-  value: AgenticMode;
-  onChange: (mode: AgenticMode) => void;
-  auto: boolean;
-}) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label="Agent mode"
-      className={cn(
-        "hidden h-10 shrink-0 items-center gap-0.5 rounded-xl border p-0.5 transition-colors sm:inline-flex",
-        auto || value === "always"
-          ? "border-accent/40 bg-accent/10"
-          : "border-border bg-surface-2/40",
-      )}
-    >
-      {AGENT_MODES.map((m) => {
-        // `auto` lights the middle segment as though it were Build, because for
-        // this turn it is. The label below says so in words; the fill says it at
-        // a glance.
-        const active = value === m.id;
-        return (
-          <Tooltip key={m.id}>
-            <TooltipTrigger asChild>
-              <button
-                role="radio"
-                aria-checked={active}
-                onClick={() => onChange(m.id)}
-                className={cn(
-                  "rounded-[0.6rem] px-2 text-2xs font-medium leading-8 transition-colors",
-                  active
-                    ? m.id === "off"
-                      ? "bg-surface-3 text-foreground"
-                      : "bg-accent/25 text-accent"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {m.id === "auto" && auto ? "Auto → Build" : m.label}
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>{m.title}</TooltipContent>
-          </Tooltip>
-        );
-      })}
     </div>
   );
 }

@@ -12,8 +12,7 @@ import {
   optionalLibTags,
   withCsp,
   type Artifact,
-  type ArtifactType,
-} from "./artifact-sandbox";
+  type ArtifactType, stripTailwindCdn } from "./artifact-sandbox";
 import { entryPathOf } from "./workspace/mirror";
 
 /**
@@ -155,7 +154,9 @@ export function buildArtifactDoc(input: DocInput): DocResult {
       : { html: artifact.code, errors: [] as string[], warnings: [] as string[] };
     if (errors.length) return { doc: "", errors, warnings, mode: "html" };
     return {
-      doc: withCsp(html, origin, head + optionalLibTags(html, origin)),
+      // Detected on the page as written, served without its CDN tag: Atlas's own
+      // Tailwind replaces it (see `stripTailwindCdn`).
+      doc: withCsp(stripTailwindCdn(html), origin, head + optionalLibTags(html, origin)),
       errors: [],
       warnings,
       mode: "html",

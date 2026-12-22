@@ -17,6 +17,12 @@ import {
   type WireProtocol,
 } from "./protocol";
 import { rejectsTools } from "@/lib/chat/tool-support";
+import { AUTO_FREE_MODEL_ID, agentGradeFreeModels } from "@/lib/catalog/agent-tier";
+import {
+  createTextToolParser,
+  newToolCallId,
+  toTextTranscript,
+} from "@/lib/agent-core/protocol/text-tools";
 import { dropExhausted, recordSpend as recordLaneSpend } from "@/lib/quota";
 
 /** A single part of a multimodal message (vision). */
@@ -88,13 +94,27 @@ export type RouterEvent =
   | { type: "reasoning"; text: string }
   /** An image the model produced, as a data: or https: URL. */
   | { type: "image"; image: GeneratedImage }
+  /**
+   * A tool call has been announced: its id and name are known, its arguments
+   * are still streaming. Additive — the complete call still arrives as one
+   * `tool_call` before `done`, so a consumer that ignores these loses nothing.
+   */
+  | { type: "tool_call_start"; id: string; index: number; name: string }
+  /** A fragment of a started call's argument JSON. */
+  | { type: "tool_call_delta"; id: string; argsDelta: string }
   | { type: "tool_call"; call: ToolCall }
   | { type: "usage"; usage: Usage }
   | { type: "done"; finishReason?: string }
   /** The provider that actually served the request — may differ from the
    *  caller's pre-flight resolveRoute() when a free model fell through to a
    *  backup provider after a 429/5xx from the first-choice one. */
-  | { type: "provider"; provider: ProviderId }
+  | { type: "provider"; provider: ProviderId; model?: string }
+  /**
+   * Tools were delivered to this route through the prompt rather than the
+   * provider's native `tools` field, and calls are being read back out of the
+   * text. Emitted before the first token, like `capability`.
+   */
+  | { type: "tool_protocol"; protocol: "text" }
   /**
    * The request was retried with something removed because the route rejected
    * it. Emitted before the first token so the caller can both tell the user and
@@ -320,6 +340,29 @@ export function resolveCandidates(
   modelId: string,
   userKeys?: UserKeys,
 ): ResolvedRoute[] {
+  // The routed alias expands to the tier's real models, best first, so the
+  // failover loop moves across *models* the way it already moves across a
+  // model's routes — and each candidate still carries the model it belongs to,
+  // which is how the caller learns who actually answered.
+  if (modelId === AUTO_FREE_MODEL_ID) {
+    const expanded: ResolvedRoute[] = [];
+    for (const member of agentGradeFreeModels(routeEnv(userKeys))) {
+      try {
+        expanded.push(...resolveCandidates(member.id, userKeys));
+      } catch {
+        // A member that cannot be dialled right now is skipped, not fatal.
+      }
+    }
+    if (expanded.length === 0) {
+      throw new RouterError(
+        "no_provider_configured",
+        "No free agent-capable model is available on the connected providers.",
+        503,
+      );
+    }
+    return expanded;
+  }
+
   const model = getModelById(modelId);
   if (!model) throw new RouterError("model_not_found", `Unknown model: ${modelId}`, 404);
   if (model.routes.length === 0)
@@ -487,6 +530,19 @@ export interface StreamParams {
     | "none"
     | "required"
     | { type: "function"; function: { name: string } };
+  /**
+   * How tools reach the model.
+   *
+   *  - `"native"` (default): the provider's own `tools` field. A route that
+   *    rejects it is retried with no tools at all and a `capability` event.
+   *  - `"auto"`: native first; a route that rejects `tools` is retried in the
+   *    text protocol instead of losing them.
+   *  - `"text"`: text protocol from the start, for a model already known not
+   *    to call tools natively.
+   *
+   * See `lib/agent-core/protocol/text-tools.ts`.
+   */
+  toolProtocol?: "native" | "auto" | "text";
   signal?: AbortSignal;
   userKeys?: UserKeys;
 }
@@ -881,6 +937,10 @@ export async function* streamChatEvents(
     first: Uint8Array[];
     /** The committed attempt ran without the `tools` the caller supplied. */
     toolsDropped: boolean;
+    /** Tools went through the prompt; calls are parsed out of the reply. */
+    textTools: boolean;
+    /** The catalog model this route belongs to — differs from the request for `auto-free`. */
+    modelId: string;
     /** This attempt spent the operator's allowance, so the ledger counts it. */
     operatorFunded: boolean;
     /** Upstream response headers, read for the provider's own quota figures. */
@@ -890,6 +950,8 @@ export async function* streamChatEvents(
     cand: ResolvedRoute;
     omitStreamOptions: boolean;
     omitTools: boolean;
+    /** Send tools through the prompt. Implies `omitTools`. */
+    textTools?: boolean;
   }
   /** A route still in flight past its failover deadline. See PATIENT_DEADLINE_MS. */
   interface ParkedRoute {
@@ -914,10 +976,12 @@ export async function* streamChatEvents(
   // A work queue rather than a plain loop, so one candidate can be re-queued with
   // a reduced body (see `rejectsStreamOptions`) without duplicating the attempt
   // machinery or letting a compatibility quirk consume a whole route.
+  const startInText = !!params.tools?.length && params.toolProtocol === "text";
   const queue: QueueItem[] = candidates.map((cand) => ({
     cand,
     omitStreamOptions: false,
-    omitTools: false,
+    omitTools: startInText,
+    textTools: startInText,
   }));
   const parked: ParkedRoute[] = [];
 
@@ -930,6 +994,13 @@ export async function* streamChatEvents(
    */
   const attemptOne = async (item: QueueItem, patient: boolean): Promise<Outcome> => {
     const { cand, omitStreamOptions, omitTools } = item;
+    const textTools = !!item.textTools;
+    // In text mode the transcript itself has to change: a route that will not
+    // take `tools` will not take `tool_calls` or `role: "tool"` messages either.
+    const attemptParams: StreamParams =
+      textTools && params.tools?.length
+        ? { ...params, messages: toTextTranscript(params.messages, params.tools) }
+        : params;
     const started = Date.now();
     const record = (patch: Partial<RouteAttempt>) =>
       attempts.push({
@@ -954,8 +1025,8 @@ export async function* streamChatEvents(
       headers: cand.runtime.headers,
       body: JSON.stringify(
         cand.runtime.protocol === "anthropic"
-          ? buildAnthropicBody(cand.route, params, omitTools)
-          : buildBody(cand.route, params, omitStreamOptions, omitTools),
+          ? buildAnthropicBody(cand.route, attemptParams, omitTools)
+          : buildBody(cand.route, attemptParams, omitStreamOptions, omitTools),
       ),
       signal: ac.signal,
     }).then(
@@ -989,7 +1060,9 @@ export async function* streamChatEvents(
           reader,
           provider: cand.route.provider,
           first: read.chunks,
-          toolsDropped: omitTools && !!params.tools?.length,
+          toolsDropped: omitTools && !textTools && !!params.tools?.length,
+          textTools,
+          modelId: cand.model.id,
           operatorFunded: cand.runtime.credential === "operator",
           responseHeaders: res.headers,
         },
@@ -1016,7 +1089,7 @@ export async function* streamChatEvents(
         // Retry this same route once without `stream_options` before giving up on
         // it — the model works, the provider just will not accept that one field.
         if (!omitStreamOptions && rejectsStreamOptions(res.status, text)) {
-          return { kind: "requeue", item: { cand, omitStreamOptions: true, omitTools } };
+          return { kind: "requeue", item: { cand, omitStreamOptions: true, omitTools, textTools } };
         }
         // Same remedy for `tools`. Without it, a route that rejects tool calling
         // is spent rather than downgraded — and since most NIM-only models have
@@ -1024,7 +1097,11 @@ export async function* streamChatEvents(
         // `all_routes_failed` instead of answering. The retry costs one round trip
         // on a request that streamed nothing and is not billed.
         if (!omitTools && params.tools?.length && rejectsTools(res.status, text)) {
-          return { kind: "requeue", item: { cand, omitStreamOptions, omitTools: true } };
+          // In `auto` the tools are kept and moved into the prompt instead.
+          return {
+            kind: "requeue",
+            item: { cand, omitStreamOptions, omitTools: true, textTools: params.toolProtocol === "auto" },
+          };
         }
         record({ status: res.status, detail: scrubSecrets(text).slice(0, 200) });
         return { kind: "failed" };
@@ -1183,19 +1260,94 @@ export async function* streamChatEvents(
     // string wrapper below falls back to reasoning so the model never appears
     // silent.
     let finishReason: string | undefined;
-    // Tool calls arrive as indexed fragments; accumulate then flush at the end.
-    const toolAcc: Record<number, { id: string; name: string; args: string }> = {};
+    // Tool calls arrive as fragments. Each is announced as soon as it has a
+    // name, its arguments are relayed as they stream, and the complete call is
+    // still emitted once at the end — that last event is the contract older
+    // consumers rely on.
+    interface ToolSlot {
+      /** Always set: the provider's id, or one generated here when it sent none. */
+      id: string;
+      /** The id the provider itself gave, used to tell two index-less calls apart. */
+      providerId: string;
+      name: string;
+      args: string;
+      started: boolean;
+      /** Complete on arrival (parsed out of text), so nothing more will stream. */
+      whole?: boolean;
+    }
+    const slots: ToolSlot[] = [];
+    const slotByIndex = new Map<number, ToolSlot>();
     /** Anything the caller could actually show or act on. */
     let answered = false;
 
+    const openSlot = (providerId: string): ToolSlot => {
+      const slot: ToolSlot = {
+        id: providerId || newToolCallId(),
+        providerId,
+        name: "",
+        args: "",
+        started: false,
+      };
+      slots.push(slot);
+      return slot;
+    };
+
+    /** Announce a slot once its name is known, with whatever arguments were buffered. */
+    const startSlot = function* (slot: ToolSlot): Generator<RouterEvent> {
+      if (slot.started || !slot.name) return;
+      slot.started = true;
+      // A route that has announced a call has answered. Without this, a stream
+      // that ends right after could be judged BARREN and fail over — after the
+      // caller has already been shown the call.
+      answered = true;
+      yield { type: "tool_call_start", id: slot.id, index: slots.indexOf(slot), name: slot.name };
+      if (slot.args && !slot.whole) yield { type: "tool_call_delta", id: slot.id, argsDelta: slot.args };
+    };
+
+    // Calls the model wrote as text. Always on when tools were offered: in text
+    // mode it is the protocol, and in native mode it salvages the turn where a
+    // model that was handed real tools wrote the envelope into its answer
+    // instead — otherwise the user is shown raw `<tool_call>` markup and nothing
+    // runs.
+    const textParser =
+      params.tools?.length && !c.toolsDropped
+        ? createTextToolParser({
+            toolNames: params.tools.map((t) => t.function.name),
+            leadingJson: c.textTools,
+          })
+        : null;
+    let textCalls = 0;
+
+    const takeParsed = function* (chunk: {
+      text: string;
+      calls: { id: string; name: string; arguments: string }[];
+    }): Generator<RouterEvent> {
+      if (chunk.text) {
+        answered = true;
+        yield { type: "token", text: chunk.text };
+      }
+      for (const call of chunk.calls) {
+        const slot = openSlot("");
+        slot.id = call.id;
+        slot.name = call.name;
+        slot.args = call.arguments;
+        slot.whole = true;
+        textCalls++;
+        yield* startSlot(slot);
+      }
+    };
+
     const flushTools = function* (): Generator<RouterEvent> {
-      for (const k of Object.keys(toolAcc)) {
-        const t = toolAcc[Number(k)];
+      if (textParser) yield* takeParsed(textParser.flush());
+      for (const t of slots) {
         if (t.name || t.args) {
           answered = true;
           yield { type: "tool_call", call: { id: t.id, name: t.name, arguments: t.args } };
         }
       }
+      // A turn that ended by calling tools should say so, whichever way the
+      // calls travelled.
+      if (textCalls > 0 && finishReason !== "length") finishReason = "tool_calls";
     };
 
     // The chunks consumed to commit this route are replayed here, so no tokens
@@ -1280,8 +1432,12 @@ export async function* streamChatEvents(
             const content: unknown = delta.content;
             const reasoning: string | undefined = delta.reasoning_content ?? delta.reasoning;
             if (typeof content === "string" && content) {
-              answered = true;
-              yield { type: "token", text: content };
+              if (textParser) {
+                yield* takeParsed(textParser.push(content));
+              } else {
+                answered = true;
+                yield { type: "token", text: content };
+              }
             }
             if (reasoning) {
               answered = true;
@@ -1302,12 +1458,33 @@ export async function* streamChatEvents(
 
             if (Array.isArray(delta.tool_calls)) {
               for (const tc of delta.tool_calls) {
-                const idx: number = tc.index ?? 0;
-                const cur = toolAcc[idx] ?? { id: "", name: "", args: "" };
-                if (tc.id) cur.id = tc.id;
-                if (tc.function?.name) cur.name = tc.function.name;
-                if (tc.function?.arguments) cur.args += tc.function.arguments;
-                toolAcc[idx] = cur;
+                let slot: ToolSlot | undefined;
+                if (typeof tc.index === "number") {
+                  slot = slotByIndex.get(tc.index);
+                  if (!slot) {
+                    slot = openSlot(tc.id ?? "");
+                    slotByIndex.set(tc.index, slot);
+                  }
+                } else {
+                  // No index. Some hosts omit it, and reading that as index 0
+                  // merged every parallel call into one with concatenated
+                  // arguments. A fragment carrying a different id is a new call;
+                  // one with no id continues the call in progress.
+                  const last = slots[slots.length - 1];
+                  slot =
+                    last && !last.whole && (!tc.id || !last.providerId || tc.id === last.providerId)
+                      ? last
+                      : openSlot(tc.id ?? "");
+                }
+                if (tc.id && !slot.providerId) {
+                  slot.providerId = tc.id;
+                  if (!slot.started) slot.id = tc.id;
+                }
+                if (tc.function?.name && !slot.name) slot.name = tc.function.name;
+                const fragment: string = tc.function?.arguments ?? "";
+                if (fragment) slot.args += fragment;
+                if (!slot.started) yield* startSlot(slot);
+                else if (fragment) yield { type: "tool_call_delta", id: slot.id, argsDelta: fragment };
               }
             }
 
@@ -1359,9 +1536,15 @@ export async function* streamChatEvents(
       void recordLaneSpend(committed.provider, committed.responseHeaders, { requests: 1 });
     }
 
-    if (committed.provider !== preferred) {
-      yield { type: "provider", provider: committed.provider };
+    const servedBy = committed.modelId !== params.modelId ? committed.modelId : undefined;
+    if (committed.provider !== preferred || servedBy) {
+      yield {
+        type: "provider",
+        provider: committed.provider,
+        ...(servedBy ? { model: servedBy } : {}),
+      };
     }
+    if (committed.textTools) yield { type: "tool_protocol", protocol: "text" };
     // Before the first token, so the caller can say so at the top of the turn
     // rather than explaining afterwards why the model ignored every tool it was
     // supposedly given.

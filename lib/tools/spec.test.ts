@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TOOL_NAMES } from "@/lib/chat/tools";
 import { namespacedToolName } from "@/lib/mcp/protocol";
 import {
+  isConcurrencySafeTool,
   ALL_CLASSES,
   ATLAS_CLASSES,
   BUILTIN_CLASSES,
@@ -108,5 +109,29 @@ describe("toolIndexBlock", () => {
   it("is deterministic", () => {
     const names = ["memory", "atlas_cost", "web_search", "atlas_graph"];
     expect(toolIndexBlock(names)).toBe(toolIndexBlock([...names].reverse()));
+  });
+});
+
+describe("isConcurrencySafeTool", () => {
+  it("lets reads and lookups run together", () => {
+    for (const name of ["web_search", "github", "atlas_catalog", "atlas_graph", "search_past_chats"]) {
+      expect(isConcurrencySafeTool(name), name).toBe(true);
+    }
+  });
+
+  it("makes anything that writes or spends wait its turn", () => {
+    for (const name of ["workspace", "artifact", "memory", "tasks", "run_python", "spawn_subagents", "atlas_open"]) {
+      expect(isConcurrencySafeTool(name), name).toBe(false);
+    }
+  });
+
+  it("keeps `skill` serial even though it only reads", () => {
+    // Loading a skill narrows the tools the rest of the turn may use.
+    expect(isConcurrencySafeTool("skill")).toBe(false);
+  });
+
+  it("treats unknown and connector tools as writes", () => {
+    expect(isConcurrencySafeTool("made_up")).toBe(false);
+    expect(isConcurrencySafeTool(namespacedToolName("notion", "search"))).toBe(false);
   });
 });

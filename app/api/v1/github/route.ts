@@ -1,5 +1,8 @@
 import { NextRequest } from "next/server";
 import {
+  ARCHIVE_HOSTS,
+  archiveUrl,
+  MAX_ARCHIVE_BYTES,
   contentsUrl,
   describeStatus,
   githubHeaders,
@@ -37,6 +40,8 @@ interface Body {
   path?: string;
   /** Branch, tag or SHA. Overrides one parsed from a URL. */
   ref?: string;
+  /** Return the whole repository as a zip instead of one path. */
+  archive?: boolean;
 }
 
 export async function POST(req: NextRequest) {
@@ -56,6 +61,10 @@ export async function POST(req: NextRequest) {
       return Response.json({ error: "That ref contains characters GitHub does not allow." }, { status: 400 });
     }
     repoRef.ref = body.ref;
+  }
+
+  if (body.archive === true) {
+    return archive(repoRef, req.headers.get("x-github-token")?.trim() || undefined);
   }
 
   const path = normalizeRepoPath(String(body.path ?? ""));
@@ -90,5 +99,112 @@ export async function POST(req: NextRequest) {
     return Response.json({
       error: aborted ? "GitHub did not respond in time." : "Could not reach GitHub.",
     });
+  }
+}
+
+/**
+ * The branch and full commit an import was read at, which is what a later
+ * publish starts from. Best effort: a rate-limited or refused lookup only means
+ * the import has no publish target.
+ */
+async function commitAt(
+  repoRef: Parameters<typeof archiveUrl>[0],
+  token?: string,
+): Promise<{ ref: string; sha: string } | null> {
+  const base = `https://api.github.com/repos/${encodeURIComponent(repoRef.owner)}/${encodeURIComponent(repoRef.repo)}`;
+  const get = (path: string, accept?: string) =>
+    fetch(`${base}${path}`, {
+      headers: { ...githubHeaders(token), ...(accept ? { Accept: accept } : {}) },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: "manual",
+      cache: "no-store",
+    });
+  try {
+    let ref = repoRef.ref;
+    if (!ref) {
+      const repo = await get("");
+      if (!repo.ok) return null;
+      ref = String(((await repo.json()) as { default_branch?: unknown }).default_branch ?? "");
+      if (!ref) return null;
+    }
+    const res = await get(`/commits/${ref.split("/").map(encodeURIComponent).join("/")}`, "application/vnd.github.sha");
+    if (!res.ok) return null;
+    const sha = (await res.text()).trim();
+    return /^[0-9a-f]{40}$/.test(sha) ? { ref, sha } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The repository as a zip. GitHub answers the zipball request with a redirect
+ * to codeload.github.com; each hop is followed by hand and must stay on
+ * GitHub's own hosts, so this route still never fetches a URL the caller chose.
+ * The token is sent to api.github.com only, never to the redirect target.
+ */
+async function archive(repoRef: Parameters<typeof archiveUrl>[0], token?: string): Promise<Response> {
+  let url = archiveUrl(repoRef);
+  try {
+    for (let hop = 0; hop < 4; hop++) {
+      const host = new URL(url).hostname;
+      const res = await fetch(url, {
+        method: "GET",
+        headers: host === "api.github.com" ? githubHeaders(token) : { "User-Agent": "atlas" },
+        signal: AbortSignal.timeout(60_000),
+        redirect: "manual",
+        cache: "no-store",
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const next = res.headers.get("location");
+        await res.body?.cancel();
+        if (!next) break;
+        const target = new URL(next, url);
+        if (target.protocol !== "https:" || !ARCHIVE_HOSTS.has(target.hostname)) {
+          return Response.json({ error: "GitHub redirected the download somewhere unexpected." }, { status: 502 });
+        }
+        url = target.toString();
+        continue;
+      }
+      if (!res.ok || !res.body) {
+        await res.body?.cancel();
+        return Response.json({ error: describeStatus(res.status, repoRef, "") }, { status: res.status === 404 ? 404 : 502 });
+      }
+      const declared = Number(res.headers.get("content-length") ?? 0);
+      if (declared > MAX_ARCHIVE_BYTES) {
+        await res.body.cancel();
+        return Response.json({ error: "That repository is too large to import (over 60 MB)." }, { status: 413 });
+      }
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_ARCHIVE_BYTES) {
+          await reader.cancel();
+          return Response.json({ error: "That repository is too large to import (over 60 MB)." }, { status: 413 });
+        }
+        chunks.push(value);
+      }
+      const bytes = new Uint8Array(total);
+      let at = 0;
+      for (const c of chunks) {
+        bytes.set(c, at);
+        at += c.byteLength;
+      }
+      const read = await commitAt(repoRef, token);
+      return new Response(bytes, {
+        headers: {
+          "Content-Type": "application/zip",
+          "Cache-Control": "no-store",
+          ...(read ? { "x-atlas-ref": read.ref, "x-atlas-commit": read.sha } : {}),
+        },
+      });
+    }
+    return Response.json({ error: "GitHub redirected too many times." }, { status: 502 });
+  } catch (e) {
+    const aborted = (e as Error).name === "TimeoutError" || (e as Error).name === "AbortError";
+    return Response.json({ error: aborted ? "GitHub did not respond in time." : "Could not reach GitHub." }, { status: 504 });
   }
 }

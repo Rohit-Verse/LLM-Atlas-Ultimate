@@ -5,7 +5,7 @@ import { AppLink } from "@/components/nav/app-link";
 import { ArrowRight, Check } from "lucide-react";
 import {
   PreviewCompare,
-  PreviewBrainTrace,
+  PreviewCodeTurn,
   PreviewLeaderboard,
   PreviewCost,
 } from "@/components/landing/previews";
@@ -38,16 +38,16 @@ const FEATURES: Feature[] = [
   },
   {
     eyebrow: "Atlas Code",
-    title: "Autonomous work you can actually trust",
-    desc: "The Atlas Brain plans, spawns sub-agents in parallel lanes, runs them in a sandbox, and gates every change on closed-loop verification before showing you a diff.",
+    title: "A coding agent that checks its own work",
+    desc: "Atlas Code works on a real project, in a sandbox in your browser or in a folder on your computer. After it changes code it runs the project's own checks, fixes what fails, and shows you the diff to keep or revert, hunk by hunk.",
     bullets: [
-      "Plan, fan out to sub-agents, verify, then diff",
-      "Parallel sub-agent lanes",
-      "Closed-loop verification in a sandbox",
+      "Edit → run checks → fix → review the diff",
+      "Plan mode, permission rules and rewind",
+      "Browser sandbox, or your own folder through a local runner",
     ],
     href: "/code",
     cta: "See Atlas Code",
-    preview: <PreviewBrainTrace />,
+    preview: <PreviewCodeTurn />,
   },
   {
     eyebrow: "Atlas Leaderboard",

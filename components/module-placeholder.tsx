@@ -10,9 +10,9 @@ import { getModule, MODULES } from "@/lib/modules";
 const FEATURES: Record<string, string[]> = {
   code: [
     "Browser IDE — Monaco editor, file tree, integrated terminal",
-    "Atlas Brain live trace: plan → sub-agents → verify → diff",
-    "Closed-loop verification against tests/linters in a sandbox",
-    "Persistent project memory across sessions",
+    "An agent that edits, runs the project's checks, and fixes what fails",
+    "Diff review with per-hunk revert, checkpoints and rewind",
+    "Projects saved in your browser, or a folder on your computer",
   ],
   flow: [
     "Drag-and-drop nodes: agents, tools, conditions, loops",

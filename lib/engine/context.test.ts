@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChatMessage as RouterMsg } from "@/lib/router";
 import { buildHandoffBrief, compactHistory, estimateTokens, taskFactBlock } from "./context";
-import { initialTaskState, taskReducer, type TaskEvent } from "./task-loop";
+import type { TaskState } from "./types";
 
 const msg = (role: RouterMsg["role"], content: string, extra: Partial<RouterMsg> = {}): RouterMsg =>
   ({ role, content, ...extra }) as RouterMsg;
@@ -78,25 +78,28 @@ describe("compactHistory invariants", () => {
 });
 
 describe("taskFactBlock / buildHandoffBrief", () => {
-  const events: TaskEvent[] = [
-    { type: "classified", classification: "complex", questions: [] },
-    {
-      type: "planned",
-      todos: [
-        {
-          id: "a",
-          text: "implement",
-          acceptance: "npm test passes",
-          status: "done",
-          verdicts: [],
-          attempts: 1,
-          strategyLog: ["minimal fix"],
-        },
-      ],
-    },
-    { type: "explored", summary: "small node app" },
-  ];
-  const state = events.reduce(taskReducer, initialTaskState("t1", "build the thing"));
+  const state: TaskState = {
+    id: "t1",
+    goal: "build the thing",
+    phase: "intake",
+    classification: "complex",
+    todos: [
+      {
+        id: "a",
+        text: "implement",
+        acceptance: "npm test passes",
+        status: "done",
+        verdicts: [],
+        attempts: 1,
+        strategyLog: ["minimal fix"],
+      },
+    ],
+    exploreSummary: "small node app",
+    attemptBudget: 3,
+    steeringQueue: [],
+    paused: false,
+    stopAfterStep: false,
+  };
 
   it("fact block carries goal, todos, explore summary", () => {
     const block = taskFactBlock(state);

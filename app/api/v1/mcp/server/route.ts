@@ -41,9 +41,8 @@ export const dynamic = "force-dynamic";
  * and news snapshots, which is why `buildCatalogGraph` was written isomorphic:
  * the same builder runs in the browser and here.
  *
- * Off unless an operator turns it on, twice over - the `mcpServer` flag and
- * `ATLAS_MCP_SERVER_ENABLED`. A route that appears the moment someone deploys is
- * a route nobody decided to expose.
+ * Off unless an operator sets `ATLAS_MCP_SERVER_ENABLED=1`. A route that appears
+ * the moment someone deploys is a route nobody decided to expose.
  */
 
 /** Requests per IP. Generous for a person, useless for a scraper. */

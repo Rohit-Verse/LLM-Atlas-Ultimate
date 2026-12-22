@@ -16,12 +16,41 @@ import {
   type McpFailure,
   type McpTool,
 } from "./protocol";
-import { connectorToken, updateConnector, type Connector } from "./registry";
-import { freshConnectorToken } from "./oauth-flow";
+import { getConnector, updateConnector, type Connector } from "./registry";
+import {
+  RESOURCE_TOOL,
+  flattenPrompt,
+  flattenResource,
+  promptsGetRequest,
+  promptsGetResult,
+  promptsListRequest,
+  promptsListResult,
+  resourcesListRequest,
+  resourcesListResult,
+  resourcesReadRequest,
+  resourcesReadResult,
+  withResourceTool,
+  type McpPrompt,
+  type McpResource,
+} from "./resources";
+import { freshToken, refreshNow } from "./oauth";
 
-/** The stored token, refreshed first when it has expired. */
-async function tokenFor(connector: Connector): Promise<string | undefined> {
-  return freshConnectorToken(connector, await connectorToken(connector.id));
+/**
+ * Send with the freshest token, and on a 401 refresh once and try again: an
+ * access token can expire between the expiry check and the request, and a
+ * signed-in connector should not ask to sign in again over that.
+ */
+async function sendAuthed(
+  connector: Connector,
+  request: JsonRpcRequest,
+  opts: { signal?: AbortSignal } = {},
+): Promise<{ raw: unknown; sessionId?: string } | McpFailure> {
+  const first = await send(connector, request, { token: await freshToken(connector), signal: opts.signal });
+  if (!isFailure(first) || !first.needsSignIn) return first;
+  const current = (await getConnector(connector.id)) ?? connector;
+  const refreshed = await refreshNow(current);
+  if (!refreshed) return first;
+  return send(connector, request, { token: refreshed, signal: opts.signal });
 }
 
 /**
@@ -42,13 +71,11 @@ async function tokenFor(connector: Connector): Promise<string | undefined> {
 
 const PROXY_URL = "/api/v1/mcp";
 
-/** Shown when a connector answers 401/403; the dialog keys its Sign in button on it. */
-export const NEEDS_SIGN_IN = "This connector needs you to sign in. Open Connectors and choose Sign in.";
-
 interface ProxyResponse {
   status: number;
   contentType: string;
   sessionId?: string;
+  wwwAuthenticate?: string;
   body: string;
 }
 
@@ -88,8 +115,15 @@ async function send(
   }
 
   const payload = (await res.json()) as ProxyResponse;
-  if (payload.status === 401 || payload.status === 403) {
-    return { error: NEEDS_SIGN_IN };
+  if (payload.status === 401) {
+    return {
+      error: "This connector needs you to sign in.",
+      needsSignIn: true,
+      wwwAuthenticate: payload.wwwAuthenticate,
+    };
+  }
+  if (payload.status === 403) {
+    return { error: "The connector refused access with these credentials. Sign in again." };
   }
   if (payload.status >= 400) {
     return { error: `Connector returned HTTP ${payload.status}.` };
@@ -111,9 +145,10 @@ async function send(
 export async function initializeConnector(
   connector: Connector,
   opts: { signal?: AbortSignal } = {},
-): Promise<{ serverName: string; protocolVersion: string } | McpFailure> {
-  const token = await tokenFor(connector);
-  const sent = await send(connector, initializeRequest(), { token, signal: opts.signal });
+): Promise<
+  { serverName: string; protocolVersion: string; capabilities: Record<string, unknown> } | McpFailure
+> {
+  const sent = await sendAuthed(connector, initializeRequest(), { signal: opts.signal });
   if (isFailure(sent)) return sent;
 
   const result = parseResponse(sent.raw, initializeResult);
@@ -127,6 +162,7 @@ export async function initializeConnector(
   return {
     serverName: result.serverInfo.name || connector.name,
     protocolVersion: result.protocolVersion,
+    capabilities: result.capabilities,
   };
 }
 
@@ -138,12 +174,11 @@ export async function discoverTools(
   connector: Connector,
   opts: { signal?: AbortSignal } = {},
 ): Promise<McpTool[] | McpFailure> {
-  const token = await tokenFor(connector);
   const tools: McpTool[] = [];
   let cursor: string | undefined;
 
   for (let page = 0; page < MAX_TOOL_PAGES; page++) {
-    const sent = await send(connector, toolsListRequest(cursor), { token, signal: opts.signal });
+    const sent = await sendAuthed(connector, toolsListRequest(cursor), { signal: opts.signal });
     if (isFailure(sent)) return sent;
     const result = parseResponse(sent.raw, toolsListResult);
     if (isFailure(result)) return result;
@@ -171,11 +206,15 @@ export async function callConnectorTool(
   args: unknown,
   opts: { signal?: AbortSignal } = {},
 ): Promise<{ content: string; isError: boolean }> {
-  const token = await tokenFor(connector);
-  const sent = await send(connector, toolsCallRequest(toolName, args), {
-    token,
-    signal: opts.signal,
-  });
+  // The read tool Atlas adds for a connector's resources is not a server tool:
+  // it is a `resources/read`, behind the same approval as any other call.
+  if (toolName === RESOURCE_TOOL && (connector.resources?.length ?? 0) > 0) {
+    const uri = (args as { uri?: unknown } | null)?.uri;
+    if (typeof uri !== "string" || !uri) return { content: "Give the resource's uri.", isError: true };
+    const read = await readResource(connector, uri, opts);
+    return isFailure(read) ? { content: read.error, isError: true } : { content: read, isError: false };
+  }
+  const sent = await sendAuthed(connector, toolsCallRequest(toolName, args), { signal: opts.signal });
   if (isFailure(sent)) {
     void updateConnector(connector.id, { lastError: sent.error });
     return { content: sent.error, isError: true };
@@ -202,12 +241,86 @@ export async function connectAndDiscover(
   }
   // Re-read so the session id recorded by `initialize` is on the object used for
   // the tools/list request; servers that issue one reject requests without it.
-  const { getConnector } = await import("./registry");
   const fresh = (await getConnector(connector.id)) ?? connector;
   const tools = await discoverTools(fresh, opts);
   if (isFailure(tools)) {
     await updateConnector(connector.id, { lastError: tools.error });
     return tools;
   }
+  // Resources and prompts only when the server says it has them, and never
+  // fatal: a connector whose tools work is connected.
+  const resources = init.capabilities.resources ? await listResources(fresh, opts) : [];
+  const prompts = init.capabilities.prompts ? await listPrompts(fresh, opts) : [];
+  const list = isFailure(resources) ? [] : resources;
+  await updateConnector(connector.id, {
+    tools: withResourceTool(tools, list),
+    resources: list,
+    prompts: isFailure(prompts) ? [] : prompts,
+  });
   return { serverName: init.serverName, tools };
+}
+
+const MAX_LIST_PAGES = 10;
+
+/** A connector's resources, following cursors. */
+export async function listResources(
+  connector: Connector,
+  opts: { signal?: AbortSignal } = {},
+): Promise<McpResource[] | McpFailure> {
+  const out: McpResource[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_LIST_PAGES; page++) {
+    const sent = await sendAuthed(connector, resourcesListRequest(cursor), opts);
+    if (isFailure(sent)) return sent;
+    const result = parseResponse(sent.raw, resourcesListResult);
+    if (isFailure(result)) return result;
+    out.push(...result.resources);
+    if (!result.nextCursor) break;
+    cursor = result.nextCursor;
+  }
+  return out;
+}
+
+/** One resource, as text. */
+export async function readResource(
+  connector: Connector,
+  uri: string,
+  opts: { signal?: AbortSignal } = {},
+): Promise<string | McpFailure> {
+  const sent = await sendAuthed(connector, resourcesReadRequest(uri), opts);
+  if (isFailure(sent)) return sent;
+  const result = parseResponse(sent.raw, resourcesReadResult);
+  return isFailure(result) ? result : flattenResource(result);
+}
+
+/** A connector's prompts, following cursors. */
+export async function listPrompts(
+  connector: Connector,
+  opts: { signal?: AbortSignal } = {},
+): Promise<McpPrompt[] | McpFailure> {
+  const out: McpPrompt[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_LIST_PAGES; page++) {
+    const sent = await sendAuthed(connector, promptsListRequest(cursor), opts);
+    if (isFailure(sent)) return sent;
+    const result = parseResponse(sent.raw, promptsListResult);
+    if (isFailure(result)) return result;
+    out.push(...result.prompts);
+    if (!result.nextCursor) break;
+    cursor = result.nextCursor;
+  }
+  return out;
+}
+
+/** A prompt filled in with its arguments, as the text to put in the composer. */
+export async function getPrompt(
+  connector: Connector,
+  name: string,
+  args: Record<string, string>,
+  opts: { signal?: AbortSignal } = {},
+): Promise<string | McpFailure> {
+  const sent = await sendAuthed(connector, promptsGetRequest(name, args), opts);
+  if (isFailure(sent)) return sent;
+  const result = parseResponse(sent.raw, promptsGetResult);
+  return isFailure(result) ? result : flattenPrompt(result);
 }

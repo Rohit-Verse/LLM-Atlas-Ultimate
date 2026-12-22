@@ -26,6 +26,11 @@
 import { isLooping, type RoundProgress } from "./progress";
 
 export interface BuildLimits {
+  /**
+   * Whether this is a build, which has a workspace and a plan to keep. Only
+   * changes how a stop is worded: plain chat has neither to mention.
+   */
+  build?: boolean;
   /** Tool rounds: stream → run tools → stream again. */
   maxRounds: number;
   /** Resume requests after a truncated answer, across the whole turn. */
@@ -169,7 +174,7 @@ export function maxMsFor(
 }
 
 export function limitsFor(buildMode: boolean, overrides: Partial<BuildLimits> = {}): BuildLimits {
-  return { ...(buildMode ? BUILD_LIMITS : CHAT_LIMITS), ...overrides };
+  return { ...(buildMode ? BUILD_LIMITS : CHAT_LIMITS), build: buildMode, ...overrides };
 }
 
 /**
@@ -311,9 +316,13 @@ export class BuildBudget {
   describeStop(reason: StopReason = this.stopReason()): string {
     switch (reason) {
       case "rounds":
-        return `Stopped after ${this.limits.maxRounds} tool rounds. The workspace and plan are saved — continue to pick up where it left off.`;
+        return this.limits.build === false
+          ? `Stopped after ${this.limits.maxRounds} tool rounds. Continue to let it keep going.`
+          : `Stopped after ${this.limits.maxRounds} tool rounds. The workspace and plan are saved — continue to pick up where it left off.`;
       case "time":
-        return `Stopped at the ${Math.round(this.limits.maxMs / 60_000)}-minute limit. The workspace and plan are saved.`;
+        return this.limits.build === false
+          ? `Stopped at the ${Math.round(this.limits.maxMs / 60_000)}-minute limit for one reply.`
+          : `Stopped at the ${Math.round(this.limits.maxMs / 60_000)}-minute limit. The workspace and plan are saved.`;
       case "cost":
         return `Stopped at the $${this.limits.maxUsd.toFixed(2)} budget for this turn. Raise it in settings, or continue to spend another turn's worth.`;
       case "looping":

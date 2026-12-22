@@ -14,7 +14,7 @@ import { atlasGraph } from "@/lib/graph/atlas-graph";
 import { cachedNewsCorpus, primeNewsCorpus } from "@/lib/news/client-corpus";
 import { latest as latestPromptVersion, usePromptStore } from "@/lib/store/prompt-store";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
-import { useVoiceSession } from "@/lib/hooks/use-voice-session";
+import { useVoiceSession, type VoiceTurnRunner } from "@/lib/hooks/use-voice-session";
 import { usePrefersReducedMotion } from "@/lib/hooks/use-media-query";
 import { useFlag } from "@/lib/store/flags-store";
 import { getOpenrouterKey } from "@/lib/store/keys-store";
@@ -53,7 +53,16 @@ import { cn } from "@/lib/utils";
  * "Open Compare" is a `router.push`, resolved by `lib/voice/intent.ts` in the
  * browser. No retrieval, no round-trip, no tool round.
  */
-export function VoiceMode({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function VoiceMode({
+  open,
+  onClose,
+  runTurn,
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** Run turns somewhere other than the dock, e.g. in the chat on screen. */
+  runTurn?: VoiceTurnRunner;
+}) {
   const router = useRouter();
   const modelId = useUIStore((s) => s.activeModelId);
   const surface = useSurfaceStore((s) => s.context);
@@ -160,6 +169,7 @@ export function VoiceMode({ open, onClose }: { open: boolean; onClose: () => voi
   );
 
   const voice = useVoiceSession({
+    runTurn,
     modelId,
     openRouterKey: getOpenrouterKey() || undefined,
     surface: describeSurface(surface),

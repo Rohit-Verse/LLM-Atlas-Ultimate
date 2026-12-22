@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
-import { CodeClient } from "@/components/code/code-client";
+import { ProjectsClient } from "@/components/code/projects-client";
 
 export const metadata: Metadata = {
   title: "Atlas Code",
   description:
-    "An agentic coding workspace in your browser — a real agent reads, edits, and runs code in a WebContainer (Node) + Pyodide (Python) sandbox with diffs and checkpoints.",
+    "Coding projects in your browser: an agent that reads, edits and runs real code in a WebContainer (Node) and Pyodide (Python) sandbox, verifies its work, and keeps checkpoints you can rewind.",
 };
 
-export default async function CodePage() {
-  return <CodeClient />;
+export default function CodeProjectsPage() {
+  return <ProjectsClient />;
 }

@@ -8,6 +8,10 @@ import { Check, Copy, Hash } from "lucide-react";
 import { MermaidBlock } from "@/components/mermaid";
 import { useMarkdownPlugins } from "./markdown-plugins";
 import { cn } from "@/lib/utils";
+import { splitMarkdownBlocks } from "@/lib/chat/markdown-blocks";
+import { citationIndex, linkCitations } from "@/lib/chat/citation-links";
+import type { WebSource } from "@/lib/chat/types";
+import { CitationChip, CitationContext } from "./markdown-citations";
 // No highlight.js stylesheet. `github-dark.css` used to be imported here and
 // the `.hljs-*` rules in globals.css then had to out-specify it, which is why
 // code blocks stayed dark on the light theme. The token rules stand alone now.
@@ -22,7 +26,8 @@ function extractText(node: React.ReactNode): string {
 }
 
 function CodeBlock({ children }: { children: React.ReactNode }) {
-  const codeEl = React.Children.toArray(children)[0] as React.ReactElement | undefined;
+  const codeEl = React.Children.toArray(children)[0] as
+    React.ReactElement | undefined;
   const className: string = (codeEl?.props as any)?.className ?? "";
   const lang = /language-(\w+)/.exec(className)?.[1] ?? "text";
   const text = extractText((codeEl?.props as any)?.children);
@@ -90,11 +95,24 @@ function CodeBlock({ children }: { children: React.ReactNode }) {
   );
 }
 
-export const Markdown = React.memo(function Markdown({
-  children,
-  className,
-  streaming = false,
-}: {
+/**
+ * The typography every rendered document shares.
+ *
+ * `break-words` because `max-w-none` removes typography's own measure cap, so
+ * nothing else stops a long unbroken token — a URL, a base64 blob, a minified
+ * line — from widening the whole transcript.
+ */
+const PROSE = cn(
+  "prose prose-sm max-w-none break-words dark:prose-invert",
+  "prose-headings:font-display prose-headings:tracking-tight",
+  "prose-p:text-foreground/90 prose-li:text-foreground/90",
+  "prose-a:text-action prose-a:no-underline hover:prose-a:underline",
+  "prose-strong:text-foreground prose-code:text-action",
+  "prose-code:before:content-none prose-code:after:content-none",
+  "prose-pre:bg-transparent prose-pre:p-0",
+);
+
+interface MarkdownProps {
   children: string;
   className?: string;
   /**
@@ -103,6 +121,73 @@ export const Markdown = React.memo(function Markdown({
    * streaming completes.
    */
   streaming?: boolean;
+  /**
+   * Sources the text may cite as `[n]`. With them, each marker becomes a chip
+   * that names its source on hover and opens it on click.
+   */
+  citations?: readonly WebSource[];
+}
+
+/** Rewrite `[n]` markers to `#cite-n` links when there is something to cite. */
+function withCitations(text: string, citations?: readonly WebSource[]): string {
+  return citations?.length ? linkCitations(text, citations.length) : text;
+}
+
+export const Markdown = React.memo(function Markdown({
+  children,
+  className,
+  streaming = false,
+  citations,
+}: MarkdownProps) {
+  const text = React.useMemo(() => withCitations(children, citations), [children, citations]);
+  return (
+    <CitationContext.Provider value={citations ?? null}>
+      <div className={cn(PROSE, className)}>
+        <MarkdownBody streaming={streaming}>{text}</MarkdownBody>
+      </div>
+    </CitationContext.Provider>
+  );
+});
+
+/**
+ * Markdown that is still arriving.
+ *
+ * Rendering the whole reply on every flush parses all of it every ~48 ms, so a
+ * long answer got slower the longer it streamed. Split into blocks
+ * (`splitMarkdownBlocks`), every finished block is memoised and only the tail
+ * is parsed again. The blocks share one wrapper, so spacing between them is
+ * the same as in a single document. Once the reply settles it is rendered by
+ * `Markdown` as a whole, so the final output does not depend on the split.
+ */
+export const StreamingMarkdown = React.memo(function StreamingMarkdown({
+  children,
+  className,
+  citations,
+}: Omit<MarkdownProps, "streaming">) {
+  const blocks = React.useMemo(
+    () => splitMarkdownBlocks(withCitations(children, citations)),
+    [children, citations],
+  );
+  return (
+    <CitationContext.Provider value={citations ?? null}>
+      <div className={cn(PROSE, className)}>
+        {blocks.map((block, i) => (
+          <MarkdownBody key={i} streaming>
+            {block}
+          </MarkdownBody>
+        ))}
+      </div>
+    </CitationContext.Provider>
+  );
+});
+
+/** The parse itself, with no wrapper, memoised on its text. */
+const MarkdownBody = React.memo(function MarkdownBody({
+  children,
+  streaming,
+}: {
+  children: string;
+  streaming: boolean;
 }) {
   // Chosen from the text, and fetched on demand — KaTeX and highlight.js are
   // ~580 KB between them and most documents need neither. See
@@ -110,59 +195,47 @@ export const Markdown = React.memo(function Markdown({
   const rehypePlugins = useMarkdownPlugins(children, streaming);
 
   return (
-    <div
-      className={cn(
-        // `break-words` because `max-w-none` removes typography's own measure
-        // cap, so nothing else stops a long unbroken token — a URL, a base64
-        // blob, a minified line — from widening the whole transcript.
-        "prose prose-sm max-w-none break-words prose-invert",
-        "prose-headings:font-display prose-headings:tracking-tight",
-        "prose-p:text-foreground/90 prose-li:text-foreground/90",
-        "prose-a:text-action prose-a:no-underline hover:prose-a:underline",
-        "prose-strong:text-foreground prose-code:text-action",
-        "prose-code:before:content-none prose-code:after:content-none",
-        "prose-pre:bg-transparent prose-pre:p-0",
-        className,
-      )}
-    >
-      <ReactMarkdown
-        // `singleDollarTextMath: false` - remark-math's default treats a pair
-        // of single `$` as inline math, which collides with the one thing
-        // this whole product talks about constantly: prices. Found live, in
-        // an answer quoting two catalog prices ("$0.16/M ... $0.35/M"): the
-        // text between them was parsed as one LaTeX span and rendered as
-        // squashed, italicised nonsense. `$$…$$` still works for real math;
-        // a lone `$` now stays literal, which is what a price is.
-        remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
-        rehypePlugins={rehypePlugins}
-        components={{
-          pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-          code: ({ className, children, ...props }) => {
-            const isBlock = /language-/.test(className ?? "");
-            if (isBlock)
-              return (
-                <code className={className} {...props}>
-                  {children}
-                </code>
-              );
+    <ReactMarkdown
+      // `singleDollarTextMath: false` - remark-math's default treats a pair
+      // of single `$` as inline math, which collides with the one thing
+      // this whole product talks about constantly: prices. Found live, in
+      // an answer quoting two catalog prices ("$0.16/M ... $0.35/M"): the
+      // text between them was parsed as one LaTeX span and rendered as
+      // squashed, italicised nonsense. `$$…$$` still works for real math;
+      // a lone `$` now stays literal, which is what a price is.
+      remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
+      rehypePlugins={rehypePlugins}
+      components={{
+        pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+        code: ({ className, children, ...props }) => {
+          const isBlock = /language-/.test(className ?? "");
+          if (isBlock)
             return (
-              <code
-                className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[0.85em] text-action"
-                {...props}
-              >
+              <code className={className} {...props}>
                 {children}
               </code>
             );
-          },
-          a: ({ children, ...props }) => (
-            <a target="_blank" rel="noreferrer" {...props}>
+          return (
+            <code
+              className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[0.85em] text-action"
+              {...props}
+            >
+              {children}
+            </code>
+          );
+        },
+        a: ({ children, href, ...props }) => {
+          const cite = citationIndex(href);
+          if (cite) return <CitationChip n={cite} />;
+          return (
+            <a target="_blank" rel="noreferrer" href={href} {...props}>
               {children}
             </a>
-          ),
-        }}
-      >
-        {children}
-      </ReactMarkdown>
-    </div>
+          );
+        },
+      }}
+    >
+      {children}
+    </ReactMarkdown>
   );
 });

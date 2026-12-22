@@ -94,9 +94,10 @@ export function autoOpen(
   if (event.buildStarting) return "build-start";
   if (event.artifactAppeared && s.artifactCount > 0) return "artifact";
   if (event.filesAppeared) return "files";
-  // A turn that turns out agentic without being a build — auto-detect, a
-  // connector, code execution.
-  if (s.streaming && s.toolCallCount > 0) return "tools";
+  // A turn that merely calls a tool no longer opens the rail: its steps show
+  // inline in the reply and its meters above the composer, so the rail only
+  // repeated them while narrowing the transcript. Builds still open it
+  // (`buildStarting`), where it is the console for the workspace.
   return null;
 }
 

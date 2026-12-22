@@ -19,6 +19,11 @@ export interface Attachment {
   size: number;
   /** Images: a data URL passed to vision models. */
   dataUrl?: string;
+  /**
+   * Where the bytes are stored when they are not inline (`atlas-agent`).
+   * Set by the storage layer; the app above it always sees `dataUrl`.
+   */
+  fileRef?: string;
   /** Extracted text (non-image types) injected into the prompt. */
   text?: string;
   /** Set when parsing failed; text holds the reason. */
@@ -34,6 +39,8 @@ export interface Attachment {
    */
   generated?: boolean;
 }
+
+import type { MessagePart } from "@/lib/agent-core/types";
 
 export interface StoredToolCall {
   id: string;
@@ -55,6 +62,23 @@ export interface ChatMessage {
   content: string;
   reasoning?: string;
   toolCalls?: StoredToolCall[];
+  /**
+   * The turn in the order it happened: thinking, text, tool, text.
+   *
+   * Additive. `content` is still the answer and `reasoning` / `toolCalls` are
+   * still written, so everything that reads those keeps working and a store
+   * that drops this field loses the ordering, not the message. Read through
+   * `partsOf` in `./parts`, which reconstructs it for older messages.
+   */
+  parts?: MessagePart[];
+  /**
+   * Set while the reply is being written, and cleared when it finishes.
+   *
+   * A message is now saved as it streams, so one found with this still set on
+   * load was cut off — the tab closed, or the page was reloaded — and should
+   * say so rather than pass for a complete answer.
+   */
+  streamState?: "streaming";
   attachments?: Attachment[];
   /** Web-search results attached to this turn (rendered as a Sources strip). */
   sources?: WebSource[];
@@ -116,6 +140,18 @@ export interface ChatMessage {
    * instead.
    */
   recoveryNote?: string;
+  /**
+   * The checklist the model kept with `todo_write` during this turn, as it last
+   * wrote it. Shown in the reply so a multi-step answer says where it got to.
+   */
+  todos?: TodoItem[];
+  /**
+   * Facts about the user this turn suggested remembering. Nothing is saved
+   * until the user picks Save; each fact leaves the list once decided.
+   */
+  memoryProposals?: string[];
+  /** This reply is a second opinion on the reply with this id, by another model. */
+  secondOpinionOf?: string;
   /**
    * The turn ran out of budget before it ran out of work.
    *
@@ -185,3 +221,9 @@ export const uuid = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+/** One line of the model's own checklist (`todo_write`). */
+export interface TodoItem {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+}

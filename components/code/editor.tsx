@@ -3,45 +3,25 @@
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { useTheme } from "next-themes";
+import { tokenHex } from "@/components/code/token-color";
 
-const Monaco = dynamic(
-  () => import("@monaco-editor/react").then((m) => m.default),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex h-full items-center justify-center bg-code text-xs text-muted-foreground">
-        Loading editor…
-      </div>
-    ),
-  },
+const loading = () => (
+  <div className="flex h-full items-center justify-center bg-code text-xs text-muted-foreground">Loading editor…</div>
 );
 
-/**
- * A design token as bare hex, no leading `#` — the form Monaco's `rules` want.
- * Reads whichever theme is currently on `<html>`.
- */
-function hex(name: string): string {
-  if (typeof window === "undefined") return "000000";
-  const parts = getComputedStyle(document.documentElement)
-    .getPropertyValue(name)
-    .trim()
-    .split(/[\s,]+/)
-    .map(Number);
-  if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) return "000000";
-  return parts
-    .slice(0, 3)
-    .map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, "0"))
-    .join("");
-}
+const Monaco = dynamic(() => import("@monaco-editor/react").then((m) => m.default), { ssr: false, loading });
+const MonacoDiff = dynamic(() => import("@monaco-editor/react").then((m) => m.DiffEditor), { ssr: false, loading });
+
+type MonacoApi = typeof import("monaco-editor");
+type Editor = import("monaco-editor").editor.IStandaloneCodeEditor;
+type DiffEditor = import("monaco-editor").editor.IStandaloneDiffEditor;
+
+const hex = (name: string) => tokenHex(name, false);
 
 /**
  * The editor theme, built from the live design tokens rather than a hand-kept
- * copy of them. The copy this replaces had drifted — its own greys, a cyan
- * cursor, and a light theme that defined three colours out of thirty, so light
- * mode fell back to stock `vs` for everything else.
- *
- * Syntax maps onto the same elevation bands as the highlight.js rules in
- * globals.css, so a snippet in chat and the same code in the editor match.
+ * copy of them. Syntax maps onto the same elevation bands as the highlight.js
+ * rules in globals.css, so a snippet in chat and the same code here match.
  */
 function buildTheme(dark: boolean) {
   return {
@@ -68,6 +48,10 @@ function buildTheme(dark: boolean) {
       "editorWidget.background": `#${hex("--popover")}`,
       "editorWidget.border": `#${hex("--border-strong")}`,
       "scrollbarSlider.background": `#${hex("--border-strong")}80`,
+      "diffEditor.insertedTextBackground": `#${hex("--success")}22`,
+      "diffEditor.removedTextBackground": `#${hex("--danger")}22`,
+      "diffEditor.insertedLineBackground": `#${hex("--success")}14`,
+      "diffEditor.removedLineBackground": `#${hex("--danger")}14`,
     },
   };
 }
@@ -76,25 +60,27 @@ function buildTheme(dark: boolean) {
 export const MONACO_LOAD_TIMEOUT_MS = 15_000;
 
 /**
- * Whether Monaco can load. Monaco's scripts come from a CDN; when that host is
- * blocked (corporate proxy, privacy blocker, offline) the loader rejects — or
- * never settles — and the editor used to sit on "Loading editor…" for good,
- * with the rejection escaping as an uncaught error. This resolves to "failed"
- * instead, so the workspace stays editable.
+ * Whether Monaco can load. Its scripts come from a CDN; when that host is
+ * blocked (corporate proxy, privacy blocker, offline) the loader rejects, or
+ * never settles, and the editor sat on "Loading editor…" for good. This
+ * resolves to "failed" instead, so files stay editable.
  */
 function useMonacoAvailable(): "loading" | "ready" | "failed" {
   const [state, setState] = React.useState<"loading" | "ready" | "failed">("loading");
   React.useEffect(() => {
     let live = true;
     // @monaco-editor/loader rejects an internal promise of its own when the
-    // script fails, which no caller can catch. Swallow exactly that one — an
-    // Event whose target is Monaco's loader script — and nothing else.
+    // script fails, which no caller can catch. Swallow exactly that one (an
+    // Event whose target is Monaco's loader script) and nothing else.
     const onRejection = (e: PromiseRejectionEvent) => {
       const target = (e.reason as Event | undefined)?.target as HTMLScriptElement | null | undefined;
       if (target?.tagName === "SCRIPT" && /monaco-editor/.test(target.src)) e.preventDefault();
     };
     window.addEventListener("unhandledrejection", onRejection);
-    const timer = setTimeout(() => live && setState((s) => (s === "loading" ? "failed" : s)), MONACO_LOAD_TIMEOUT_MS);
+    const timer = setTimeout(
+      () => live && setState((s) => (s === "loading" ? "failed" : s)),
+      MONACO_LOAD_TIMEOUT_MS,
+    );
     import("@monaco-editor/react")
       .then((m) => m.loader.init())
       .then(
@@ -128,75 +114,150 @@ function FallbackEditor({ value, onChange, path }: { value: string; onChange?: (
   );
 }
 
+/** Keep a Monaco instance's theme in step with the app's light/dark choice. */
+function useAtlasTheme() {
+  const { resolvedTheme } = useTheme();
+  const monacoRef = React.useRef<MonacoApi | null>(null);
+  const name = resolvedTheme === "light" ? "atlas-light" : "atlas-dark";
+  // Only the active theme's tokens are computable, so the theme is rebuilt
+  // on every toggle rather than defined twice up front.
+  // A frame later: the tokens change with the class on <html>, which the
+  // theme switch sets after this render, so reading them now gets the old ones.
+  React.useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      const monaco = monacoRef.current;
+      if (!monaco) return;
+      monaco.editor.defineTheme(name, buildTheme(resolvedTheme !== "light"));
+      monaco.editor.setTheme(name);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [name, resolvedTheme]);
+  const beforeMount = (monaco: MonacoApi) => {
+    monacoRef.current = monaco;
+    monaco.editor.defineTheme(name, buildTheme(resolvedTheme !== "light"));
+  };
+  return { name, beforeMount };
+}
+
+const OPTIONS = {
+  fontSize: 13,
+  fontFamily: "var(--font-mono), 'JetBrains Mono', monospace",
+  fontLigatures: true,
+  minimap: { enabled: false },
+  scrollBeyondLastLine: false,
+  smoothScrolling: true,
+  renderLineHighlight: "all" as const,
+  padding: { top: 14, bottom: 14 },
+  lineNumbersMinChars: 3,
+  glyphMargin: false,
+  folding: false,
+  scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
+  overviewRulerLanes: 0,
+  automaticLayout: true,
+};
+
 export function CodeEditor({
   path,
   value,
   language,
   onChange,
+  reveal,
 }: {
   path: string;
   value: string;
   language: string;
   onChange?: (v: string) => void;
+  /** Scroll to and select this line; a new `nonce` repeats it. */
+  reveal?: { line: number; nonce: number } | null;
 }) {
-  const { resolvedTheme } = useTheme();
-  const monacoRef = React.useRef<Parameters<
-    NonNullable<React.ComponentProps<typeof Monaco>["beforeMount"]>
-  >[0] | null>(null);
-  const themeName = resolvedTheme === "light" ? "atlas-light" : "atlas-dark";
+  const theme = useAtlasTheme();
   const available = useMonacoAvailable();
+  const editorRef = React.useRef<Editor | null>(null);
+  const pendingReveal = React.useRef(reveal);
+  pendingReveal.current = reveal;
 
-  // Only the tokens of the *active* theme are computable — `:root` and `.dark`
-  // are not both live at once — so the theme is rebuilt on every toggle rather
-  // than defined twice up front. Monaco allows redefining a name in place.
+  const doReveal = React.useCallback((r: { line: number } | null | undefined) => {
+    const ed = editorRef.current;
+    if (!ed || !r) return;
+    ed.revealLineInCenter(r.line);
+    ed.setPosition({ lineNumber: r.line, column: 1 });
+    ed.setSelection({ startLineNumber: r.line, startColumn: 1, endLineNumber: r.line, endColumn: 10_000 });
+    ed.focus();
+  }, []);
+
   React.useEffect(() => {
-    const monaco = monacoRef.current;
-    if (!monaco) return;
-    monaco.editor.defineTheme(themeName, buildTheme(resolvedTheme !== "light"));
-    monaco.editor.setTheme(themeName);
-  }, [themeName, resolvedTheme]);
+    doReveal(reveal);
+  }, [reveal?.nonce, path, doReveal]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (available === "failed") return <FallbackEditor path={path} value={value} onChange={onChange} />;
-  // Mount Monaco only once its loader has succeeded: mounting it earlier starts
-  // a second load whose failure nothing catches.
-  if (available === "loading") {
-    return (
-      <div className="flex h-full items-center justify-center bg-code text-xs text-muted-foreground">
-        Loading editor…
-      </div>
-    );
-  }
-
+  if (available === "failed") return <FallbackEditor value={value} onChange={onChange} path={path} />;
+  if (available === "loading") return loading();
   return (
     <Monaco
       path={path}
       value={value}
       language={language}
-      theme={resolvedTheme === "light" ? "atlas-light" : "atlas-dark"}
+      theme={theme.name}
       onChange={(v) => onChange?.(v ?? "")}
-      beforeMount={(monaco) => {
-        monacoRef.current = monaco;
-        monaco.editor.defineTheme(
-          themeName,
-          buildTheme(resolvedTheme !== "light"),
-        );
+      beforeMount={theme.beforeMount}
+      onMount={(ed) => {
+        editorRef.current = ed;
+        doReveal(pendingReveal.current);
+      }}
+      options={{ ...OPTIONS, cursorBlinking: "smooth" }}
+    />
+  );
+}
+
+/**
+ * Before and after, side by side (or inline when narrow). Read-only: changes
+ * are kept or put back through the hunk list beside it.
+ */
+export function CodeDiffEditor({
+  original,
+  modified,
+  language,
+  path,
+  inline,
+  revealLine,
+}: {
+  original: string;
+  modified: string;
+  language: string;
+  path: string;
+  inline?: boolean;
+  revealLine?: { line: number; nonce: number } | null;
+}) {
+  const theme = useAtlasTheme();
+  const ref = React.useRef<DiffEditor | null>(null);
+  React.useEffect(() => {
+    const ed = ref.current?.getModifiedEditor();
+    if (ed && revealLine) ed.revealLineInCenter(Math.max(1, revealLine.line));
+  }, [revealLine?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <MonacoDiff
+      original={original}
+      modified={modified}
+      language={language}
+      originalModelPath={`diff-before://${path}`}
+      modifiedModelPath={`diff-after://${path}`}
+      // Without these the wrapper disposes the models before the widget lets
+      // go of them, and unmounting the view throws ("TextModel got disposed
+      // before DiffEditorWidget model got reset"). The models are keyed by
+      // path, so keeping them reuses one pair per file.
+      keepCurrentOriginalModel
+      keepCurrentModifiedModel
+      theme={theme.name}
+      beforeMount={theme.beforeMount}
+      onMount={(ed) => {
+        ref.current = ed;
       }}
       options={{
-        fontSize: 13,
-        fontFamily: "var(--font-mono), 'JetBrains Mono', monospace",
-        fontLigatures: true,
-        minimap: { enabled: false },
-        scrollBeyondLastLine: false,
-        smoothScrolling: true,
-        cursorBlinking: "smooth",
-        renderLineHighlight: "all",
-        padding: { top: 14, bottom: 14 },
-        lineNumbersMinChars: 3,
-        glyphMargin: false,
-        folding: false,
-        scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
-        overviewRulerLanes: 0,
-        automaticLayout: true,
+        ...OPTIONS,
+        readOnly: true,
+        originalEditable: false,
+        renderSideBySide: !inline,
+        renderOverviewRuler: false,
+        enableSplitViewResizing: true,
       }}
     />
   );

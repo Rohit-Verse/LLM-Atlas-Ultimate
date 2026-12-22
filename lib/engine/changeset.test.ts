@@ -54,14 +54,35 @@ describe("splitHunks", () => {
   });
 });
 
-describe("applyHunkDecisions (reverse-patch)", () => {
+describe("applyHunkDecisions (by position)", () => {
+  it("reverts the rejected hunk where it is, not the first place its text appears", () => {
+    const before = ["function a() {", "  return 1;", "}", "", "", "", "function b() {", "  return 2;", "}"].join("\n");
+    const after = ["function a() {", "  return 1;", "}", "", "", "", "function b() {", "  return 3;", "}"].join("\n");
+    const hunks = splitHunks("f.js", before, after);
+    expect(hunks).toHaveLength(1);
+    hunks[0].accepted = false;
+    expect(applyHunkDecisions(before, hunks)).toBe(before);
+    hunks[0].accepted = true;
+    expect(applyHunkDecisions(before, hunks)).toBe(after);
+  });
+
+  it("handles pure insertions, deletions and new files", () => {
+    const before = "a\nb\nc\nd\ne\nf\ng";
+    const after = "a\nb\nc\nNEW\nd\ne\ng";
+    const hunks = splitHunks("f.js", before, after);
+    expect(applyHunkDecisions(before, hunks)).toBe(after);
+    hunks.forEach((h) => (h.accepted = false));
+    expect(applyHunkDecisions(before, hunks)).toBe(before);
+    expect(applyHunkDecisions("", splitHunks("n.js", "", "x\ny"))).toBe("x\ny");
+  });
+
   it("reverts a rejected hunk, keeps accepted ones", () => {
     const before = ["a", "b", "c", "d", "e", "f", "g", "h"].join("\n");
     const after = ["a", "b", "C", "d", "e", "f", "g", "H"].join("\n");
     const hunks = splitHunks("f.js", before, after);
     // Reject the first hunk (c→C), accept the second (h→H).
     hunks[0].accepted = false;
-    const result = applyHunkDecisions(after, hunks);
+    const result = applyHunkDecisions(before, hunks);
     expect(result).toContain("\nc\n"); // c restored
     expect(result).toContain("H"); // H kept
   });
@@ -70,7 +91,7 @@ describe("applyHunkDecisions (reverse-patch)", () => {
     const before = "a\nb\nc";
     const after = "a\nB\nc";
     const hunks = splitHunks("f.js", before, after);
-    expect(applyHunkDecisions(after, hunks)).toBe(after);
+    expect(applyHunkDecisions(before, hunks)).toBe(after);
   });
 
   it("rejecting every hunk reconstructs the original", () => {
@@ -78,7 +99,7 @@ describe("applyHunkDecisions (reverse-patch)", () => {
     const after = "one\nTWO\nthree";
     const hunks = splitHunks("f.js", before, after);
     hunks.forEach((h) => (h.accepted = false));
-    expect(applyHunkDecisions(after, hunks)).toBe(before);
+    expect(applyHunkDecisions(before, hunks)).toBe(before);
   });
 });
 

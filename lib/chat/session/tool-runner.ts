@@ -1,0 +1,311 @@
+/**
+ * How a chat turn runs a tool.
+ *
+ * Until now this was a 200-line closure inside `streamInto`: the approval gate,
+ * the sub-agent fan-out, where an interpreter's output file lands, which tools a
+ * loaded skill still allows, and the connector bridge. It now takes what it
+ * needs as arguments and reports what it changed through a small `host`
+ * interface, so the component only has to repaint.
+ *
+ * Approval goes through `withGate` from the agent core — the same gate Code
+ * uses — so the order of deny, ask and run is no longer written twice.
+ */
+import { withGate } from "@/lib/agent-core/gate";
+import type { AgentToolResult } from "@/lib/agent-core/types";
+import { getModelById } from "@/lib/catalog";
+import { BuildBudget } from "@/lib/chat/build-budget";
+import { outputBudget } from "@/lib/chat/continuation";
+import { lexicalEmbedder } from "@/lib/chat/embed";
+import type { ExecFile } from "@/lib/chat/exec/runtime";
+import { mimeForPath, writeBlob } from "@/lib/chat/files/blob-repo";
+import {
+  encodeSubagentProgress,
+  isSubagentTool,
+  runSubagents,
+  subagentPrompt,
+  SUBAGENT_LIMITS,
+  type SubagentOutcome,
+  type SubagentTask,
+  type SubagentTurnState,
+} from "@/lib/chat/subagent";
+import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
+import { executeTool, toolDefsFor, type ToolContext, type ToolResult } from "@/lib/chat/tools";
+import { bindWorkspace, toRelativePath, toWorkspacePath } from "@/lib/chat/workspace/fs";
+import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
+import { runMcpTool } from "@/lib/mcp/bridge";
+import { callConnectorTool } from "@/lib/mcp/client";
+import { formatArgsForReview, type PendingApproval } from "@/lib/mcp/approval";
+import type { Connector } from "@/lib/mcp/registry";
+import type { ToolDef } from "@/lib/router";
+import type { AtlasToolPorts } from "@/lib/tools/atlas";
+import {
+  decideToolApproval,
+  describePending,
+  gatedInChat,
+  type ApprovalPolicy,
+} from "@/lib/tools/policy";
+import type { PreparedTurn, ProjectSnapshot } from "./prepare-turn";
+
+/** One request to the router. The host binds the URL, signal and key headers. */
+export type ChatPost = (body: Record<string, unknown>) => AsyncIterable<WireEvent>;
+
+/** What a tool changed, reported so the host can repaint. Every member optional. */
+export interface ChatToolHost {
+  /** A produced binary was saved to the blob store. */
+  onBlobWritten?: (file: { path: string; size: number; mime: string }) => void;
+  onWorkspaceChanged?: () => void;
+  writeArtifact?: ToolContext["writeArtifact"];
+  moveArtifact?: ToolContext["moveArtifact"];
+  onToolProgress?: (callId: string, chunk: string) => void;
+  /** Put a question to the user; resolves with their answer ("" if none). */
+  askUser?: ToolContext["askUser"];
+  /** The model rewrote its checklist. */
+  onTodos?: ToolContext["onTodos"];
+}
+
+/** The stores a tool reaches. Real ones by default; tests stand them in. */
+export interface ChatToolPorts {
+  executeTool: typeof executeTool;
+  workspaceSnapshot: typeof workspaceSnapshot;
+  bindWorkspace: typeof bindWorkspace;
+  writeBlob: typeof writeBlob;
+  callConnectorTool: typeof callConnectorTool;
+}
+
+const REAL_PORTS: ChatToolPorts = {
+  executeTool,
+  workspaceSnapshot,
+  bindWorkspace,
+  writeBlob,
+  callConnectorTool,
+};
+
+export interface ChatToolRunnerOptions {
+  modelId: string;
+  /** "" when there is no conversation. */
+  conversationId: string;
+  signal: AbortSignal;
+  turn: Pick<
+    PreparedTurn,
+    "buildMode" | "buildStores" | "budget" | "exec" | "foldedContext" | "openArtifactFiles"
+  >;
+  /** The artifact open when the turn started, with the path it lives at. */
+  openArtifact: { code: string; title: string; lang: string; path: string } | null;
+  settings: { webSearch: boolean; memory: boolean; github: boolean };
+  project: ProjectSnapshot | null;
+  githubToken?: string;
+  connectors: Connector[];
+  /** Read at call time: the ports can arrive after the turn has started. */
+  atlas: () => AtlasToolPorts | undefined;
+  search: ToolContext["search"];
+  /** Read a web page through the guarded route. */
+  fetchPage?: ToolContext["fetchPage"];
+  post: ChatPost;
+  costOf: (usage: { promptTokens?: number; completionTokens?: number; imageTokens?: number }) => number;
+  /** Read at call time, so a rule changed mid-turn applies to the next call. */
+  toolPolicy: () => ApprovalPolicy;
+  requestApproval: (pending: PendingApproval) => Promise<boolean>;
+  host?: ChatToolHost;
+  ports?: Partial<ChatToolPorts>;
+}
+
+export interface ChatToolRunner {
+  runTool: (name: string, args: string, callId: string) => Promise<ToolResult>;
+  /** The fan-out counter, shared by every `spawn_subagents` call this turn. */
+  subagentTurn: SubagentTurnState;
+}
+
+export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner {
+  const ports = { ...REAL_PORTS, ...opts.ports };
+  const { turn, signal, conversationId, host = {} } = opts;
+  const projectFiles = opts.project?.files;
+
+  // A skill's `allowed-tools` applies from the moment it loads until the turn
+  // ends. Plain state, because the very next call has to see it.
+  let activeSkillTools: string[] | undefined;
+  const subagentTurn: SubagentTurnState = { calls: 0, agents: 0 };
+
+  /**
+   * One read-only sub-agent: a core loop over the restricted toolset, with
+   * its own small budget, paid for out of the parent's.
+   */
+  const runOneSubagent = async (task: SubagentTask): Promise<SubagentOutcome> => {
+    const agentBudget = new BuildBudget({
+      ...turn.budget.limits,
+      maxRounds: SUBAGENT_LIMITS.maxRounds,
+      maxUsd: SUBAGENT_LIMITS.maxUsd,
+      maxMs: SUBAGENT_LIMITS.maxMs,
+      maxContinuations: 0,
+    });
+    let spent = 0;
+    const result = await runAgentLoop(
+      [
+        { role: "system", content: subagentPrompt(task) },
+        { role: "user", content: task.instruction },
+      ],
+      {
+        stream: (messages, toolDefs) =>
+          opts.post({
+            modelId: opts.modelId,
+            messages,
+            maxTokens: outputBudget(getModelById(opts.modelId)?.maxOutput, 4_000),
+            ...(toolDefs?.length ? { tools: toolDefs } : {}),
+          }),
+        // Read-only by omission: no artifact writer, no exec, no memory store and
+        // no connectors are passed, so no prompt can reach them. The workspace is
+        // the one exception, and `readOnly` is enforced by the tool itself.
+        runTool: (name, rawArgs) =>
+          ports.executeTool(name, rawArgs, {
+            signal,
+            search: opts.search,
+            fetchPage: opts.fetchPage,
+            projectFiles,
+            conversationId: conversationId || undefined,
+            embed: lexicalEmbedder,
+            githubToken: opts.githubToken,
+            workspace: turn.buildStores?.files,
+            readOnly: true,
+          }),
+        toolDefs: toolDefsFor({
+          webSearch: opts.settings.webSearch,
+          hasProject: !!opts.project,
+          memory: opts.settings.memory,
+          hasSkills: false,
+          github: opts.settings.github,
+          hasArtifact: false,
+          buildMode: turn.buildMode,
+          codeExecution: false,
+          hasFoldedContext: turn.foldedContext,
+          // Absent from its own toolset: depth is structurally 1.
+          subagents: false,
+        }).filter((d) => isSubagentTool(d.function.name)),
+        maxRounds: SUBAGENT_LIMITS.maxRounds,
+        maxContinuations: 0,
+        shouldStop: () => agentBudget.stop(),
+      },
+      (ev) => {
+        if (ev.type !== "usage") return;
+        const cost = opts.costOf(ev);
+        spent += cost;
+        agentBudget.chargeUsd(cost);
+      },
+    );
+    return {
+      report: result.content,
+      spentUsd: spent,
+      rounds: result.rounds,
+      stopReason: result.stoppedBy,
+    };
+  };
+
+  /** Where an interpreter's output file lands depends on what it is. */
+  const onExecFile = async (file: ExecFile) => {
+    if (!conversationId) return;
+    if (file.bytes) {
+      const buf = file.bytes.buffer.slice(
+        file.bytes.byteOffset,
+        file.bytes.byteOffset + file.bytes.byteLength,
+      ) as ArrayBuffer;
+      // Bytes go to their own store: a .xlsx cannot survive a UTF-8 round trip.
+      const written = await ports.writeBlob(conversationId, file.path, buf);
+      // The store refuses rather than evicts; a file that quietly failed to save
+      // is the failure this path exists to prevent, so the tool reports it.
+      if (!written.ok) throw new Error(written.reason ?? "not saved");
+      host.onBlobWritten?.({ path: file.path, size: buf.byteLength, mime: mimeForPath(file.path) });
+      return;
+    }
+    // Text joins the workspace, and with it the preview and version history.
+    const stores = turn.buildStores ?? (await ports.bindWorkspace(conversationId));
+    const abs = toWorkspacePath(file.path);
+    if (abs) {
+      await stores.files.write(abs, file.text ?? "");
+      host.onWorkspaceChanged?.();
+    }
+  };
+
+  const run = async (name: string, args: string, callId: string): Promise<AgentToolResult> =>
+    ports.executeTool(name, args, {
+      signal,
+      atlas: opts.atlas(),
+      search: opts.search,
+      fetchPage: opts.fetchPage,
+      askUser: host.askUser,
+      onTodos: host.onTodos,
+      exec: turn.exec,
+      // Read at call time: a file written last round should be in the
+      // interpreter's working directory this round.
+      execMount: async () => {
+        if (!conversationId) return [];
+        const snap = await ports.workspaceSnapshot(conversationId);
+        return snap.files.map((f) => ({ path: toRelativePath(f.path) ?? f.path, text: f.content }));
+      },
+      onExecFile,
+      onToolProgress: (chunk) => host.onToolProgress?.(callId, chunk),
+      subagentTurn,
+      // What the build has left, so a fan-out it cannot afford is refused.
+      subagentHeadroomUsd: turn.budget.limits.maxUsd - turn.budget.spentUsd,
+      spawnSubagents: async (tasks) => {
+        const out = await runSubagents(tasks, {
+          signal,
+          runOne: runOneSubagent,
+          // Charged as each agent settles, so the meter never lags the spend.
+          charge: (usd) => turn.budget.chargeUsd(usd),
+          onProgress: (agents) => host.onToolProgress?.(callId, encodeSubagentProgress(agents)),
+        });
+        return { content: out.content };
+      },
+      projectFiles,
+      conversationId: conversationId || undefined,
+      embed: lexicalEmbedder,
+      githubToken: opts.githubToken,
+      artifact: opts.openArtifact
+        ? { ...opts.openArtifact, files: turn.openArtifactFiles }
+        : undefined,
+      writeArtifact: host.writeArtifact,
+      moveArtifact: host.moveArtifact,
+      // Bound to this conversation before the tool sees it; undefined outside
+      // build mode, where the tools refuse rather than write somewhere else.
+      workspace: turn.buildStores?.files,
+      tasks: turn.buildStores?.ledger,
+      onWorkspaceChanged: host.onWorkspaceChanged,
+      allowedTools: activeSkillTools,
+      onSkillLoaded: (s) => {
+        activeSkillTools = s.allowedTools;
+      },
+      runMcpTool: (toolName, toolArgs) =>
+        runMcpTool(toolName, toolArgs, {
+          connectors: opts.connectors,
+          requestApproval: opts.requestApproval,
+          invoke: async (c, t, a) => {
+            const full = opts.connectors.find((x) => x.id === c.id);
+            if (!full) return { content: "Connector is no longer available.", isError: true };
+            return ports.callConnectorTool(full, t, a, { signal });
+          },
+        }),
+    });
+
+  // Atlas's own write tools ask first. Connector tools are excluded (the bridge
+  // owns their gate) and so is anything already behind a composer switch: a
+  // prompt on top of a toggle the person just set is one they learn to skip.
+  const runTool = withGate(run, {
+    decide: (name) => (gatedInChat(name) ? decideToolApproval(opts.toolPolicy(), name) : "allow"),
+    requestApproval: (name, args) => {
+      const info = describePending(name, args);
+      return opts.requestApproval({
+        surface: "atlas",
+        toolName: name,
+        connectorId: "atlas",
+        connectorName: "Atlas",
+        tool: name,
+        description: `${info.title} — this ${info.sideEffect}s something you own.`,
+        args: formatArgsForReview(args),
+      });
+    },
+    signal,
+  });
+
+  return { runTool: runTool as ChatToolRunner["runTool"], subagentTurn };
+}
+
+/** The tool definitions a turn offers, exported for the loop's `toolDefs`. */
+export type { ToolDef, LoopMessage };

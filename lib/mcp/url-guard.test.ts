@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   addressesArePublic,
   guardConnectorUrl,
+  guardWebUrl,
   isBlockedAddressLiteral,
   isPrivateIpv4,
   isPrivateIpv6,
@@ -172,5 +173,22 @@ describe("addressesArePublic", () => {
 
   it("refuses a private IPv6 record", () => {
     expect(addressesArePublic(["::1"])).toBe(false);
+  });
+});
+
+
+describe("guardWebUrl", () => {
+  it("allows public http and https pages", () => {
+    expect(guardWebUrl("https://example.com/a#frag").url?.toString()).toBe("https://example.com/a");
+    expect(guardWebUrl("http://example.com").ok).toBe(true);
+  });
+  it("refuses other schemes, credentials, and local or private hosts", () => {
+    expect(guardWebUrl("file:///etc/passwd").ok).toBe(false);
+    expect(guardWebUrl("https://user:pw@example.com").ok).toBe(false);
+    expect(guardWebUrl("http://localhost:3000").ok).toBe(false);
+    expect(guardWebUrl("http://printer.local").ok).toBe(false);
+    expect(guardWebUrl("http://169.254.169.254/latest").ok).toBe(false);
+    expect(guardWebUrl("http://0x7f000001").ok).toBe(false);
+    expect(guardWebUrl("http://[::1]/").ok).toBe(false);
   });
 });

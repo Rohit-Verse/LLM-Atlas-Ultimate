@@ -76,6 +76,8 @@ export interface ChatRailMountProps {
   onErrors: (errors: string[]) => void;
   onRemix: () => void;
   onEditArtifact: (instruction: string) => void;
+  onSaveCode?: (path: string, code: string) => void | Promise<void>;
+  onAskAboutSelection?: (prompt: string) => void;
   onOpenWorkspaceFile: (path: string) => void;
 }
 

@@ -14,16 +14,16 @@ import { Reveal } from "@/components/motion/reveal";
 
 const SURFACES = ["Learn", "Chat", "Code", "Compare", "Leaderboard", "Cost", "News"];
 const PLATFORM = [
-  { icon: Brain, label: "Atlas Brain", sub: "runtime" },
+  { icon: Brain, label: "Agent core", sub: "loop · tools · gate" },
   { icon: Database, label: "Catalog", sub: "+ benchmarks" },
   { icon: Coins, label: "Cost engine", sub: "pricing" },
   { icon: Router, label: "Atlas Router", sub: "gateway" },
-  { icon: Boxes, label: "Memory", sub: "+ vectors" },
+  { icon: Boxes, label: "Memory", sub: "local-first" },
 ];
 const SUBSTRATE = [
   { icon: Cpu, label: "Provider APIs" },
   { icon: Server, label: "Local inference" },
-  { icon: Boxes, label: "MCP servers · sandbox" },
+  { icon: Boxes, label: "MCP servers · sandboxes · your folders" },
 ];
 
 function Flow() {

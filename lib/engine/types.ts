@@ -97,6 +97,9 @@ export interface Hunk {
   startBefore: number;
   before: string;
   after: string;
+  /** Lines in each block; a block can be empty, which "" alone cannot say. */
+  beforeCount: number;
+  afterCount: number;
   accepted: boolean;
 }
 
@@ -139,6 +142,8 @@ export type LegacyUiEvent =
       status: "running" | "done" | "error";
       display?: string;
       change?: ChangeRecord;
+      /** Every file the call changed (multi-file tools, Python). */
+      changes?: ChangeRecord[];
     }
   | { kind: "system"; id: string; text: string; tone: "info" | "error" };
 
@@ -190,6 +195,16 @@ export type TraceEvent = TraceMeta &
         status: "staged" | "applied" | "reverted";
       }
     | { kind: "checkpoint_ref"; id: string; checkpointId: string; label: string }
+    | {
+        kind: "plan";
+        id: string;
+        plan: string;
+        status: "pending" | "approved" | "rejected";
+        feedback?: string;
+      }
+    | { kind: "question"; id: string; question: string; options?: string[]; answer?: string }
+    | { kind: "review"; id: string; outcome: "pass" | "concerns"; text: string; modelId: string }
+    | { kind: "report"; id: string; report: import("@/lib/code/engine/turn").TurnReport }
   );
 
 export type TraceKind = TraceEvent["kind"];

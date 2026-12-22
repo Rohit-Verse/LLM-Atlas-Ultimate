@@ -31,7 +31,7 @@ import {
   routableModels,
   blendedPrice,
 } from "@/lib/catalog";
-import type { CatalogModel } from "@/lib/catalog/types";
+import type { CatalogModel, ProviderId } from "@/lib/catalog/types";
 import type { ProviderMeta } from "@/lib/catalog/providers";
 import { modelAvailability, type Availability } from "@/lib/catalog/availability";
 import type { RouterCall } from "@/lib/router/telemetry";

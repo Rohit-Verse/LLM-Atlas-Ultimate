@@ -18,6 +18,7 @@ import {
 import { clearBranchState, loadBranchState } from "@/lib/chat/branch-state";
 import { isIncognito } from "@/lib/chat/incognito";
 import { messageCostUsd } from "@/lib/chat/cost";
+import { overlayInflight } from "@/lib/chat/session/inflight";
 
 function titleFrom(text: string): string {
   const t = text.trim().replace(/\s+/g, " ");
@@ -61,6 +62,17 @@ interface ChatState {
   addMessage: (msg: ChatMessage, persist?: boolean) => Promise<void>;
   patchMessage: (id: string, patch: Partial<ChatMessage>) => void;
   persistMessage: (id: string) => Promise<void>;
+  /**
+   * Save a message to a conversation that may not be the one on screen.
+   *
+   * `persistMessage` reads both from the active tree. A turn that keeps running
+   * after the user switches away writes through this instead.
+   */
+  persistNode: (conversationId: string, node: ChatMessage) => Promise<void>;
+  /** Remember which model a conversation uses, so reopening it restores it. */
+  setConversationModel: (conversationId: string, modelId: string) => Promise<void>;
+  /** Read a conversation's messages without opening it. For search. */
+  loadMessages: (conversationId: string) => Promise<ChatMessage[]>;
   /**
    * Fold or unfold turns, in memory **and** on disk.
    *
@@ -178,7 +190,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (get().activeId === id) return;
     set({ activeId: id, tree: emptyTree(), messages: [] });
     try {
-      const list = await (await repo()).listMessages(id);
+      // A reply still being written in the background is newer than its last
+      // save, so its live copy wins over the row on disk.
+      const list = overlayInflight(id, await (await repo()).listMessages(id));
       if (get().activeId !== id) return; // switched again mid-load
       const base = treeFromList(list);
       // The persisted leaf is authoritative and syncs across devices. The old
@@ -324,6 +338,33 @@ export const useChatStore = create<ChatState>((set, get) => ({
     } catch (e) {
       console.warn("[chat] failed to persist message", e);
     }
+  },
+
+  async persistNode(conversationId, node) {
+    try {
+      await (await repo()).addMessage(conversationId, withCost(node));
+      set((s) => ({ conversations: bumpConversation(s.conversations, conversationId) }));
+    } catch (e) {
+      console.warn("[chat] failed to persist message", e);
+    }
+  },
+
+  async setConversationModel(conversationId, modelId) {
+    const cur = get().conversations.find((c) => c.id === conversationId);
+    if (!cur || cur.modelId === modelId) return;
+    set((s) => ({
+      conversations: s.conversations.map((c) => (c.id === conversationId ? { ...c, modelId } : c)),
+    }));
+    try {
+      await (await repo()).updateConversation(conversationId, { modelId });
+    } catch (e) {
+      console.warn("[chat] failed to save the conversation's model", e);
+    }
+  },
+
+  async loadMessages(conversationId) {
+    // Text only: this feeds search, which has no use for image bytes.
+    return (await repo()).listMessages(conversationId, { withFiles: false });
   },
 
   async foldMessages(ids, folded) {

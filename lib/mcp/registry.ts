@@ -1,5 +1,6 @@
 "use client";
 
+import type { McpPrompt, McpResource } from "./resources";
 import { CONNECTORS, del, get, getAll, idbAvailable, openChatDb, put } from "@/lib/chat/idb";
 import { isIncognito } from "@/lib/chat/incognito";
 import { open as openSealed, seal } from "@/lib/crypto/secret-box";
@@ -34,10 +35,17 @@ export interface Connector {
   expiresAt?: number;
   /** OAuth client id, when the connector was authorised. Not a secret. */
   clientId?: string;
-  /** Where the token came from, so it can be refreshed. Not secret. */
-  oauth?: { issuer: string; tokenEndpoint: string; resource: string };
+  /**
+   * Where to refresh the token, and for what. Recorded at sign-in; none of it
+   * is secret. `redirectUri` is the one the client id was registered for.
+   */
+  oauth?: { tokenEndpoint: string; resource?: string; redirectUri?: string };
   /** Tools as last discovered. Cached so the index does not need a round trip. */
   tools: McpTool[];
+  /** Resources as last listed, when the server has any. */
+  resources?: McpResource[];
+  /** Prompts as last listed, when the server has any. Picked by the user. */
+  prompts?: McpPrompt[];
   /** Protocol version the server negotiated at `initialize`. */
   protocolVersion?: string;
   /** Session id issued by the server, if any. Not durable across restarts. */
@@ -173,6 +181,9 @@ export async function saveConnector(
   if (input.refreshToken === "") sealedRefreshToken = undefined;
 
   const connector: Connector = {
+    // Fields this function does not set itself (sign-in details, and whatever
+    // is added later) are carried over rather than silently dropped on save.
+    ...existing,
     id,
     name: input.name.trim() || guard.url.hostname,
     url: guard.url.toString(),
@@ -249,6 +260,17 @@ export async function deleteConnector(id: string): Promise<void> {
   const d = await ready();
   if (!d) return;
   await del(d, CONNECTORS, id);
+}
+
+/** Forget a connector's tokens (sign out). The record, tools and rules stay. */
+export async function clearConnectorTokens(id: string): Promise<void> {
+  if (isIncognito()) return;
+  const d = await ready();
+  if (!d) return;
+  const existing = await get<Connector>(d, CONNECTORS, id);
+  if (!existing) return;
+  const { sealedToken: _a, sealedRefreshToken: _b, expiresAt: _c, ...rest } = existing;
+  await put(d, CONNECTORS, { ...rest, sessionId: undefined, updatedAt: Date.now() });
 }
 
 /** True once the recorded expiry has passed. Undefined expiry never expires. */

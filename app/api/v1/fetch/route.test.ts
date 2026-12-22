@@ -34,7 +34,7 @@ describe("POST /api/v1/fetch", () => {
     const res = await POST(req({ url: "https://example.com/" }));
     const body = await res.json();
     expect(res.status).toBe(200);
-    expect(body).toMatchObject({ title: "Hi", text: "Hello world", status: 200, truncated: false });
+    expect(body).toMatchObject({ url: "https://example.com/", title: "Hi", content: "Hello world", truncated: false });
   });
 
   it("refuses a host that resolves to a private address", async () => {
@@ -49,8 +49,9 @@ describe("POST /api/v1/fetch", () => {
       new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data" } }),
     ) as any;
     const res = await POST(req({ url: "https://example.com/r" }));
-    expect(res.status).toBe(502);
-    expect((await res.json()).error).toMatch(/Redirect refused/);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBeTruthy();
+    // The metadata address was refused before any request was made to it.
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 

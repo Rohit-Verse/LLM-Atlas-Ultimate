@@ -1,8 +1,7 @@
 /**
  * GitHub reading for Atlas Chat (spec §4, GitHub integration).
  *
- * Scope is deliberately **read-only**. The `gitExport` flag has been declared and
- * unread since before P0, and writing to a user's repositories — opening a PR,
+ * Scope is deliberately **read-only**. Writing to a user's repositories — opening a PR,
  * pushing a branch — is a side effect on a real account that needs the same
  * per-call approval design connectors got in P6. That is a phase of its own, not
  * a switch to flip, so this ships the half that is complete rather than a write
@@ -129,6 +128,23 @@ export function contentsUrl(ref: RepoRef, path: string): string {
   if (ref.ref) url.searchParams.set("ref", ref.ref);
   return url.toString();
 }
+
+/**
+ * The whole repository as one zip, for importing it into Code.
+ *
+ * One request instead of one per file: the contents API would spend a
+ * signed-out visitor's 60 requests an hour on the first few directories.
+ */
+export function archiveUrl(ref: RepoRef): string {
+  const base = `${GITHUB_API}/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/zipball`;
+  return ref.ref ? `${base}/${ref.ref.split("/").map(encodeURIComponent).join("/")}` : base;
+}
+
+/** Where an archive download may redirect: GitHub's own hosts, nowhere else. */
+export const ARCHIVE_HOSTS: ReadonlySet<string> = new Set(["api.github.com", "codeload.github.com"]);
+
+/** Largest repository archive the import will download. */
+export const MAX_ARCHIVE_BYTES = 60 * 1024 * 1024;
 
 export function repoUrl(ref: RepoRef): string {
   return `${GITHUB_API}/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}`;

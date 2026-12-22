@@ -64,7 +64,10 @@ export interface ToolClass {
  */
 export const BUILTIN_CLASSES: Record<string, ToolClass> = {
   web_search: { name: "web_search", surface: "core", sideEffect: "network", title: "Web search" },
-  web_fetch: { name: "web_fetch", surface: "core", sideEffect: "network", title: "Fetch a page" },
+  web_fetch: { name: "web_fetch", surface: "core", sideEffect: "network", title: "Read a web page" },
+  // Both touch only this reply: a question on screen, a checklist in the bubble.
+  ask_user: { name: "ask_user", surface: "core", sideEffect: "read", title: "Ask you" },
+  todo_write: { name: "todo_write", surface: "core", sideEffect: "read", title: "Checklist" },
   list_project_files: {
     name: "list_project_files",
     surface: "core",
@@ -169,6 +172,40 @@ export function classify(name: string): ToolClass {
  * again would ask them to re-consent to a choice they just made. `write` and
  * `spend` do, because neither is undone by saying no afterwards.
  */
+/**
+ * Tools that read, yet still must not run alongside their neighbours.
+ *
+ * `skill` is classed as a read because loading one changes nothing outside the
+ * turn — but it changes the turn itself: it narrows which tools the calls after
+ * it may use. Run beside a sibling, that sibling would be judged against
+ * whichever restriction happened to land first.
+ */
+// A question waits for a person, and a checklist must not race its own update.
+const SERIAL_READS = new Set(["skill", "ask_user", "todo_write"]);
+
+/**
+ * Calls that keep the user informed rather than doing the work. A round made
+ * only of these is not charged against the turn's round cap.
+ */
+const BOOKKEEPING = new Set(["todo_write", "ask_user"]);
+
+export function isBookkeepingTool(name: string): boolean {
+  return BOOKKEEPING.has(name);
+}
+
+/**
+ * Whether a call may run at the same time as the calls next to it.
+ *
+ * True only for tools that neither write shared state nor depend on a sibling's
+ * write: reads and network lookups. Anything unknown — including every
+ * connector tool — is treated as a write, so the default is to wait.
+ */
+export function isConcurrencySafeTool(name: string): boolean {
+  if (SERIAL_READS.has(name)) return false;
+  const { sideEffect } = classify(name);
+  return sideEffect === "read" || sideEffect === "network";
+}
+
 export function needsApproval(name: string): boolean {
   const { sideEffect } = classify(name);
   return sideEffect === "write" || sideEffect === "spend";

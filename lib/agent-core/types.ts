@@ -1,0 +1,75 @@
+/**
+ * The shared vocabulary of the agent core.
+ *
+ * Chat and Code used to describe a turn differently — a flat string with side
+ * fields in one, a private event union in the other — which is why a capability
+ * built for one never reached the other. These are the types both now speak.
+ *
+ * Pure: no React, no fetch, no catalog.
+ */
+
+/** What a tool hands back. A structural superset of chat's `ToolResult`. */
+export interface AgentToolResult {
+  /** Returned to the model as the tool message. */
+  content: string;
+  isError?: boolean;
+  sources?: { title: string; url: string; snippet: string }[];
+  /** A short human label for the UI ("3 files", "exit 0"). Never sent to the model. */
+  display?: string;
+  /** Anything the host wants carried to its own UI (a file change, a diff). */
+  meta?: unknown;
+}
+
+/**
+ * One piece of an assistant turn, in the order it happened.
+ *
+ * A call and its result are a single part rather than two: nothing ever needs
+ * one without the other, and a renderer that has to pair them up by id is a
+ * renderer that can get it wrong.
+ */
+export type MessagePart =
+  | { type: "text"; text: string }
+  | { type: "thinking"; text: string; ms?: number }
+  | {
+      type: "tool";
+      id: string;
+      name: string;
+      /** Raw JSON arguments, possibly partial while `status` is "writing". */
+      arguments: string;
+      status: "writing" | "running" | "done" | "error";
+      result?: string;
+      display?: string;
+      /** Wall-clock run time, set when the tool finishes. */
+      ms?: number;
+    }
+  | { type: "image"; url: string; mime?: string };
+
+export type ToolPart = Extract<MessagePart, { type: "tool" }>;
+
+/** Progress, as it happens. Deltas, so a journal of them stays linear in size. */
+export type AgentEvent =
+  /** A model request is about to be made. `round` counts tool rounds completed. */
+  | { type: "round_start"; round: number; resume: number }
+  /** `content` is the whole answer text of this round so far, seam-stitched. */
+  | { type: "text"; delta: string; content: string }
+  /** The round's text was preamble to a tool call; the answer starts over. */
+  | { type: "text_reset" }
+  | { type: "thinking"; delta: string }
+  | { type: "image"; url: string; mime?: string }
+  | { type: "tool_writing"; id: string; name: string; args: string }
+  /** The model has finished writing a call. It has not run yet. */
+  | { type: "tool_call"; id: string; name: string; arguments: string }
+  /** The model's stream for this round has ended. */
+  | { type: "model_done"; round: number; finishReason?: string }
+  | { type: "tool_start"; id: string; name: string; arguments: string }
+  | { type: "tool_result"; id: string; name: string; result: AgentToolResult; ms: number }
+  | { type: "round_end"; round: number; calls: { id: string; name: string; arguments: string; result?: string }[] }
+  | { type: "usage"; promptTokens?: number; completionTokens?: number; imageTokens?: number }
+  | { type: "sources"; sources: { title: string; url: string; snippet: string }[] }
+  | { type: "continue"; attempt: number; max: number }
+  | { type: "context"; chars: number }
+  | { type: "capability"; capability: "tools"; supported: false }
+  | { type: "tool_protocol"; protocol: "text" }
+  | { type: "meta"; provider?: string; model?: string }
+  | { type: "steering"; messages: number }
+  | { type: "error"; message: string; code?: string };

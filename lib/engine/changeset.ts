@@ -98,6 +98,8 @@ function hunkFromSlice(path: string, slice: DiffLine[], before: string): Hunk {
     startBefore,
     before: beforeLines.join("\n"),
     after: afterLines.join("\n"),
+    beforeCount: beforeLines.length,
+    afterCount: afterLines.length,
     accepted: true,
   };
 }
@@ -119,22 +121,26 @@ export function buildChangeSet(
 }
 
 /**
- * Reduce a file's current content by reverse-applying REJECTED hunks — i.e.
- * swap each rejected hunk's after-block back to its before-block. Returns the
- * content to write. Accepted hunks are left as-is (already live on disk).
+ * The file as it would be with only the accepted hunks applied, rebuilt from
+ * the ORIGINAL text by position.
+ *
+ * The old version searched the current text for each rejected hunk's new
+ * block and swapped the first match back. When that block also appeared
+ * earlier in the file (a repeated import, a closing brace, a blank line) it
+ * reverted the wrong place and left the real change in. Hunks know where they
+ * start in the original, so they are applied there and nowhere else.
  */
-export function applyHunkDecisions(current: string, hunks: Hunk[]): string {
-  let out = current;
-  for (const h of hunks) {
-    if (h.accepted) continue;
-    if (h.after && out.includes(h.after)) {
-      out = out.replace(h.after, h.before);
-    } else if (!h.after && h.before) {
-      // Pure deletion rejected — the lines were removed; nothing to swap here
-      // (deletions are recovered from the checkpoint by the store).
-    }
+export function applyHunkDecisions(original: string, hunks: Hunk[]): string {
+  const lines = original.split("\n");
+  const out: string[] = [];
+  let cursor = 0;
+  for (const h of [...hunks].sort((a, b) => a.startBefore - b.startBefore)) {
+    out.push(...lines.slice(cursor, h.startBefore));
+    if (h.accepted ? h.afterCount : h.beforeCount) out.push(...(h.accepted ? h.after : h.before).split("\n"));
+    cursor = h.startBefore + h.beforeCount;
   }
-  return out;
+  out.push(...lines.slice(cursor));
+  return out.join("\n");
 }
 
 /** Files touched by a change set, for the grouped review header. */

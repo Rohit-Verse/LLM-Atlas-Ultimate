@@ -5,7 +5,7 @@ import type { RouterError } from "@/lib/router";
  * "Connect a key to run live models" state `chat-client.tsx` already handles
  * with `<ProviderBanner />`.
  *
- * `RouterError["code"]` survives the SSE stream into `runToolLoop`'s callback
+ * `RouterError["code"]` survives the SSE stream into the agent loop's error event
  * and now into the dock's `onError`, so this checks the two codes that mean
  * "no route exists yet" rather than "a route existed and failed" — the
  * dock can offer the same fix chat does only for the former; a rate limit or

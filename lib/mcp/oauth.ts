@@ -1,221 +1,250 @@
-// MCP authorization, the pure half: discovery URLs, metadata validation,
-// client-registration choice, token-response parsing and the RFC 9207 issuer
-// check. The network half is app/api/v1/mcp/oauth (discovery, registration and
-// token exchange, server-side because authorization servers rarely send CORS
-// headers) and lib/mcp/oauth-flow.ts (the browser popup).
-//
-// Follows the MCP authorization spec (2025-06-18, carried into 2026-07-28):
-//   1. The MCP server answers 401 with `WWW-Authenticate: Bearer
-//      resource_metadata="…"` (RFC 9728). Without the header, the client falls
-//      back to /.well-known/oauth-protected-resource.
-//   2. Protected-resource metadata names the authorization server(s).
-//   3. Authorization-server metadata comes from RFC 8414, with OpenID Connect
-//      discovery as a fallback. Clients must try both.
-//   4. Client id: a Client ID Metadata Document when the server supports it,
-//      dynamic client registration (RFC 7591) for older servers, or a
-//      pre-registered id the user enters.
-//   5. Authorization code + PKCE S256 + RFC 8707 `resource`, with the RFC 9207
-//      `iss` parameter checked on the way back.
-
-import { z } from "zod";
-
-/** Parse `WWW-Authenticate: Bearer k="v", k2=v2`. Only the Bearer challenge is read. */
-export function parseWwwAuthenticate(header: string | null | undefined): {
-  resourceMetadata?: string;
-  scope?: string;
-  error?: string;
-} {
-  if (!header) return {};
-  const m = header.match(/Bearer\s+(.*)$/i);
-  if (!m) return {};
-  const out: Record<string, string> = {};
-  const re = /([a-zA-Z_]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]+))/g;
-  let p: RegExpExecArray | null;
-  while ((p = re.exec(m[1]))) out[p[1].toLowerCase()] = (p[2] ?? p[3] ?? "").replace(/\\(.)/g, "$1");
-  return { resourceMetadata: out.resource_metadata, scope: out.scope, error: out.error };
-}
+"use client";
 
 /**
- * Where protected-resource metadata may live for an MCP server URL, most
- * specific first (RFC 9728 §3.1 path insertion, then the origin root).
+ * Signing in to a connector, in the browser.
+ *
+ * The flow is OAuth 2.1 authorization code with PKCE, as the MCP spec
+ * requires:
+ *
+ *   start   — discover the sign-in server, register Atlas with it if it allows
+ *             that, make a PKCE pair, and open its sign-in page.
+ *   finish  — on the callback page, check the state, exchange the code (with
+ *             the verifier) for tokens, and seal them on the connector record.
+ *   refresh — before a call, swap an expired access token using the refresh
+ *             token, so a connector stays signed in.
+ *
+ * The person signs in on the provider's own page; Atlas never sees a password.
+ * The PKCE verifier waits in localStorage between the two halves — it has to,
+ * because the callback opens in a different window — and is deleted the moment
+ * it is used, or after ten minutes.
  */
-export function protectedResourceMetadataUrls(serverUrl: string): string[] {
-  const u = new URL(serverUrl);
-  const path = u.pathname.replace(/\/+$/, "");
-  const urls = [];
-  if (path && path !== "/") urls.push(`${u.origin}/.well-known/oauth-protected-resource${path}`);
-  urls.push(`${u.origin}/.well-known/oauth-protected-resource`);
-  return urls;
+import { authorizeUrl, createPkce, parseCallback, refreshRequestBody, tokenRequestBody } from "./pkce";
+import { parseTokenResponse, type Tokens } from "./oauth-meta";
+import {
+  connectorRefreshToken,
+  connectorToken,
+  getConnector,
+  isTokenExpired,
+  saveConnector,
+  updateConnector,
+  type Connector,
+} from "./registry";
+
+const ROUTE = "/api/v1/mcp/oauth";
+const PENDING_PREFIX = "atlas-mcp-oauth:";
+const PENDING_TTL_MS = 10 * 60_000;
+/** Windows that finished a sign-in say so here, so the dialog can refresh. */
+export const OAUTH_CHANNEL = "atlas-mcp-oauth";
+
+export function redirectUri(): string {
+  return `${window.location.origin}/oauth/callback`;
 }
 
-/**
- * Where authorization-server metadata may live for an issuer, in the order the
- * MCP spec gives: RFC 8414 with path insertion, OIDC with path insertion, OIDC
- * with the path appended. An issuer without a path tries the two root forms.
- */
-export function authServerMetadataUrls(issuer: string): string[] {
-  const u = new URL(issuer);
-  const path = u.pathname.replace(/\/+$/, "");
-  if (!path || path === "/") {
-    return [`${u.origin}/.well-known/oauth-authorization-server`, `${u.origin}/.well-known/openid-configuration`];
-  }
-  return [
-    `${u.origin}/.well-known/oauth-authorization-server${path}`,
-    `${u.origin}/.well-known/openid-configuration${path}`,
-    `${u.origin}${path}/.well-known/openid-configuration`,
-  ];
-}
-
-export const protectedResourceMetadata = z.object({
-  resource: z.string().url().optional(),
-  authorization_servers: z.array(z.string().url()).min(1),
-  scopes_supported: z.array(z.string()).optional(),
-});
-export type ProtectedResourceMetadata = z.infer<typeof protectedResourceMetadata>;
-
-export const authServerMetadata = z.object({
-  issuer: z.string().url(),
-  authorization_endpoint: z.string().url(),
-  token_endpoint: z.string().url(),
-  registration_endpoint: z.string().url().optional(),
-  scopes_supported: z.array(z.string()).optional(),
-  code_challenge_methods_supported: z.array(z.string()).optional(),
-  client_id_metadata_document_supported: z.boolean().optional(),
-  authorization_response_iss_parameter_supported: z.boolean().optional(),
-});
-export type AuthServerMetadata = z.infer<typeof authServerMetadata>;
-
-/** What the browser needs to run the flow, assembled by the discovery route. */
-export interface OAuthDiscovery {
-  /** Audience for the token (RFC 8707). */
-  resource: string;
-  issuer: string;
-  authorizationEndpoint: string;
+interface Pending {
+  connectorId: string;
+  verifier: string;
+  clientId: string;
   tokenEndpoint: string;
-  registrationEndpoint?: string;
-  scope?: string;
-  cimdSupported: boolean;
-  issParameterSupported: boolean;
+  resource?: string;
+  redirectUri: string;
+  createdAt: number;
+}
+
+async function call<T>(body: Record<string, unknown>): Promise<T | { error: string }> {
+  try {
+    const res = await fetch(ROUTE, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const json = (await res.json()) as T & { error?: string };
+    if (!res.ok || json.error) return { error: json.error ?? `Sign-in request failed (${res.status}).` };
+    return json;
+  } catch {
+    return { error: "Could not reach Atlas's sign-in helper." };
+  }
+}
+
+function sweepPending(now = Date.now()) {
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const k = localStorage.key(i);
+    if (!k?.startsWith(PENDING_PREFIX)) continue;
+    try {
+      const p = JSON.parse(localStorage.getItem(k) ?? "{}") as Pending;
+      if (!p.createdAt || now - p.createdAt > PENDING_TTL_MS) localStorage.removeItem(k);
+    } catch {
+      localStorage.removeItem(k);
+    }
+  }
 }
 
 /**
- * Combine the two metadata documents. Refuses an authorization server that
- * advertises PKCE methods without S256 (the spec requires S256), and an
- * issuer that does not match the URL it was discovered from — the metadata
- * mix-up defence RFC 8414 §3.3 asks for.
+ * Everything up to the sign-in page. Returns the URL to open, or why not.
+ *
+ * `wwwAuthenticate` is the header the connector sent with its 401, which may
+ * name where its metadata lives.
  */
-export function buildDiscovery(
-  serverUrl: string,
-  prm: ProtectedResourceMetadata | null,
-  as: AuthServerMetadata,
-  expectedIssuer: string,
-  challengeScope?: string,
-): OAuthDiscovery | { error: string } {
-  if (normalizeIssuer(as.issuer) !== normalizeIssuer(expectedIssuer)) {
-    return { error: "The authorization server's metadata names a different issuer. Sign-in was stopped." };
+export async function startSignIn(
+  connector: Connector,
+  wwwAuthenticate?: string,
+): Promise<{ url: string } | { error: string }> {
+  const meta = await call<{
+    authorizationEndpoint: string;
+    tokenEndpoint: string;
+    registrationEndpoint?: string;
+    resource: string;
+    scopes?: string[];
+  }>({ op: "discover", url: connector.url, wwwAuthenticate });
+  if ("error" in meta) return meta;
+
+  const redirect = redirectUri();
+  // A client id registered for this redirect is reused; a new origin (a
+  // deploy, a port change) registers again.
+  let clientId = connector.oauth?.redirectUri === redirect ? connector.clientId : undefined;
+  if (!clientId) {
+    if (!meta.registrationEndpoint) {
+      return {
+        error:
+          "This connector's sign-in server does not let apps register themselves. Paste an access token instead.",
+      };
+    }
+    const reg = await call<{ clientId: string }>({
+      op: "register",
+      registrationEndpoint: meta.registrationEndpoint,
+      redirectUri: redirect,
+    });
+    if ("error" in reg) return reg;
+    clientId = reg.clientId;
   }
-  const methods = as.code_challenge_methods_supported;
-  if (methods && !methods.includes("S256")) {
-    return { error: "The authorization server does not support PKCE with S256, which MCP requires." };
-  }
-  const scopes = challengeScope ?? prm?.scopes_supported?.join(" ");
+
+  await updateConnector(connector.id, {
+    clientId,
+    oauth: { tokenEndpoint: meta.tokenEndpoint, resource: meta.resource, redirectUri: redirect },
+  });
+
+  const pkce = await createPkce();
+  sweepPending();
+  const pending: Pending = {
+    connectorId: connector.id,
+    verifier: pkce.verifier,
+    clientId,
+    tokenEndpoint: meta.tokenEndpoint,
+    resource: meta.resource,
+    redirectUri: redirect,
+    createdAt: Date.now(),
+  };
+  localStorage.setItem(PENDING_PREFIX + pkce.state, JSON.stringify(pending));
+
   return {
-    resource: canonicalResource(prm?.resource ?? serverUrl),
-    issuer: as.issuer,
-    authorizationEndpoint: as.authorization_endpoint,
-    tokenEndpoint: as.token_endpoint,
-    registrationEndpoint: as.registration_endpoint,
-    scope: scopes || undefined,
-    cimdSupported: as.client_id_metadata_document_supported === true,
-    issParameterSupported: as.authorization_response_iss_parameter_supported === true,
+    url: authorizeUrl({
+      authorizationEndpoint: meta.authorizationEndpoint,
+      clientId,
+      redirectUri: redirect,
+      scope: meta.scopes?.join(" "),
+      resource: meta.resource,
+      challenge: pkce.challenge,
+      state: pkce.state,
+    }),
   };
 }
 
-function normalizeIssuer(s: string): string {
-  return s.replace(/\/+$/, "");
+async function exchange(tokenEndpoint: string, form: string): Promise<Tokens | { error: string }> {
+  const res = await call<{ status: number; body: unknown }>({ op: "token", tokenEndpoint, form });
+  if ("error" in res) return res;
+  return parseTokenResponse(res.body);
 }
 
-/** Canonical resource URI: no fragment, no trailing slash on a bare origin. */
-export function canonicalResource(url: string): string {
-  const u = new URL(url);
-  u.hash = "";
-  const s = u.toString();
-  return u.pathname === "/" && !u.search ? s.replace(/\/$/, "") : s;
-}
+/** The callback page's half. Returns the connector that is now signed in. */
+export async function finishSignIn(callbackUrl: string): Promise<{ connectorId: string } | { error: string }> {
+  const state = new URL(callbackUrl).searchParams.get("state") ?? "";
+  const key = PENDING_PREFIX + state;
+  const raw = state ? localStorage.getItem(key) : null;
+  // Single use, whatever happens next.
+  localStorage.removeItem(key);
+  if (!raw) return { error: "This sign-in was not started here, or it expired. Start it again from Connectors." };
+  const pending = JSON.parse(raw) as Pending;
+  if (Date.now() - pending.createdAt > PENDING_TTL_MS) {
+    return { error: "This sign-in took too long and expired. Start it again from Connectors." };
+  }
 
-export type RegistrationKind = "cimd" | "dcr" | "manual";
+  const cb = parseCallback(callbackUrl, state);
+  if (cb.error || !cb.code) return { error: cb.error ?? "No authorization code came back." };
+
+  const tokens = await exchange(
+    pending.tokenEndpoint,
+    tokenRequestBody({
+      code: cb.code,
+      clientId: pending.clientId,
+      redirectUri: pending.redirectUri,
+      verifier: pending.verifier,
+      resource: pending.resource,
+    }),
+  );
+  if ("error" in tokens) return tokens;
+
+  const connector = await getConnector(pending.connectorId);
+  if (!connector) return { error: "The connector was removed while signing in." };
+  const saved = await saveConnector({
+    id: connector.id,
+    name: connector.name,
+    url: connector.url,
+    token: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiresAt: tokens.expiresAt,
+    clientId: pending.clientId,
+  });
+  if ("error" in saved) return saved;
+  await updateConnector(connector.id, { lastError: undefined });
+  return { connectorId: connector.id };
+}
 
 /**
- * How to get a client id. A Client ID Metadata Document needs the app to be
- * reachable by the authorization server over https, so a local dev server
- * falls through to registration.
+ * The token to send, refreshed first if it has expired. Falls back to the
+ * stored token when there is nothing to refresh with: the server's 401 then
+ * tells the user to sign in again, which is the truth.
  */
-export function chooseRegistration(d: Pick<OAuthDiscovery, "cimdSupported" | "registrationEndpoint">, appOrigin: string): RegistrationKind {
-  const publicHttps = /^https:\/\//.test(appOrigin) && !/^https:\/\/(localhost|127\.|\[::1\])/.test(appOrigin);
-  if (d.cimdSupported && publicHttps) return "cimd";
-  if (d.registrationEndpoint) return "dcr";
-  return "manual";
-}
-
-export const CLIENT_NAME = "LLM Atlas";
-
-/** The client metadata Atlas presents, as a CIMD body or an RFC 7591 request. */
-export function clientMetadata(appOrigin: string) {
-  return {
-    client_name: CLIENT_NAME,
-    redirect_uris: [redirectUri(appOrigin)],
-    grant_types: ["authorization_code", "refresh_token"],
-    response_types: ["code"],
-    token_endpoint_auth_method: "none",
-  };
-}
-
-export function redirectUri(appOrigin: string): string {
-  return `${appOrigin.replace(/\/+$/, "")}/connectors/callback`;
-}
-
-export function clientMetadataUrl(appOrigin: string): string {
-  return `${appOrigin.replace(/\/+$/, "")}/api/v1/mcp/oauth/client`;
-}
-
-export const tokenResponse = z.object({
-  access_token: z.string().min(1),
-  token_type: z.string().optional(),
-  expires_in: z.coerce.number().optional(),
-  refresh_token: z.string().optional(),
-  scope: z.string().optional(),
-});
-
-export interface Tokens {
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt?: number;
-}
-
-export function parseTokenResponse(raw: unknown, now = Date.now()): Tokens | { error: string } {
-  const r = tokenResponse.safeParse(raw);
-  if (!r.success) {
-    const err = (raw as { error_description?: string; error?: string } | null) ?? null;
-    return { error: err?.error_description || err?.error || "The token response was not understood." };
+export async function freshToken(connector: Connector): Promise<string | undefined> {
+  const current = await getConnector(connector.id);
+  if (!current) return connectorToken(connector.id);
+  if (!isTokenExpired(current) || !current.oauth?.tokenEndpoint || !current.clientId) {
+    return connectorToken(connector.id);
   }
-  if (r.data.token_type && r.data.token_type.toLowerCase() !== "bearer") {
-    return { error: `Unsupported token type: ${r.data.token_type}.` };
-  }
-  return {
-    accessToken: r.data.access_token,
-    refreshToken: r.data.refresh_token,
-    expiresAt: r.data.expires_in && r.data.expires_in > 0 ? now + r.data.expires_in * 1000 : undefined,
-  };
+  return (await refreshNow(current)) ?? connectorToken(connector.id);
+}
+
+/** Swap the refresh token for a new access token now. Undefined when it cannot. */
+export async function refreshNow(connector: Connector): Promise<string | undefined> {
+  const refreshToken = await connectorRefreshToken(connector.id);
+  if (!refreshToken || !connector.oauth?.tokenEndpoint || !connector.clientId) return undefined;
+  const tokens = await exchange(
+    connector.oauth.tokenEndpoint,
+    refreshRequestBody({ refreshToken, clientId: connector.clientId, resource: connector.oauth.resource }),
+  );
+  if ("error" in tokens) return undefined;
+  const saved = await saveConnector({
+    id: connector.id,
+    name: connector.name,
+    url: connector.url,
+    token: tokens.accessToken,
+    // Rotation: a server that issues a new refresh token expects the old one gone.
+    ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
+    expiresAt: tokens.expiresAt,
+  });
+  return "error" in saved ? undefined : tokens.accessToken;
+}
+
+/** Forget a connector's tokens. The record and its tools stay. */
+export async function signOut(connector: Connector): Promise<void> {
+  const { clearConnectorTokens } = await import("./registry");
+  await clearConnectorTokens(connector.id);
 }
 
 /**
- * RFC 9207: when the authorization response carries `iss`, it must be the
- * issuer we sent the user to; when the server says it always sends one, a
- * missing `iss` is refused too. Stops a malicious server's code being
- * redeemed at an honest server's token endpoint (mix-up attack).
+ * Open the sign-in page. The window is opened synchronously by the caller's
+ * click (so it is not blocked) and pointed at the URL once it is known; with no
+ * window, the page itself goes, and the callback brings the person back.
  */
-export function checkIssuer(callbackUrl: string, issuer: string, required: boolean): string | null {
-  const iss = new URL(callbackUrl).searchParams.get("iss");
-  if (iss == null) return required ? "The authorization response is missing its issuer. Sign-in was stopped." : null;
-  return normalizeIssuer(iss) === normalizeIssuer(issuer) ? null : "The authorization response came from a different issuer. Sign-in was stopped.";
+export function openSignIn(win: Window | null, url: string): void {
+  if (win && !win.closed) win.location.href = url;
+  else window.location.assign(url);
 }

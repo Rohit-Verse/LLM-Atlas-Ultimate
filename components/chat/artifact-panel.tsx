@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   X,
   Code2,
+  Pencil,
   Eye,
   Copy,
   Check,
@@ -15,37 +16,40 @@ import {
   Wand2,
   Undo2,
   AlertTriangle,
+  Maximize2,
+  Minimize2,
   FileWarning,
   Printer,
-  Monitor,
-  Tablet,
-  Smartphone,
   FolderDown,
   CopyPlus,
 } from "lucide-react";
 import { Markdown } from "@/components/markdown";
 import { MermaidBlock } from "@/components/mermaid";
 import { DiffViewer } from "@/components/diff-viewer";
+import { ArtifactCodeEditor } from "@/components/chat/artifact-code-editor";
 import { DocumentView, SlidesView } from "@/components/chat/document-view";
 import { cn } from "@/lib/utils";
-import {
-  attachArtifactBridge,
-  attachArtifactErrorListener,
-  errorClientScript,
-  storageClientScript,
-} from "@/lib/chat/artifact-bridge";
+import { createPortal } from "react-dom";
+import { AtlasBrowser } from "@/components/browser/atlas-browser";
+import type { ArtifactProject } from "@/components/chat/hooks/use-artifact-doc";
+import { errorClientScript, storageClientScript } from "@/lib/chat/artifact-bridge";
 import { fileSlug } from "@/lib/chat/document";
-import { useInlinedRuntime } from "./use-inlined-runtime";
+import {
+  hasTabPayload,
+  loadTabPayload,
+  samePayload,
+  saveTabPayload,
+  tabIdFor,
+  tabUrl,
+  type ArtifactTabPayload,
+} from "@/lib/chat/artifact-tab";
 import { printClientScript, printRenderedNode, requestFramePrint } from "@/lib/chat/print";
 import {
-  ARTIFACT_PREVIEW_KEY,
   ARTIFACT_SANDBOX,
   docFor,
   isExecutable,
   isProse,
-  optionalLibTags,
   printModeFor,
-  withCsp,
   type Artifact,
   type ArtifactType,
 } from "@/lib/chat/artifact-sandbox";
@@ -54,7 +58,6 @@ import {
 // unit tested; re-exported here so existing importers of this module keep
 // working.
 export {
-  ARTIFACT_PREVIEW_KEY,
   ARTIFACT_SANDBOX,
   docFor,
   isExecutable,
@@ -73,25 +76,6 @@ const EXT: Record<ArtifactType, string> = {
   document: "md",
   slides: "md",
 };
-
-/** One iframe reload per this many ms while the code is still streaming in. */
-const STREAM_RELOAD_MS = 400;
-
-/**
- * Preview widths.
- *
- * This is what "build me a mobile app" resolves to: a real multi-screen React
- * app, shown at phone width with device chrome. The alternative — emitting React
- * Native source nothing in a browser can run — would look more like a mobile app
- * and be less of one, because the user could never see it work.
- */
-const VIEWPORTS = {
-  desktop: { label: "Desktop", width: "100%", icon: Monitor },
-  tablet: { label: "Tablet", width: 768, icon: Tablet },
-  phone: { label: "Phone", width: 390, icon: Smartphone },
-} as const;
-
-type ViewportId = keyof typeof VIEWPORTS;
 
 /**
  * One file of a build, with its own version history.
@@ -116,6 +100,8 @@ export function ArtifactPanel({
   onFix,
   onErrors,
   onRemix,
+  onSaveCode,
+  onAskAboutSelection,
   embedded = false,
 }: {
   /** Every file in the build. One entry is the ordinary single-artifact case. */
@@ -138,6 +124,10 @@ export function ArtifactPanel({
    * thing the user is looking at is the build.
    */
   onRemix?: () => void;
+  /** Save a hand edit of this file as a new version. */
+  onSaveCode?: (path: string, code: string) => void | Promise<void>;
+  /** Send the model a change request about a selected snippet. */
+  onAskAboutSelection?: (prompt: string) => void;
   /** Report the current error set, so the transcript's card can show a count. */
   onErrors?: (errors: string[]) => void;
   /**
@@ -157,8 +147,18 @@ export function ArtifactPanel({
   const [copied, setCopied] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
   const [editText, setEditText] = React.useState("");
-  const [errors, setErrors] = React.useState<string[]>([]);
-  const [viewport, setViewport] = React.useState<ViewportId>("desktop");
+  /** The preview is expanded over the whole window. */
+  const [expanded, setExpanded] = React.useState(false);
+  const [runtimeErrors, setRuntimeErrors] = React.useState<string[]>([]);
+  const [build, setBuild] = React.useState<{ errors: string[]; warnings: string[] }>({
+    errors: [],
+    warnings: [],
+  });
+  /** The Code tab is showing the editor rather than the highlighted source. */
+  const [editingCode, setEditingCode] = React.useState(false);
+  // Another file, or a new version arriving, closes the editor: its draft was
+  // of something that is no longer what is on screen.
+  React.useEffect(() => setEditingCode(false), [active.path, versions.length]);
 
   // The CSP and the runtime <script> tags need an absolute origin, because the
   // frame is opaque-origin and cannot resolve `'self'` or a root-relative path
@@ -200,146 +200,55 @@ export function ArtifactPanel({
     (artifactId ? storageClientScript() : "") + errorClientScript() + printClientScript();
 
   /**
-   * The finished artifact is built by the shared builder; a still-streaming one
-   * keeps the cheap synchronous path.
+   * The build as the Atlas browser renders it.
    *
-   * Both single- and multi-file artifacts now go through `buildArtifactDoc`, so
-   * a lone `.jsx` component resolves its imports by exactly the same rules a
-   * ten-file project does. That is the fix for "Rocket is not defined": the old
-   * single-file path deleted every import line and left the names undeclared.
-   *
-   * Streaming is excluded rather than throttled. Half-written code is a syntax
-   * error by definition, so bundling it would replace the live preview with a
-   * build failure on every flush; `docFor` renders the fragment as far as it
-   * parses, which is what makes a streaming preview worth showing at all.
+   * Every file at its latest version, except the file on screen, which is at
+   * the version being scrubbed, so stepping back through v1..vN previews each
+   * version in the context of the rest of the project. Building, the streaming
+   * throttle and the inlined runtime all live in `useArtifactDoc`, shared with
+   * the full-screen view and the stand-alone tab.
    */
-  const canBuild = canRun && !streaming;
-  const [built, setBuilt] = React.useState<{
-    doc: string;
-    errors: string[];
-    warnings: string[];
-  } | null>(null);
-
-  React.useEffect(() => {
-    if (!canBuild || !origin) {
-      setBuilt(null);
-      return;
+  const entryPath = active.path || defaultEntryFor(artifact.type);
+  const filesKey = files.map((f) => `${f.path}:${f.versions.length}`).join(",");
+  const project = React.useMemo<ArtifactProject | null>(() => {
+    if (!canRun) return null;
+    const codes = new Map<string, string>();
+    const types = new Map<string, ArtifactType>();
+    for (const f of files) {
+      const latest = f.versions[f.versions.length - 1];
+      if (!latest) continue;
+      codes.set(f.path || entryPath, latest.code);
+      types.set(f.path || entryPath, latest.type);
     }
-    let alive = true;
-    void (async () => {
-      const mod = await import("@/lib/chat/artifact-doc");
-      if (!alive) return;
-
-      const map =
-        files.length > 1
-          ? new Map(files.map((f) => [f.path, f.versions[f.versions.length - 1]?.code ?? ""]))
-          : mod.singleFileMap(active.path, artifact.code);
-
-      // Babel is ~3MB and imported on demand, so a conversation that only ever
-      // renders HTML pages never downloads it. `needsTransform` is the builder's
-      // own predicate rather than a second copy of the rule.
-      const transform = mod.needsTransform(active.path, artifact.type, map.size)
-        ? ((await import("@babel/standalone")).transform as unknown as Parameters<
-            typeof mod.buildArtifactDoc
-          >[0]["transform"])
-        : undefined;
-      if (!alive) return;
-
-      const result = mod.buildArtifactDoc({
-        files: map,
-        entry: active.path,
-        artifact,
-        origin,
-        head: headScript,
-        transform,
-      });
-      if (!alive) return;
-      setBuilt({ doc: result.doc, errors: result.errors, warnings: result.warnings });
-    })();
-    return () => {
-      alive = false;
+    codes.set(entryPath, artifact.code);
+    types.set(entryPath, artifact.type);
+    return {
+      files: codes,
+      types,
+      lang: artifact.lang,
+      title: artifact.title,
+      streaming,
+      artifactId: artifactId ?? null,
     };
-    // `files` identity churns while streaming; the guard above already excludes
-    // that case, and the path/version key is what actually changes a build.
+    // `files` identity churns while streaming; its shape is in `filesKey` and
+    // the shown file's code in `artifact.code`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    canBuild,
-    origin,
-    active.path,
-    artifact.type,
-    artifact.code,
-    files.map((f) => f.versions.length).join(","),
-    headScript,
-  ]);
+  }, [canRun, filesKey, entryPath, artifact.code, artifact.type, artifact.lang, artifact.title, streaming, artifactId]);
+  const start = React.useMemo(() => ({ kind: "project" as const, path: entryPath, hash: "" }), [entryPath]);
 
-  const liveDoc =
-    !origin || !canRun ? "" : built ? built.doc : docFor(artifact, origin, headScript);
+  const frameRef = React.useRef<HTMLIFrameElement | null>(null);
 
-  // The panel now previews an artifact *while it is being written*, which is the
-  // whole point — an artifact that only appears once the turn ends is one the
-  // user has to go looking for. But `srcDoc` reloads the frame on every change,
-  // and the stream flushes every ~48ms, so the raw document is throttled into
-  // one reload per STREAM_RELOAD_MS. Once the code is complete it commits at once.
-  const [doc, setDoc] = React.useState("");
-  const lastReload = React.useRef(0);
+  // Another page or version is a different document: its errors start empty.
   React.useEffect(() => {
-    if (!streaming) {
-      lastReload.current = Date.now();
-      setDoc(liveDoc);
-      return;
-    }
-    const wait = Math.max(0, STREAM_RELOAD_MS - (Date.now() - lastReload.current));
-    const t = setTimeout(() => {
-      lastReload.current = Date.now();
-      setDoc(liveDoc);
-    }, wait);
-    return () => clearTimeout(t);
-  }, [liveDoc, streaming]);
-
-  /**
-   * The document the frame actually gets, with the runtime spliced in when the
-   * origin requires it. A no-op on a public origin; see
-   * `lib/chat/artifact-runtime-inline.ts` for why a private one does.
-   *
-   * Deliberately *after* the throttle rather than before it. Splicing operates on
-   * the whole document, and a React artifact's runtime is ~3MB — doing it on
-   * `liveDoc` would run a multi-megabyte string replace on every ~48ms stream
-   * flush instead of once per committed reload.
-   */
-  const frameDoc = useInlinedRuntime(doc, origin);
-
-  // window.storage and the error channel: both served by the parent over
-  // postMessage, because the frame is origin-isolated and has neither storage
-  // nor a way to reach us otherwise. Both listeners are bound to this exact
-  // frame and torn down when the document changes, so a swapped artifact can't
-  // keep answering on the old namespace or attribute its errors to the new one.
-  const frameRef = React.useRef<HTMLIFrameElement>(null);
-  React.useEffect(() => {
-    const frame = frameRef.current;
-    if (!frame || !artifactId) return;
-    return attachArtifactBridge(frame, artifactId);
-  }, [artifactId, doc, tab]);
-
-  React.useEffect(() => {
-    setErrors([]);
-    const frame = frameRef.current;
-    // Half-written code throws constantly and none of it means anything, so
-    // errors are only collected once the artifact is complete.
-    if (!frame || !doc || streaming) return;
-    return attachArtifactErrorListener(frame, (e) =>
-      setErrors((prevErrors) => {
-        const text = e.line ? `${e.message} (line ${e.line})` : e.message;
-        return prevErrors.includes(text) ? prevErrors : [...prevErrors, text];
-      }),
-    );
-  }, [doc, tab, streaming]);
+    setRuntimeErrors([]);
+  }, [entryPath, artifact.code]);
 
   // A bundle that failed to build is shown through the same channel as a runtime
   // error, so "Fix these" works on "cannot resolve import './Nav'" exactly as it
   // does on a thrown exception. Both are things the model wrote and can correct.
   const allErrors = React.useMemo(
-    () => [...(built?.errors ?? []), ...errors],
-    [built?.errors, errors],
+    () => [...build.errors, ...runtimeErrors],
+    [build.errors, runtimeErrors],
   );
 
   /**
@@ -352,7 +261,7 @@ export function ArtifactPanel({
    * files the page links to. The page now renders and this says what is still
    * missing, in the state hue rather than the failure one.
    */
-  const notices = React.useMemo(() => built?.warnings ?? [], [built?.warnings]);
+  const notices = build.warnings;
 
   // Reported upward in an effect, not from inside the listener: calling a parent
   // setter during another component's render phase is what React warns about.
@@ -408,7 +317,7 @@ export function ArtifactPanel({
   // it. See lib/chat/print.ts for why that is the design and not a shortcut.
   const proseRef = React.useRef<HTMLDivElement>(null);
   const printMode = printModeFor(artifact.type);
-  const canPrint = printMode === "frame" ? tab === "preview" && !!doc : printMode !== null;
+  const canPrint = printMode === "frame" ? tab === "preview" && !expanded : printMode !== null;
 
   function print() {
     if (printMode === "frame") {
@@ -421,25 +330,110 @@ export function ArtifactPanel({
     printRenderedNode(root, artifact.title, artifact.type === "slides" ? "slides" : "document");
   }
 
-  // A `blob:` URL inherits the creating document's origin, so opening the
-  // artifact directly in a tab used to run model-generated code at Atlas's own
-  // origin with no sandbox at all — strictly worse than the iframe, since a
-  // top-level document can't be sandboxed after the fact. Instead we hand the
-  // code to a first-party shell page that re-hosts it in the same locked-down
-  // iframe the panel uses. sessionStorage is the transport: same-origin, and it
-  // keeps the payload out of the URL.
-  function openTab() {
-    if (!docFor(artifact, origin)) return;
-    try {
-      sessionStorage.setItem(
-        ARTIFACT_PREVIEW_KEY,
-        JSON.stringify({ type: artifact.type, lang: artifact.lang, code: artifact.code, title: artifact.title }),
-      );
-    } catch {
-      return; // quota or disabled storage — fail closed rather than unsandboxed
+  /**
+   * The project in its own browser tab.
+   *
+   * Never a `blob:` URL: that inherits Atlas's origin and would run the model's
+   * code unsandboxed. The tab is a first-party page that re-hosts the project in
+   * the same locked-down frame. The hand-off goes through localStorage (see
+   * `lib/chat/artifact-tab.ts` for why sessionStorage could never work), and the
+   * tab follows later versions through `storage` events.
+   */
+  const tabId = tabIdFor(artifactId ?? fileSlug(files[0]?.path || artifact.title, "artifact"));
+  const lastCode = files[files.length - 1]?.versions.at(-1)?.code;
+  const tabPayload = React.useMemo<ArtifactTabPayload | null>(() => {
+    if (!canRun) return null;
+    const out: [string, string][] = [];
+    const types: [string, ArtifactType][] = [];
+    for (const f of files) {
+      const latest = f.versions[f.versions.length - 1];
+      if (!latest) continue;
+      out.push([f.path || entryPath, latest.code]);
+      types.push([f.path || entryPath, latest.type]);
     }
-    window.open("/artifact/preview", "_blank", "noopener");
+    return {
+      v: 1,
+      id: tabId,
+      title: artifact.title,
+      entry: entryPath,
+      files: out,
+      types,
+      lang: artifact.lang,
+      artifactId: artifactId ?? null,
+      updatedAt: Date.now(),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canRun, tabId, filesKey, entryPath, artifact.title, artifact.lang, artifactId, lastCode]);
+
+  const [tabFailed, setTabFailed] = React.useState(false);
+  function openTab() {
+    if (!tabPayload) return;
+    let stored = false;
+    try {
+      stored = saveTabPayload({ ...tabPayload, updatedAt: Date.now() }, localStorage);
+    } catch {
+      stored = false;
+    }
+    // Fail closed: an empty tab is the bug this replaces, and an unsandboxed
+    // one would be worse.
+    if (!stored) {
+      setTabFailed(true);
+      setTimeout(() => setTabFailed(false), 4000);
+      return;
+    }
+    // Named, so a second click focuses the same tab rather than stacking copies.
+    // `opener` is cut by hand, not with `noopener`, which would also make the
+    // name useless for reuse.
+    const w = window.open(tabUrl(tabId), `atlas-artifact-${tabId}`);
+    if (w) w.opener = null;
   }
+
+  // A tab already open for this project follows the chat: each finished
+  // version is written through, and the tab picks it up from the storage event.
+  React.useEffect(() => {
+    if (!tabPayload || streaming) return;
+    try {
+      if (!hasTabPayload(tabId, localStorage)) return;
+      if (samePayload(loadTabPayload(tabId, localStorage), tabPayload)) return;
+      saveTabPayload(tabPayload, localStorage);
+    } catch {
+      /* storage blocked: the open tab keeps the version it has */
+    }
+  }, [tabPayload, tabId, streaming]);
+
+  // Esc leaves the expanded view. Not while the page is presenting full
+  // screen: the browser spends that Esc on leaving full screen.
+  React.useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || document.fullscreenElement) return;
+      // Esc in the address bar resets what was typed; it is not a close.
+      if ((e.target as HTMLElement | null)?.closest?.("input, textarea")) return;
+      setExpanded(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded]);
+  // Leaving the preview (another tab, a file that does not run) collapses it.
+  React.useEffect(() => {
+    if (tab !== "preview" || !canRun) setExpanded(false);
+  }, [tab, canRun]);
+
+  const browser = project && (
+    <AtlasBrowser
+      project={project}
+      start={start}
+      origin={origin}
+      head={headScript}
+      frameRef={frameRef}
+      onBuild={setBuild}
+      onRuntimeErrors={setRuntimeErrors}
+      onOpenTab={openTab}
+      expanded={expanded}
+      onToggleExpanded={() => setExpanded((v) => !v)}
+      hostActions
+    />
+  );
 
   return (
     <div
@@ -465,8 +459,16 @@ export function ArtifactPanel({
         </div>
         <div className="flex items-center gap-0.5">
           {canRun && (
-            <IconBtn title="Open in new tab" onClick={openTab}>
-              <ExternalLink className="size-4" />
+            <IconBtn
+              title={tabFailed ? "Could not open: browser storage is full or blocked" : "Open in a new tab"}
+              onClick={openTab}
+            >
+              <ExternalLink className={cn("size-4", tabFailed && "text-danger")} />
+            </IconBtn>
+          )}
+          {canRun && tab === "preview" && (
+            <IconBtn title="Full screen" onClick={() => setExpanded(true)}>
+              <Maximize2 className="size-4" />
             </IconBtn>
           )}
           {canPrint && (
@@ -555,31 +557,6 @@ export function ArtifactPanel({
             </TabBtn>
           )}
         </div>
-        {canRun && tab === "preview" && (
-          <div className="inline-flex rounded-lg border border-border bg-surface-2/60 p-0.5">
-            {(Object.keys(VIEWPORTS) as ViewportId[]).map((id) => {
-              const V = VIEWPORTS[id];
-              const Icon = V.icon;
-              return (
-                <button
-                  key={id}
-                  onClick={() => setViewport(id)}
-                  title={V.label}
-                  aria-label={`Preview at ${V.label} width`}
-                  aria-pressed={viewport === id}
-                  className={cn(
-                    "grid size-6 place-items-center rounded transition-colors",
-                    viewport === id
-                      ? "bg-surface-3 text-action"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <Icon className="size-3.5" />
-                </button>
-              );
-            })}
-          </div>
-        )}
         {versions.length > 1 && (
           <div className="flex items-center gap-1 text-2xs text-muted-foreground">
             <button
@@ -644,40 +621,56 @@ export function ArtifactPanel({
           <div className="p-3">
             <DiffViewer oldText={prev.code} newText={artifact.code} />
           </div>
+        ) : tab === "code" && editingCode && onSaveCode ? (
+          <ArtifactCodeEditor
+            code={artifact.code}
+            path={active.path || undefined}
+            onCancel={() => setEditingCode(false)}
+            onAsk={
+              onAskAboutSelection
+                ? (prompt) => {
+                    onAskAboutSelection(prompt);
+                    setEditingCode(false);
+                  }
+                : undefined
+            }
+            onSave={(code) => {
+              void onSaveCode(active.path, code);
+              setEditingCode(false);
+            }}
+          />
         ) : tab === "code" ? (
           <div className="p-3">
+            {onSaveCode && !streaming && idx === versions.length - 1 && (
+              <div className="mb-2 flex justify-end">
+                <button
+                  onClick={() => setEditingCode(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-2xs text-muted-foreground transition-colors hover:border-action/40 hover:text-foreground"
+                >
+                  <Pencil className="size-3" /> Edit code
+                </button>
+              </div>
+            )}
             <Markdown>{`\`\`\`${artifact.lang}\n${artifact.code}\n\`\`\``}</Markdown>
           </div>
         ) : canRun ? (
-          doc ? (
-            // The device frame is host-side only: the width changes, the
-            // document does not. A page that responds to its viewport therefore
-            // responds to this, and "show me the mobile layout" costs no
-            // re-render of the artifact itself.
-            <div
-              className={cn(
-                "h-full min-h-[300px] w-full",
-                viewport !== "desktop" && "grid place-items-start justify-center overflow-auto bg-surface-2/40 p-4",
-              )}
-            >
-              <iframe
-                ref={frameRef}
-                title={artifact.title}
-                srcDoc={frameDoc}
-                // Deliberately no `allow-same-origin` — see cspFor() above. Adding
-                // it back would hand model-generated code the parent's storage.
-                sandbox={ARTIFACT_SANDBOX}
-                style={viewport === "desktop" ? undefined : { width: VIEWPORTS[viewport].width }}
-                className={cn(
-                  "bg-white",
-                  viewport === "desktop"
-                    ? "h-full min-h-[300px] w-full"
-                    : "h-[min(100%,860px)] min-h-[420px] rounded-xl border border-border shadow-lg",
-                )}
-              />
+          // Exactly one live frame: expanded, the browser moves to the overlay
+          // and this space says where it went. Two would each run the
+          // artifact's scripts against the same storage namespace.
+          expanded ? (
+            <div className="grid h-full min-h-[300px] place-items-center p-6 text-center text-xs text-muted-foreground">
+              <div>
+                <p className="mb-2">Showing full screen.</p>
+                <button
+                  onClick={() => setExpanded(false)}
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 hover:border-action/40 hover:text-foreground"
+                >
+                  <Minimize2 className="size-3" /> Exit full screen
+                </button>
+              </div>
             </div>
           ) : (
-            <div className="h-full min-h-[300px] w-full bg-white" />
+            browser
           )
         ) : artifact.type === "slides" ? (
           <SlidesView code={artifact.code} streaming={streaming} />
@@ -736,8 +729,48 @@ export function ArtifactPanel({
           )}
         </div>
       )}
+      {expanded &&
+        browser &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${artifact.title}, full screen`}
+            className="fixed inset-0 z-[80] flex flex-col bg-background"
+          >
+            <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3 text-sm">
+              <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-action/10">
+                <Code2 className="size-3.5 text-action" />
+              </span>
+              <span className="truncate font-medium">{artifact.title}</span>
+              {allErrors.length > 0 && (
+                <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-danger">
+                  <AlertTriangle className="size-3" />
+                  {allErrors.length === 1 ? "1 error" : `${allErrors.length} errors`}
+                </span>
+              )}
+              <button
+                onClick={() => setExpanded(false)}
+                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+              >
+                <Minimize2 className="size-3.5" /> Exit full screen
+                <kbd className="ml-1 hidden rounded border border-border px-1 font-mono text-2xs sm:inline">Esc</kbd>
+              </button>
+            </div>
+            <div className="min-h-0 flex-1">{browser}</div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
+}
+
+/** A plausible filename for an artifact that never had one. Mirrors `lib/chat/artifact-doc`. */
+function defaultEntryFor(type: ArtifactType): string {
+  if (type === "html") return "index.html";
+  if (type === "svg") return "image.svg";
+  return "App.jsx";
 }
 
 /**

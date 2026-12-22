@@ -159,6 +159,10 @@ export interface McpFailure {
   error: string;
   /** JSON-RPC error code when the failure came from the protocol layer. */
   code?: number;
+  /** The connector wants the user to sign in (it answered 401). */
+  needsSignIn?: boolean;
+  /** Its `WWW-Authenticate` header, which may say where to sign in. */
+  wwwAuthenticate?: string;
 }
 
 export function isFailure<T>(r: T | McpFailure): r is McpFailure {

@@ -5,6 +5,7 @@ import { idbAvailable } from "./idb";
 import { isIncognito } from "./incognito";
 import { makeIdbRepo } from "./repo-idb";
 import { readOnlyRepo } from "./repo-private";
+import { idbAttachmentStore, withAttachmentFiles } from "./attachment-files";
 import type { ChatMessage, Conversation, StoredToolCall, Attachment } from "./types";
 
 /**
@@ -28,7 +29,11 @@ export interface ChatRepo {
     patch: Partial<Pick<Conversation, "title" | "pinned" | "modelId" | "projectId" | "activeLeafId" | "updatedAt">>,
   ): Promise<void>;
   deleteConversation(id: string): Promise<void>;
-  listMessages(conversationId: string): Promise<ChatMessage[]>;
+  /**
+   * `withFiles: false` skips reading attachment files back in — for search,
+   * which needs only the text. Drivers that keep bytes inline ignore it.
+   */
+  listMessages(conversationId: string, opts?: { withFiles?: boolean }): Promise<ChatMessage[]>;
   addMessage(conversationId: string, msg: ChatMessage): Promise<void>;
   updateMessage(
     conversationId: string,
@@ -340,7 +345,9 @@ function baseChatRepo(): Promise<ChatRepo> {
           // Force the connection open now so a failure (blocked upgrade, denied
           // storage) surfaces here and falls back, rather than at first write.
           await idb.listConversations();
-          return idb;
+          // Image bytes as files. Local drivers only: a signed-in user's images
+          // ride in their synced rows, so another device can still show them.
+          return withAttachmentFiles(idb, idbAttachmentStore());
         } catch {
           return localRepo;
         }

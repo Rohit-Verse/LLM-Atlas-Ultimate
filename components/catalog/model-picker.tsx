@@ -216,7 +216,10 @@ export function ModelSections({
   const chosen = React.useMemo(() => new Set(selected), [selected]);
   const searching = query.trim().length > 0;
   const empty =
-    sections.recent.length === 0 && sections.free.length === 0 && sections.byok.length === 0;
+    !sections.auto &&
+    sections.recent.length === 0 &&
+    sections.free.length === 0 &&
+    sections.byok.length === 0;
 
   const row = (r: BrowseRow) => (
     <ModelRow key={r.model.id} row={r} active={chosen.has(r.model.id)} onPick={pick} />
@@ -250,9 +253,10 @@ export function ModelSections({
           />
         }
       >
+        {sections.auto && row(sections.auto)}
         {sections.free.length > 0 ? (
           sections.free.map(row)
-        ) : (
+        ) : sections.auto ? null : (
           <CommandItem disabled>
             <Sparkles />
             <span className="text-muted-foreground">
@@ -388,12 +392,13 @@ const ModelRow = React.memo(function ModelRow({
 });
 
 /**
- * The remaining free allowance, shown ONLY when it is running out.
+ * What this row costs, said the same way everywhere.
  *
- * The topbar already carries a permanent meter; repeating the number on every
- * row would be noise. A count that appears only below 20% is a signal, and it
- * appears exactly when it starts to affect what the user should pick.
+ * Free is `accent`, your key is `action` — the product-wide open/closed
+ * convention. `needs_key` and `your_key` are the same tier and differ only in
+ * whether the key exists yet, so they differ only by icon.
  */
+/** The remaining free allowance, shown only when it is running out. */
 function FreeHeadroom({ provider }: { provider: ProviderId }) {
   const { lanes } = useQuota();
   const head = laneHeadroom(lanes, provider);
