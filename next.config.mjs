@@ -4,6 +4,8 @@ const nextConfig = {
   // set NEXT_DIST_DIR to give a server its own build directory.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   reactStrictMode: true,
+  // Off the bottom left, where Chat and Code keep the account.
+  devIndicators: { position: "bottom-right" },
   eslint: {
     // Don't fail a production build on lint.
     //

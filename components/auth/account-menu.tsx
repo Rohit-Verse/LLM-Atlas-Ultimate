@@ -30,7 +30,14 @@ import { cn } from "@/lib/utils";
  * layout is what actually decides. Hiding the link from non-admins just keeps a
  * door out of view that would only close in their face.
  */
-export function AccountMenu({ className }: { className?: string }) {
+export function AccountMenu({
+  className,
+  quiet,
+}: {
+  className?: string;
+  /** Sign in as one control among others, not as what the page is for. */
+  quiet?: boolean;
+}) {
   const { configured, email, profile, loading, isAdmin } = useAuth();
   const setKeyModalOpen = useKeysStore((s) => s.setKeyModalOpen);
   const pathname = usePathname();
@@ -50,9 +57,10 @@ export function AccountMenu({ className }: { className?: string }) {
       <Link
         href={signInUrlFor(pathname)}
         className={cn(
-          "inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-lg bg-action px-3.5 text-sm",
-          "font-semibold text-action-foreground transition-all duration-200",
-          "hover:brightness-110 active:scale-[0.98]",
+          "inline-flex shrink-0 items-center whitespace-nowrap rounded-lg text-sm transition-all duration-200",
+          quiet
+            ? "h-8 border border-border px-3 font-medium text-foreground hover:border-border-strong hover:bg-surface-2"
+            : "h-9 bg-action px-3.5 font-semibold text-action-foreground hover:brightness-110 active:scale-[0.98]",
           className,
         )}
       >

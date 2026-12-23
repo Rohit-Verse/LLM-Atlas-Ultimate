@@ -474,6 +474,10 @@ export interface ModelPickerProps {
   placeholder?: string;
   className?: string;
   align?: "start" | "center" | "end";
+  /** Just the name, for a message box that has its own frame. */
+  quiet?: boolean;
+  /** Under the list, e.g. how hard the model should think. */
+  footer?: React.ReactNode;
 }
 
 /** A trigger button that opens the shared list. */
@@ -485,6 +489,8 @@ export function ModelPicker({
   placeholder = "Pick a model",
   className,
   align = "start",
+  quiet = false,
+  footer,
 }: ModelPickerProps) {
   const snapshot = useCatalogSnapshotLive();
   const [open, setOpen] = React.useState(false);
@@ -498,12 +504,16 @@ export function ModelPicker({
         <button
           type="button"
           disabled={disabled}
+          aria-label={quiet ? `Model: ${active?.name ?? placeholder}` : undefined}
           className={cn(
-            "inline-flex h-9 min-w-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-sm transition-colors hover:border-border-strong disabled:opacity-50",
+            "inline-flex h-9 min-w-0 items-center gap-1.5 rounded-lg px-2.5 text-sm transition-colors disabled:opacity-50",
+            quiet
+              ? "text-muted-foreground hover:bg-surface-2 hover:text-foreground data-[state=open]:bg-surface-2"
+              : "border border-border bg-surface hover:border-border-strong",
             className,
           )}
         >
-          <Cpu className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          {!quiet && <Cpu className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
           <span className="truncate">{active?.name ?? placeholder}</span>
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         </button>
@@ -515,6 +525,7 @@ export function ModelPicker({
           onAfterPick={() => setOpen(false)}
           require={require}
         />
+        {footer}
       </PopoverContent>
     </Popover>
   );

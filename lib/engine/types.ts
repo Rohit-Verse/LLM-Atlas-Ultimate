@@ -129,6 +129,8 @@ export type LegacyUiEvent =
       id: string;
       text: string;
       reasoning: string;
+      /** How long it thought before it said or did something. */
+      thoughtMs?: number;
       streaming: boolean;
       promptTokens?: number;
       completionTokens?: number;
@@ -139,7 +141,8 @@ export type LegacyUiEvent =
       name: string;
       args: string;
       result?: string;
-      status: "running" | "done" | "error";
+      /** `writing`: the model has not finished asking for it. */
+      status: "writing" | "running" | "done" | "error";
       display?: string;
       change?: ChangeRecord;
       /** Every file the call changed (multi-file tools, Python). */

@@ -5,6 +5,7 @@ import {
   applyFileChanges,
   createProject,
   deleteProject,
+  deleteSession,
   getCheckpoint,
   getProject,
   listCheckpoints,
@@ -15,11 +16,18 @@ import {
   resetCodeDb,
   saveCheckpoint,
   saveSession,
+  updateProject,
+  type TaskMeta,
 } from "./repo";
 import { fromBytes, isTextPath, looksBinary, normalizeProjectPath } from "./files";
 import { persistWorkspace } from "./persist";
 import { createMemoryWorkspace } from "../workspace";
 import { needsInstall, PROJECT_TEMPLATES } from "./templates";
+
+const task = (id: string, projectId: string, updatedAt: number): TaskMeta => ({
+  id, projectId, updatedAt, createdAt: 0, name: id, modelId: "m", mode: "acceptEdits",
+});
+const row = (t: TaskMeta) => ({ id: t.id, projectId: t.projectId, updatedAt: t.updatedAt, meta: t, state: { big: "x" } });
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -58,12 +66,32 @@ describe("atlas-code repo", () => {
     expect(await getProject("p1")).toMatchObject({ fileCount: 2, bytes: 3 });
     expect(await readProjectFiles("p1")).toEqual({ "a.js": "1", "b/c.js": "22" });
 
-    await saveSession({ id: "s1", projectId: "p1", updatedAt: 1, meta: {}, state: {} });
+    await saveSession(row(task("s1", "p1", 1)));
     await deleteProject("p1");
     expect(await getProject("p1")).toBeUndefined();
     expect(await readProjectFiles("p1")).toEqual({});
     expect(await listSessions("p1")).toEqual([]);
     expect(await readProjectFiles("p2")).toEqual({});
+  });
+
+  it("lists a project's tasks without what was said in them", async () => {
+    await createProject({ id: "p", name: "P", origin: "x", files: {} });
+    await saveSession(row(task("s1", "p", 1)));
+    await saveSession(row(task("s2", "p", 5)));
+    await saveSession(row({ ...task("s1", "p", 9), name: "Renamed" }));
+    const names = async () => (await listProjects())[0].tasks?.map((t) => t.name);
+    expect(await names()).toEqual(["Renamed", "s2"]);
+    await deleteSession("s1");
+    expect(await names()).toEqual(["s2"]);
+  });
+
+  it("fills in the tasks of a project from before they were listed", async () => {
+    await createProject({ id: "p", name: "P", origin: "x", files: {} });
+    await updateProject("p", { tasks: undefined });
+    await saveSession(row(task("s1", "p", 1)));
+    expect((await getProject("p"))?.tasks).toBeUndefined();
+    expect((await listProjects())[0].tasks?.map((t) => t.id)).toEqual(["s1"]);
+    expect((await getProject("p"))?.tasks).toHaveLength(1);
   });
 
   it("applies writes and deletions and keeps the counts right", async () => {

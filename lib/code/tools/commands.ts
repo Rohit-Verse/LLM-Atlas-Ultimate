@@ -277,7 +277,7 @@ export function clipOutput(text: string, max: number, where?: string): string {
   return `${start}\n\n… ${left.toLocaleString("en-US")} characters left out${where ? ` (${where})` : ""} …\n\n${end}`;
 }
 
-const LOOKS = /^(ls|dir|cat|type|head|tail|pwd|echo|grep|findstr|rg|find|which|where|wc|sort|uniq|cut|tree|du|stat|file|diff|jq|date|hostname|ps|true|test)$/;
+const LOOKS = /^(ls|dir|cat|type|head|tail|pwd|echo|grep|findstr|rg|find|which|where|wc|sort|uniq|cut|tree|du|stat|file|diff|jq|date|hostname|ps|true|false|test|sleep|printf|basename|dirname|seq|tr|clear)$/;
 /**
  * A command worth a person's glance even in Auto mode when it runs on their own
  * computer: it deletes in bulk, publishes, changes the system, or reaches
@@ -327,6 +327,7 @@ export function onlyLooks(command: string): boolean {
       if (prog === "sort" && [a, ...rest].some((w) => /^(-o|--output)/.test(w ?? ""))) return false;
       if (LOOKS.test(prog)) return true;
       if (prog === "npm" || prog === "pnpm" || prog === "yarn") return NPM_LOOKS.test(a ?? "");
+      if (prog === "node" && a === "--check") return true;
       if (prog === "node" || prog === "npx" || prog === "tsc") return a === "-v" || a === "--version";
       if (prog === "git") return /^(status|diff|log|show|branch|rev-parse|ls-files|blame|remote|describe)$/.test(a ?? "") && !rest.some((w) => /^-[dDmM]$|^--delete$/.test(w));
       return false;

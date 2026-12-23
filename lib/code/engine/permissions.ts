@@ -24,11 +24,17 @@ import { needsAGlance, onlyLooks, splitCommands } from "../tools/commands";
 
 export type PermissionMode = "ask" | "acceptEdits" | "plan" | "auto";
 
-export const PERMISSION_MODES: { id: PermissionMode; label: string; hint: string }[] = [
-  { id: "ask", label: "Ask", hint: "Asks before every edit and command" },
-  { id: "acceptEdits", label: "Accept edits", hint: "Edits files freely, asks before commands" },
-  { id: "plan", label: "Plan", hint: "Reads and plans; changes nothing until you approve" },
-  { id: "auto", label: "Auto", hint: "Runs everything without asking" },
+/** `onComputer` is the hint for a folder on the user's own computer, where a command is not undone by a checkpoint. */
+export const PERMISSION_MODES: { id: PermissionMode; label: string; hint: string; onComputer?: string }[] = [
+  { id: "ask", label: "Ask first", hint: "Asks before every edit and command" },
+  {
+    id: "acceptEdits",
+    label: "Accept edits",
+    hint: "Edits files and runs commands in its sandbox. Asks before risky ones",
+    onComputer: "Edits files freely. Asks before running commands",
+  },
+  { id: "plan", label: "Plan", hint: "Looks around and proposes a plan. Changes nothing until you approve" },
+  { id: "auto", label: "Auto", hint: "Never asks", onComputer: "Runs everything, but still asks before risky commands" },
 ];
 
 export type PolicyDecision = "allow" | "ask" | "deny";
@@ -183,7 +189,14 @@ export function decide(
   if (override) return override;
   if (opts.local && mode === "auto" && name === "bash" && needsAGlance(String(argsOf(opts.args).command ?? ""))) return "ask";
   if (kind === "read" || mode === "auto") return "allow";
-  if (mode === "acceptEdits") return kind === "edit" ? "allow" : "ask";
+  if (mode === "acceptEdits") {
+    if (kind === "edit") return "allow";
+    // The browser's own sandbox: a command there can reach the project and
+    // nothing else, and every turn starts from a checkpoint. Asking about each
+    // one only leaves work standing still while nobody is looking.
+    if (!opts.local && (name === "run_python" || name === "task")) return "allow";
+    if (!opts.local && name === "bash" && !needsAGlance(String(argsOf(opts.args).command ?? ""))) return "allow";
+  }
   return "ask";
 }
 

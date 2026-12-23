@@ -496,8 +496,16 @@
    contexts; without this they swallow pointermove and the drag stalls the
    moment the pointer crosses them. Toggling it does not reload either frame. */
 .atlas-resizing iframe,
-.atlas-resizing-y iframe {
+.atlas-resizing-y iframe,
+.atlas-dragging iframe {
   pointer-events: none !important;
+}
+/* A pane's tab on its way to another place. */
+.atlas-dragging,
+.atlas-dragging * {
+  cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
 }
 
 /* Panels animate only for *programmatic* changes — collapse, expand, reset,
@@ -540,4 +548,31 @@
   outline: none;
   background-color: rgb(var(--action));
   box-shadow: 0 0 0 1px rgb(var(--action) / 0.45);
+}
+
+/* The line saying what a reply is doing right now: a light passing over the
+   words. Under reduced motion the animation is pinned to its last frame, where
+   the words are simply the muted colour. */
+.atlas-live-text {
+  background-image: linear-gradient(
+    90deg,
+    rgb(var(--muted-foreground)) 0%,
+    rgb(var(--muted-foreground)) 40%,
+    rgb(var(--foreground)) 50%,
+    rgb(var(--muted-foreground)) 60%,
+    rgb(var(--muted-foreground)) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: atlas-live-text 2.4s linear infinite;
+}
+@keyframes atlas-live-text {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
 }

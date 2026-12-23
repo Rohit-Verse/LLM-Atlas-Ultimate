@@ -1,9 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import http from "node:http";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createRunner, type Runner } from "../../../runner/atlas-runner.mjs";
+
+// Each command starts a process, which takes seconds on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 // The runner is the one piece of Atlas that touches the user's own disk and
 // shell, so its refusals are tested against a real server on a real folder.

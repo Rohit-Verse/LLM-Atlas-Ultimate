@@ -4,7 +4,6 @@ import * as React from "react";
 import { Check, Copy, HardDrive, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DEFAULT_RUNNER_URL, RUNNER_COMMAND, connectFolder, credsFromHash } from "@/lib/code/project/connect";
 import { projectHref } from "@/lib/code/project/actions";
 
@@ -86,24 +85,6 @@ export function ConnectForm({ onConnected }: { onConnected?: (projectId: string)
   );
 }
 
-export function ConnectFolderDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Work on a folder on this computer</DialogTitle>
-          <DialogDescription>
-            The Atlas runner gives this browser tab access to one folder, and to commands and git there. It listens on this
-            computer only and needs its pairing token.
-          </DialogDescription>
-        </DialogHeader>
-        <RunnerInstructions />
-        <ConnectForm />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 /** /code/connect: the page the runner's link opens. Pairs, then opens the project. */
 export function ConnectFromLink() {
   const [state, setState] = React.useState<{ error?: string } | null>(null);
@@ -120,7 +101,7 @@ export function ConnectFromLink() {
       .catch((e) => setState({ error: (e as Error).message }));
   }, []);
   return (
-    <main className="mx-auto w-full max-w-lg px-4 py-16">
+    <div className="mx-auto w-full max-w-lg overflow-y-auto px-4 py-16">
       {!state?.error ? (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" /> Connecting to the runner…
@@ -133,6 +114,6 @@ export function ConnectFromLink() {
           <ConnectForm />
         </div>
       )}
-    </main>
+    </div>
   );
 }

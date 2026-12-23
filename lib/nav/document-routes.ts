@@ -10,8 +10,8 @@
  * Those are **document** headers. A client-side navigation does not fetch a new
  * document — it patches the one already on screen — so arriving at `/code` from
  * anywhere else left the page un-isolated with no way to recover except
- * `location.reload()`, which is exactly what `useCrossOriginIsolationReload()`
- * in `components/code/code-client.tsx` does.
+ * `location.reload()`, which is exactly what `useIsolation()` in
+ * `lib/hooks/use-isolation.ts` does.
  *
  * That recovery works, and it stays as the backstop for any entry path this set
  * misses. But it means the normal way in — clicking Code in the sidebar — costs

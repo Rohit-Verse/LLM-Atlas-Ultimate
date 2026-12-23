@@ -1,0 +1,506 @@
+"use client";
+
+/** One project, open: the conversation about it, and the panes around it. */
+
+import * as React from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  Download,
+  FileDiff,
+  Folder,
+  FolderGit2,
+  GitBranch,
+  Globe,
+  Layers,
+  MessagesSquare,
+  Pencil,
+  Settings2,
+  SquareTerminal,
+  Trash2,
+} from "lucide-react";
+import { ApprovalCard, Checklist, PlanCard, QuestionCard } from "@/components/conversation/cards";
+import { ThreadActionsProvider, type ThreadActions } from "@/components/conversation/actions";
+import { UserMessage } from "@/components/conversation/message";
+import { Suggestion, Thread } from "@/components/conversation/thread";
+import { Working } from "@/components/conversation/working";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { toast } from "@/components/ui/toast";
+import { Header, PaneButtons, usePaneKeys } from "@/components/workbench/header";
+import { RenameField } from "@/components/workbench/recents";
+import { Workbench, type Pane } from "@/components/workbench/workbench";
+import { ChangesView } from "@/components/code/changes-view";
+import { CodeComposer } from "@/components/code/composer";
+import { ConfigDialog } from "@/components/code/config-dialog";
+import { ConnectForm, RunnerInstructions } from "@/components/code/connect-folder";
+import { FilesPane } from "@/components/code/panes/files";
+import { ProcessesPane } from "@/components/code/panes/processes";
+import { TerminalPane } from "@/components/code/panes/terminal";
+import { PreviewPane } from "@/components/code/preview-pane";
+import { PublishDialog } from "@/components/code/publish-dialog";
+import { clearStart, peekStart, taskHref, useCodeShell } from "@/components/code/shell";
+import { CodeThread } from "@/components/code/thread";
+import { popEscalation } from "@/lib/chat/escalate";
+import { describeApproval } from "@/lib/code/approval-text";
+import { downloadProject } from "@/lib/code/project/actions";
+import { updateProject } from "@/lib/code/project/repo";
+import { useDraft } from "@/lib/hooks/use-draft";
+import { useIsolation } from "@/lib/hooks/use-isolation";
+import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
+import { useCodeIndex } from "@/lib/store/code-index-store";
+import { useCodeStore } from "@/lib/store/code-store";
+import { keyFor, useWorkbench } from "@/lib/workbench/store";
+import type { PaneId } from "@/lib/workbench/layout";
+
+/** The panes with a button of their own; the others are in the menu beside them. */
+const ON_BAR: readonly PaneId[] = ["browser", "changes", "terminal"];
+
+type DialogId = "settings" | "publish" | "delete" | null;
+
+export function CodeWorkspace({ projectId }: { projectId: string }) {
+  const isolated = useIsolation();
+  const shell = useCodeShell();
+  const keyHeaders = useUserKeyHeaders();
+  const headers = React.useRef(keyHeaders);
+  headers.current = keyHeaders;
+  const task = useSearchParams().get("task");
+
+  const status = useCodeStore((s) => s.status);
+  const open = useCodeStore((s) => s.project);
+  // Until this project is the open one, what the store holds is about another.
+  const project = open?.id === projectId ? open : null;
+  const sessionId = useCodeStore((s) => s.sessionId);
+  const name = useCodeStore((s) => s.sessions.find((x) => x.id === s.sessionId)?.name ?? null);
+  const running = useCodeStore((s) => s.running);
+  const silent = useCodeStore((s) => s.trace.length === 0);
+  const empty = !project || silent;
+  const ready = !!project && (status === "ready" || status === "fallback");
+  // The files, the terminal and the servers belong to the project, and so do the panes they are in.
+  const layoutKey = keyFor("code", projectId);
+
+  // ── Opening ────────────────────────────────────────────────────────────────
+
+  const wanted = React.useRef(task);
+  wanted.current = task;
+  React.useEffect(() => {
+    if (isolated) void useCodeStore.getState().boot(projectId, wanted.current);
+  }, [isolated, projectId]);
+
+  /** A task typed on the page before this one, until it is running. */
+  const [starting, setStarting] = React.useState(() => peekStart(projectId));
+
+  const send = React.useCallback(async (text: string, files: File[] = []) => {
+    const s = useCodeStore.getState();
+    const added = files.length ? await s.addFiles(files) : [];
+    const said = [text.trim(), added.map((p) => `@${p}`).join(" ")].filter(Boolean).join("\n\n");
+    if (said) await s.runTask(said, headers.current);
+  }, []);
+
+  React.useEffect(() => {
+    if (!ready) return;
+    const s = useCodeStore.getState();
+    const next = peekStart(projectId);
+    if (next) {
+      clearStart();
+      s.clearConversation();
+      void send(next.text, next.files).finally(() => setStarting(null));
+      return;
+    }
+    if (task === "new") {
+      if (s.sessionId && !s.running) s.clearConversation();
+    } else if (task && task !== s.sessionId) {
+      void s.openSession(task);
+    }
+  }, [ready, projectId, task, send]);
+
+  // The address names the task, so it can be reloaded, bookmarked and gone back to.
+  React.useEffect(() => {
+    if (!sessionId || !project) return;
+    const href = taskHref(projectId, sessionId);
+    if (window.location.pathname + window.location.search !== href) window.history.replaceState(null, "", href);
+  }, [sessionId, project, projectId]);
+
+  // Brought over from Chat.
+  const escalated = React.useRef(false);
+  React.useEffect(() => {
+    if (!ready || escalated.current || !new URLSearchParams(window.location.search).has("escalation")) return;
+    escalated.current = true;
+    const payload = popEscalation();
+    window.history.replaceState(null, "", window.location.pathname);
+    if (payload) void useCodeStore.getState().ingestEscalation(payload, headers.current);
+  }, [ready]);
+
+  // Writes are batched for a moment; push them out before the page goes.
+  React.useEffect(() => {
+    const flush = () => void useCodeStore.getState().flushFiles();
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, []);
+
+  // ── Panes ──────────────────────────────────────────────────────────────────
+
+  const show = React.useCallback((pane: PaneId) => useWorkbench.getState().openPane(layoutKey, pane), [layoutKey]);
+
+  const changeCount = useCodeStore((s) => Object.keys(s.changedMap).length);
+  const live = useCodeStore((s) => s.shells.filter((x) => x.status === "running").length);
+  const panes = React.useMemo<Pane[]>(
+    () => [
+      { id: "browser", title: "Browser", icon: Globe, keep: true, keys: "Ctrl+Shift+B", body: () => <PreviewPane onClose={() => useWorkbench.getState().closePane(layoutKey, "browser")} /> },
+      {
+        id: "changes",
+        title: "Changes",
+        icon: FileDiff,
+        keys: "Ctrl+Shift+D",
+        badge: changeCount ? <span className="tnum text-2xs text-muted-foreground">{changeCount}</span> : undefined,
+        body: () => <ChangesView />,
+      },
+      { id: "terminal", title: "Terminal", icon: SquareTerminal, keep: true, keys: "Ctrl+`", body: ({ shown }) => <TerminalPane shown={shown} /> },
+      { id: "files", title: "Files", icon: Folder, keep: true, keys: "Ctrl+Shift+F", body: () => <FilesPane /> },
+      {
+        id: "tasks",
+        title: "Background",
+        icon: Layers,
+        badge: live ? <span className="tnum text-2xs text-muted-foreground">{live}</span> : undefined,
+        body: () => <ProcessesPane />,
+      },
+    ],
+    [layoutKey, changeCount, live],
+  );
+  usePaneKeys(layoutKey, panes);
+
+  // A server coming up is worth seeing, once: closing the pane is an answer.
+  const previewUrl = useCodeStore((s) => s.previewUrl);
+  const hadPreview = React.useRef(previewUrl);
+  React.useEffect(() => {
+    if (previewUrl && !hadPreview.current) show("browser");
+    hadPreview.current = previewUrl;
+  }, [previewUrl, show]);
+
+  const actions = React.useMemo<ThreadActions>(
+    () => ({
+      openFile: (path, line) => {
+        show("files");
+        void useCodeStore.getState().openFile(path, line);
+      },
+      openChanges: () => show("changes"),
+    }),
+    [show],
+  );
+
+  // ── Message box ────────────────────────────────────────────────────────────
+
+  const [text, setText] = useDraft(`code:${projectId}:${sessionId ?? "new"}`);
+  const [files, setFiles] = React.useState<File[]>([]);
+  const [dialog, setDialog] = React.useState<DialogId>(null);
+  const [naming, setNaming] = React.useState<"task" | "project" | null>(null);
+  const paths = useCodeStore((s) => s.paths);
+  const approval = useCodeStore((s) => s.pendingApproval);
+  const plan = useCodeStore((s) => s.pendingPlan);
+  const question = useCodeStore((s) => s.pendingQuestion);
+
+  // Going back to before a message puts it here to be changed.
+  const draft = useCodeStore((s) => s.composerDraft);
+  React.useEffect(() => {
+    if (draft === null) return;
+    const back = useCodeStore.getState().takeComposerDraft();
+    if (back) setText(back);
+  }, [draft, setText]);
+
+  const submit = () => {
+    const s = useCodeStore.getState();
+    const said = text.trim();
+    if (!said && !files.length) return;
+    setText("");
+    if (question) return s.answerQuestion(said);
+    if (plan) return s.resolvePlan({ approved: false, feedback: said });
+    if (approval) {
+      // "No, do this instead."
+      s.queueSteering(said);
+      return s.resolveApproval(false);
+    }
+    if (s.running) return s.queueSteering(said);
+    const sent = files;
+    setFiles([]);
+    void send(said, sent);
+  };
+
+  const placeholder = question
+    ? "Type your answer"
+    : plan
+      ? "Say what to change in the plan"
+      : approval
+        ? "Or say what to do instead"
+        : running
+          ? "Add something while it works"
+          : empty
+            ? "Describe a task, or ask about the project"
+            : "Reply";
+
+  const above = (
+    <>
+      <TaskList />
+      {approval ? (
+        <Approval key={approval.id} />
+      ) : plan ? (
+        <PlanCard
+          plan={plan.plan}
+          choices={[
+            { label: "Start", value: "acceptEdits" },
+            { label: "Start, and ask nothing", value: "auto" },
+          ]}
+          onApprove={(mode) => useCodeStore.getState().resolvePlan({ approved: true, mode: mode as "acceptEdits" | "auto" })}
+          onKeepPlanning={() => useCodeStore.getState().resolvePlan({ approved: false })}
+        />
+      ) : question ? (
+        <QuestionCard
+          question={question.question}
+          options={question.options}
+          onAnswer={(a) => useCodeStore.getState().answerQuestion(a)}
+          onSkip={() => useCodeStore.getState().answerQuestion("")}
+        />
+      ) : null}
+    </>
+  );
+
+  // ── Screen ─────────────────────────────────────────────────────────────────
+
+  const opening = !ready && status !== "missing" && status !== "disconnected" && status !== "error";
+  const turns = starting ? (
+    <div className="space-y-4">
+      <UserMessage text={starting.text} />
+      <Working startedAt={null} label="Starting the workspace" />
+    </div>
+  ) : empty ? null : (
+    <CodeThread onSend={(t) => void send(t)} />
+  );
+
+  const thread =
+    status === "missing" ? (
+      <Notice title="This project is not in this browser">
+        <p>Projects are kept in the browser they were made in. It may be in another one, or it was deleted.</p>
+        <Button onClick={() => shell.newTask()}>Start something new</Button>
+      </Notice>
+    ) : status === "error" ? (
+      <Notice title="The workspace could not start">
+        <p>{useCodeStore.getState().bootNote}</p>
+        <Button onClick={() => window.location.reload()}>Try again</Button>
+      </Notice>
+    ) : (
+      <Thread
+        turns={turns}
+        resetKey={sessionId ?? projectId}
+        running={running}
+        greeting={
+          <h1 className="font-display text-2xl text-foreground sm:text-3xl">
+            {opening ? "Opening the project" : `What should we do in ${project?.name ?? "this project"}?`}
+          </h1>
+        }
+        suggestions={
+          ready && (
+            <div className="flex flex-wrap justify-center gap-2">
+              {["Explain how this project works", "Find a bug and fix it", "Add tests for what is not covered"].map((s) => (
+                <Suggestion key={s} onClick={() => void send(s)}>
+                  {s}
+                </Suggestion>
+              ))}
+            </div>
+          )
+        }
+        onFiles={ready && !running ? (list) => setFiles((f) => [...f, ...Array.from(list)]) : undefined}
+        above={above}
+        composer={
+          status === "disconnected" ? (
+            <Reconnect projectId={projectId} />
+          ) : (
+            <CodeComposer
+              value={text}
+              onChange={setText}
+              onSend={submit}
+              onFiles={(list) => setFiles((f) => [...f, ...list])}
+              files={files}
+              onRemoveFile={(i) => setFiles((f) => f.filter((_, n) => n !== i))}
+              running={running}
+              onStop={() => useCodeStore.getState().stop()}
+              disabled={!ready}
+              placeholder={placeholder}
+              paths={paths}
+              onSettings={() => setDialog("settings")}
+              focusKey={`${sessionId}:${ready}`}
+              onComputer={!!project?.local}
+            />
+          )
+        }
+        footnote={
+          status === "fallback" && (
+            <p className="pb-3 text-center text-xs text-muted-foreground">
+              This browser cannot run commands. Files are still saved, and Python works.
+            </p>
+          )
+        }
+      />
+    );
+
+  const store = useCodeStore.getState();
+  const close = (o: boolean) => !o && setDialog(null);
+  return (
+    <>
+      <Header
+        title={starting ? "New task" : project && !empty ? (name ?? "New task") : null}
+        field={
+          naming && (
+            <RenameField
+              key={naming}
+              label={naming === "task" ? "Task name" : "Project name"}
+              value={(naming === "task" ? name : project?.name) ?? ""}
+              className="max-w-xs"
+              onDone={(v) => {
+                setNaming(null);
+                if (!v) return;
+                if (naming === "task") {
+                  if (sessionId) void store.renameSession(sessionId, v);
+                } else void updateProject(projectId, { name: v }).then(() => {
+                  const p = useCodeStore.getState().project;
+                  if (p?.id === projectId) useCodeStore.setState({ project: { ...p, name: v } });
+                  return useCodeIndex.getState().load();
+                });
+              }}
+            />
+          )
+        }
+        menu={
+          sessionId && !starting ? (
+            <>
+              <DropdownMenuItem onSelect={() => setNaming("task")}>
+                <Pencil /> Rename
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setDialog("settings")}>
+                <Settings2 /> Permissions, checks and more
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="text-danger focus:text-danger" onSelect={() => setDialog("delete")}>
+                <Trash2 className="!text-danger" /> Delete
+              </DropdownMenuItem>
+            </>
+          ) : undefined
+        }
+        hint={
+          project && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Project: ${project.name}`}
+                  className="flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-sm text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-surface-2"
+                >
+                  <Folder className="size-4 shrink-0" aria-hidden />
+                  <span className="hidden truncate sm:block">{project.name}</span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-60">
+                <DropdownMenuItem onSelect={() => show("files")}>
+                  <Folder /> Show files
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setNaming("project")}>
+                  <Pencil /> Rename project
+                </DropdownMenuItem>
+                {!project.local && (
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      void store
+                        .flushFiles()
+                        .then(() => downloadProject(projectId, project.name))
+                        .catch((e) => toast((e as Error).message, { tone: "error" }))
+                    }
+                  >
+                    <Download /> Download .zip
+                  </DropdownMenuItem>
+                )}
+                {project.github && (
+                  <DropdownMenuItem onSelect={() => setDialog("publish")}>
+                    <GitBranch /> Publish to GitHub
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => shell.goProjects()}>
+                  <FolderGit2 /> All projects
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )
+        }
+      >
+        {project && <PaneButtons layoutKey={layoutKey} panes={panes} primary={ON_BAR} />}
+      </Header>
+      <ThreadActionsProvider value={actions}>
+        <Workbench layoutKey={layoutKey} thread={thread} threadTitle="Task" threadIcon={MessagesSquare} panes={panes} />
+      </ThreadActionsProvider>
+      <ConfigDialog open={dialog === "settings"} onOpenChange={close} />
+      <PublishDialog open={dialog === "publish"} onOpenChange={close} />
+      <ConfirmDialog
+        open={dialog === "delete"}
+        onOpenChange={close}
+        title="Delete this task?"
+        description={<>“{name}” and everything said in it will be removed. The project&rsquo;s files stay. This cannot be undone.</>}
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => {
+          setDialog(null);
+          if (sessionId) void store.deleteSession(sessionId);
+          shell.newTask(projectId);
+        }}
+      />
+    </>
+  );
+}
+
+function TaskList() {
+  const todos = useCodeStore((s) => s.todos);
+  const running = useCodeStore((s) => s.running);
+  const items = React.useMemo(
+    () =>
+      todos.map((t) => ({
+        text: t.status === "in_progress" && t.activeForm ? t.activeForm : t.content,
+        state: t.status === "completed" ? ("done" as const) : t.status === "in_progress" ? ("doing" as const) : ("todo" as const),
+      })),
+    [todos],
+  );
+  return <Checklist items={items} running={running} />;
+}
+
+function Approval() {
+  const call = useCodeStore((s) => s.pendingApproval);
+  const more = useCodeStore((s) => s.moreApprovals);
+  if (!call) return null;
+  return <ApprovalCard {...describeApproval(call)} more={more} onAnswer={(allow, always) => useCodeStore.getState().resolveApproval(allow, always)} />;
+}
+
+function Notice({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center text-sm text-muted-foreground">
+      <h1 className="font-display text-2xl text-foreground">{title}</h1>
+      <div className="max-w-md space-y-4">{children}</div>
+    </div>
+  );
+}
+
+function Reconnect({ projectId }: { projectId: string }) {
+  const note = useCodeStore((s) => s.bootNote);
+  const root = useCodeStore((s) => s.project?.local?.root);
+  return (
+    <div className="space-y-4 rounded-2xl border border-border bg-surface p-4 text-left">
+      <div>
+        <p className="text-sm font-medium">Connect to {root ?? "the folder"} to carry on</p>
+        <p className="mt-0.5 text-sm text-muted-foreground">{note}</p>
+      </div>
+      <RunnerInstructions />
+      <ConnectForm onConnected={() => void useCodeStore.getState().boot(projectId)} />
+    </div>
+  );
+}

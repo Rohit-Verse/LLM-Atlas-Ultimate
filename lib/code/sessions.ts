@@ -18,28 +18,52 @@ import type { ChatMessage as RouterMsg } from "@/lib/router";
 import type { TraceEvent } from "@/lib/engine/types";
 import { liftUiEventsToTrace } from "@/lib/engine/trace";
 import type { Todo } from "./engine/turn";
+import type { ChangeRecord } from "./tools";
 import {
   deleteSession,
   getSession,
   listSessions,
   saveSession,
   type StoredSession,
+  type TaskMeta,
 } from "./project/repo";
 
-export interface CodeSessionMeta {
-  id: string;
-  projectId: string;
-  name: string;
-  modelId: string;
-  mode: string;
-  createdAt: number;
-  updatedAt: number;
+export type CodeSessionMeta = TaskMeta;
+
+type Listener = () => void;
+const listeners = new Set<Listener>();
+/** Told when a conversation is saved, renamed or removed, for lists of them. */
+export function onSessionsChanged(fn: Listener): () => void {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
 }
+const changed = () => listeners.forEach((fn) => fn());
 
 export interface CodeSessionState {
   trace: TraceEvent[];
   history: RouterMsg[];
   todos?: Todo[];
+  /** Changes the trace does not hold: the person's own edits, and what was put back. */
+  own?: ChangeRecord[];
+  /** Up to when each file's changes were accepted. */
+  kept?: Record<string, number>;
+}
+
+const tracedChanges = (trace: readonly TraceEvent[]): ChangeRecord[] =>
+  trace.flatMap((e) => (e.kind === "tool" ? (e.changes ?? (e.change ? [e.change] : [])) : []));
+
+/** The changes a trace does not already hold. */
+export function ownChanges(changes: readonly ChangeRecord[], trace: readonly TraceEvent[]): ChangeRecord[] {
+  const traced = new Set(tracedChanges(trace).map((c) => c.id));
+  return changes.filter((c) => !traced.has(c.id));
+}
+
+/** Every change of a conversation that has not been accepted yet, oldest first. */
+export function changesOf(state: Pick<CodeSessionState, "trace" | "own" | "kept">): ChangeRecord[] {
+  const kept = state.kept ?? {};
+  return [...tracedChanges(state.trace), ...(state.own ?? [])]
+    .filter((c) => c.ts > (kept[c.path] ?? 0))
+    .sort((a, b) => a.ts - b.ts);
 }
 
 type Row = StoredSession<CodeSessionMeta, CodeSessionState>;
@@ -55,13 +79,16 @@ export const codeSessions = {
   async save(meta: CodeSessionMeta, state: CodeSessionState): Promise<void> {
     const row: Row = { id: meta.id, projectId: meta.projectId, updatedAt: meta.updatedAt, meta, state };
     await saveSession(row);
+    changed();
   },
   async rename(id: string, name: string): Promise<void> {
     const row = await getSession<CodeSessionMeta, CodeSessionState>(id);
     if (row) await saveSession({ ...row, meta: { ...row.meta, name } });
+    changed();
   },
   async remove(id: string): Promise<void> {
     await deleteSession(id);
+    changed();
   },
 };
 

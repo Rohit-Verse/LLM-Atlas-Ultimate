@@ -19,7 +19,7 @@ import { useUIStore } from "@/lib/store/ui-store";
 // `atlas-ui` persists `activeModelId` to localStorage and nothing validated it,
 // so a retired id left the topbar switcher reading "Select model" permanently,
 // with no path back. This generalizes the one self-healing default the app
-// already had, in `components/code/agent-panel.tsx`.
+// already had, in Atlas Code's message box.
 //
 // Mounted from the workspace layout, not from `<CatalogScope>`, because the
 // switcher it repairs is in the topbar on *every* workspace route — including

@@ -109,7 +109,7 @@ export function FileTree(props: FileTreeProps) {
   return (
     <div className="py-1">
       <div className="group flex items-center gap-1 px-3 py-1.5">
-        <span className="flex-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">Explorer</span>
+        <span className="flex-1 text-xs font-medium text-muted-foreground">Files</span>
         <HeaderButton title="New file" onClick={() => startDraft({ kind: "file", parent: "" })}>
           <FilePlus2 className="size-3.5" />
         </HeaderButton>
@@ -135,7 +135,7 @@ export function FileTree(props: FileTreeProps) {
           <Node key={n.path} node={n} depth={0} ctx={ctx} />
         ))}
         {tree.length === 0 && !draft && (
-          <p className="px-3 py-2 text-xs text-muted-foreground">No files yet. Right-click to add one, or ask the agent.</p>
+          <p className="px-3 py-2 text-xs text-muted-foreground">No files yet. Add one here, or ask Atlas to.</p>
         )}
       </ContextMenu>
       <ConfirmDialog
@@ -144,8 +144,8 @@ export function FileTree(props: FileTreeProps) {
         title={`Delete ${deleting?.path ?? ""}?`}
         description={
           deleting?.isDir
-            ? "The folder and every file in it are deleted. You can get them back by rewinding to an earlier checkpoint."
-            : "You can get it back by rewinding to an earlier checkpoint, or from the Changes view."
+            ? "The folder and every file in it are deleted. You can get them back from Changes, or by going back to before an earlier message."
+            : "You can get it back from Changes, or by going back to before an earlier message."
         }
         confirmLabel="Delete"
         destructive

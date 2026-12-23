@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Keyboard } from "lucide-react";
 import {
   Dialog,
@@ -79,6 +79,8 @@ const SHORTCUTS: { group: string; items: Shortcut[] }[] = [
  */
 export function Shortcuts() {
   const router = useRouter();
+  const pathname = usePathname();
+  const inCode = pathname?.startsWith("/code");
   const [helpOpen, setHelpOpen] = React.useState(false);
   const [live, setLive] = React.useState("");
 
@@ -91,9 +93,9 @@ export function Shortcuts() {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
-        // Modules with a composer listen for this to reset; otherwise go to Chat.
+        // Chat and Code listen for this and start their own; anywhere else it is a new chat.
         emitAtlas("new");
-        router.push("/chat");
+        if (!inCode) router.push("/chat");
       } else if (mod && e.key === "/") {
         e.preventDefault();
         setHelpOpen((v) => !v);
@@ -101,7 +103,7 @@ export function Shortcuts() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [router]);
+  }, [router, inCode]);
 
   return (
     <>

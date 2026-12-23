@@ -31,15 +31,15 @@ import { buildActivity, type ActivityEntry, type ActivityInput } from "@/lib/cha
 import { partsOf, processParts } from "@/lib/chat/parts";
 import {
   describeToolCall,
-  summarizeSteps,
   type StepDetail,
   type StepIcon,
   type StepStatus,
-} from "@/lib/chat/tool-display";
+} from "@/lib/conversation/tool-display";
+import { blocksOf, groupLabel } from "@/lib/conversation/steps";
 import type { StoredToolCall } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 
-const ICONS: Record<StepIcon, React.ComponentType<{ className?: string }>> = {
+const ICONS: Partial<Record<StepIcon, React.ComponentType<{ className?: string }>>> = {
   search: Globe,
   code: Terminal,
   file: FileText,
@@ -139,7 +139,7 @@ export function TurnSteps({
       : last?.type === "thinking"
         ? "Thinking…"
         : "Working…"
-    : summarizeSteps(steps) || "Details";
+    : groupLabel(blocksOf(steps).flatMap((b) => (b.kind === "steps" ? b.steps : []))) || "Details";
 
   return (
     <div className="my-2" data-testid="turn-steps">
@@ -231,7 +231,7 @@ function StepRow({ part, live, output }: { part: MessagePart; live: boolean; out
     status,
     display: part.display,
   });
-  const Icon = ICONS[view.icon];
+  const Icon = ICONS[view.icon] ?? Wrench;
   const busy = status === "writing" || status === "running";
   return (
     <li>

@@ -31,6 +31,17 @@ const FILES = "files";
 const CHECKPOINTS = "checkpoints";
 const SESSIONS = "sessions";
 
+/** One conversation of a project, without what was said in it. */
+export interface TaskMeta {
+  id: string;
+  projectId: string;
+  name: string;
+  modelId: string;
+  mode: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface ProjectMeta {
   id: string;
   name: string;
@@ -53,6 +64,12 @@ export interface ProjectMeta {
    * measured against, and where a publish goes.
    */
   github?: RepoOrigin;
+  /**
+   * Its conversations, newest first: kept here so the list beside every page
+   * of Code can be read without loading what was said in each of them.
+   * Missing on projects from before it was kept; `listProjects` fills it in.
+   */
+  tasks?: TaskMeta[];
 }
 
 export interface StoredFile {
@@ -185,8 +202,21 @@ function byteLength(c: FileContent): number {
 export async function listProjects(): Promise<ProjectMeta[]> {
   const { s } = await store(PROJECTS, "readonly");
   const all = await result(s.getAll() as IDBRequest<ProjectMeta[]>);
+  const unread = all.filter((p) => !p.tasks);
+  if (unread.length) {
+    const db = await openDb();
+    const tx = db.transaction([PROJECTS, SESSIONS], "readwrite");
+    for (const p of unread) {
+      const rows = (await result(tx.objectStore(SESSIONS).index("byProject").getAll(IDBKeyRange.only(p.id)))) as StoredSession<TaskMeta>[];
+      p.tasks = rows.map((r) => r.meta).sort(newestFirst);
+      tx.objectStore(PROJECTS).put(p);
+    }
+    await done(tx);
+  }
   return all.sort((a, b) => b.openedAt - a.openedAt);
 }
+
+const newestFirst = (a: { updatedAt: number }, b: { updatedAt: number }) => b.updatedAt - a.updatedAt;
 
 export async function getProject(id: string): Promise<ProjectMeta | undefined> {
   const { s } = await store(PROJECTS, "readonly");
@@ -213,6 +243,7 @@ export async function createProject(input: {
     openedAt: now,
     fileCount: entries.length,
     bytes: entries.reduce((n, [, c]) => n + byteLength(c), 0),
+    tasks: [],
     ...(input.local ? { local: input.local } : {}),
     ...(input.github ? { github: input.github } : {}),
   };
@@ -361,14 +392,30 @@ export async function getSession<M, S>(id: string): Promise<StoredSession<M, S> 
   return (await result(s.get(id))) as StoredSession<M, S> | undefined;
 }
 
-export async function saveSession<M, S>(row: StoredSession<M, S>): Promise<void> {
-  const { tx, s } = await store(SESSIONS, "readwrite");
-  s.put(row);
+export async function saveSession<S>(row: StoredSession<TaskMeta, S>): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([PROJECTS, SESSIONS], "readwrite");
+  tx.objectStore(SESSIONS).put(row);
+  await indexTask(tx, row.projectId, row.id, row.meta);
   await done(tx);
 }
 
 export async function deleteSession(id: string): Promise<void> {
-  const { tx, s } = await store(SESSIONS, "readwrite");
+  const db = await openDb();
+  const tx = db.transaction([PROJECTS, SESSIONS], "readwrite");
+  const s = tx.objectStore(SESSIONS);
+  const row = (await result(s.get(id))) as StoredSession | undefined;
   s.delete(id);
+  if (row) await indexTask(tx, row.projectId, id, null);
   await done(tx);
+}
+
+/** Keep the project's own list of its conversations right, in the same transaction. */
+async function indexTask(tx: IDBTransaction, projectId: string, id: string, meta: TaskMeta | null): Promise<void> {
+  const s = tx.objectStore(PROJECTS);
+  const p = (await result(s.get(projectId))) as ProjectMeta | undefined;
+  // Not listed yet at all: `listProjects` will read them, this one included.
+  if (!p?.tasks) return;
+  const rest = p.tasks.filter((t) => t.id !== id);
+  s.put({ ...p, tasks: (meta ? [meta, ...rest] : rest).sort(newestFirst) });
 }

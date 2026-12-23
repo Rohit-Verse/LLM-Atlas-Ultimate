@@ -56,6 +56,7 @@ import { netChanges, type NetChange } from "@/lib/code/engine/review";
 import {
   DEFAULT_HOOKS,
   commandRules,
+  decide,
   migrateHooks,
   relaxEmptyCatch,
   type Hook,
@@ -65,7 +66,8 @@ import {
 } from "@/lib/code/engine/permissions";
 import { problemsFromVerdicts, type Problem } from "@/lib/code/problems";
 import { terminalBus } from "@/lib/code/terminal-bus";
-import { codeSessions, takeLegacySessions, type CodeSessionMeta } from "@/lib/code/sessions";
+import { changesOf, codeSessions, ownChanges, takeLegacySessions, type CodeSessionMeta, type CodeSessionState } from "@/lib/code/sessions";
+import { toast } from "@/components/ui/toast";
 import { getModelById } from "@/lib/catalog";
 import { fallbackModelsFor } from "@/lib/catalog/fallback";
 import { getRouteEnv } from "@/lib/hooks/use-route-env";
@@ -134,6 +136,12 @@ export interface DevServer {
   url: string;
 }
 
+export interface Approval {
+  id: string;
+  name: string;
+  args: string;
+}
+
 const uid = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
@@ -144,6 +152,10 @@ const MAX_MAP_FILE_BYTES = 100_000;
 const MAX_TABS = 12;
 /** Room for one reply: enough to write a long file in a single call. */
 const CODE_OUTPUT_TOKENS = 32_000;
+/** The longest leaving a task waits for it to wind down. */
+const HALT_MS = 8_000;
+/** How often a turn at work is written down, so a closed tab loses little of it. */
+const AUTOSAVE_MS = 20_000;
 /** Quiet time after shell output before the files are compared with storage. */
 const SHELL_SETTLE_MS = 1_200;
 
@@ -161,6 +173,8 @@ interface CodeState {
   /** Projection of `trace` for the row components (kept in lockstep). */
   events: UiEvent[];
   running: boolean;
+  /** When the turn at work now began. */
+  startedAt: number | null;
   history: RouterMsg[];
   /** The agent's checklist for the current conversation. */
   todos: Todo[];
@@ -185,7 +199,10 @@ interface CodeState {
   servers: DevServer[];
   previewPort: number | null;
   problems: Problem[];
+  /** What this conversation changed and nobody has accepted yet. */
   changes: ChangeRecord[];
+  /** Up to when each file's changes were accepted. */
+  kept: Record<string, number>;
   checkpoints: CheckpointMeta[];
 
   modelId: string;
@@ -207,8 +224,10 @@ interface CodeState {
   hooks: Hook[];
   setHooks: (hooks: Hook[]) => void;
 
-  /** A call waiting for the user's yes or no. */
-  pendingApproval: { name: string; args: string } | null;
+  /** A call waiting for the user's yes or no. Several can be waiting; this is the first. */
+  pendingApproval: Approval | null;
+  /** How many more are waiting behind it. */
+  moreApprovals: number;
   resolveApproval: (allow: boolean, always?: boolean) => void;
   /** A plan waiting for approval (plan mode). */
   pendingPlan: { plan: string } | null;
@@ -240,13 +259,14 @@ interface CodeState {
   setPreviewPort: (port: number) => void;
   dismissPreview: () => void;
 
-  boot: (projectId: string) => Promise<void>;
+  /** Open a project, on one of its tasks: by id, `"new"` for none, or the last one. */
+  boot: (projectId: string, task?: string | null) => Promise<void>;
+  /** Let go of the open project: stop what runs in it and forget it. */
+  close: () => Promise<void>;
   refreshTree: () => Promise<void>;
 
   /** Open (or switch to) a file's tab, optionally at a line. */
   openFile: (path: string, line?: number) => Promise<void>;
-  /** Kept for callers that only select. */
-  selectFile: (path: string) => Promise<void>;
   closeTab: (path: string) => void;
   setTabValue: (path: string, value: string) => void;
   saveTab: (path?: string) => Promise<void>;
@@ -255,6 +275,8 @@ interface CodeState {
   flushFiles: () => Promise<void>;
 
   createFile: (path: string, content?: string) => Promise<string | null>;
+  /** Put files from the user's computer in the project. Returns where each went. */
+  addFiles: (files: readonly File[]) => Promise<string[]>;
   createFolder: (path: string) => void;
   renamePath: (from: string, to: string) => Promise<string | null>;
   deletePath: (path: string) => Promise<void>;
@@ -267,6 +289,8 @@ interface CodeState {
 
   runTask: (goal: string, keyHeaders: Record<string, string>) => Promise<void>;
   stop: () => void;
+  /** Stop, and wait until the turn has put its work away. */
+  halt: () => Promise<void>;
   clearConversation: () => void;
 
   killShell: (id: string) => void;
@@ -293,7 +317,6 @@ interface CodeState {
   markPublished: (branch: string, commitSha: string) => Promise<void>;
   /** Put back the code, the conversation, or both, as they were before a turn. */
   rewind: (checkpointId: string, what: "code" | "conversation" | "both") => Promise<void>;
-  restoreCheckpoint: (id: string) => Promise<void>;
 }
 
 // ── Module plumbing (not reactive) ──────────────────────────────────────────
@@ -301,6 +324,11 @@ interface CodeState {
 let raw: Workspace | null = null;
 /** The project last asked to boot, so a runner pairing can resume it. */
 let lastBootId: string | null = null;
+/** The project being opened now, and which opening it is: a later one wins. */
+let booting: string | null = null;
+let bootSeq = 0;
+/** Settles once the turn at work has ended and is saved. */
+let turnOver: Promise<void> = Promise.resolve();
 let ws: PersistedWorkspace | null = null;
 let shells: ShellManager | null = null;
 let shell: ShellSession | null = null;
@@ -308,7 +336,8 @@ let shellTyped = false;
 let shellSettle: ReturnType<typeof setTimeout> | null = null;
 let runtimeListeners = false;
 let abortCtrl: AbortController | null = null;
-let approvalResolve: ((ok: boolean) => void) | null = null;
+/** Calls waiting for an answer, first asked first. Read-only calls run side by side, so more than one can be. */
+let approvals: (Approval & { resolve: (ok: boolean) => void })[] = [];
 let planResolve: ((d: PlanDecision) => void) | null = null;
 let questionResolve: ((a: string) => void) | null = null;
 let steeringBuf: string[] = [];
@@ -317,7 +346,10 @@ let seen = new SeenFiles();
 let nodeV: Promise<string | undefined> | undefined;
 let memoryShown = new Set<string>();
 
-const pending = new Map<string, { text: string; reasoning: string }>();
+/** Text still arriving, by row, put on screen a few times a second rather than for every token. */
+const pending = new Map<string, { text: string; reasoning: string; since: number; thoughtMs?: number }>();
+/** Calls still being written, the same way. */
+const writing = new Map<string, { name: string; args: string }>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
 function recomputeChanged(changes: ChangeRecord[]): Record<string, "new" | "modified"> {
@@ -375,6 +407,39 @@ export const CODE_COMMANDS: { command: string; description: string }[] = [
   { command: "/clear", description: "Start a new conversation" },
 ];
 
+/** A conversation with nothing in it yet. */
+const EMPTY_TASK = {
+  sessionId: null,
+  trace: [],
+  events: [],
+  history: [],
+  todos: [],
+  report: null,
+  contextChars: 0,
+  changes: [],
+  changedMap: {},
+  kept: {},
+  problems: [],
+} satisfies Partial<CodeState>;
+
+/** A workspace that has not been opened yet. */
+const EMPTY_WORKSPACE = {
+  local: null,
+  wsKind: null,
+  paths: [],
+  extraDirs: [],
+  tabs: [],
+  activePath: null,
+  reveal: null,
+  shells: [],
+  shellState: "off",
+  servers: [],
+  previewPort: null,
+  previewUrl: null,
+  checkpoints: [],
+  sessions: [],
+} satisfies Partial<CodeState>;
+
 export const useCodeStore = create<CodeState>()(
   persist(
     (set, get) => {
@@ -388,12 +453,20 @@ export const useCodeStore = create<CodeState>()(
 
       const flushPending = () => {
         flushTimer = null;
-        if (pending.size === 0) return;
+        if (pending.size === 0 && writing.size === 0) return;
         setTrace((t) =>
           t.map((e) => {
-            if (e.kind !== "assistant") return e;
-            const p = pending.get(e.id);
-            return p ? { ...e, text: p.text, reasoning: p.reasoning } : e;
+            if (e.kind === "assistant") {
+              const p = pending.get(e.id);
+              return p && (p.text !== e.text || p.reasoning !== e.reasoning || p.thoughtMs !== e.thoughtMs)
+                ? { ...e, text: p.text, reasoning: p.reasoning, thoughtMs: p.thoughtMs }
+                : e;
+            }
+            if (e.kind === "tool" && e.status === "writing") {
+              const w = writing.get(e.id);
+              return w && w.args !== e.args ? { ...e, name: w.name, args: w.args } : e;
+            }
+            return e;
           }),
         );
       };
@@ -404,14 +477,33 @@ export const useCodeStore = create<CodeState>()(
       /** What tools, checks and Atlas itself print, shown in the terminal. */
       const appendTerminal = (text: string) => terminalBus.writeAgent(text);
 
+      /** Ask the user about a call. Waits its turn when others were asked first. */
+      const askApproval = (name: string, args: string) =>
+        new Promise<boolean>((resolve) => {
+          approvals.push({ id: uid(), name, args, resolve });
+          showApproval();
+        });
+      const showApproval = () => {
+        const [first, ...rest] = approvals;
+        set({ pendingApproval: first ? { id: first.id, name: first.name, args: first.args } : null, moreApprovals: rest.length });
+      };
+      /** Nobody will answer now: the turn is over or was stopped. */
+      const dropApprovals = () => {
+        for (const a of approvals.splice(0)) a.resolve(false);
+        showApproval();
+      };
+
       const systemNote = (text: string, tone: "info" | "error" = "info") =>
         pushTrace({ kind: "system", id: uid(), text, tone });
+
+      /** Something the person did in the workspace failed. Said once, not written into the conversation. */
+      const complain = (text: string) => void toast(text, { tone: "error", durationMs: 6_000 });
 
       const projectId = () => get().project?.id ?? null;
 
       const persistSession = async () => {
         const pid = projectId();
-        const { trace, events, history, modelId, mode, sessions, todos } = get();
+        const { trace, events, history, modelId, mode, sessions, todos, changes, kept } = get();
         if (!pid || trace.length === 0) return;
         let id = get().sessionId;
         if (!id) {
@@ -430,7 +522,7 @@ export const useCodeStore = create<CodeState>()(
           updatedAt: Date.now(),
         };
         try {
-          await codeSessions.save(meta, { trace, history, todos });
+          await codeSessions.save(meta, { trace, history, todos, own: ownChanges(changes, trace), kept });
           set((s) => ({ sessions: [meta, ...s.sessions.filter((x) => x.id !== id)] }));
         } catch (e) {
           console.warn("[code] session save failed", e);
@@ -472,11 +564,23 @@ export const useCodeStore = create<CodeState>()(
         });
       };
 
-      const recordChange = (change: ChangeRecord) =>
+      const recordChange = (change: ChangeRecord) => {
         set((s) => {
           const changes = [...s.changes, change];
           return { changes, changedMap: recomputeChanged(changes) };
         });
+        saveSoon();
+      };
+
+      /** A hand edit belongs to the open conversation, and is kept with it. */
+      let saveTimer: ReturnType<typeof setTimeout> | null = null;
+      const saveSoon = () => {
+        if (saveTimer) clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => {
+          saveTimer = null;
+          if (get().sessionId && !get().running) void persistSession();
+        }, 800);
+      };
 
       /**
        * Shorten the conversation. The model writes the summary; when it cannot,
@@ -537,9 +641,10 @@ export const useCodeStore = create<CodeState>()(
         return nodeV;
       };
 
-      const loadSessionState = (state: { trace: TraceEvent[]; history: RouterMsg[]; todos?: Todo[] }) => {
+      const loadSessionState = (state: CodeSessionState) => {
         seen = new SeenFiles();
         memoryShown = new Set();
+        const changes = changesOf(state);
         set({
           trace: state.trace,
           events: projectUiEvents(state.trace),
@@ -547,6 +652,10 @@ export const useCodeStore = create<CodeState>()(
           todos: state.todos ?? [],
           report: null,
           contextChars: 0,
+          changes,
+          changedMap: recomputeChanged(changes),
+          kept: state.kept ?? {},
+          problems: [],
         });
       };
 
@@ -579,6 +688,7 @@ export const useCodeStore = create<CodeState>()(
         trace: [],
         events: [],
         running: false,
+        startedAt: null,
         history: [],
         todos: [],
         report: null,
@@ -596,6 +706,7 @@ export const useCodeStore = create<CodeState>()(
         previewPort: null,
         problems: [],
         changes: [],
+        kept: {},
         checkpoints: [],
 
         modelId: "",
@@ -622,8 +733,9 @@ export const useCodeStore = create<CodeState>()(
         setHooks: (hooks) => set({ hooks }),
 
         pendingApproval: null,
+        moreApprovals: 0,
         resolveApproval(allow, always) {
-          const pa = get().pendingApproval;
+          const pa = approvals.shift();
           if (!pa) return;
           if (allow && always) {
             // A command is allowed by its family (`npm test`, any arguments), not
@@ -638,9 +750,17 @@ export const useCodeStore = create<CodeState>()(
             }
             set((s) => ({ toolPolicy: { ...s.toolPolicy, ...Object.fromEntries(keys.map((k) => [k, "allow" as const])) } }));
           }
-          set({ pendingApproval: null });
-          approvalResolve?.(allow);
-          approvalResolve = null;
+          pa.resolve(allow);
+          // "Always" may have answered some of the ones behind it too.
+          if (allow && always) {
+            const { mode, toolPolicy } = get();
+            approvals = approvals.filter((a) => {
+              if (decide(mode, a.name, toolPolicy, { args: a.args, local: !!get().project?.local }) !== "allow") return true;
+              a.resolve(true);
+              return false;
+            });
+          }
+          showApproval();
         },
 
         pendingPlan: null,
@@ -700,7 +820,6 @@ export const useCodeStore = create<CodeState>()(
             sessionId: id,
             lastSession: { ...s.lastSession, [loaded.meta.projectId]: id },
             pendingPlan: null,
-            pendingApproval: null,
             pendingQuestion: null,
           }));
           if (loaded.meta.modelId && getModelById(loaded.meta.modelId)) set({ modelId: loaded.meta.modelId });
@@ -714,10 +833,11 @@ export const useCodeStore = create<CodeState>()(
         },
 
         async deleteSession(id) {
-          set((s) => ({
-            sessions: s.sessions.filter((m) => m.id !== id),
-            ...(s.sessionId === id ? { sessionId: null } : {}),
-          }));
+          if (get().sessionId === id) {
+            await get().halt();
+            get().clearConversation();
+          }
+          set((s) => ({ sessions: s.sessions.filter((m) => m.id !== id) }));
           await codeSessions.remove(id).catch(() => {});
         },
 
@@ -728,17 +848,42 @@ export const useCodeStore = create<CodeState>()(
         },
         dismissPreview: () => set({ previewUrl: null, previewPort: null }),
 
-        async boot(pid) {
+        async boot(pid, task) {
           const st = get();
-          if (st.project?.id === pid && (st.status === "booting" || st.status === "ready" || st.status === "fallback")) return;
-          set({ status: "booting", bootNote: "", project: null });
+          if (booting === pid) return;
+          if (st.project?.id === pid && (st.status === "ready" || st.status === "fallback")) return;
+          booting = pid;
+          const mine = (bootSeq += 1);
+          /** Another project was opened meanwhile. */
+          const left = () => mine !== bootSeq;
           try {
+            // One workspace at a time: what runs in the project being left stops with it.
+            await get().halt();
+            if (left()) return;
+            // No workspace until the new one is up, or a write could land in the old one.
+            ws = null;
+            set({ status: "booting", bootNote: "", project: null, ...EMPTY_TASK, ...EMPTY_WORKSPACE });
             const meta = await getProject(pid);
+            if (left()) return;
             if (!meta) {
-              set({ status: "missing", bootNote: "This project does not exist in this browser." });
+              set({ status: "missing", bootNote: "This project is not in this browser." });
               return;
             }
             lastBootId = pid;
+            set({ project: meta });
+
+            // What was said comes first: it can be read while the workspace starts.
+            await afterHydration();
+            // Sessions saved by the old localStorage driver join the first project opened.
+            for (const legacy of takeLegacySessions(pid)) await codeSessions.save(legacy.meta, legacy.state).catch(() => {});
+            const list = await codeSessions.list(pid).catch(() => []);
+            if (left()) return;
+            set({ sessions: list });
+            const wanted = task === "new" ? undefined : [task, get().lastSession[pid]].find((id) => id && list.some((s) => s.id === id));
+            if (wanted) await get().openSession(wanted);
+            await refreshCheckpoints();
+            if (left()) return;
+
             shell?.kill();
             shell = null;
             let files: Record<string, import("@/lib/code/project/files").FileContent> = {};
@@ -748,34 +893,31 @@ export const useCodeStore = create<CodeState>()(
               // A folder on this computer: its runner, paired in this tab.
               const creds = loadRunnerCreds(pid);
               if (!creds) {
-                set({ project: meta, status: "disconnected", bootNote: "Not connected to the runner in this tab.", local: null });
+                set({ status: "disconnected", bootNote: "This tab is not connected to the folder yet." });
                 return;
               }
               try {
                 const lw = await connectLocalWorkspace(creds);
                 if (lw.info.root !== meta.local.root) {
-                  set({
-                    project: meta,
-                    status: "disconnected",
-                    bootNote: `That runner serves ${lw.info.root}, not ${meta.local.root}.`,
-                  });
+                  set({ status: "disconnected", bootNote: `That runner serves ${lw.info.root}, not ${meta.local.root}.` });
                   return;
                 }
                 raw = lw;
                 local = lw.info;
               } catch (e) {
-                set({ project: meta, status: "disconnected", bootNote: (e as Error).message, local: null });
+                set({ status: "disconnected", bootNote: (e as Error).message });
                 return;
               }
               ws = directWorkspace(raw);
-              note = `${local.root}${local.readOnly ? " · read-only" : local.noExec ? " · no commands" : ""}`;
+              note = `${local.root}${local.readOnly ? ", read-only" : local.noExec ? ", no commands" : ""}`;
             } else {
               files = await readProjectFiles(pid);
               const boot = await getWorkspace();
+              if (left()) return;
               raw = boot.workspace;
               await raw.reset(files);
               ws = persistWorkspace(raw, files, (c) => applyFileChanges(pid, c), {
-                onError: (e) => systemNote(`Could not save a file to browser storage: ${(e as Error).message}`, "error"),
+                onError: (e) => complain(`Could not save a file to browser storage: ${(e as Error).message}`),
               });
               note = boot.note;
             }
@@ -817,36 +959,17 @@ export const useCodeStore = create<CodeState>()(
             }
             void updateProject(pid, { openedAt: Date.now() });
             terminalBus.clear();
+            await get().refreshTree();
+            const first = ["README.md", "ATLAS.md"].find((p) => get().paths.includes(p)) ?? get().paths[0];
+            if (first) await get().openFile(first);
+            if (left()) return;
             set({
-              project: meta,
               local,
               status: raw.kind === "memory" ? "fallback" : "ready",
               bootNote: note,
               wsKind: raw.kind,
-              changes: [],
-              changedMap: {},
-              shells: [],
               shellState: raw.kind === "memory" ? "unavailable" : "off",
-              tabs: [],
-              activePath: null,
-              extraDirs: [],
-              problems: [],
-              servers: [],
-              previewPort: null,
-              previewUrl: null,
             });
-            await get().refreshTree();
-            const first = get().paths.includes("README.md") ? "README.md" : get().paths.includes("ATLAS.md") ? "ATLAS.md" : get().paths[0];
-            if (first) await get().openFile(first);
-
-            await afterHydration();
-            // Sessions saved by the old localStorage driver join the first project opened.
-            for (const legacy of takeLegacySessions(pid)) await codeSessions.save(legacy.meta, legacy.state).catch(() => {});
-            const list = await codeSessions.list(pid).catch(() => []);
-            set({ sessions: list, sessionId: null, trace: [], events: [], history: [], todos: [], report: null });
-            const last = get().lastSession[pid];
-            if (last && list.some((s) => s.id === last)) await get().openSession(last);
-            await refreshCheckpoints();
 
             // Dependencies are not saved with the project; put them back.
             if (raw.kind === "webcontainer" && files["package.json"] !== undefined) {
@@ -857,8 +980,21 @@ export const useCodeStore = create<CodeState>()(
               }
             }
           } catch (e) {
-            set({ status: "error", bootNote: (e as Error).message });
+            if (!left()) set({ status: "error", bootNote: (e as Error).message });
+          } finally {
+            if (!left()) booting = null;
           }
+        },
+
+        async close() {
+          bootSeq += 1;
+          booting = null;
+          await get().halt();
+          shells?.killAll();
+          shell?.kill();
+          shell = null;
+          ws = null;
+          set({ status: "idle", bootNote: "", project: null, ...EMPTY_TASK, ...EMPTY_WORKSPACE });
         },
 
         async refreshTree() {
@@ -881,7 +1017,7 @@ export const useCodeStore = create<CodeState>()(
                 const content = await ws.readFile(path);
                 tab = { path, value: content, saved: content };
               } catch (e) {
-                systemNote(`Could not open ${path}: ${(e as Error).message}`, "error");
+                complain(`Could not open ${path}: ${(e as Error).message}`);
                 return;
               }
             }
@@ -896,10 +1032,6 @@ export const useCodeStore = create<CodeState>()(
             });
           }
           set({ activePath: path, ...(line ? { reveal: { path, line, nonce: Date.now() } } : {}) });
-        },
-
-        async selectFile(path) {
-          await get().openFile(path);
         },
 
         closeTab(path) {
@@ -939,7 +1071,7 @@ export const useCodeStore = create<CodeState>()(
           try {
             path = normalizeProjectPath(input);
           } catch (e) {
-            systemNote((e as Error).message, "error");
+            complain((e as Error).message);
             return null;
           }
           if (await ws.exists(path)) {
@@ -951,6 +1083,25 @@ export const useCodeStore = create<CodeState>()(
           await get().refreshTree();
           await get().openFile(path);
           return path;
+        },
+
+        async addFiles(files) {
+          if (!ws) return [];
+          const out: string[] = [];
+          for (const f of files) {
+            const clean = f.name.replace(/[\\/:*?"<>|]+/g, "-").replace(/^\.+/, "") || "file";
+            const dot = clean.lastIndexOf(".");
+            const [stem, ext] = dot > 0 ? [clean.slice(0, dot), clean.slice(dot)] : [clean, ""];
+            let path = `uploads/${clean}`;
+            for (let n = 2; await ws.exists(path); n++) path = `uploads/${stem}-${n}${ext}`;
+            const text = isTextPath(path);
+            const content = text ? await f.text() : new Uint8Array(await f.arrayBuffer());
+            await ws.writeFile(path, content);
+            recordChange({ id: uid(), path, before: null, after: text ? (content as string) : null, tool: "editor", ts: Date.now() });
+            out.push(path);
+          }
+          await get().refreshTree();
+          return out;
         },
 
         createFolder(input) {
@@ -971,7 +1122,7 @@ export const useCodeStore = create<CodeState>()(
             from = normalizeProjectPath(fromInput);
             to = normalizeProjectPath(toInput);
           } catch (e) {
-            systemNote((e as Error).message, "error");
+            complain((e as Error).message);
             return null;
           }
           if (from === to) return to;
@@ -982,7 +1133,7 @@ export const useCodeStore = create<CodeState>()(
             return to;
           }
           if (get().paths.some((p) => under(p, to))) {
-            systemNote(`${to} already exists.`, "error");
+            complain(`${to} already exists.`);
             return null;
           }
           for (const p of moving) {
@@ -1076,10 +1227,13 @@ export const useCodeStore = create<CodeState>()(
 
           const typed = rawGoal.trim();
           if (typed === "/clear") return get().clearConversation();
+          let over = () => {};
+          const begin = () => void (turnOver = new Promise((resolve) => (over = resolve)));
           if (typed === "/compact") {
+            begin();
             const before = get().history;
             abortCtrl = new AbortController();
-            set({ running: true, waiting: { text: "Summarising the conversation", until: 0 } });
+            set({ running: true, startedAt: Date.now(), waiting: { text: "Summarising the conversation", until: 0 } });
             try {
               const after = await compact(before, modelId, keyHeaders, abortCtrl.signal, "compacted on request");
               if (after === before) systemNote("Nothing to compact yet.");
@@ -1088,7 +1242,8 @@ export const useCodeStore = create<CodeState>()(
               if ((e as Error).name !== "AbortError") systemNote(`Could not compact: ${(e as Error).message}`, "error");
             } finally {
               abortCtrl = null;
-              set({ running: false, waiting: null });
+              set({ running: false, startedAt: null, waiting: null });
+              over();
             }
             return;
           }
@@ -1103,7 +1258,8 @@ export const useCodeStore = create<CodeState>()(
           const turnId = uid();
           const changeMark = get().changes.length;
           const turnVerdicts: Verdict[] = [];
-          set({ running: true, runCostUsd: 0, runTokens: 0, report: null, problems: [] });
+          begin();
+          set({ running: true, startedAt: Date.now(), runCostUsd: 0, runTokens: 0, report: null, problems: [] });
 
           const isLocal = !!get().project?.local;
           const turnSession = get().sessionId;
@@ -1130,6 +1286,10 @@ export const useCodeStore = create<CodeState>()(
           }
 
           pushTrace({ kind: "user", id: turnId, text: rawGoal });
+          // Listed and kept from its first message, not from its first answer:
+          // a reload during a long turn must not lose the turn.
+          await persistSession();
+          const autosave = setInterval(() => void persistSession(), AUTOSAVE_MS);
           abortCtrl = new AbortController();
           const signal = abortCtrl.signal;
 
@@ -1164,12 +1324,6 @@ export const useCodeStore = create<CodeState>()(
               const loaded = await Promise.all(agentFiles.map(async (path) => ({ path, content: await w.readFile(path).catch(() => "") })));
               roles = mergeRoles(loaded.filter((f) => f.content));
             }
-
-            const askApproval = (name: string, args: string) =>
-              new Promise<boolean>((resolve) => {
-                approvalResolve = resolve;
-                set({ pendingApproval: { name, args } });
-              });
 
             const external = await loadExternalTools({
               web: true,
@@ -1258,7 +1412,10 @@ export const useCodeStore = create<CodeState>()(
                 modelId,
                 getMode: () => get().mode,
                 setMode: (m) => set({ mode: m }),
-                policy: get().toolPolicy,
+                // Read at every call: "always allow" counts from the moment it is given.
+                get policy() {
+                  return get().toolPolicy;
+                },
                 hooks: get().hooks,
                 roles,
                 verify: get().verify,
@@ -1275,7 +1432,7 @@ export const useCodeStore = create<CodeState>()(
                   switch (ev.type) {
                     case "assistant_start":
                       if (get().waiting) set({ waiting: null });
-                      pending.set(ev.id, { text: "", reasoning: "" });
+                      pending.set(ev.id, { text: "", reasoning: "", since: Date.now() });
                       pushTrace({ kind: "assistant", id: ev.id, text: "", reasoning: "", streaming: true });
                       break;
                     case "text_rewind": {
@@ -1307,7 +1464,10 @@ export const useCodeStore = create<CodeState>()(
                     case "text": {
                       if (get().waiting) set({ waiting: null });
                       const p = pending.get(ev.id);
-                      if (p) p.text += ev.delta;
+                      if (p) {
+                        if (p.reasoning) p.thoughtMs ??= Date.now() - p.since;
+                        p.text += ev.delta;
+                      }
                       scheduleFlush();
                       break;
                     }
@@ -1320,6 +1480,7 @@ export const useCodeStore = create<CodeState>()(
                     case "assistant_done": {
                       const p = pending.get(ev.id);
                       pending.delete(ev.id);
+                      if (p?.reasoning) p.thoughtMs ??= Date.now() - p.since;
                       // A round that only called tools leaves no row behind.
                       if (p && !p.text.trim() && !p.reasoning.trim()) {
                         setTrace((t) => t.filter((e) => e.id !== ev.id));
@@ -1332,6 +1493,7 @@ export const useCodeStore = create<CodeState>()(
                                 ...e,
                                 text: p?.text ?? e.text,
                                 reasoning: p?.reasoning ?? e.reasoning,
+                                thoughtMs: p?.thoughtMs ?? e.thoughtMs,
                                 streaming: false,
                                 promptTokens: ev.promptTokens,
                                 completionTokens: ev.completionTokens,
@@ -1356,9 +1518,22 @@ export const useCodeStore = create<CodeState>()(
                     case "context":
                       set({ contextChars: ev.chars });
                       break;
-                    case "tool_start":
-                      pushTrace({ kind: "tool", id: ev.id, name: ev.name, args: ev.args, status: "running", startedAt: Date.now() });
+                    case "tool_writing": {
+                      // The round's thinking is over once it starts asking for something.
+                      for (const p of pending.values()) if (p.reasoning) p.thoughtMs ??= Date.now() - p.since;
+                      if (get().waiting) set({ waiting: null });
+                      const known = writing.has(ev.id);
+                      writing.set(ev.id, { name: ev.name, args: ev.args });
+                      if (known) scheduleFlush();
+                      else pushTrace({ kind: "tool", id: ev.id, name: ev.name, args: ev.args, status: "writing", startedAt: Date.now() });
                       break;
+                    }
+                    case "tool_start": {
+                      const row = { name: ev.name, args: ev.args, status: "running" as const, startedAt: Date.now() };
+                      if (writing.delete(ev.id)) setTrace((t) => patchTraceEvent(t, ev.id, (e) => (e.kind === "tool" ? { ...e, ...row } : e)));
+                      else pushTrace({ kind: "tool", id: ev.id, ...row });
+                      break;
+                    }
                     case "tool_progress":
                       setTrace((t) => patchTraceEvent(t, ev.id, (e) => (e.kind === "tool" ? { ...e, display: ev.note } : e)));
                       break;
@@ -1386,8 +1561,6 @@ export const useCodeStore = create<CodeState>()(
                         });
                         void get().refreshTree();
                         void syncTabs(recs.map((r) => r.path));
-                        const last = recs[recs.length - 1];
-                        if (last.after !== null) void get().openFile(last.path);
                       }
                       break;
                     case "todos":
@@ -1430,11 +1603,15 @@ export const useCodeStore = create<CodeState>()(
               clearTimeout(flushTimer);
               flushPending();
             }
+            clearInterval(autosave);
             // However the turn ended, nothing is still being written or run.
             pending.clear();
+            writing.clear();
             setTrace((t) =>
-              t.some((e) => (e.kind === "assistant" && e.streaming) || (e.kind === "tool" && e.status === "running"))
+              t.some((e) => (e.kind === "assistant" && e.streaming) || (e.kind === "tool" && (e.status === "running" || e.status === "writing")))
                 ? t
+                    // A call that was never finished being asked for never happened.
+                    .filter((e) => !(e.kind === "tool" && e.status === "writing"))
                     .filter((e) => !(e.kind === "assistant" && e.streaming && !e.text.trim() && !e.reasoning.trim()))
                     .map((e) =>
                       e.kind === "assistant" && e.streaming
@@ -1445,8 +1622,8 @@ export const useCodeStore = create<CodeState>()(
                     )
                 : t,
             );
-            set({ running: false, waiting: null, pendingApproval: null, pendingPlan: null, pendingQuestion: null });
-            approvalResolve = null;
+            set({ running: false, startedAt: null, waiting: null, pendingPlan: null, pendingQuestion: null });
+            dropApprovals();
             planResolve = null;
             questionResolve = null;
             abortCtrl = null;
@@ -1467,17 +1644,22 @@ export const useCodeStore = create<CodeState>()(
             await syncTabs();
             await persistSession();
             await refreshCheckpoints();
+            over();
           }
         },
 
+        async halt() {
+          if (get().running) get().stop();
+          await Promise.race([turnOver, new Promise((r) => setTimeout(r, HALT_MS))]);
+        },
+
         stop() {
-          approvalResolve?.(false);
-          approvalResolve = null;
+          dropApprovals();
           planResolve?.({ approved: false });
           planResolve = null;
           questionResolve?.("");
           questionResolve = null;
-          set({ pendingApproval: null, pendingPlan: null, pendingQuestion: null });
+          set({ pendingPlan: null, pendingQuestion: null });
           abortCtrl?.abort();
           shells?.interrupt();
           ws?.killActive();
@@ -1487,7 +1669,7 @@ export const useCodeStore = create<CodeState>()(
         clearConversation() {
           seen = new SeenFiles();
           memoryShown = new Set();
-          set({ trace: [], events: [], history: [], todos: [], report: null, sessionId: null, contextChars: 0 });
+          set(EMPTY_TASK);
         },
 
         killShell(id) {
@@ -1508,7 +1690,6 @@ export const useCodeStore = create<CodeState>()(
               { role: "assistant", content: "Understood. I have the handoff brief and will continue from that state." },
             ] as RouterMsg[],
           });
-          systemNote("Session handed off: a resume brief seeds this fresh session.");
           return brief;
         },
 
@@ -1565,9 +1746,16 @@ export const useCodeStore = create<CodeState>()(
 
         acceptChanges(paths) {
           set((s) => {
-            const changes = paths ? s.changes.filter((c) => !paths.includes(c.path)) : [];
-            return { changes, changedMap: recomputeChanged(changes) };
+            const now = Date.now();
+            const done = new Set(paths ?? s.changes.map((c) => c.path));
+            const changes = s.changes.filter((c) => !done.has(c.path));
+            return {
+              changes,
+              changedMap: recomputeChanged(changes),
+              kept: { ...s.kept, ...Object.fromEntries([...done].map((p) => [p, now])) },
+            };
           });
+          saveSoon();
         },
 
         async revertChange(id) {
@@ -1608,30 +1796,39 @@ export const useCodeStore = create<CodeState>()(
           const pid = projectId();
           if (!ws || !pid || get().running) return;
           const cp = await getCheckpoint(checkpointId);
-          if (!cp) {
-            systemNote("That checkpoint is no longer stored.", "error");
-            return;
-          }
+          if (!cp) return complain("That point is no longer stored.");
           if (what !== "conversation") {
             await ws.flush();
             const plan = cp.partial
               ? planPartialRestore(await listCheckpoints(pid), cp)
               : planRestore(await readProjectFiles(pid), cp);
-            for (const p of plan.remove) await ws.deleteFile(p).catch(() => {});
-            for (const [p, c] of Object.entries(plan.write)) await ws.writeFile(p, c);
+            // Putting a file back is a change of its own, so what is left to review stays right.
+            const now = (p: string) => (isTextPath(p) ? ws!.readFile(p).catch(() => null) : Promise.resolve(null));
+            for (const p of plan.remove) {
+              const before = await now(p);
+              await ws.deleteFile(p).catch(() => {});
+              recordChange({ id: uid(), path: p, before, after: null, tool: "restore", ts: Date.now() });
+            }
+            for (const [p, c] of Object.entries(plan.write)) {
+              const before = await now(p);
+              await ws.writeFile(p, c);
+              recordChange({ id: uid(), path: p, before, after: typeof c === "string" ? c : null, tool: "restore", ts: Date.now() });
+            }
             await ws.flush();
-            set({ changes: [], changedMap: {}, problems: [] });
+            set({ problems: [] });
             await get().refreshTree();
             await syncTabs();
           }
           if (what !== "code") {
             const cut = cp.turnId ? rewindConversation(get().trace, get().history, cp.turnId, cp.historyLength) : null;
             if (!cut || (cp.sessionId && cp.sessionId !== get().sessionId)) {
-              systemNote("That checkpoint belongs to another conversation, so only its files can be restored.", "error");
+              complain("That point belongs to another task, so only its files can be put back.");
             } else {
               const userEv = get().trace.find((e) => e.id === cp.turnId);
-              set({ composerDraft: userEv && userEv.kind === "user" ? userEv.text : null });
-              loadSessionState({ trace: cut.trace, history: cut.history, todos: [] });
+              // With the files back too, everything since is undone. With the
+              // conversation alone, the files keep changes nothing speaks of now.
+              const own = ownChanges(get().changes, cut.trace).filter((c) => what === "conversation" || c.ts < cp.ts);
+              loadSessionState({ trace: cut.trace, history: cut.history, todos: [], own, kept: get().kept });
               // Later checkpoints of this conversation now point at turns that are gone.
               const later = (await listCheckpoints(pid)).filter((c) => c.ts > cp.ts && c.sessionId === cp.sessionId);
               await deleteCheckpoints([...later.map((c) => c.id), cp.id]);
@@ -1641,14 +1838,11 @@ export const useCodeStore = create<CodeState>()(
               const sid = get().sessionId;
               if (cut.trace.length === 0 && sid) await get().deleteSession(sid);
               else await persistSession();
+              // Last, once the message box belongs to the conversation as it is now.
+              set({ composerDraft: userEv && userEv.kind === "user" ? userEv.text : null });
             }
           }
-          const label = what === "both" ? "code and conversation" : what;
-          systemNote(`Rewound the ${label} to before "${cp.label}".`);
-        },
-
-        async restoreCheckpoint(id) {
-          await get().rewind(id, "code");
+          toast(what === "code" ? "The files are back as they were" : what === "conversation" ? "The conversation is back as it was" : "Files and conversation are back as they were");
         },
       };
     },

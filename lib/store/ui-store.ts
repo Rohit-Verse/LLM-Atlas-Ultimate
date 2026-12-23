@@ -5,6 +5,8 @@ import { persist } from "zustand/middleware";
 
 interface UIState {
   sidebarCollapsed: boolean;
+  /** The conversation list beside Chat and Code. Hidden is hidden, not a rail of icons. */
+  navHidden: boolean;
   activeModelId: string;
   /** Most-recently picked models, newest first. Powers the picker shortlist. */
   recentModelIds: string[];
@@ -12,6 +14,7 @@ interface UIState {
   mobileNavOpen: boolean;
   toggleSidebar: () => void;
   setSidebarCollapsed: (v: boolean) => void;
+  toggleNav: () => void;
   setActiveModel: (id: string) => void;
   setCommandOpen: (v: boolean) => void;
   toggleCommand: () => void;
@@ -22,6 +25,7 @@ export const useUIStore = create<UIState>()(
   persist(
     (set) => ({
       sidebarCollapsed: false,
+      navHidden: false,
       // Empty, not a hardcoded id. Resolving a real default needs the catalog,
       // and importing it here would pull ~90 KB of models into the chunk the
       // always-mounted shell parses on every route. `<CatalogHeal>` fills this
@@ -33,6 +37,7 @@ export const useUIStore = create<UIState>()(
       toggleSidebar: () =>
         set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setSidebarCollapsed: (v) => set({ sidebarCollapsed: v }),
+      toggleNav: () => set((s) => ({ navHidden: !s.navHidden })),
       setActiveModel: (id) =>
         set((s) => ({
           activeModelId: id,
@@ -59,6 +64,7 @@ export const useUIStore = create<UIState>()(
       },
       partialize: (s) => ({
         sidebarCollapsed: s.sidebarCollapsed,
+        navHidden: s.navHidden,
         activeModelId: s.activeModelId,
         recentModelIds: s.recentModelIds,
       }),

@@ -121,6 +121,8 @@ export type CodeEvent =
   | { type: "model"; from: string; to: string; reason: string }
   | { type: "compacted"; before: number; after: number }
   | { type: "agent_step"; id: string; step: AgentStep }
+  /** The model is still writing this call: `args` is what there is so far. */
+  | { type: "tool_writing"; id: string; name: string; args: string }
   | { type: "tool_start"; id: string; name: string; args: string }
   | { type: "tool_progress"; id: string; note: string }
   | { type: "tool_done"; id: string; result: string; isError?: boolean; display?: string; changes?: ChangeRecord[] }
@@ -784,6 +786,9 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
               break;
             case "compacted":
               onEvent({ type: "compacted", before: ev.before, after: ev.after });
+              break;
+            case "tool_writing":
+              onEvent({ type: "tool_writing", id: ev.id, name: ev.name, args: ev.args });
               break;
             case "tool_start":
               started.add(ev.id);
