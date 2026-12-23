@@ -89,6 +89,8 @@ export interface StreamFailure {
   status?: number;
   /** Thrown by the network rather than reported by the route. */
   network?: boolean;
+  /** How long the provider asked us to wait. */
+  retryAfterMs?: number;
 }
 
 /** What to do about a failed request. After `new_model`, signatures the old one made are dropped. */
@@ -164,7 +166,7 @@ export interface AgentLoopDeps {
    * The host's last word before a reply ends the turn. Text sends it back to
    * the model as a reason to continue. At most `MAX_FINISH_BLOCKS` times.
    */
-  beforeFinish?: (reply: { content: string; toolCalls: readonly LoopCall[] }) => string | null;
+  beforeFinish?: (reply: { content: string; toolCalls: readonly LoopCall[] }) => string | null | Promise<string | null>;
   /** Whether a finished call changed something, which clears the repeat record. */
   didChange?: (name: string, args: string, result: AgentToolResult) => boolean;
   /** Loop detection. On by default; `false` turns it off. */
@@ -174,7 +176,14 @@ export interface AgentLoopDeps {
    * messages to replace; null leaves them as they are.
    */
   compact?: (messages: LoopMessage[]) => Promise<string | null>;
-  compactAtChars?: number;
+  /** A function when the model, and so its window, can change during the run. */
+  compactAtChars?: number | (() => number);
+  /**
+   * Given what the run had done when it ends by throwing (the user stopped it,
+   * the network went): the same messages `transcript` would have held, with
+   * every call answered. Without it the next turn starts from nothing.
+   */
+  salvage?: (transcript: LoopMessage[]) => void;
 }
 
 export interface AgentLoopResult {
@@ -273,11 +282,12 @@ function throwIfAborted(signal?: AbortSignal) {
 
 /** A thrown error, in the terms `recover` decides on. */
 export function describeFailure(e: unknown): StreamFailure {
-  const err = e as { message?: string; code?: unknown; status?: unknown };
+  const err = e as { message?: string; code?: unknown; status?: unknown; retryAfterMs?: unknown };
   return {
     message: err?.message || "The request failed.",
     ...(typeof err?.code === "string" ? { code: err.code } : {}),
     ...(typeof err?.status === "number" ? { status: err.status } : {}),
+    ...(typeof err?.retryAfterMs === "number" ? { retryAfterMs: err.retryAfterMs } : {}),
     ...(e instanceof TypeError ? { network: true } : {}),
   };
 }
@@ -287,6 +297,11 @@ function withoutSignatures(m: LoopMessage): LoopMessage {
   if (!m.reasoning_details && !m.tool_calls?.some((c) => c.extra_content !== undefined)) return m;
   const { reasoning_details: _signed, ...rest } = m;
   return { ...rest, ...(m.tool_calls ? { tool_calls: m.tool_calls.map(({ extra_content: _x, ...c }) => c) } : {}) };
+}
+
+/** The request was longer than the model can read. */
+export function isOverflow(f: StreamFailure): boolean {
+  return /context.{0,24}(length|window|limit|size)|too many (input )?tokens|(prompt|input|request).{0,24}too (long|large)|maximum.{0,16}tokens|reduce the length/i.test(f.message);
 }
 
 /** Where the last `keep` rounds begin: at an assistant message that called tools. */
@@ -319,6 +334,22 @@ export async function runAgentLoop(
   initialMessages: LoopMessage[],
   deps: AgentLoopDeps,
   emit: (ev: AgentEvent) => void = () => {},
+): Promise<AgentLoopResult> {
+  const live: { record?: () => LoopMessage[] } = {};
+  try {
+    return await run(initialMessages, deps, emit, live);
+  } catch (e) {
+    const done = live.record?.();
+    if (done?.length) deps.salvage?.(done);
+    throw e;
+  }
+}
+
+async function run(
+  initialMessages: LoopMessage[],
+  deps: AgentLoopDeps,
+  emit: (ev: AgentEvent) => void,
+  live: { record?: () => LoopMessage[] },
 ): Promise<AgentLoopResult> {
   const maxRounds = deps.maxRounds ?? DEFAULT_MAX_TOOL_ROUNDS;
   const maxContinuations = deps.maxContinuations ?? MAX_CONTINUATIONS;
@@ -355,6 +386,17 @@ export async function runAgentLoop(
   const sources: { title: string; url: string; snippet: string }[] = [];
   const images: { url: string; mime?: string }[] = [];
   const parts: MessagePart[] = deps.parts ?? [];
+
+  live.record = () => {
+    const made = convo.slice(boundary);
+    const answered = new Set(made.map((m) => m.tool_call_id));
+    for (const c of made[made.length - 1]?.tool_calls ?? []) {
+      if (answered.has(c.id)) continue;
+      made.push({ role: "tool", tool_call_id: c.id, content: toolCalls.find((t) => t.id === c.id)?.result ?? "Stopped before it finished." });
+    }
+    if (content.trim()) made.push({ role: "assistant", content });
+    return made;
+  };
 
   const offersTools = deps.toolDefs.length > 0;
 
@@ -438,36 +480,41 @@ export async function runAgentLoop(
         convo.push(...next);
       }
     }
-    if (deps.compact && deps.compactAtChars && charsOfConvo(convo) > deps.compactAtChars) {
-      const cut = keepFrom(convo, boundary, COMPACT_KEEP_ROUNDS);
-      if (cut > boundary + 2) {
-        const before = charsOfConvo(convo);
-        const summary = await deps.compact(convo.slice(boundary, cut));
-        throwIfAborted(deps.signal);
-        if (summary?.trim()) {
-          convo.splice(
-            boundary,
-            cut - boundary,
-            { role: "assistant", content: summary.trim() },
-            { role: "user", content: COMPACT_CONTINUE },
-          );
-          emit({ type: "compacted", before, after: charsOfConvo(convo) });
-        }
-      }
-    }
+    /** Replace the older rounds with a summary. False when there was nothing to replace. */
+    const shorten = async (keepRounds: number): Promise<boolean> => {
+      const cut = deps.compact ? keepFrom(convo, boundary, keepRounds) : boundary;
+      if (cut <= boundary + 2) return false;
+      const before = charsOfConvo(convo);
+      const summary = await deps.compact!(convo.slice(boundary, cut));
+      throwIfAborted(deps.signal);
+      if (!summary?.trim()) return false;
+      convo.splice(
+        boundary,
+        cut - boundary,
+        { role: "assistant", content: summary.trim() },
+        { role: "user", content: COMPACT_CONTINUE },
+      );
+      emit({ type: "compacted", before, after: charsOfConvo(convo) });
+      return true;
+    };
+    const limit = typeof deps.compactAtChars === "function" ? deps.compactAtChars() : deps.compactAtChars;
+    if (limit && charsOfConvo(convo) > limit) await shorten(COMPACT_KEEP_ROUNDS);
     emit({ type: "context", chars: charsOfConvo(convo) });
 
     // The resume request carries the partial answer back as context, so it
     // cannot be appended to `convo` — that would make it part of the permanent
     // history the next tool round builds on.
-    let streamMessages: LoopMessage[] =
+    const say = aside;
+    aside = null;
+    const request = (): LoopMessage[] =>
       offersTools && !offerThisRound && round > 0 && !toolsRejected
         ? [...convo, { role: "user", content: NO_MORE_TOOLS_NOTE }]
-        : aside
-          ? [...convo, { role: "user", content: aside }]
+        : say
+          ? [...convo, { role: "user", content: say }]
           : convo;
-    aside = null;
-    const roundBase = streamMessages;
+    let roundBase = request();
+    let streamMessages = roundBase;
+    let overflowed = false;
     let finishReason: string | undefined;
 
     /** Undo what a failed request streamed, so it can be made again. */
@@ -623,6 +670,8 @@ export async function runAgentLoop(
         thrown = e;
         failure = describeFailure(e);
       }
+      // Stopped as the last words arrived: stopped all the same.
+      throwIfAborted(deps.signal);
 
       content = merged();
       closeThinking();
@@ -640,12 +689,29 @@ export async function runAgentLoop(
         }
       }
 
+      // Too long for the model: asking again would fail the same way, so make
+      // it shorter first. Once; if that is not enough it is a failure like any.
+      if (failure && !overflowed && isOverflow(failure)) {
+        overflowed = true;
+        if (await shorten(1)) {
+          rewind();
+          roundBase = request();
+          streamMessages = roundBase;
+          continue;
+        }
+      }
+
       if (failure) {
         failures++;
         const next = deps.recover ? await deps.recover(failure, failures) : "give_up";
         if (next !== "give_up") {
           throwIfAborted(deps.signal);
-          if (next === "new_model") convo.forEach((m, i) => (convo[i] = withoutSignatures(m)));
+          if (next === "new_model") {
+            convo.forEach((m, i) => (convo[i] = withoutSignatures(m)));
+            // A resumed answer is being finished by someone else now; the
+            // partial text still leads, only the request is rebuilt.
+            streamMessages = streamMessages.map(withoutSignatures);
+          }
           rewind();
           continue;
         }
@@ -715,7 +781,7 @@ export async function runAgentLoop(
       if (silent) empty = true;
 
       if (mayContinue && offerThisRound && !silent && finishBlocks < MAX_FINISH_BLOCKS) {
-        const reason = deps.beforeFinish?.({ content, toolCalls });
+        const reason = await deps.beforeFinish?.({ content, toolCalls });
         if (reason) {
           finishBlocks++;
           emit({ type: "nudge", kind: "unfinished" });

@@ -17,7 +17,7 @@ import { buildWorkspaceContext } from "./workspace/context";
 import { applyFold, planCompaction } from "./compact";
 import { bundleModules, type Transform } from "./artifact-bundle";
 import { BuildBudget, limitsFor } from "./build-budget";
-import { callSignature, classifyRound } from "./progress";
+import { classifyRound } from "./progress";
 import { extractArtifacts } from "./artifact-extract";
 import { toWorkspacePath } from "./workspace/fs";
 import { entryPathOf, mirrorInputs } from "./workspace/mirror";
@@ -568,9 +568,6 @@ describe("budget over a build", () => {
       // The same read, over and over — the shape of a model that has lost the
       // thread. Repetition, not absence of writes, is what identifies it.
       [call("2", "workspace", { command: "view", path: "/workspace/a.html" })],
-      [call("3", "workspace", { command: "view", path: "/workspace/a.html" })],
-      [call("4", "workspace", { command: "view", path: "/workspace/a.html" })],
-      [{ type: "delta", text: "I am going in circles" }],
     ];
     const stream = () => {
       const events = rounds[Math.min(i, rounds.length - 1)] ?? [];
@@ -592,15 +589,14 @@ describe("budget over a build", () => {
       {
         onRoundComplete: (calls) => {
           budget.completeRound(classifyRound(calls));
-          budget.noteCalls(calls.map(callSignature));
         },
       },
     );
 
-    expect(outcome.stopReason).toBe("looping");
-    expect(outcome.stoppedBy).toContain("repeated three times");
-    // Stopped well short of the 20-round cap.
-    expect(outcome.rounds).toBeLessThan(6);
+    // Told about it first, then refused the call, then stopped.
+    expect(outcome.stopReason).toBe("loop");
+    expect(outcome.toolCalls.some((c) => /same/i.test(c.result ?? ""))).toBe(true);
+    expect(outcome.rounds).toBeLessThan(12);
   });
 
   /**
@@ -651,7 +647,6 @@ describe("budget over a build", () => {
       {
         onRoundComplete: (calls) => {
           budget.completeRound(classifyRound(calls));
-          budget.noteCalls(calls.map(callSignature));
         },
       },
     );

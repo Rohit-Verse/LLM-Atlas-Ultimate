@@ -48,15 +48,16 @@ import { normalizeProjectPath } from "@/lib/code/project/files";
 import { needsInstall } from "@/lib/code/project/templates";
 import { runPython } from "@/lib/code/pyodide";
 import { ShellManager, type ShellInfo } from "@/lib/code/tools/shells";
-import type { ChangeRecord } from "@/lib/code/tools";
+import { SeenFiles, type ChangeRecord } from "@/lib/code/tools";
 import { runCodeTurn, type PlanDecision, type Todo, type TurnReport } from "@/lib/code/engine/turn";
 import { buildRepoMap, buildSystemPrompt, expandMentions } from "@/lib/code/engine/context";
 import { loadExternalTools } from "@/lib/code/engine/external";
 import { netChanges, type NetChange } from "@/lib/code/engine/review";
 import {
   DEFAULT_HOOKS,
-  commandRule,
+  commandRules,
   migrateHooks,
+  relaxEmptyCatch,
   type Hook,
   type PermissionMode,
   type PolicyDecision,
@@ -66,7 +67,10 @@ import { problemsFromVerdicts, type Problem } from "@/lib/code/problems";
 import { terminalBus } from "@/lib/code/terminal-bus";
 import { codeSessions, takeLegacySessions, type CodeSessionMeta } from "@/lib/code/sessions";
 import { getModelById } from "@/lib/catalog";
+import { fallbackModelsFor } from "@/lib/catalog/fallback";
+import { getRouteEnv } from "@/lib/hooks/use-route-env";
 import type { ChatMessage as RouterMsg } from "@/lib/router";
+import { compactConversation } from "@/lib/agent-core/compact";
 import type { LoopMessage, WireEvent } from "@/lib/agent-core/loop";
 import type { LegacyUiEvent, TraceEvent, Verdict } from "@/lib/engine/types";
 import { applyHunkDecisions, splitHunks } from "@/lib/engine/changeset";
@@ -137,6 +141,8 @@ const uid = () =>
 const MAX_MAP_FILES = 400;
 const MAX_MAP_FILE_BYTES = 100_000;
 const MAX_TABS = 12;
+/** Room for one reply: enough to write a long file in a single call. */
+const CODE_OUTPUT_TOKENS = 32_000;
 /** Quiet time after shell output before the files are compared with storage. */
 const SHELL_SETTLE_MS = 1_200;
 
@@ -161,6 +167,8 @@ interface CodeState {
   report: TurnReport | null;
   /** How much the model is being sent, in characters, as of the last round. */
   contextChars: number;
+  /** Waiting before asking the model again, and why. */
+  waiting: { text: string; until: number } | null;
 
   paths: string[];
   /** Folders made in the tree that have no files yet. */
@@ -304,7 +312,8 @@ let planResolve: ((d: PlanDecision) => void) | null = null;
 let questionResolve: ((a: string) => void) | null = null;
 let steeringBuf: string[] = [];
 /** What the agent has read, and which notes it has seen: per conversation. */
-let seen = new Set<string>();
+let seen = new SeenFiles();
+let nodeV: Promise<string | undefined> | undefined;
 let memoryShown = new Set<string>();
 
 const pending = new Map<string, { text: string; reasoning: string }>();
@@ -468,8 +477,67 @@ export const useCodeStore = create<CodeState>()(
           return { changes, changedMap: recomputeChanged(changes) };
         });
 
+      /**
+       * Shorten the conversation. The model writes the summary; when it cannot,
+       * old tool output is cut instead, which never touches the user's words.
+       */
+      const compact = async (
+        history: RouterMsg[],
+        modelId: string,
+        headers: Record<string, string>,
+        signal: AbortSignal,
+        note: string,
+      ): Promise<RouterMsg[]> => {
+        const beforeTokens = estimateTokens(history);
+        const window = getModelById(modelId)?.contextWindow ?? 128_000;
+        const ask = async (system: string, user: string) => {
+          let text = "";
+          for await (const ev of postSSE<WireEvent>(
+            "/api/v1/router/chat",
+            { modelId, messages: [{ role: "system", content: system }, { role: "user", content: user }], temperature: 0.2, maxTokens: 4_000 },
+            signal,
+            headers,
+          )) {
+            if (ev.type === "delta") text += ev.text;
+            else if (ev.type === "error") throw new Error(ev.message);
+          }
+          return text;
+        };
+        const files = [...new Set(get().changes.map((c) => c.path))];
+        const { todos } = get();
+        const written = await compactConversation(history as LoopMessage[], {
+          ask,
+          maxChars: Math.floor(window * 3 * 0.6),
+          facts: () =>
+            [
+              files.length ? `Files changed in this session:\n${files.map((f) => `- ${f}`).join("\n")}` : "",
+              todos.length ? `Checklist:\n${todos.map((t) => `- [${t.status === "completed" ? "x" : " "}] ${t.content}`).join("\n")}` : "",
+            ]
+              .filter(Boolean)
+              .join("\n\n"),
+        });
+        const next = (written as RouterMsg[] | null) ?? compactHistory(history, { keepLastTurns: 6 }).history;
+        const afterTokens = estimateTokens(next);
+        if (next === history || afterTokens >= beforeTokens) return history;
+        set({ history: next });
+        // The files it had read are no longer in front of it.
+        seen = new SeenFiles();
+        pushTrace({ kind: "compaction", id: uid(), beforeTokens, afterTokens, note });
+        return next;
+      };
+
+      /** Asked once: the browser runtime's Node moves with its own releases, not ours. */
+      const nodeVersion = async (): Promise<string | undefined> => {
+        if (raw?.kind !== "webcontainer") return undefined;
+        nodeV ??= raw.exec("node -v", undefined, 15_000).then(
+          (r) => /v\d+[\d.]*/.exec(r.output)?.[0],
+          () => undefined,
+        );
+        return nodeV;
+      };
+
       const loadSessionState = (state: { trace: TraceEvent[]; history: RouterMsg[]; todos?: Todo[] }) => {
-        seen = new Set();
+        seen = new SeenFiles();
         memoryShown = new Set();
         set({
           trace: state.trace,
@@ -514,6 +582,7 @@ export const useCodeStore = create<CodeState>()(
         todos: [],
         report: null,
         contextChars: 0,
+        waiting: null,
         paths: [],
         extraDirs: [],
         changedMap: {},
@@ -558,15 +627,15 @@ export const useCodeStore = create<CodeState>()(
           if (allow && always) {
             // A command is allowed by its family (`npm test`, any arguments), not
             // every command: "always" for one test run must not mean `rm`.
-            let key = pa.name;
+            let keys = [pa.name];
             if (pa.name === "bash") {
               try {
-                key = commandRule(String(JSON.parse(pa.args).command ?? ""));
+                keys = commandRules(String(JSON.parse(pa.args).command ?? ""));
               } catch {
-                key = pa.name;
+                keys = [];
               }
             }
-            set((s) => ({ toolPolicy: { ...s.toolPolicy, [key]: "allow" } }));
+            set((s) => ({ toolPolicy: { ...s.toolPolicy, ...Object.fromEntries(keys.map((k) => [k, "allow" as const])) } }));
           }
           set({ pendingApproval: null });
           approvalResolve?.(allow);
@@ -729,6 +798,8 @@ export const useCodeStore = create<CodeState>()(
                 appendTerminal(`[server ready on port ${port}]\n`);
               });
               raw.onPort((port, type, url) => {
+                if (type === "open") shells?.portOpened(port);
+                else shells?.portClosed(port);
                 if (type === "open") {
                   set((s) => ({ servers: [...s.servers.filter((x) => x.port !== port), { port, url }].sort((a, b) => a.port - b.port) }));
                 } else {
@@ -1005,12 +1076,19 @@ export const useCodeStore = create<CodeState>()(
           const typed = rawGoal.trim();
           if (typed === "/clear") return get().clearConversation();
           if (typed === "/compact") {
-            const res = compactHistory(get().history, { keepLastTurns: 6 });
-            if (res.compacted) {
-              set({ history: res.history });
-              pushTrace({ kind: "compaction", id: uid(), beforeTokens: res.beforeTokens, afterTokens: res.afterTokens, note: "compacted on request" });
-              await persistSession();
-            } else systemNote("Nothing to compact yet.");
+            const before = get().history;
+            abortCtrl = new AbortController();
+            set({ running: true, waiting: { text: "Summarising the conversation", until: 0 } });
+            try {
+              const after = await compact(before, modelId, keyHeaders, abortCtrl.signal, "compacted on request");
+              if (after === before) systemNote("Nothing to compact yet.");
+              else await persistSession();
+            } catch (e) {
+              if ((e as Error).name !== "AbortError") systemNote(`Could not compact: ${(e as Error).message}`, "error");
+            } finally {
+              abortCtrl = null;
+              set({ running: false, waiting: null });
+            }
             return;
           }
           const tmpl = matchTemplateInput(typed);
@@ -1057,20 +1135,18 @@ export const useCodeStore = create<CodeState>()(
           try {
             const listed = await w.listFiles();
             const paths = listed.map((f) => f.path);
-            const { content: message, attached } = await expandMentions(goal, paths, (p) => w.readFile(p).catch(() => null));
-            for (const p of attached) seen.add(p);
 
             // Between-turn compaction near the context window.
             let history = get().history;
             const ctxWindow = getModelById(modelId)?.contextWindow ?? 128_000;
             if (estimateTokens(history) > ctxWindow * 0.6) {
-              const res = compactHistory(history);
-              if (res.compacted) {
-                history = res.history;
-                set({ history });
-                pushTrace({ kind: "compaction", id: uid(), beforeTokens: res.beforeTokens, afterTokens: res.afterTokens, note: "compacted near the context limit" });
-              }
+              set({ waiting: { text: "Summarising the conversation to make room", until: 0 } });
+              history = await compact(history, modelId, keyHeaders, signal, "compacted near the context limit");
+              set({ waiting: null });
             }
+            const { content: message, attached } = await expandMentions(goal, paths, (p) => w.readFile(p).catch(() => null));
+            for (const p of attached) seen.add(p, await w.readFile(p).catch(() => undefined));
+            const env = await getRouteEnv().catch(() => null);
 
             // Project notes, the repository map and sub-agent roles.
             const notes = await w.readFile("ATLAS.md").catch(() => null);
@@ -1114,6 +1190,7 @@ export const useCodeStore = create<CodeState>()(
                   }
                 : undefined,
               mode: get().mode,
+              node: await nodeVersion(),
               notes,
               repoMap: buildRepoMap(mapFiles),
               shells: shells.describeRunning(),
@@ -1121,8 +1198,16 @@ export const useCodeStore = create<CodeState>()(
               extra: external?.promptBlocks,
             });
 
-            const maxTokens = outputBudget(getModelById(modelId)?.maxOutput, 8_192);
-            const result = await runCodeTurn(
+            // Everything a turn waits on can be stopped, but one that does not
+            // let go in time must not leave the workspace busy for good.
+            const letGo = new Promise<never>((_, reject) =>
+              signal.addEventListener(
+                "abort",
+                () => setTimeout(() => reject(new DOMException("Aborted", "AbortError")), 5_000),
+                { once: true },
+              ),
+            );
+            const turn = runCodeTurn(
               {
                 stream: (mid, messages, tools) =>
                   postSSE<WireEvent>(
@@ -1131,7 +1216,7 @@ export const useCodeStore = create<CodeState>()(
                       modelId: mid,
                       messages,
                       temperature: 0.2,
-                      maxTokens,
+                      maxTokens: outputBudget(getModelById(mid)?.maxOutput, CODE_OUTPUT_TOKENS),
                       ...(tools?.length ? { tools, toolChoice: "auto" } : {}),
                     },
                     signal,
@@ -1159,6 +1244,7 @@ export const useCodeStore = create<CodeState>()(
                     pushTrace({ kind: "plan", id: uid(), plan, status: "pending" });
                   }),
                 requestApproval: (name, args) => askApproval(name, args),
+                fallbackModels: (id) => fallbackModelsFor(id, env),
                 costOf: (mid, p, c) => messageCostUsd(mid, p, c),
                 uid,
               },
@@ -1186,10 +1272,38 @@ export const useCodeStore = create<CodeState>()(
                 onEvent: (ev) => {
                   switch (ev.type) {
                     case "assistant_start":
+                      if (get().waiting) set({ waiting: null });
                       pending.set(ev.id, { text: "", reasoning: "" });
                       pushTrace({ kind: "assistant", id: ev.id, text: "", reasoning: "", streaming: true });
                       break;
+                    case "text_rewind": {
+                      const p = pending.get(ev.id);
+                      if (p) Object.assign(p, { text: ev.content, reasoning: "" });
+                      scheduleFlush();
+                      break;
+                    }
+                    case "waiting":
+                      set({ waiting: { text: ev.text, until: ev.until } });
+                      break;
+                    case "model":
+                      systemNote(`${getModelById(ev.from)?.name ?? ev.from} could not carry on: ${ev.reason}. ${getModelById(ev.to)?.name ?? ev.to} has taken over this turn.`);
+                      break;
+                    case "compacted":
+                      pushTrace({
+                        kind: "compaction",
+                        id: uid(),
+                        beforeTokens: Math.ceil(ev.before / 4),
+                        afterTokens: Math.ceil(ev.after / 4),
+                        note: "earlier steps summarised to make room",
+                      });
+                      break;
+                    case "agent_step":
+                      setTrace((t) =>
+                        patchTraceEvent(t, ev.id, (e) => (e.kind === "tool" ? { ...e, steps: [...(e.steps ?? []), ev.step].slice(-200) } : e)),
+                      );
+                      break;
                     case "text": {
+                      if (get().waiting) set({ waiting: null });
                       const p = pending.get(ev.id);
                       if (p) p.text += ev.delta;
                       scheduleFlush();
@@ -1204,6 +1318,11 @@ export const useCodeStore = create<CodeState>()(
                     case "assistant_done": {
                       const p = pending.get(ev.id);
                       pending.delete(ev.id);
+                      // A round that only called tools leaves no row behind.
+                      if (p && !p.text.trim() && !p.reasoning.trim()) {
+                        setTrace((t) => t.filter((e) => e.id !== ev.id));
+                        if (!ev.promptTokens && !ev.completionTokens) break;
+                      }
                       setTrace((t) =>
                         patchTraceEvent(t, ev.id, (e) =>
                           e.kind === "assistant"
@@ -1236,7 +1355,7 @@ export const useCodeStore = create<CodeState>()(
                       set({ contextChars: ev.chars });
                       break;
                     case "tool_start":
-                      pushTrace({ kind: "tool", id: ev.id, name: ev.name, args: ev.args, status: "running" });
+                      pushTrace({ kind: "tool", id: ev.id, name: ev.name, args: ev.args, status: "running", startedAt: Date.now() });
                       break;
                     case "tool_progress":
                       setTrace((t) => patchTraceEvent(t, ev.id, (e) => (e.kind === "tool" ? { ...e, display: ev.note } : e)));
@@ -1249,6 +1368,7 @@ export const useCodeStore = create<CodeState>()(
                                 ...e,
                                 result: ev.result,
                                 status: ev.isError ? "error" : "done",
+                                endedAt: Date.now(),
                                 display: ev.display,
                                 change: ev.changes?.[0],
                                 changes: ev.changes,
@@ -1299,6 +1419,7 @@ export const useCodeStore = create<CodeState>()(
               },
             );
 
+            const result = await Promise.race([turn, letGo]);
             set({ history: [...history, ...(result.messages as RouterMsg[])] });
           } catch (e) {
             if ((e as Error).name !== "AbortError") systemNote((e as Error).message, "error");
@@ -1307,7 +1428,22 @@ export const useCodeStore = create<CodeState>()(
               clearTimeout(flushTimer);
               flushPending();
             }
-            set({ running: false, pendingApproval: null, pendingPlan: null, pendingQuestion: null });
+            // However the turn ended, nothing is still being written or run.
+            pending.clear();
+            setTrace((t) =>
+              t.some((e) => (e.kind === "assistant" && e.streaming) || (e.kind === "tool" && e.status === "running"))
+                ? t
+                    .filter((e) => !(e.kind === "assistant" && e.streaming && !e.text.trim() && !e.reasoning.trim()))
+                    .map((e) =>
+                      e.kind === "assistant" && e.streaming
+                        ? { ...e, streaming: false }
+                        : e.kind === "tool" && e.status === "running"
+                          ? { ...e, status: "error" as const, result: e.result ?? "Stopped before it finished.", display: "stopped", endedAt: Date.now() }
+                          : e,
+                    )
+                : t,
+            );
+            set({ running: false, waiting: null, pendingApproval: null, pendingPlan: null, pendingQuestion: null });
             approvalResolve = null;
             planResolve = null;
             questionResolve = null;
@@ -1341,12 +1477,13 @@ export const useCodeStore = create<CodeState>()(
           questionResolve = null;
           set({ pendingApproval: null, pendingPlan: null, pendingQuestion: null });
           abortCtrl?.abort();
+          shells?.interrupt();
           ws?.killActive();
-          set({ running: false });
+          set({ waiting: null });
         },
 
         clearConversation() {
-          seen = new Set();
+          seen = new SeenFiles();
           memoryShown = new Set();
           set({ trace: [], events: [], history: [], todos: [], report: null, sessionId: null, contextChars: 0 });
         },
@@ -1518,7 +1655,8 @@ export const useCodeStore = create<CodeState>()(
       // v3: permission modes replace agent/plan, the per-tool policy became
       // overrides only (the old map set every tool to "allow", which would
       // now silence every mode), and run_command is now bash.
-      version: 3,
+      // v4: the empty-catch guard is off unless someone chose it.
+      version: 4,
       migrate: (state, version) => {
         const s = (state ?? {}) as Record<string, unknown>;
         if (version < 2) s.modelId = "";
@@ -1528,6 +1666,7 @@ export const useCodeStore = create<CodeState>()(
           s.hooks = Array.isArray(s.hooks) ? migrateHooks(s.hooks as Hook[]) : DEFAULT_HOOKS;
           delete s.sessionId;
         }
+        if (version < 4 && Array.isArray(s.hooks)) s.hooks = relaxEmptyCatch(s.hooks as Hook[]);
         return s as never;
       },
       partialize: (s) => ({

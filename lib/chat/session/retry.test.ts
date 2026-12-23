@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backoffMs, isTransient, planRetry, sleep } from "./retry";
+import { backoffMs, isTransient, sleep  } from "./retry";
 
 describe("isTransient", () => {
   it("retries what clears up on its own", () => {
@@ -26,23 +26,6 @@ describe("backoffMs", () => {
     expect(backoffMs(2, () => 0)).toBe(3900);
     expect(backoffMs(1, () => 1)).toBe(1875);
     expect(backoffMs(10, () => 0)).toBe(15000);
-  });
-});
-
-describe("planRetry", () => {
-  const transient = { message: "x", code: "upstream_error" };
-  it("retries a transient failure that produced nothing", () => {
-    expect(planRetry({ failure: transient, produced: false, aborted: false }, 1).retry).toBe(true);
-  });
-  it("never retries once something reached the screen", () => {
-    expect(planRetry({ failure: transient, produced: true, aborted: false }, 1).retry).toBe(false);
-  });
-  it("never retries a stopped turn, or past the last attempt", () => {
-    expect(planRetry({ failure: transient, produced: false, aborted: true }, 1).retry).toBe(false);
-    expect(planRetry({ failure: transient, produced: false, aborted: false }, 3).retry).toBe(false);
-  });
-  it("does nothing for a turn that succeeded", () => {
-    expect(planRetry({ produced: true, aborted: false }, 1).retry).toBe(false);
   });
 });
 

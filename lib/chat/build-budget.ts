@@ -1,29 +1,21 @@
 /**
- * Budgets for a build turn.
+ * Budgets for one chat turn.
  *
- * Build mode raises the tool-round cap from 4 to 20 and the per-turn output
- * budget from 16k to 32k. Those numbers are what a real build needs and also
- * what makes one expensive: a model that keeps re-reading its own files could
- * previously spend four rounds going nowhere, and can now spend twenty.
+ * Every spend goes through one object, so "did it stay inside the caps" is a
+ * property of this module rather than a claim about several call sites. The
+ * limits are backstops: a real task ends well inside them, and a run that is
+ * going nowhere is ended sooner by the loop guard in the agent core, which can
+ * tell repetition from work and say which call was repeated.
  *
- * Modelled on `lib/research/budget.ts` — every spend goes through one method, so
- * "did it stay inside the caps" is a property of this module rather than a claim
- * about several call sites. Two things are added that research does not need:
- *
- *  - **A money ceiling.** Rounds and tokens are proxies; spend is the thing
- *    people actually care about, and it is the only limit whose right value
- *    depends on the user rather than on the model.
- *  - **A no-progress halt.** The round cap exists because a looping model would
- *    otherwise burn the context window. But a counter cannot tell a build that
- *    is working from one that is stuck — and a build that has written no file
- *    and moved no task for two consecutive rounds is stuck. Stopping on that is
- *    both faster and more honest than waiting for round twenty.
+ * The one limit meant to be met is money. Rounds and tokens are proxies; spend
+ * is what people care about, and the only limit whose right value depends on
+ * the person rather than on the model. A free model never reaches it.
  *
  * What counts as progress lives in `lib/chat/progress.ts`, because it depends on
  * what each tool means and this module should only have to count.
  */
 
-import { isLooping, type RoundProgress } from "./progress";
+import type { RoundProgress } from "./progress";
 
 export interface BuildLimits {
   /**
@@ -42,85 +34,38 @@ export interface BuildLimits {
   /** Hard spend ceiling for the turn, in USD. */
   maxUsd: number;
   /**
-   * Consecutive rounds that learned nothing before halting.
-   *
-   * "Learned nothing" is stricter than it used to be. This counter was once
-   * reset only by a write, which made searching, reading and every connector
-   * call count as getting nowhere — so a build that did any research at all
-   * halted after two rounds. It is now reset by anything informative too; see
-   * `lib/chat/progress.ts`.
+   * Consecutive rounds that learned nothing (errors, empty results) before
+   * halting. Anything informative resets it; see `lib/chat/progress.ts`.
    */
   maxBarrenRounds: number;
-  /**
-   * Consecutive rounds with no write at all before halting.
-   *
-   * The other half of the pair. Reading is progress, but only for so long: a run
-   * that has gathered context for six straight rounds and produced nothing is
-   * not researching, it is avoiding the work.
-   */
+  /** Consecutive rounds with no write at all before halting a build. */
   maxUnproductiveRounds: number;
 }
 
 /**
- * Ordinary turns keep exactly what they had before, so nothing about a normal
- * conversation changes: 4 rounds, 3 continuations, a 16k output budget.
+ * An ordinary reply. It was four rounds once, which is a search and a page or
+ * two: any question that took more looking up was cut off before its answer.
  */
 export const CHAT_LIMITS: BuildLimits = {
-  maxRounds: 4,
-  maxContinuations: 3,
-  outputCeiling: 16_384,
-  maxMs: 5 * 60_000,
+  maxRounds: 60,
+  maxContinuations: 6,
+  outputCeiling: 32_768,
+  maxMs: 20 * 60_000,
   maxUsd: 1,
-  maxBarrenRounds: Number.POSITIVE_INFINITY,
+  maxBarrenRounds: 8,
   maxUnproductiveRounds: Number.POSITIVE_INFINITY,
 };
 
-/**
- * Build mode.
- *
- * 20 rounds is roughly "plan, then write eight files, then fix what the preview
- * reported". $2 is a default rather than a judgement — it is editable, and the
- * point is that there IS one, because the failure this guards against is a
- * charge the user did not expect rather than a specific amount.
- */
+/** A build: many files, and fixing what the preview reports. */
 export const BUILD_LIMITS: BuildLimits = {
-  maxRounds: 20,
-  maxContinuations: 6,
+  maxRounds: 150,
+  maxContinuations: 10,
   outputCeiling: 32_768,
-  maxMs: 15 * 60_000,
+  maxMs: 45 * 60_000,
   maxUsd: 2,
-  // Three rather than two, and against a counter that no longer treats research
-  // as failure. Two barren rounds now means two rounds that genuinely produced
-  // nothing — errors, empty searches, or calls already made this turn.
-  maxBarrenRounds: 3,
-  maxUnproductiveRounds: 6,
+  maxBarrenRounds: 8,
+  maxUnproductiveRounds: 25,
 };
-
-/** Window `BUILD_LIMITS` was chosen against. Scaling is relative to it. */
-const BASELINE_WINDOW = 128_000;
-
-/** Never fewer rounds than today, and never so many that only money can stop it. */
-export const MAX_BUILD_ROUNDS = 40;
-
-/**
- * Tool rounds for a build, given the model's window.
- *
- * Twenty was chosen when the context window was what a long build ran out of
- * first. It is not, any more: with the transcript trimmer no longer discarding
- * by age, a million-token model can carry far more rounds of tool traffic than
- * twenty — so on that model the round counter, not the window and not the
- * budget, becomes the thing that ends a build the user asked for.
- *
- * Scaled by the square root rather than linearly, and capped. Rounds cost money
- * whatever the window is, and `maxUsd` is still the ceiling that matters: this
- * only stops the counter being the *first* thing to fire on a model that has
- * room to keep going.
- */
-export function roundsFor(contextWindow?: number | null, base = BUILD_LIMITS.maxRounds): number {
-  if (!contextWindow || contextWindow <= 0) return base;
-  const scaled = Math.round(base * Math.sqrt(contextWindow / BASELINE_WINDOW));
-  return Math.min(MAX_BUILD_ROUNDS, Math.max(base, scaled));
-}
 
 /**
  * Ceiling on a turn's wall clock, whatever the model.
@@ -129,7 +74,7 @@ export function roundsFor(contextWindow?: number | null, base = BUILD_LIMITS.max
  * tool for this task", and the user should be told so rather than left watching
  * a spinner.
  */
-export const MAX_TURN_MS = 45 * 60_000;
+export const MAX_TURN_MS = 90 * 60_000;
 
 /**
  * How much slower generation really is than the catalog claims.
@@ -216,8 +161,6 @@ export class BuildBudget {
   private usd = 0;
   private barren = 0;
   private unproductive = 0;
-  private readonly signatures: string[] = [];
-  private looping = false;
   private readonly startedAt: number;
   private readonly now: () => number;
 
@@ -267,29 +210,11 @@ export class BuildBudget {
     this.unproductive = progress === "productive" ? 0 : this.unproductive + 1;
   }
 
-  /**
-   * Record the calls a round made, so repetition can be detected.
-   *
-   * Separate from `completeRound` because a loop is a property of the whole turn
-   * rather than of one round: a model alternating between two calls it has
-   * already made never produces a consecutive repeat, and would slip past any
-   * per-round counter.
-   */
-  noteCalls(signatures: string[]): void {
-    for (const sig of signatures) {
-      this.signatures.push(sig);
-      if (isLooping(this.signatures)) this.looping = true;
-    }
-  }
-
   /** Why the run should stop, or null to continue. Checked before each round. */
   stopReason(): StopReason {
     if (this.rounds >= this.limits.maxRounds) return "rounds";
     if (this.elapsedMs >= this.limits.maxMs) return "time";
     if (this.usd >= this.limits.maxUsd) return "cost";
-    // Ordered by how specific the advice can be. "You repeated the same call
-    // three times" tells the user more than "nothing happened", so it wins.
-    if (this.looping) return "looping";
     if (this.barren >= this.limits.maxBarrenRounds) return "no-progress";
     if (this.unproductive >= this.limits.maxUnproductiveRounds) return "stalled";
     return null;
@@ -325,8 +250,6 @@ export class BuildBudget {
           : `Stopped at the ${Math.round(this.limits.maxMs / 60_000)}-minute limit. The workspace and plan are saved.`;
       case "cost":
         return `Stopped at the $${this.limits.maxUsd.toFixed(2)} budget for this turn. Raise it in settings, or continue to spend another turn's worth.`;
-      case "looping":
-        return "Stopped: the same tool call was repeated three times without a new result. Try naming the next step directly.";
       case "no-progress":
         return `Stopped after ${this.limits.maxBarrenRounds} rounds that produced nothing — every call errored, came back empty, or repeated an earlier one. The plan and workspace are saved.`;
       case "stalled":

@@ -144,6 +144,10 @@ export type LegacyUiEvent =
       change?: ChangeRecord;
       /** Every file the call changed (multi-file tools, Python). */
       changes?: ChangeRecord[];
+      /** What a sub-agent did, for a `task` call. */
+      steps?: import("@/lib/code/engine/turn").AgentStep[];
+      startedAt?: number;
+      endedAt?: number;
     }
   | { kind: "system"; id: string; text: string; tone: "info" | "error" };
 

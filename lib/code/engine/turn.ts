@@ -1,8 +1,8 @@
 /**
  * One Atlas Code turn: the user's message in, a verified change out.
  *
- *   agent loop ─► verify ─► (failed? fix and verify again, twice at most)
- *              └► review (optional, on a second model) ─► report
+ *   agent loop ─► finish check ─► verify ─► (failed? fix and verify again)
+ *                                      └► review (optional, second model) ─► report
  *
  * The loop is the shared agent core (`lib/agent-core/loop.ts`). What is
  * specific to Code is here: the tool set and how each call is gated, the
@@ -10,13 +10,19 @@
  * what happens after the model says it is done. A model saying "it should
  * work" is not the end of a turn; the project's own checks are.
  *
+ * A turn ends for a reason it can name: done, out of money, stuck repeating
+ * itself, or no model left to ask. It does not end because a provider had a bad
+ * minute, which is what the recovery is for, or at an arbitrary step count.
+ *
  * Plain TypeScript with injected ports: no React, no store, no fetch. The
  * store supplies the ports; the tests supply fakes.
  */
 
 import type { ToolDef } from "@/lib/router";
 import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
+import { roomFor, summarise } from "@/lib/agent-core/compact";
 import { withGate } from "@/lib/agent-core/gate";
+import { createRecovery, failureReason, type RecoveryState } from "@/lib/agent-core/recovery";
 import type { AgentToolResult } from "@/lib/agent-core/types";
 import { trimToolTranscript, trimPolicyFor } from "@/lib/chat/transcript-trim";
 import { getModelById } from "@/lib/catalog";
@@ -25,9 +31,11 @@ import { describeFailures, detectChecks, runChecks, type CheckDef } from "@/lib/
 import type { AgentRole } from "@/lib/engine/orchestrator";
 import type { Verdict } from "@/lib/engine/types";
 import type { FileContent } from "../project/files";
-import { CODE_READ_TOOLS, CODE_TOOL_DEFS, CODE_TOOL_NAMES, GIT_TOOL_DEF, runCodeTool, type ChangeRecord } from "../tools";
+import { CODE_READ_TOOLS, CODE_TOOL_DEFS, CODE_TOOL_NAMES, GIT_TOOL_DEF, SeenFiles, runCodeTool, type ChangeRecord } from "../tools";
+import { parsePackage } from "../tools/commands";
 import type { ShellManager } from "../tools/shells";
 import type { Workspace } from "../workspace";
+import { createFinishCheck, looksLikePlan } from "./finish";
 import {
   decide,
   matchPostHooks,
@@ -48,12 +56,22 @@ import {
   type VerificationState,
 } from "./review";
 
-export const MAX_ROUNDS = 40;
-export const SUBAGENT_ROUNDS = 15;
-/** Fix-and-verify cycles after a failed check, before the turn reports the failure. */
-export const MAX_FIX_ATTEMPTS = 2;
+/**
+ * A backstop, not a budget. Real work ends well before this, and a run that is
+ * going nowhere is ended by the loop guard, which can say so.
+ */
+export const MAX_ROUNDS = 200;
+export const SUBAGENT_ROUNDS = 25;
+/**
+ * Fix-and-verify cycles after a failed check, before the turn reports the
+ * failure. Fewer when a fix changes nothing about it: see `sameFailure`.
+ */
+export const MAX_FIX_ATTEMPTS = 4;
 const MAX_HOOK_OUTPUT = 2_000;
-const MAX_PARALLEL = 3;
+const MAX_PARALLEL = 4;
+/** Times to ask a model that stopped without finishing to carry on. */
+const MAX_NUDGES = 2;
+const INSTALL_TIMEOUT_MS = 300_000;
 
 export interface Todo {
   content: string;
@@ -70,6 +88,23 @@ export interface TurnReport {
   fixAttempts: number;
   costUsd: number;
   tokens: number;
+  /** The model that finished the turn, when it is not the one it started on. */
+  modelId?: string;
+}
+
+/** What a tool result carries for the engine and the UI, never for the model. */
+export interface CodeToolMeta {
+  changes?: ChangeRecord[];
+  /** Files changed whose contents are not known (a command on the user's computer). */
+  touched?: boolean;
+}
+
+/** One thing a sub-agent did. */
+export interface AgentStep {
+  name: string;
+  args: string;
+  display?: string;
+  isError?: boolean;
 }
 
 /** What the UI is told, as it happens. */
@@ -77,7 +112,15 @@ export type CodeEvent =
   | { type: "assistant_start"; id: string; agent?: string }
   | { type: "text"; id: string; delta: string }
   | { type: "reasoning"; id: string; delta: string }
+  /** The request failed and is being made again: the row's text goes back to `content`. */
+  | { type: "text_rewind"; id: string; content: string }
   | { type: "assistant_done"; id: string; promptTokens?: number; completionTokens?: number }
+  /** Nothing is happening until `until`, and why. Over when the next round starts. */
+  | { type: "waiting"; text: string; until: number }
+  /** The turn has moved to another model. */
+  | { type: "model"; from: string; to: string; reason: string }
+  | { type: "compacted"; before: number; after: number }
+  | { type: "agent_step"; id: string; step: AgentStep }
   | { type: "tool_start"; id: string; name: string; args: string }
   | { type: "tool_progress"; id: string; note: string }
   | { type: "tool_done"; id: string; result: string; isError?: boolean; display?: string; changes?: ChangeRecord[] }
@@ -106,7 +149,7 @@ export interface CodeTurnPorts {
   ws: Workspace;
   shells: ShellManager;
   /** Files read and directories whose notes were shown, kept across turns. */
-  seen: Set<string>;
+  seen: SeenFiles;
   memoryShown: Set<string>;
   onTerminal?: (text: string) => void;
   runPython?: (code: string) => Promise<{
@@ -120,6 +163,8 @@ export interface CodeTurnPorts {
   askUser?: (q: { question: string; options?: string[] }) => Promise<string>;
   approvePlan?: (plan: string) => Promise<PlanDecision>;
   requestApproval?: (name: string, args: string, callId: string) => Promise<boolean>;
+  /** Models a turn may move to when its own cannot answer, best first. None: it stays and says so. */
+  fallbackModels?: (modelId: string) => readonly string[];
   costOf: (modelId: string, promptTokens?: number, completionTokens?: number) => number;
   uid: () => string;
 }
@@ -216,6 +261,18 @@ function taskDef(roles: Record<string, AgentRole>): ToolDef {
   );
 }
 
+const metaOf = (r: AgentToolResult): CodeToolMeta => (r.meta ?? {}) as CodeToolMeta;
+const changedSomething = (r: AgentToolResult): boolean => !!metaOf(r).touched || !!metaOf(r).changes?.length;
+
+/** Two failures that say the same thing, once numbers that always differ are taken out. */
+function sameFailure(a: string, b: string): boolean {
+  const plain = (s: string) => s.replace(/\d+(\.\d+)?\s*m?s\b/g, "").replace(/\d{2}:\d{2}:\d{2}/g, "").replace(/\s+/g, " ").trim();
+  return plain(a) === plain(b);
+}
+
+/** Files no check says anything about. */
+const PROSE = /\.(md|mdx|txt|rst|png|jpe?g|gif|svg|webp|ico|pdf)$|(^|\/)(LICENSE|\.gitignore)$/i;
+
 const ENGINE_TOOLS = new Set(["todo_write", "ask_user", "exit_plan_mode", "task"]);
 const PARALLEL_EXTERNAL = new Set(["web_search", "web_fetch"]);
 const BOOKKEEPING = new Set(["todo_write", "ask_user", "exit_plan_mode"]);
@@ -257,6 +314,12 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
   let spent = 0;
   let tokens = 0;
   let fixAttempts = 0;
+  /** Files changed that `changes` cannot show. */
+  let touched = false;
+  let todos: Todo[] = [];
+  /** Commands that passed since the last change, so a check already run is not run again. */
+  const passed = new Set<string>();
+  const local = ports.ws.kind === "local";
 
   const charge = (modelId: string, p?: number, c?: number) => {
     spent += ports.costOf(modelId, p, c);
@@ -269,6 +332,47 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
           message: `The turn reached its cost ceiling ($${o.costCeilingUsd.toFixed(2)}), so it stopped starting new steps.`,
         }
       : null;
+
+  /** Which model to ask, and what to do when it does not answer. The main one lasts the turn. */
+  const recoveryFor = (modelId: string, quiet = false): RecoveryState =>
+    createRecovery({
+      modelId,
+      signal,
+      fallbacks: () => ports.fallbackModels?.(modelId) ?? [],
+      onWait: ({ modelId: id, delayMs, failure }) => {
+        if (!quiet) onEvent({ type: "waiting", text: `${nameOf(id)}: ${failureReason(failure)}. Trying again`, until: Date.now() + delayMs });
+      },
+      onSwitch: ({ from, to, failure }) => {
+        if (!quiet) onEvent({ type: "model", from, to, reason: failureReason(failure) });
+      },
+    });
+  const main = recoveryFor(o.modelId);
+
+  /** A model call outside the conversation: no tools, text back. */
+  const ask = async (modelId: string, system: string, user: string): Promise<string> => {
+    let text = "";
+    for await (const ev of ports.stream(modelId, [{ role: "system", content: system }, { role: "user", content: user }])) {
+      if (ev.type === "delta") text += ev.text;
+      else if (ev.type === "usage") {
+        charge(modelId, ev.promptTokens, ev.completionTokens);
+        onEvent({ type: "usage", promptTokens: ev.promptTokens, completionTokens: ev.completionTokens, modelId });
+      } else if (ev.type === "error") throw new Error(ev.message);
+    }
+    return text;
+  };
+  const compactWith = (model: RecoveryState, facts?: () => string) => ({
+    compact: (older: LoopMessage[]) =>
+      summarise(older, { ask: (system, user) => ask(model.modelId, system, user), maxChars: Math.floor(roomFor(getModelById(model.modelId)) * 0.7), facts }),
+    compactAtChars: () => roomFor(getModelById(model.modelId)),
+  });
+  /** What no summary may lose. */
+  const facts = () => {
+    const files = netChanges(changes).map((c) => `- ${c.path}${c.before === null ? " (new)" : c.after === null ? " (deleted)" : ""}`);
+    const list = todos.map((t) => `- [${t.status === "completed" ? "x" : t.status === "in_progress" ? ">" : " "}] ${t.content}`);
+    return [files.length ? `Files changed in this turn:\n${files.join("\n")}` : "", list.length ? `Checklist:\n${list.join("\n")}` : ""]
+      .filter(Boolean)
+      .join("\n\n");
+  };
 
   const toolCtx = {
     ws: ports.ws,
@@ -302,15 +406,19 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
       }
       const r = await runCodeTool(name, args, toolCtx);
       if (r.changes) changes.push(...r.changes);
-      return { content: r.result, isError: r.isError, display: r.display, meta: r.changes };
+      if (r.touched) touched = true;
+      if (r.changes?.length || r.touched) passed.clear();
+      if (name === "bash" && !r.isError) passed.add(String(parse(args).command ?? "").trim());
+      return { content: r.result, isError: r.isError, display: r.display, meta: { changes: r.changes, touched: r.touched } satisfies CodeToolMeta };
     }
     if (ENGINE_TOOLS.has(name) && depth > 0) {
       return { content: `${name} is not available to a sub-agent. Finish your report instead.`, isError: true };
     }
     switch (name) {
       case "todo_write": {
-        const todos = parseTodos(args);
-        if (!todos) return { content: "todos must be an array of {content, status}.", isError: true };
+        const next = parseTodos(args);
+        if (!next) return { content: "todos must be an array of {content, status}.", isError: true };
+        todos = next;
         onEvent({ type: "todos", todos });
         const done = todos.filter((t) => t.status === "completed").length;
         const active = todos.filter((t) => t.status === "in_progress");
@@ -365,7 +473,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     const taskReadOnly = (args: string) => roleOf(o.roles, args)?.readonly !== false;
     const withHooks = withGate(gated, {
       decide: (name, args) => {
-        const v = decide(o.getMode(), name, o.policy, { taskReadOnly: taskReadOnly(args), args });
+        const v = decide(o.getMode(), name, o.policy, { taskReadOnly: taskReadOnly(args), args, local });
         return v === "plan" ? "deny" : v;
       },
       preHook: (name, args) => {
@@ -390,7 +498,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
       signal,
     });
     return async (name: string, args: string, callId: string): Promise<AgentToolResult> => {
-      const v = decide(o.getMode(), name, o.policy, { taskReadOnly: taskReadOnly(args), args });
+      const v = decide(o.getMode(), name, o.policy, { taskReadOnly: taskReadOnly(args), args, local });
       if (v === "plan") return { content: PLAN_MODE_REFUSAL, isError: true, display: "plan mode" };
       return withHooks(name, args, callId);
     };
@@ -410,7 +518,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     if (!role) {
       return { content: `Unknown sub-agent role. Available: ${Object.keys(o.roles).join(", ")}.`, isError: true };
     }
-    const modelId = role.modelId && getModelById(role.modelId) ? role.modelId : o.modelId;
+    const model = recoveryFor(role.modelId && getModelById(role.modelId) ? role.modelId : main.modelId, true);
     const readTools = new Set([...CODE_READ_TOOLS, "web_search", "web_fetch"]);
     const defs = toolDefs.filter((d) => {
       const n = d.function.name;
@@ -429,13 +537,20 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
         { role: "user", content: prompt },
       ],
       {
-        stream: (messages, tools) => ports.stream(modelId, messages, tools),
+        stream: (messages, tools) => ports.stream(model.modelId, messages, tools),
+        recover: model.recover,
+        maxNudges: 1,
+        didChange: (_n, _a, r) => changedSomething(r),
+        loopGuard: { isPolling: (n) => n === "bash_output" },
+        ...compactWith(model),
         runTool: async (name, toolArgs, id) => {
           used++;
           onEvent({ type: "tool_progress", id: callId, note: `${label} · ${used} tool${used === 1 ? "" : "s"} · ${name}` });
           const r = await run(name, toolArgs, id);
-          if (r.meta && Array.isArray(r.meta) && r.meta.length) {
-            onEvent({ type: "tool_progress", id: callId, note: `${label} edited ${(r.meta as ChangeRecord[]).map((c) => c.path).join(", ")}` });
+          onEvent({ type: "agent_step", id: callId, step: { name, args: toolArgs.slice(0, 400), display: r.display, isError: r.isError } });
+          const edited = metaOf(r).changes;
+          if (edited?.length) {
+            onEvent({ type: "tool_progress", id: callId, note: `${label} edited ${edited.map((c) => c.path).join(", ")}` });
           }
           return r;
         },
@@ -445,13 +560,13 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
         isConcurrencySafe: concurrencySafe,
         maxParallel: MAX_PARALLEL,
         shouldStop: overBudget,
-        trimTranscript: (convo, boundary) => trimToolTranscript(convo, boundary, trimPolicyFor(getModelById(modelId))),
+        trimTranscript: (convo, boundary) => trimToolTranscript(convo, boundary, trimPolicyFor(getModelById(model.modelId))),
         signal,
       },
       (ev) => {
         if (ev.type === "usage") {
-          charge(modelId, ev.promptTokens, ev.completionTokens);
-          onEvent({ type: "usage", promptTokens: ev.promptTokens, completionTokens: ev.completionTokens, modelId });
+          charge(model.modelId, ev.promptTokens, ev.completionTokens);
+          onEvent({ type: "usage", promptTokens: ev.promptTokens, completionTokens: ev.completionTokens, modelId: model.modelId });
         }
       },
     );
@@ -468,35 +583,43 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
   const messages: LoopMessage[] = [{ role: "user", content: o.message }];
   let summary = "";
   let ok = true;
-  let checks: CheckDef[] | null = null;
   let verifyRan = false;
+  let lastFailure = "";
   const runTool = gate(0);
+  const finishCheck = createFinishCheck();
 
-  for (let attempt = 0; ; attempt++) {
-    const outcome = await runMain();
-    if (!outcome) {
+  for (;;) {
+    if (!(await runMain())) {
       ok = false;
       break;
     }
-    // Nothing changed, or nothing should be checked: the turn is the answer.
-    const changedSoFar = netChanges(changes);
-    if (!o.verify || o.getMode() === "plan" || changedSoFar.length === 0 || signal.aborted) break;
+    if (signal.aborted) break;
+    if (o.getMode() === "plan") {
+      const next = await offerWrittenPlan();
+      if (!next) break;
+      messages.push({ role: "user", content: next });
+      continue;
+    }
+    const net = netChanges(changes);
+    // Nothing changed, or nothing a check could speak to: the turn is the answer.
+    if (!o.verify || (!touched && !net.some((c) => !PROSE.test(c.path)))) break;
 
-    checks ??= await detectProjectChecks(ports.ws);
+    const checks = await detectProjectChecks(ports.ws);
     verifyRan = true;
     if (!checks.length) break;
-    onEvent({ type: "status", text: `Running the project's checks: ${checks.map((c) => c.command).join(", ")}` });
-    const round = await runChecks(checks, async (cmd, timeoutMs) => {
-      ports.onTerminal?.(`$ ${cmd}  [verify]\n`);
-      return ports.ws.exec(cmd, ports.onTerminal, timeoutMs);
-    }, { onVerdict: (v) => onEvent({ type: "verdict", verdict: v }) });
+    const install = await ensureInstalled();
+    if (signal.aborted) break;
+    const round = install ? [install] : await runProjectChecks(checks);
     verdicts.splice(0, verdicts.length, ...round);
-    if (round.every((v) => v.pass)) break;
-    if (attempt >= MAX_FIX_ATTEMPTS || overBudget()) break;
+    if (round.every((v) => v.pass) || signal.aborted) break;
 
-    fixAttempts++;
     const failed = describeFailures(round);
-    const { prompt } = debugProtocol(failed, attempt, false);
+    const stuck = sameFailure(failed, lastFailure);
+    lastFailure = failed;
+    if (fixAttempts >= MAX_FIX_ATTEMPTS || overBudget() || (stuck && fixAttempts >= 2)) break;
+
+    const { prompt } = debugProtocol(failed, fixAttempts, false);
+    fixAttempts++;
     onEvent({
       type: "status",
       text: `A check failed, so the agent is fixing it (attempt ${fixAttempts} of ${MAX_FIX_ATTEMPTS}).`,
@@ -504,20 +627,100 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     });
     messages.push({
       role: "user",
-      content: `[Atlas ran the project's checks after your change, and they failed.]\n\n${failed}\n\n${prompt}`,
+      content:
+        `[Atlas ran the project's checks after your change, and they failed.]\n\n${failed}\n\n` +
+        (stuck ? "This is the same failure as before your last fix, so that fix did not address the cause. Look again before changing anything.\n\n" : "") +
+        `${prompt}\n\nIf this was already failing before your change and has nothing to do with the task, leave it and say so.`,
     });
   }
 
+  /**
+   * A plan the model wrote as a message, even after being told how to present
+   * it. Put to the user all the same: they asked for a plan and there it is.
+   */
+  async function offerWrittenPlan(): Promise<string | null> {
+    if (!ports.approvePlan || !looksLikePlan(summary)) return null;
+    const decision = await ports.approvePlan(summary);
+    if (signal.aborted) return null;
+    if (decision.approved) {
+      const mode = decision.mode ?? "acceptEdits";
+      o.setMode(mode);
+      onEvent({ type: "mode", mode });
+      return `[Atlas] The user approved the plan. Plan mode is over (now: ${mode}). Carry it out now, step by step, and verify as you go.`;
+    }
+    return decision.feedback ? `[Atlas] The user wants the plan changed: ${decision.feedback}\nRevise it and call exit_plan_mode with the new plan.` : null;
+  }
+
+  /** Checks need the dependencies. A failing verdict when they cannot be installed, null when all is well. */
+  async function ensureInstalled(): Promise<Verdict | null> {
+    if (local) return null;
+    const pkg = parsePackage(await ports.ws.readFile("package.json").catch(() => null));
+    if (!pkg || !Object.keys(pkg.deps).length) return null;
+    const running = ports.shells.list().find((s) => s.status === "running" && /^npm (install|i|ci)\b/.test(s.command));
+    if (running) {
+      onEvent({ type: "status", text: "Waiting for the dependencies to finish installing." });
+      await ports.shells.waitFor(running.id, INSTALL_TIMEOUT_MS);
+    }
+    if (await ports.ws.exists("node_modules/.package-lock.json")) return null;
+    onEvent({ type: "status", text: "Installing dependencies so the checks can run." });
+    const started = Date.now();
+    const res = await ports.shells.run("npm install", { timeoutMs: INSTALL_TIMEOUT_MS });
+    if (res.code === 0 || res.interrupted) return null;
+    const verdict: Verdict = {
+      check: "custom",
+      command: "npm install",
+      pass: false,
+      evidence: res.output.slice(-2_000).trim() || "npm install did not finish.",
+      durationMs: Date.now() - started,
+      ts: started,
+    };
+    onEvent({ type: "verdict", verdict });
+    return verdict;
+  }
+
+  async function runProjectChecks(checks: CheckDef[]): Promise<Verdict[]> {
+    const onVerdict = (v: Verdict) => onEvent({ type: "verdict", verdict: v });
+    const done: Verdict[] = [];
+    const left: CheckDef[] = [];
+    for (const c of checks) {
+      if (!passed.has(c.command)) left.push(c);
+      else {
+        const v: Verdict = { ...c, pass: true, evidence: "The agent ran this after its last change, and it passed.", durationMs: 0, ts: Date.now() };
+        done.push(v);
+        onVerdict(v);
+      }
+    }
+    if (!left.length) return done;
+    onEvent({ type: "status", text: `Running the project's checks: ${left.map((c) => c.command).join(", ")}` });
+    const ran = await runChecks(
+      left,
+      async (cmd, timeoutMs) => {
+        const res = await ports.shells.run(cmd, { timeoutMs: timeoutMs ?? 120_000, env: { CI: "true", NO_COLOR: "1" } });
+        if (res.moved) ports.shells.kill(res.info.id);
+        return { code: res.code ?? 1, output: res.output, timedOut: !!res.moved };
+      },
+      { onVerdict, timeoutMs: 180_000 },
+    );
+    return [...done, ...ran];
+  }
+
   async function runMain(): Promise<boolean> {
+    /** The row the model is writing into, until it is closed. */
     let asstId = "";
+    let open = false;
+    let lastRound = -1;
     let usage: { promptTokens?: number; completionTokens?: number } = {};
     let failed = false;
     const started = new Set<string>();
+    const close = () => {
+      if (open) onEvent({ type: "assistant_done", id: asstId, ...usage });
+      open = false;
+    };
     try {
       const result = await runAgentLoop(
         [{ role: "system", content: o.system }, ...o.history, ...messages],
         {
-          stream: (msgs, tools) => ports.stream(o.modelId, msgs, tools),
+          stream: (msgs, tools) => ports.stream(main.modelId, msgs, tools),
           runTool,
           toolDefs,
           maxRounds: o.maxRounds ?? MAX_ROUNDS,
@@ -527,19 +730,40 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
           drainSteering: o.drainSteering,
           shouldStop: overBudget,
           trimTranscript: (convo, boundary) =>
-            trimToolTranscript(convo, boundary, trimPolicyFor(getModelById(o.modelId))),
+            trimToolTranscript(convo, boundary, trimPolicyFor(getModelById(main.modelId))),
+          recover: main.recover,
+          maxNudges: MAX_NUDGES,
+          didChange: (_name, _args, r) => changedSomething(r),
+          loopGuard: { isPolling: (name) => name === "bash_output" },
+          beforeFinish: ({ content }) =>
+            finishCheck(content, {
+              mode: o.getMode(),
+              changed: touched || netChanges(changes).length > 0,
+              todos,
+              canPropose: !!ports.approvePlan,
+            }),
+          ...compactWith(main, facts),
+          salvage: (done) => messages.push(...done),
           signal,
         },
         (ev) => {
           switch (ev.type) {
             case "round_start":
-              if (ev.resume > 0) break;
+              // The same round again is the same answer being resumed or
+              // retried, and belongs in the same place.
+              if (ev.round === lastRound) break;
+              close();
+              lastRound = ev.round;
               asstId = ports.uid();
+              open = true;
               usage = {};
               onEvent({ type: "assistant_start", id: asstId });
               break;
             case "text":
               onEvent({ type: "text", id: asstId, delta: ev.delta });
+              break;
+            case "text_rewind":
+              onEvent({ type: "text_rewind", id: asstId, content: ev.content });
               break;
             case "context":
               onEvent({ type: "context", chars: ev.chars });
@@ -549,10 +773,16 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
               break;
             case "usage":
               usage = { promptTokens: ev.promptTokens, completionTokens: ev.completionTokens };
-              charge(o.modelId, ev.promptTokens, ev.completionTokens);
+              charge(main.modelId, ev.promptTokens, ev.completionTokens);
               break;
             case "model_done":
-              if (!failed) onEvent({ type: "assistant_done", id: asstId, ...usage });
+              close();
+              break;
+            case "nudge":
+              if (ev.kind !== "unfinished") onEvent({ type: "status", text: "The model stopped before finishing, so Atlas asked it to carry on." });
+              break;
+            case "compacted":
+              onEvent({ type: "compacted", before: ev.before, after: ev.after });
               break;
             case "tool_start":
               started.add(ev.id);
@@ -566,7 +796,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
                 result: ev.result.content,
                 isError: ev.result.isError,
                 display: ev.result.display,
-                changes: Array.isArray(ev.result.meta) ? (ev.result.meta as ChangeRecord[]) : undefined,
+                changes: metaOf(ev.result).changes,
               });
               break;
             case "error":
@@ -576,6 +806,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
           }
         },
       );
+      close();
       messages.push(...result.transcript);
       if (result.content) messages.push({ role: "assistant", content: result.content });
       if (failed) return false;
@@ -583,28 +814,36 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
       if (result.hitRoundCap) {
         onEvent({
           type: "error",
-          message: `Stopped after ${o.maxRounds ?? MAX_ROUNDS} tool rounds; the task may be incomplete. Say "continue" to carry on.`,
+          message: `Stopped after ${o.maxRounds ?? MAX_ROUNDS} steps; the task may be incomplete. Say "continue" to carry on.`,
           code: "round_cap",
         });
         return false;
       }
       if (result.stoppedBy) onEvent({ type: "status", text: result.stoppedBy, tone: "error" });
-      if (result.stalled || result.truncated) {
-        onEvent({
-          type: "error",
-          message: result.stalled
-            ? "The model stopped responding mid-answer. Say \"continue\" to carry on."
-            : "The answer was cut off at the output limit. Say \"continue\" to carry on.",
-          code: result.stalled ? "stalled" : "truncated",
-        });
+      if (result.stalled || result.truncated || result.empty) {
+        const [message, code] = result.stalled
+          ? ["The model stopped responding mid-answer. Say \"continue\" to carry on.", "stalled"]
+          : result.truncated
+            ? ["The answer was cut off at the output limit. Say \"continue\" to carry on.", "truncated"]
+            : [`${nameOf(main.modelId)} ended without an answer. Say "continue" to carry on, or pick another model.`, "empty"];
+        onEvent({ type: "error", message, code });
         return false;
       }
       return !result.stoppedBy;
     } catch (e) {
+      close();
       if ((e as Error).name === "AbortError") {
+        // What it had done stays in the conversation, so "no, do it this way"
+        // is understood. Ends on the assistant's side: the user speaks next.
+        const note = "(The user stopped me here, before I had finished.)";
+        const last = messages[messages.length - 1];
+        // Two replies in a row are refused by some providers.
+        if (last?.role === "assistant" && !last.tool_calls && typeof last.content === "string") {
+          messages[messages.length - 1] = { ...last, content: `${last.content}\n\n${note}` };
+        } else messages.push({ role: "assistant", content: note });
         onEvent({ type: "error", message: "Stopped.", code: "aborted" });
       } else {
-        onEvent({ type: "error", message: (e as Error).message });
+        onEvent({ type: "error", message: (e as Error).message, code: (e as { code?: string }).code });
       }
       return false;
     }
@@ -615,8 +854,8 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
   const net = netChanges(changes);
   let review: TurnReport["review"];
   if (o.review && net.length && !signal.aborted && !overBudget()) {
-    const modelId = o.reviewerModelId || o.modelId;
-    onEvent({ type: "status", text: `Reviewing the diff${modelId !== o.modelId ? ` with ${getModelById(modelId)?.name ?? modelId}` : ""}…` });
+    const modelId = o.reviewerModelId || main.modelId;
+    onEvent({ type: "status", text: `Reviewing the diff${modelId !== main.modelId ? ` with ${nameOf(modelId)}` : ""}…` });
     try {
       const text = await runReview(ports, o, modelId, net, overBudget, charge);
       if (text) {
@@ -642,10 +881,13 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     fixAttempts,
     costUsd: spent,
     tokens,
+    ...(main.modelId !== o.modelId ? { modelId: main.modelId } : {}),
   };
   if (ok) onEvent({ type: "done", summary, report });
   return { messages, report, summary, ok };
 }
+
+const nameOf = (modelId: string): string => getModelById(modelId)?.name ?? modelId;
 
 async function detectProjectChecks(ws: Workspace): Promise<CheckDef[]> {
   const paths = (await ws.listFiles()).map((f) => f.path);
@@ -664,7 +906,7 @@ async function runReview(
   const toolCtx = {
     ws: ports.ws,
     shells: ports.shells,
-    seen: new Set<string>(),
+    seen: new SeenFiles(),
     memoryShown: new Set<string>(ports.memoryShown),
     uid: ports.uid,
   };

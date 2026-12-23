@@ -193,12 +193,15 @@ export async function createRunner(opts) {
           if (!SKIP_DIRS.has(e.name)) stack.push(full);
         } else if (e.isFile()) {
           let size = 0;
+          let mtime = 0;
           try {
-            size = (await fs.stat(full)).size;
+            const st = await fs.stat(full);
+            size = st.size;
+            mtime = Math.round(st.mtimeMs);
           } catch {
             continue;
           }
-          out.push({ path: path.relative(realRoot, full).split(path.sep).join("/"), size });
+          out.push({ path: path.relative(realRoot, full).split(path.sep).join("/"), size, mtime });
           if (out.length >= MAX_LIST) break;
         }
       }
@@ -293,12 +296,18 @@ export async function createRunner(opts) {
     const timeout = body.timeoutMs === 0 ? 0 : Math.min(MAX_TIMEOUT, Math.max(1_000, Number(body.timeoutMs) || DEFAULT_TIMEOUT));
     res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     const send = (o) => res.write(`${JSON.stringify(o)}\n`);
+    const extra = Object.fromEntries(
+      Object.entries(body.env && typeof body.env === "object" ? body.env : {}).filter(([k, v]) => /^[A-Za-z_]\w*$/.test(k) && typeof v === "string"),
+    );
     const child = spawn(command, {
       cwd,
       shell,
       windowsHide: true,
       detached: !isWin,
-      env: { ...process.env, FORCE_COLOR: "0", CI: process.env.CI ?? "" },
+      // Nobody can type into it, so a command that asks a question gets an end
+      // of input at once instead of waiting for ever.
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, FORCE_COLOR: "0", CI: process.env.CI ?? "", ...extra },
     });
     let timedOut = false;
     let done = false;

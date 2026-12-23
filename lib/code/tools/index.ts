@@ -18,12 +18,18 @@
  */
 
 import type { ToolDef } from "@/lib/router";
+import { applyEditTo } from "@/lib/agent-core/edit-match";
 import { diffLines, diffStat } from "@/lib/diff";
 import { describeSecretBlock, scanSecrets, shouldScanPath } from "@/lib/engine/security";
 import { dirname, isTextPath, normalizeProjectPath, type FileContent } from "../project/files";
-import type { Workspace } from "../workspace";
+import type { FileDelta, Workspace } from "../workspace";
+import { clipOutput, failureHint, parsePackage, refuseCommand, staysUp, type CommandContext } from "./commands";
 import { globToRegExp } from "./glob";
+import type { SeenFiles } from "./seen";
 import type { ShellManager } from "./shells";
+import { describeBreakage } from "./syntax";
+
+export { SeenFiles } from "./seen";
 
 export interface ChangeRecord {
   id: string;
@@ -32,7 +38,7 @@ export interface ChangeRecord {
   before: string | null;
   /** null: the file was deleted. */
   after: string | null;
-  tool: "write_file" | "edit_file" | "multi_edit" | "delete_file" | "run_python" | "editor" | "restore";
+  tool: "write_file" | "edit_file" | "multi_edit" | "delete_file" | "bash" | "run_python" | "editor" | "restore";
   ts: number;
 }
 
@@ -44,18 +50,16 @@ export interface ToolExecution {
   changes?: ChangeRecord[];
   /** Short label for the UI chip. */
   display?: string;
+  /** Something changed that `changes` cannot show (a folder on the user's computer). */
+  touched?: boolean;
 }
 
 export interface CodeToolContext {
   ws: Workspace;
   shells: ShellManager;
   onTerminal?: (text: string) => void;
-  /**
-   * Files the agent has read (or written) this session. Overwriting or editing
-   * a file it has never looked at is refused: an edit built on a guess at the
-   * file's contents is how working code gets clobbered.
-   */
-  seen: Set<string>;
+  /** Files the agent has read or written this session. */
+  seen: SeenFiles;
   /**
    * Directories whose `ATLAS.md` has been shown to the agent. The root one is
    * in the system prompt; a nested one is attached to the first read inside
@@ -75,7 +79,25 @@ export interface CodeToolContext {
 const MAX_RESULT = 30_000;
 const DEFAULT_READ_LINES = 2_000;
 const MAX_LINE = 2_000;
-const MAX_EXEC_OUTPUT = 12_000;
+/** Room for a command's output. A failure gets less: its cause is at one end or the other. */
+const MAX_EXEC_OUTPUT = 14_000;
+const MAX_EXEC_FAILURE = 10_000;
+/** Files a single command may add to the change list. */
+const MAX_COMMAND_CHANGES = 200;
+const MAX_WAIT_MS = 120_000;
+
+/** Commands run with nobody at the keyboard: no prompts, no watch modes, no browser windows. */
+const AGENT_ENV: Record<string, string> = {
+  CI: "true",
+  NO_COLOR: "1",
+  BROWSER: "none",
+  npm_config_yes: "true",
+  npm_config_fund: "false",
+  npm_config_audit: "false",
+  npm_config_update_notifier: "false",
+  NEXT_TELEMETRY_DISABLED: "1",
+  ASTRO_TELEMETRY_DISABLED: "1",
+};
 const MAX_GLOB = 200;
 const MAX_LIST = 500;
 const DEFAULT_TIMEOUT = 120_000;
@@ -115,7 +137,7 @@ export const CODE_TOOL_DEFS: ToolDef[] = [
   ),
   fn(
     "edit_file",
-    "Replace an exact string in a file. old_string must appear exactly once, matching the file byte for byte including indentation (do not include the line-number prefix from read_file). Add surrounding lines to make it unique, or set replace_all to change every occurrence.",
+    "Replace an exact string in a file. Copy old_string from the file as it is, including indentation and without read_file's line numbers. It must match one place: add surrounding lines to make it unique, or set replace_all to change every occurrence. The result shows the changed lines.",
     {
       path: { type: "string" },
       old_string: { type: "string" },
@@ -171,22 +193,23 @@ export const CODE_TOOL_DEFS: ToolDef[] = [
   ),
   fn(
     "bash",
-    "Run a shell command in the project (jsh: node, npm, npx, ls, cat, grep, mkdir, mv, rm and similar; there is no python command — use run_python). Returns output and exit code. Each call starts in the project root unless cwd is set. A server, watcher or anything that does not exit must use run_in_background, then bash_output to read it and kill_shell to stop it.",
+    "Run a shell command in the project. Returns its output and exit code. Each call starts in the project root unless cwd is set. Nobody can answer a prompt, so pass flags that do (--yes, --template). Start servers and watchers with run_in_background; a command still running at its timeout is moved to the background, not stopped. Use the file tools, not cat, sed or echo, to read and change files.",
     {
       command: { type: "string" },
       description: { type: "string", description: "Five to ten words on what this does." },
       cwd: { type: "string", description: "Project-relative directory to run in." },
-      timeout_ms: { type: "number", description: "Foreground timeout, up to 600000. Default 120000." },
+      timeout_ms: { type: "number", description: "How long to wait before moving it to the background, up to 600000. Default 120000." },
       run_in_background: { type: "boolean" },
     },
     ["command"],
   ),
   fn(
     "bash_output",
-    "Read what a background command has printed since you last checked, and whether it is still running.",
+    "Read what a background command has printed since you last checked, and whether it is still running. With filter, searches everything it has printed. Use wait_seconds instead of checking again and again.",
     {
       shell_id: { type: "string" },
       filter: { type: "string", description: "Only lines matching this regular expression." },
+      wait_seconds: { type: "number", description: "Wait up to this long (max 120) for it to finish, or for a line matching filter." },
     },
     ["shell_id"],
   ),
@@ -238,8 +261,8 @@ function under(dir: string | undefined, path: string): boolean {
   return path === d || path.startsWith(`${d}/`);
 }
 
-/** cat -n style. */
-export function numberLines(text: string, offset = 1, limit = DEFAULT_READ_LINES): {
+/** cat -n style. Stops early at `budget` characters, always at the end of a line. */
+export function numberLines(text: string, offset = 1, limit = DEFAULT_READ_LINES, budget = Infinity): {
   body: string;
   shown: number;
   total: number;
@@ -250,41 +273,59 @@ export function numberLines(text: string, offset = 1, limit = DEFAULT_READ_LINES
   const start = Math.max(1, Math.floor(offset));
   const slice = lines.slice(start - 1, start - 1 + Math.max(1, Math.floor(limit)));
   const width = String(start + slice.length - 1).length;
-  const body = slice
-    .map((l, i) => {
-      const n = String(start + i).padStart(Math.max(width, 4), " ");
-      const line = l.length > MAX_LINE ? `${l.slice(0, MAX_LINE)}… (line cut)` : l;
-      return `${n}\t${line}`;
-    })
-    .join("\n");
-  return { body, shown: slice.length, total: lines.length };
+  const rows: string[] = [];
+  let used = 0;
+  for (const [i, l] of slice.entries()) {
+    const n = String(start + i).padStart(Math.max(width, 4), " ");
+    const row = `${n}\t${l.length > MAX_LINE ? `${l.slice(0, MAX_LINE)}… (line cut)` : l}`;
+    if (rows.length && used + row.length > budget) break;
+    rows.push(row);
+    used += row.length + 1;
+  }
+  return { body: rows.join("\n"), shown: rows.length, total: lines.length };
 }
 
-/** Apply one exact-string edit, or explain why it cannot be applied. */
-export function applyEdit(
-  content: string,
-  edit: { old_string: string; new_string: string; replace_all?: boolean },
-  path: string,
-): { ok: true; content: string; count: number } | { ok: false; error: string } {
-  const { old_string: oldStr, new_string: newStr } = edit;
-  if (!oldStr) return { ok: false, error: "old_string may not be empty. To create a file use write_file." };
-  if (oldStr === newStr) return { ok: false, error: "old_string and new_string are the same; nothing to change." };
-  const count = content.split(oldStr).length - 1;
-  if (count === 0) {
-    // The most common miss: line-number prefixes copied from read_file.
-    const hint = /^\s*\d+\t/m.test(oldStr)
-      ? " It looks like it includes read_file's line-number prefixes; leave those out."
-      : " Read the file again and copy the text exactly, including whitespace.";
-    return { ok: false, error: `old_string was not found in ${path}.${hint}` };
-  }
-  if (count > 1 && !edit.replace_all) {
+/** The lines an edit changed, numbered, with a little around them. */
+function changedLines(before: string, after: string): string {
+  const a = before.split("\n");
+  const b = after.split("\n");
+  let top = 0;
+  while (top < a.length && top < b.length && a[top] === b[top]) top++;
+  let end = 0;
+  while (end < a.length - top && end < b.length - top && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  const from = Math.max(1, top - 1);
+  const to = Math.min(b.length, b.length - end + 2);
+  const { body, shown } = numberLines(after, from, Math.min(to - from + 1, 24));
+  return shown < to - from + 1 ? `${body}\n… and ${to - from + 1 - shown} more lines` : body;
+}
+
+/** Paths the agent may have meant: same name elsewhere, or a different case. */
+function similarPaths(wanted: string, paths: string[]): string[] {
+  const name = wanted.split("/").pop()!.toLowerCase();
+  const stem = name.replace(/\.[^.]+$/, "");
+  const exact = paths.filter((p) => p.toLowerCase() === wanted.toLowerCase());
+  const sameName = paths.filter((p) => p.split("/").pop()!.toLowerCase() === name);
+  const sameStem = paths.filter((p) => p.split("/").pop()!.toLowerCase().replace(/\.[^.]+$/, "") === stem);
+  return [...new Set([...exact, ...sameName, ...sameStem])].slice(0, 4);
+}
+
+/** Why a file cannot be opened, with the file that was probably meant. */
+async function missing(ctx: CodeToolContext, path: string): Promise<ToolExecution> {
+  const paths = (await ctx.ws.listFiles()).map((f) => f.path);
+  const inside = paths.filter((p) => p.startsWith(`${path}/`));
+  if (inside.length) {
     return {
-      ok: false,
-      error: `old_string appears ${count} times in ${path}. Include more surrounding lines to make it unique, or set replace_all.`,
+      result: `${path} is a folder. It contains:\n${inside.slice(0, 60).join("\n")}${inside.length > 60 ? `\n… and ${inside.length - 60} more` : ""}`,
+      isError: true,
+      display: "a folder",
     };
   }
-  const next = edit.replace_all ? content.split(oldStr).join(newStr) : content.replace(oldStr, () => newStr);
-  return { ok: true, content: next, count };
+  const near = similarPaths(path, paths);
+  return {
+    result: `${path} does not exist.${near.length ? ` Did you mean ${near.join(" or ")}?` : " Use glob or list_files to see what does."}`,
+    isError: true,
+    display: "not found",
+  };
 }
 
 function secretBlock(path: string, before: string | null, after: string): ToolExecution | null {
@@ -330,7 +371,7 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
     return { result: `Arguments for ${name} were not a JSON object: ${argsJson.slice(0, 200)}`, isError: true };
   }
 
-  const record = (path: string, before: string | null, after: string | null, tool: ChangeRecord["tool"]): ChangeRecord => ({
+  const record: RecordChange = (path, before, after, tool) => ({
     id: uid(),
     path,
     before,
@@ -351,21 +392,23 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
 
       case "read_file": {
         const path = normalizeProjectPath(args.path);
+        if (!(await ctx.ws.exists(path))) return await missing(ctx, path);
         if (!isTextPath(path)) return { result: `${path} is a binary file and cannot be read as text.`, isError: true };
         const content = await ctx.ws.readFile(path);
-        ctx.seen.add(path);
-        const offset = Number(args.offset) || 1;
+        ctx.seen.add(path, content);
+        const offset = Math.max(1, Math.floor(Number(args.offset) || 1));
         const limit = Number(args.limit) || DEFAULT_READ_LINES;
-        const { body, shown, total } = numberLines(content, offset, limit);
+        const { body, shown, total } = numberLines(content, offset, limit, MAX_RESULT);
         if (total === 0 || (total === 1 && content === "")) {
           return { result: `${path} is empty.`, display: `${path} (empty)` };
         }
+        if (shown === 0) return { result: `${path} has ${total} lines, so there is nothing at line ${offset}.`, isError: true };
         const end = offset + shown - 1;
         const partial = offset > 1 || end < total;
         const note = partial ? `\n\n(lines ${offset}-${end} of ${total}; pass offset to read more)` : "";
         const memory = await nestedMemory(ctx, path);
         return {
-          result: cap(body) + note + memory,
+          result: body + note + memory,
           display: partial ? `${path} L${offset}-${end}` : `${path} (${total} lines)`,
         };
       }
@@ -375,19 +418,29 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
         const content = str(args.content);
         const exists = await ctx.ws.exists(path);
         const before = exists ? await ctx.ws.readFile(path).catch(() => null) : null;
-        if (exists && !ctx.seen.has(path)) {
+        const unread = exists && !ctx.seen.has(path);
+        const stale = before !== null && ctx.seen.changedSince(path, before);
+        if (before !== null && (unread || stale)) {
+          // Shown here rather than asked for: the next call can then be right.
+          ctx.seen.add(path, before);
+          const { body, shown, total } = numberLines(before, 1, DEFAULT_READ_LINES, 16_000);
           return {
-            result: `${path} already exists and you have not read it. Read it first, then edit it or write it again.`,
+            result:
+              `Not written. ${path} ${unread ? "already exists and you had not read it" : "has changed since you read it (the user or a command edited it)"}. ` +
+              `This is what it says now${shown < total ? ` (first ${shown} of ${total} lines)` : ""}. Change it with edit_file, or call write_file again if it should be replaced.\n\n${body}`,
             isError: true,
-            display: "read first",
+            display: unread ? "read first" : "changed since",
           };
         }
+        if (before === content) return { result: `${path} already says exactly this; nothing to write.`, display: "no change" };
         const blocked = secretBlock(path, before, content);
         if (blocked) return blocked;
         await ctx.ws.writeFile(path, content);
-        ctx.seen.add(path);
+        ctx.seen.add(path, content);
         return {
-          result: `${exists ? "Replaced" : "Created"} ${path} (${content.split("\n").length} lines, ${statLine(before, content)})`,
+          result:
+            `${exists ? "Replaced" : "Created"} ${path} (${content.split("\n").length} lines, ${statLine(before, content)})` +
+            (await describeBreakage(path, before, content)),
           display: `${path} ${statLine(before, content)}`,
           changes: [record(path, before, content, "write_file")],
         };
@@ -397,10 +450,8 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
       case "multi_edit": {
         const path = normalizeProjectPath(args.path);
         if (!(await ctx.ws.exists(path))) {
-          return { result: `${path} does not exist. Use write_file to create it.`, isError: true };
-        }
-        if (!ctx.seen.has(path)) {
-          return { result: `Read ${path} before editing it.`, isError: true, display: "read first" };
+          const none = await missing(ctx, path);
+          return { ...none, result: `${none.result} To create it, use write_file.` };
         }
         const before = await ctx.ws.readFile(path);
         const edits =
@@ -414,22 +465,34 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
                 }))
               : [];
         if (!edits.length) return { result: "edits must be a non-empty array.", isError: true };
+        // Quoting a good stretch of the file word for word shows it was read,
+        // if not with read_file. A guess does not.
+        const quoted = edits.every((e) => e.old_string.trim().length >= 12 && before.includes(e.old_string));
+        if (!ctx.seen.has(path) && !quoted) {
+          return { result: `Read ${path} before editing it.`, isError: true, display: "read first" };
+        }
         let after = before;
         let replaced = 0;
+        const loosely = new Set<string>();
         for (let i = 0; i < edits.length; i++) {
-          const r = applyEdit(after, edits[i], path);
+          const r = applyEditTo(after, edits[i], path);
           if (!r.ok) {
             const which = edits.length > 1 ? `Edit ${i + 1} of ${edits.length}: ` : "";
             return { result: `${which}${r.error}${edits.length > 1 ? " No edits were applied." : ""}`, isError: true };
           }
           after = r.content;
           replaced += r.count;
+          if (r.how !== "exact") loosely.add(r.how);
         }
         const blocked = secretBlock(path, before, after);
         if (blocked) return blocked;
         await ctx.ws.writeFile(path, after);
+        ctx.seen.add(path, after);
+        const loose = loosely.size ? ` old_string did not match exactly; it was matched ignoring ${[...loosely].join(" and ")}.` : "";
         return {
-          result: `Edited ${path}: ${replaced} replacement${replaced === 1 ? "" : "s"} (${statLine(before, after)}).`,
+          result:
+            `Edited ${path}: ${replaced} replacement${replaced === 1 ? "" : "s"} (${statLine(before, after)}).${loose}\n${changedLines(before, after)}` +
+            (await describeBreakage(path, before, after)),
           display: `${path} ${statLine(before, after)}`,
           changes: [record(path, before, after, name)],
         };
@@ -437,6 +500,7 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
 
       case "delete_file": {
         const path = normalizeProjectPath(args.path);
+        if (!(await ctx.ws.exists(path))) return await missing(ctx, path);
         const before = isTextPath(path) ? await ctx.ws.readFile(path).catch(() => null) : null;
         await ctx.ws.deleteFile(path);
         ctx.seen.delete(path);
@@ -478,56 +542,11 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
         };
       }
 
-      case "bash": {
-        const command = str(args.command).trim();
-        if (!command) return { result: "command is required.", isError: true };
-        const cwd = args.cwd ? normalizeProjectPath(args.cwd) : undefined;
-        if (args.run_in_background) {
-          const info = await ctx.shells.start(command, { cwd });
-          return {
-            result: `Started in the background as ${info.id}. Read its output with bash_output, stop it with kill_shell.`,
-            display: `${command} → ${info.id}`,
-          };
-        }
-        const timeout = Math.min(MAX_TIMEOUT, Math.max(1_000, Number(args.timeout_ms) || ctx.timeoutMs || DEFAULT_TIMEOUT));
-        ctx.onTerminal?.(`$ ${command}\n`);
-        const res = await ctx.ws.exec(command, ctx.onTerminal, timeout, { cwd });
-        const out = res.output.length > MAX_EXEC_OUTPUT
-          ? `… (${res.output.length - MAX_EXEC_OUTPUT} characters cut)\n${res.output.slice(-MAX_EXEC_OUTPUT)}`
-          : res.output;
-        const status = res.timedOut
-          ? `timed out after ${Math.round(timeout / 1000)}s and was killed. If it is a server or watcher, start it with run_in_background`
-          : `exit code ${res.code}`;
-        return {
-          result: `${out.trim() || "(no output)"}\n\n[${status}]`,
-          isError: res.timedOut || res.code !== 0,
-          display: `${command.slice(0, 60)} → ${res.timedOut ? "timed out" : `exit ${res.code}`}`,
-        };
-      }
+      case "bash":
+        return await bash(args, ctx, record);
 
-      case "bash_output": {
-        const id = str(args.shell_id);
-        let filter: RegExp | undefined;
-        if (args.filter) {
-          try {
-            filter = new RegExp(str(args.filter));
-          } catch {
-            return { result: `filter is not a valid regular expression.`, isError: true };
-          }
-        }
-        const r = ctx.shells.read(id, filter);
-        if (!r) {
-          const known = ctx.shells.list().map((s) => s.id).join(", ") || "none";
-          return { result: `No background shell ${id}. Running or finished: ${known}.`, isError: true };
-        }
-        const state =
-          r.info.status === "running" ? "still running" : r.info.status === "killed" ? "killed" : `exited with code ${r.info.exitCode}`;
-        const out = r.output.length > MAX_EXEC_OUTPUT ? `…\n${r.output.slice(-MAX_EXEC_OUTPUT)}` : r.output;
-        return {
-          result: `${r.skipped ? "(earlier output was dropped)\n" : ""}${out.trim() || "(no new output)"}\n\n[${id} ${state}]`,
-          display: `${id} · ${state}`,
-        };
-      }
+      case "bash_output":
+        return await bashOutput(args, ctx);
 
       case "kill_shell": {
         const info = ctx.shells.kill(str(args.shell_id));
@@ -551,7 +570,7 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
             "run_python",
           ),
         );
-        for (const w of res.written) ctx.seen.add(w.path);
+        for (const w of res.written) ctx.seen.add(w.path, typeof w.after === "string" ? w.after : undefined);
         const files = res.written.length
           ? `\n\nFiles written: ${res.written.map((w) => w.path).join(", ")}`
           : "";
@@ -571,6 +590,155 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
     if ((e as Error).name === "AbortError") throw e;
     return { result: `Error: ${(e as Error).message}`, isError: true };
   }
+}
+
+type RecordChange = (path: string, before: string | null, after: string | null, tool: ChangeRecord["tool"]) => ChangeRecord;
+
+/** The change records for what a command did to the files, and whether it did anything at all. */
+function commandChanges(changed: FileDelta[] | undefined, record: RecordChange): Pick<ToolExecution, "changes" | "touched"> & { line: string } {
+  if (!changed?.length) return { line: "" };
+  const changes = changed
+    .filter((d) => (typeof d.before === "string" || d.before === null) && (typeof d.after === "string" || d.after === null))
+    .slice(0, MAX_COMMAND_CHANGES)
+    .map((d) => record(d.path, d.before as string | null, d.after as string | null, "bash"));
+  const named = changed.slice(0, 12).map((d) => `${d.path}${d.before === null ? " (new)" : d.after === null ? " (deleted)" : ""}`);
+  return {
+    changes: changes.length ? changes : undefined,
+    touched: true,
+    line: `\n[files changed: ${named.join(", ")}${changed.length > named.length ? ` and ${changed.length - named.length} more` : ""}]`,
+  };
+}
+
+/** The folder a command works in: its cwd, and any `cd` it starts with. */
+function commandDir(command: string, cwd: string | undefined): string {
+  const into = /^\s*cd\s+(["']?)([\w./@-]+)\1\s*(&&|;)/.exec(command)?.[2];
+  const parts = [...(cwd ?? "").split("/"), ...(into ?? "").split("/")].filter((p) => p && p !== ".");
+  const out: string[] = [];
+  for (const p of parts) {
+    if (p === "..") out.pop();
+    else out.push(p);
+  }
+  return out.length ? `${out.join("/")}/` : "";
+}
+
+async function isInstalled(ws: Workspace, dir: string): Promise<boolean> {
+  for (const marker of [".package-lock.json", ".modules.yaml", ".yarn-integrity"]) {
+    if (await ws.exists(`${dir}node_modules/${marker}`)) return true;
+  }
+  return false;
+}
+
+async function bash(args: Record<string, unknown>, ctx: CodeToolContext, record: RecordChange): Promise<ToolExecution> {
+  const command = str(args.command).trim();
+  if (!command) return { result: "command is required.", isError: true };
+  const rawCwd = str(args.cwd).trim();
+  const cwd = rawCwd && !/^[./\\]+$/.test(rawCwd) ? normalizeProjectPath(rawCwd) : undefined;
+  const dir = commandDir(command, cwd);
+  const about: CommandContext = {
+    kind: ctx.ws.kind,
+    pkg: parsePackage(await ctx.ws.readFile(`${dir}package.json`).catch(() => null)),
+  };
+  const refusal = refuseCommand(command, about);
+  if (refusal) return { result: `Not run. ${refusal}`, isError: true, display: "cannot run here" };
+
+  const label = command.replace(/\s+/g, " ").slice(0, 60);
+  const run = { cwd, env: AGENT_ENV };
+
+  // A dev server asked for in the foreground is a dev server all the same.
+  if (args.run_in_background || staysUp(command, about.pkg)) {
+    const already = ctx.shells.running(command);
+    if (already) {
+      return {
+        result: `This is already running as ${already.id}${already.ports?.length ? ` on port ${already.ports.join(", ")}` : ""}. It picks up file changes by itself. To restart it, stop it with kill_shell first.`,
+        display: `${already.id} already running`,
+      };
+    }
+    const info = await ctx.shells.start(command, run);
+    // Long enough to see it come up, or fall over.
+    await ctx.shells.waitFor(info.id, 10_000, /localhost:\d+|127\.0\.0\.1:\d+|\bready\b|listening|compiled|\berror\b/i);
+    const now = ctx.shells.read(info.id)!;
+    const out = clipOutput(now.output, MAX_EXEC_FAILURE);
+    if (now.info.status !== "running") {
+      const hint = failureHint(now.output, about, await isInstalled(ctx.ws, dir));
+      return {
+        result: `${out || "(no output)"}\n\n[it ended at once, exit code ${now.info.exitCode ?? "unknown"}]${hint ? `\n${hint}` : ""}`,
+        isError: now.info.exitCode !== 0,
+        display: `${label} → exit ${now.info.exitCode ?? "?"}`,
+      };
+    }
+    const port = now.info.ports?.[0];
+    return {
+      result:
+        `Running in the background as ${info.id}${port ? `; its server is up on port ${port} and shows in the preview` : ""}. ` +
+        `Read more of its output with bash_output, stop it with kill_shell.${out ? `\n\nSo far:\n${out}` : ""}`,
+      display: `${label} → ${info.id}`,
+    };
+  }
+
+  const timeoutMs = Math.min(MAX_TIMEOUT, Math.max(1_000, Number(args.timeout_ms) || ctx.timeoutMs || DEFAULT_TIMEOUT));
+  const res = await ctx.shells.run(command, { ...run, timeoutMs });
+
+  if (res.moved) {
+    const why =
+      res.moved === "server"
+        ? `Its server is up on port ${res.info.ports?.join(", ")} and shows in the preview, so it was left running in the background as ${res.info.id}.`
+        : res.moved === "user"
+          ? `The user moved it to the background as ${res.info.id}. Carry on without waiting for it.`
+          : `Still running after ${Math.round(timeoutMs / 1000)}s, so it was moved to the background as ${res.info.id}. It has not been stopped: check it with bash_output (wait_seconds waits for it to finish), or stop it with kill_shell.`;
+    return { result: `${clipOutput(res.output, MAX_EXEC_FAILURE) || "(no output yet)"}\n\n[${why}]`, display: `${label} → ${res.info.id}` };
+  }
+  if (res.question) {
+    return {
+      result:
+        `${clipOutput(res.output, MAX_EXEC_FAILURE)}\n\n[Stopped: it was waiting for an answer to "${res.question}", and nobody can type one here. ` +
+        `Run it again with flags that answer it, for example --yes or --template react-ts, or write the files yourself.]`,
+      isError: true,
+      display: `${label} → asked a question`,
+    };
+  }
+  if (res.interrupted) return { result: "Stopped by the user before it finished.", isError: true, display: `${label} → stopped` };
+
+  const code = res.code ?? 1;
+  const failed = code !== 0;
+  const max = failed ? MAX_EXEC_FAILURE : MAX_EXEC_OUTPUT;
+  const kept = res.output.length > max ? ctx.shells.keep(command, res.output, code) : null;
+  const did = commandChanges(res.changed, record);
+  const hint = failed ? failureHint(res.output, about, await isInstalled(ctx.ws, dir)) : null;
+  return {
+    result:
+      `${clipOutput(res.output, max, kept ? `bash_output with shell_id "${kept.id}" and a filter searches all of it` : undefined) || "(no output)"}` +
+      `\n\n[exit code ${code}]${did.line}${hint ? `\n${hint}` : ""}`,
+    isError: failed,
+    display: `${label} → exit ${code}`,
+    changes: did.changes,
+    touched: did.touched,
+  };
+}
+
+async function bashOutput(args: Record<string, unknown>, ctx: CodeToolContext): Promise<ToolExecution> {
+  const id = str(args.shell_id);
+  let filter: RegExp | undefined;
+  if (args.filter) {
+    try {
+      filter = new RegExp(str(args.filter), "i");
+    } catch {
+      return { result: "filter is not a valid regular expression.", isError: true };
+    }
+  }
+  const wait = Math.min(MAX_WAIT_MS, Math.max(0, Number(args.wait_seconds) || 0) * 1_000);
+  if (wait) await ctx.shells.waitFor(id, wait, filter);
+  const r = ctx.shells.read(id, filter);
+  if (!r) {
+    const known = ctx.shells.list().map((s) => s.id).join(", ") || "none";
+    return { result: `No background shell ${id || "with that id"}. Running or finished: ${known}.`, isError: true };
+  }
+  const state =
+    r.info.status === "running" ? "still running" : r.info.status === "killed" ? "killed" : `exited with code ${r.info.exitCode}`;
+  const none = filter ? "(no line matches)" : "(no new output)";
+  return {
+    result: `${r.skipped ? "(earlier output was dropped)\n" : ""}${clipOutput(r.output, MAX_EXEC_OUTPUT) || none}\n\n[${id} ${state}]`,
+    display: `${id} · ${state}`,
+  };
 }
 
 async function grep(args: Record<string, unknown>, ctx: CodeToolContext): Promise<ToolExecution> {

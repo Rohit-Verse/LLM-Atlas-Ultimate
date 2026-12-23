@@ -11,14 +11,20 @@
  * thinking and tool calls; give a build that produced nothing one prose-only
  * retry; reconcile citations against the sources actually retrieved; and settle
  * the reply, however the turn ended.
+ *
+ * A request that fails is made again, or made to another model, from inside the
+ * loop (`lib/agent-core/recovery.ts`), so everything the turn had already done
+ * is kept.
  */
+import { roomFor, summarise } from "@/lib/agent-core/compact";
+import { createRecovery, failureReason } from "@/lib/agent-core/recovery";
 import type { MessagePart } from "@/lib/agent-core/types";
 import { getModelById } from "@/lib/catalog";
 import { messageCostUsd } from "@/lib/chat/cost";
 import { outputBudget, RESUME_INSTRUCTION, shouldContinue, stitch } from "@/lib/chat/continuation";
 import { recoveryNote, recoveryOutcome } from "@/lib/chat/message-state";
 import { settleParts, snapshotParts } from "@/lib/chat/parts";
-import { callSignature, classifyRound } from "@/lib/chat/progress";
+import { classifyCall, classifyRound } from "@/lib/chat/progress";
 import {
   filesFromProse,
   proseFallbackNote,
@@ -37,8 +43,9 @@ import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import { reconcileCitations, groundingWarning } from "@/lib/research/citations";
 import { SSEHttpError } from "@/lib/sse-client";
 import { isBookkeepingTool, isConcurrencySafeTool } from "@/lib/tools/spec";
+import { createBuildFinishCheck } from "./finish";
 import type { PreparedTurn } from "./prepare-turn";
-import { planRetry, sleep, MAX_TURN_ATTEMPTS, type TurnFailure } from "./retry";
+import type { TurnFailure } from "./retry";
 import type { RunClock, RunMeters } from "./run-store";
 import type { ChatPost, ChatToolRunner } from "./tool-runner";
 
@@ -56,9 +63,9 @@ export interface TurnCallbacks {
   /** The route wants a key the user has not given. */
   onKeyRequired: () => void;
   /** The route refused tools; remembered so the next turn skips the attempt. */
-  onToolsUnsupported: () => void;
+  onToolsUnsupported: (modelId: string) => void;
   /** The route took its tools through the prompt; remembered likewise. */
-  onToolsViaText: () => void;
+  onToolsViaText: (modelId: string) => void;
   onWorkspaceChanged: () => void;
   /** The answer's citations did not hold up against its sources. */
   onWarning: (warning: string) => void;
@@ -87,6 +94,10 @@ export interface RunChatTurnOptions {
    * reads as one answer rather than two.
    */
   continueFrom?: string;
+  /** Models the turn may move to when its own cannot answer, best first. */
+  fallbackModels?: (modelId: string) => readonly string[];
+  /** For tests: no jitter, no real waiting. */
+  wait?: { random?: () => number; sleep?: (ms: number, signal: AbortSignal) => Promise<void> };
 }
 
 /** How a turn ended, for the caller deciding whether to try again. */
@@ -125,7 +136,7 @@ export const INTERRUPTED_INSTRUCTION =
   "a code fence that is already open, and do not add any preamble or apology.";
 
 export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
-  const { asstId, modelId, conversationId, ctrl, sink, post, resumeCount, callbacks: cb } = o;
+  const { modelId, conversationId, ctrl, sink, post, resumeCount, callbacks: cb } = o;
   const { buildMode, buildStores, budget, routerMessages, toolProtocol, offeredDefs, sources } =
     o.turn;
   const reasoningParam = o.turn.reasoningEffort;
@@ -174,6 +185,28 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     }
   };
   sink.patch({ streamState: "streaming" });
+  const nameOf = (id: string) => getModelById(id)?.name ?? id;
+  /** Which model to ask, and what to do when it does not answer. */
+  const model = createRecovery({
+    modelId,
+    signal: ctrl.signal,
+    fallbacks: () => o.fallbackModels?.(modelId) ?? [],
+    onWait: ({ delayMs, attempt, failure: f }) =>
+      cb.onMeters((m) => ({
+        ...m,
+        retry: { attempt: attempt + 1, until: Date.now() + delayMs, reason: failureReason(f) },
+      })),
+    onSwitch: ({ from, to, failure: f }) =>
+      sink.patch({
+        model: to,
+        recoveryNote: `${nameOf(from)} could not carry on: ${failureReason(f)}. ${nameOf(to)} took over.`,
+      }),
+    ...o.wait,
+  });
+  const spec = () => getModelById(model.modelId);
+  /** Something was written, moved or ticked off in this turn. */
+  let changed = false;
+  const finishCheck = createBuildFinishCheck();
   // Saved before the first token, not after it. A slow route can sit silent
   // for half a minute, and a reload in that window used to leave a question
   // with no trace that it had ever been asked of anything.
@@ -212,19 +245,57 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
       {
         stream: (messages, toolDefs) =>
           post({
-              modelId,
+              modelId: model.modelId,
               messages,
               reasoningEffort: reasoningParam,
               // Chat used to send no budget at all, so every turn ran at
               // whatever the route defaulted to — under half a landing page on
               // many of them, and the truncation was invisible.
-              maxTokens: outputBudget(
-                getModelById(modelId)?.maxOutput,
-                budget.limits.outputCeiling,
-              ),
+              maxTokens: outputBudget(spec()?.maxOutput, budget.limits.outputCeiling),
               ...(toolDefs ? { tools: toolDefs } : {}),
-              ...(toolDefs && toolProtocol ? { toolProtocol } : {}),
+              // Learned about the model the turn started on, not any other.
+              ...(toolDefs && toolProtocol && model.modelId === modelId ? { toolProtocol } : {}),
             }),
+        recover: model.recover,
+        // A model that says what it will do next and stops is asked to do it.
+        maxNudges: 2,
+        didChange: (name, args, result) => {
+          const did =
+            !result.isError &&
+            classifyCall({ id: "", name, arguments: args, result: result.content }) === "productive";
+          if (did) changed = true;
+          return did;
+        },
+        beforeFinish: buildMode
+          ? async ({ content }) =>
+              finishCheck(content, {
+                changed,
+                tasks: conversationId ? (await workspaceSnapshot(conversationId).catch(() => null))?.tasks ?? [] : [],
+              })
+          : undefined,
+        compact: (older) =>
+          summarise(older, {
+            maxChars: Math.floor(roomFor(spec()) * 0.7),
+            ask: async (system, user) => {
+              let text = "";
+              for await (const ev of post({
+                modelId: model.modelId,
+                messages: [
+                  { role: "system", content: system },
+                  { role: "user", content: user },
+                ],
+                maxTokens: 4_000,
+              })) {
+                if (ev.type === "delta") text += ev.text;
+                else if (ev.type === "usage") {
+                  budget.chargeUsd(messageCostUsd(model.modelId, ev.promptTokens, ev.completionTokens));
+                } else if (ev.type === "error") throw new Error(ev.message);
+              }
+              return text;
+            },
+          }),
+        compactAtChars: () => roomFor(spec()),
+        signal: ctrl.signal,
         runTool: o.runTool,
         toolDefs: toolsEnabled ? offeredDefs : [],
         maxRounds: budget.limits.maxRounds,
@@ -241,7 +312,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
             // had every right to still remember, which it then re-read until
             // the loop detector killed the build.
             (convo, boundary) =>
-              trimToolTranscript(convo, boundary, trimPolicyFor(getModelById(modelId)))
+              trimToolTranscript(convo, boundary, trimPolicyFor(spec()))
           : undefined,
         parts: liveParts,
         // Three searches in one reply used to run one after another. Only
@@ -256,6 +327,9 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // the text, so it needs its own nudge to reach the screen.
         onEvent: (ev) => {
           if (ev.type === "tool_start" || ev.type === "tool_result") schedule();
+          else if (ev.type === "round_start") {
+            cb.onMeters((m) => (m.retry ? { ...m, retry: undefined } : m));
+          }
         },
         onText: (t) => {
           acc = prefix ? stitch(prefix, t) : t;
@@ -278,7 +352,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // A routed alias (Auto) is answered by a real model. Recorded on the
         // message so the label and the cost belong to whoever did the work.
         onMeta: (meta) => {
-          if (meta.model && meta.model !== modelId) sink.patch({ model: meta.model });
+          if (meta.model && meta.model !== model.modelId) sink.patch({ model: meta.model });
         },
         onSources: (s) => sink.patch({ sources: s }),
         onUsage: (u) => {
@@ -286,7 +360,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           // ceiling should stop a turn that has actually cost that much, not
           // one predicted to.
           const spent = messageCostUsd(
-            modelId,
+            model.modelId,
             u.promptTokens,
             u.completionTokens,
             u.imageTokens,
@@ -309,7 +383,6 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         onRoundComplete: (calls) => {
           if (calls.length && calls.every((c) => isBookkeepingTool(c.name))) return;
           budget.completeRound(classifyRound(calls));
-          budget.noteCalls(calls.map(callSignature));
           cb.onMeters((s) => ({
             ...s,
             rounds: budget.roundsUsed,
@@ -326,13 +399,13 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // does not pay for the same downgrade round trip.
         onCapability: (capability) => {
           if (capability !== "tools") return;
-          cb.onToolsUnsupported();
+          cb.onToolsUnsupported(model.modelId);
           sink.patch({ capabilityNote: TOOL_DOWNGRADE_NOTE });
         },
         // The route took its tools through the prompt. Nothing to tell the
         // user — the tools worked — but worth remembering, so the next round
         // skips the native attempt this route is known to reject.
-        onToolProtocol: () => cb.onToolsViaText(),
+        onToolProtocol: () => cb.onToolsViaText(model.modelId),
         onError: (e) => {
           errored = true;
           errorCode = e.code;
@@ -410,7 +483,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         let segment = "";
         let finish: string | undefined;
         for await (const ev of post({
-            modelId,
+            modelId: model.modelId,
             messages: [
               ...(routerMessages as LoopMessage[]),
               { role: "user", content: PROSE_FALLBACK_INSTRUCTION },
@@ -422,7 +495,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
                 : []),
             ],
             reasoningEffort: reasoningParam,
-            maxTokens: outputBudget(getModelById(modelId)?.maxOutput, budget.limits.outputCeiling),
+            maxTokens: outputBudget(spec()?.maxOutput, budget.limits.outputCeiling),
           })) {
           if (ev.type === "delta") {
             segment += ev.text;
@@ -430,7 +503,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
             acc = text;
             schedule();
           } else if (ev.type === "usage") {
-            const spent = messageCostUsd(modelId, ev.promptTokens, ev.completionTokens);
+            const spent = messageCostUsd(model.modelId, ev.promptTokens, ev.completionTokens);
             if (spent) budget.chargeUsd(spent);
           } else if (ev.type === "done") {
             finish = ev.finishReason;
@@ -503,6 +576,8 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           "The provider stopped sending mid-answer, so this turn produced nothing. " +
           "The plan and workspace are saved — ask again to continue from here. " +
           "A smaller model in the same family will answer far faster if this keeps happening.";
+      } else if (outcome.empty && !finalText.trim() && !outcome.toolCalls.length && !outcome.images.length) {
+        finalText = `${nameOf(model.modelId)} ended without an answer. Try again, or pick another model.`;
       }
 
       sink.patch({
@@ -514,7 +589,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // goal the workspace already knew, so the model redid finished work.
         // `components/chat/budget-stop.tsx` turns it into a control.
         ...(outcome.stoppedBy
-          ? { stoppedBy: outcome.stoppedBy, stopReason: outcome.stopReason }
+          ? { stoppedBy: outcome.stoppedBy, stopReason: outcome.stopReason === "loop" ? "looping" : outcome.stopReason }
           : {}),
         ...(resumeCount ? { resumeCount } : {}),
         reasoning: reasoning || undefined,
@@ -553,6 +628,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     // produced rather than what was permitted.
     cb.onMeters((s) => ({
       ...s,
+      retry: undefined,
       rounds: budget.roundsUsed,
       spentUsd: budget.spentUsd,
       summary: summarizeRun(tools, budget.elapsedMs, budget.spentUsd) || undefined,
@@ -573,50 +649,4 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     tools.length > 0 ||
     liveParts.some((p) => p.type === "tool");
   return { tools, failure: errored ? failure : undefined, produced };
-}
-
-/**
- * `runChatTurn`, tried again after a short wait when the failure was transient
- * and nothing had reached the screen. See `retry.ts` for the rules.
- *
- * The same budget, controller and sink carry across attempts, so a retried turn
- * is still one turn: one bubble, one spend ceiling, one Stop.
- */
-export async function runChatTurnWithRetry(
-  o: RunChatTurnOptions,
-  retry: {
-    /** A wait is starting; `until` is when the next attempt begins. */
-    onRetry?: (attempt: number, max: number, until: number) => void;
-    maxAttempts?: number;
-    random?: () => number;
-  } = {},
-): Promise<TurnResult> {
-  const max = retry.maxAttempts ?? MAX_TURN_ATTEMPTS;
-  for (let attempt = 1; ; attempt++) {
-    const result = await runChatTurn(o);
-    const plan = planRetry(
-      { failure: result.failure, produced: result.produced, aborted: o.ctrl.signal.aborted },
-      attempt,
-      max,
-      retry.random,
-    );
-    if (!plan.retry) return result;
-    // Not red while waiting: the error is not the outcome yet.
-    o.sink.patch({ content: o.continueFrom ?? "", error: undefined, streamState: "streaming" });
-    retry.onRetry?.(attempt + 1, max, Date.now() + plan.delayMs);
-    try {
-      await sleep(plan.delayMs, o.ctrl.signal);
-    } catch {
-      // Stopped during the wait: the last failure is the honest outcome.
-      o.sink.patch({
-        content: result.failure?.message ?? "",
-        error: true,
-        streamState: undefined,
-      });
-      await o.sink.persist();
-      return result;
-    } finally {
-      retry.onRetry?.(0, max, 0);
-    }
-  }
 }

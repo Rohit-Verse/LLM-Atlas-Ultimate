@@ -81,6 +81,13 @@ function revalidate(): void {
   fetchProviders();
 }
 
+/** The same answer outside React, for code that runs a turn rather than renders one. */
+export async function loadProviders(): Promise<ProvidersInfo> {
+  load();
+  if (!cached && inflight) await inflight;
+  return cached ?? { ...IDLE, loading: false };
+}
+
 /** Fetches which inference providers are configured (keys live server-side). */
 export function useProviders(): ProvidersInfo {
   // Always starts at `loading: true`, even on a warm cache, so the first render

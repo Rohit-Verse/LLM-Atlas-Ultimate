@@ -11,9 +11,8 @@ import {
 } from "./transcript-trim";
 import { measureHealth } from "./health";
 import { KEEP_RECENT, keepRecentFor, MAX_KEEP_RECENT, planCompaction } from "./compact";
-import { BUILD_LIMITS, limitsFor, MAX_BUILD_ROUNDS, roundsFor } from "./build-budget";
+import { limitsFor } from "./build-budget";
 import { outputBudget } from "./continuation";
-import { callSignature, isLooping } from "./progress";
 import type { ChatMessage } from "./types";
 
 /**
@@ -165,23 +164,11 @@ describe("GAP 1: the trim budget follows the model's window", () => {
 });
 
 /**
- * The failure chain this whole file exists for.
- *
- * Trimming by age stubbed a file read at round four. The agent, needing it
- * again, re-read it. `callSignature` is stable, so the third identical read
- * tripped `isLooping`, `BuildBudget` stopped with "looping", and a build that
- * was going well died — on a model using 2% of its context window.
+ * The failure chain this whole file exists for: a file read at round four was
+ * stubbed by age, the agent read it again, and the repeat ended a build that
+ * was going well, on a model using 2% of its context window.
  */
 describe("the build used to die of it", () => {
-  const read = (path: string) =>
-    callSignature({ id: "x", name: "workspace", arguments: JSON.stringify({ command: "view", path }) });
-
-  it("three forced re-reads of one file is a loop stop", () => {
-    expect(isLooping([read("/workspace/a.ts"), read("/workspace/a.ts"), read("/workspace/a.ts")])).toBe(
-      true,
-    );
-  });
-
   it("and the agent no longer has to re-read anything", () => {
     const convo = transcript(12, 8_000);
     const trimmed = trimToolTranscript(convo, BOUNDARY, trimPolicyFor(ultra()));
@@ -228,29 +215,10 @@ describe("GAP 2: the keep window follows the model too", () => {
   });
 });
 
-/**
- * GAP 3 — the round cap did not know the window either.
- *
- * With the window no longer the binding constraint, twenty rounds became the
- * first thing to stop a build that had room to finish.
- */
-describe("GAP 3: the round cap follows the model", () => {
-  it("gives a 1M model more rounds than a 128k one", () => {
-    expect(roundsFor(128_000)).toBe(BUILD_LIMITS.maxRounds);
-    expect(roundsFor(ultra().contextWindow)).toBe(MAX_BUILD_ROUNDS);
-    expect(roundsFor(ultra().contextWindow)).toBeGreaterThan(roundsFor(128_000));
-  });
-
-  it("never gives fewer rounds than before, whatever the window", () => {
-    for (const w of [0, 1_000, 8_000, 128_000, 1_000_000]) {
-      expect(roundsFor(w)).toBeGreaterThanOrEqual(BUILD_LIMITS.maxRounds);
-    }
-    expect(roundsFor(undefined)).toBe(BUILD_LIMITS.maxRounds);
-  });
-
+describe("GAP 3: neither rounds nor output stop a build that has room", () => {
   // Rounds cost money whatever the window is. `maxUsd` stays the real ceiling.
-  it("is bounded, so only the budget can run away", () => {
-    expect(roundsFor(100_000_000)).toBe(MAX_BUILD_ROUNDS);
+  it("leaves money as the limit that binds", () => {
+    expect(limitsFor(true).maxRounds).toBeGreaterThanOrEqual(100);
     expect(limitsFor(true).maxUsd).toBe(2);
   });
 

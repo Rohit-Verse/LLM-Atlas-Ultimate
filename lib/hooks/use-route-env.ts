@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import type { RouteEnv } from "@/lib/catalog/availability";
-import { useProviders } from "./use-providers";
+import { loadProviders, useProviders } from "./use-providers";
 import { useKeysStore } from "@/lib/store/keys-store";
 
 // The client half of the availability contract.
@@ -18,6 +18,17 @@ import { useKeysStore } from "@/lib/store/keys-store";
 // "not known yet" and fall back to `intrinsicAccess` for labelling rather than
 // guessing — claiming a model is free before we know which keys exist is the
 // exact mistake this whole design removes.
+
+/** The routing environment outside React, for the stores that run turns. */
+export async function getRouteEnv(): Promise<RouteEnv> {
+  const p = await loadProviders();
+  return {
+    configured: p.configured,
+    userKeys: useKeysStore.getState().keysPresent,
+    servePaid: p.servePaid,
+    freeCeilingPerM: p.freeCeilingPerM,
+  };
+}
 
 /**
  * The routing environment as the browser sees it, or `null` while loading.

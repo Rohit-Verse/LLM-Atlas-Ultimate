@@ -20,6 +20,8 @@
  * Pure.
  */
 
+import { needsAGlance, onlyLooks, splitCommands } from "../tools/commands";
+
 export type PermissionMode = "ask" | "acceptEdits" | "plan" | "auto";
 
 export const PERMISSION_MODES: { id: PermissionMode; label: string; hint: string }[] = [
@@ -43,6 +45,7 @@ const READ = new Set([
   "glob",
   "grep",
   "bash_output",
+  "kill_shell",
   "todo_write",
   "ask_user",
   "exit_plan_mode",
@@ -111,18 +114,49 @@ export function commandRule(command: string): string {
   return `bash(${head.join(" ")}:*)`;
 }
 
-/** The most specific command rule that matches, if any. */
-function bashRule(policy: ToolPolicy, rawArgs?: string): PolicyDecision | undefined {
-  const command = String(argsOf(rawArgs).command ?? "");
-  if (!command) return undefined;
+/** The rules an "always allow" adds for a line of several commands: one for each that does something. */
+export function commandRules(command: string): string[] {
+  const parts = splitCommands(command).filter((p) => !onlyLooks(p));
+  return [...new Set((parts.length ? parts : [command]).map(commandRule))];
+}
+
+/** Text the shell acts on that the words of a command do not show: substitution, redirection, variables. */
+const HIDES_MORE = /\$\(|`|[<>]|\$\{?\w/;
+
+/** What the command rules say about one simple command. The most specific rule wins. */
+function ruleFor(rules: [string, PolicyDecision][], command: string): PolicyDecision | undefined {
   let best: { len: number; d: PolicyDecision } | undefined;
-  for (const [rule, d] of Object.entries(policy)) {
-    if (!rule.startsWith("bash(") || !bashRuleMatches(rule, command)) continue;
-    // A deny always wins; otherwise the longer (more specific) rule.
-    if (d === "deny") return "deny";
-    if (!best || rule.length > best.len) best = { len: rule.length, d };
+  for (const [rule, d] of rules) {
+    if (bashRuleMatches(rule, command) && (!best || rule.length > best.len)) best = { len: rule.length, d };
   }
   return best?.d;
+}
+
+/**
+ * What the command rules say about a line. A deny on any part denies it. An
+ * allow has to cover every part: "always allow npm test" must not let
+ * `npm test && rm -rf src` through.
+ */
+function bashRule(policy: ToolPolicy, rawArgs?: string): PolicyDecision | undefined {
+  const command = String(argsOf(rawArgs).command ?? "").trim();
+  if (!command) return undefined;
+  const rules = Object.entries(policy).filter(([rule]) => rule.startsWith("bash("));
+  if (!rules.length) return undefined;
+  const parts = splitCommands(command);
+  if (rules.some(([rule, d]) => d === "deny" && [command, ...parts].some((p) => bashRuleMatches(rule, p)))) return "deny";
+  // Allowed word for word: whatever is in it, this is the line that was approved.
+  if (policy[`bash(${command.replace(/\s+/g, " ")})`] === "allow") return "allow";
+  const said = parts.filter((p) => !onlyLooks(p)).map((p) => ruleFor(rules, p));
+  if (said.includes("ask")) return "ask";
+  if (!said.length || said.includes(undefined)) return undefined;
+  return HIDES_MORE.test(command.replace(/2>&1|[12]?>\s*\/dev\/null/g, "")) ? undefined : "allow";
+}
+
+/** Files that change what runs later, or how: worth a look before they are written on a real computer. */
+const PROTECTED = /(^|\/)\.(git|husky|vscode|idea|ssh|aws)\/|(^|\/)\.(npmrc|yarnrc(\.yml)?|gitconfig|gitmodules|bashrc|zshrc|profile|bash_profile|envrc)$|(^|\/)\.github\/workflows\/|(^|\/)\.env(\.|$)/i;
+
+export function isProtectedPath(path: string): boolean {
+  return PROTECTED.test(path.replace(/\\/g, "/"));
 }
 
 /**
@@ -133,16 +167,21 @@ export function decide(
   mode: PermissionMode,
   name: string,
   policy: ToolPolicy = {},
-  opts: { taskReadOnly?: boolean; args?: string } = {},
+  /** `local`: the project is a folder on the user's own computer, where nothing is undone by a checkpoint. */
+  opts: { taskReadOnly?: boolean; args?: string; local?: boolean } = {},
 ): Verdict {
   const sub = name === "git" ? gitSub(opts.args) : "";
-  const kind = name === "git" ? (GIT_READ.has(sub) ? "read" : "exec") : callKind(name, opts);
+  // A command that only looks (`ls`, `cat`, `npm ls`) is a read like any other.
+  const looks = name === "bash" && onlyLooks(String(argsOf(opts.args).command ?? ""));
+  const kind = name === "git" ? (GIT_READ.has(sub) ? "read" : "exec") : looks ? "read" : callKind(name, opts);
   const override = (name === "bash" ? bashRule(policy, opts.args) : undefined) ?? policy[name];
   if (override === "deny") return "deny";
   if (mode === "plan" && kind !== "read") return "plan";
   // Publishing is never automatic: a push always asks, in every mode.
   if (name === "git" && sub === "push") return "ask";
+  if (opts.local && kind === "edit" && isProtectedPath(String(argsOf(opts.args).path ?? ""))) return "ask";
   if (override) return override;
+  if (opts.local && mode === "auto" && name === "bash" && needsAGlance(String(argsOf(opts.args).command ?? ""))) return "ask";
   if (kind === "read" || mode === "auto") return "allow";
   if (mode === "acceptEdits") return kind === "edit" ? "allow" : "ask";
   return "ask";
@@ -199,8 +238,10 @@ export const DEFAULT_HOOKS: Hook[] = [
     pattern: "\\.(test|spec)\\.[jt]sx?|(^|[\\\\/\"])test[s]?\\.js|_test\\.py|test_[^\"]*\\.py",
   },
   {
+    // Off unless asked for: it rejects the whole file, and ignoring a failure
+    // on purpose (a blocked localStorage) is ordinary code.
     id: "guard-empty-catch",
-    enabled: true,
+    enabled: false,
     event: "pre",
     toolMatch: "write_file|edit_file|multi_edit",
     pattern: "catch\\s*(\\\\n|\\s)*(\\([^)]*\\))?(\\\\n|\\s)*\\{(\\\\n|\\s)*\\}",
@@ -213,6 +254,12 @@ export const DEFAULT_HOOKS: Hook[] = [
     run: "npm test",
   },
 ];
+
+/** The empty-catch guard used to be on for everyone. Someone who changed it keeps it. */
+export function relaxEmptyCatch(hooks: Hook[]): Hook[] {
+  const now = DEFAULT_HOOKS.find((h) => h.id === "guard-empty-catch");
+  return hooks.map((h) => (h.id === "guard-empty-catch" && h.pattern === now?.pattern ? { ...h, enabled: false } : h));
+}
 
 /** Hooks saved before the tool rename keep working: `run_command` is now `bash`. */
 export function migrateHooks(hooks: Hook[]): Hook[] {

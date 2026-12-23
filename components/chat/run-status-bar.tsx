@@ -54,8 +54,7 @@ export function RunStatusBar({
         <span className="font-medium text-foreground/80">Couldn&rsquo;t reach the model</span>
         <span aria-hidden>·</span>
         <span className="tnum">
-          retrying{secs > 0 ? ` in ${secs}s` : "…"} (attempt {meters.retry.attempt} of{" "}
-          {meters.retry.max})
+          {meters.retry.reason}; trying again{secs > 0 ? ` in ${secs}s` : "…"}
         </span>
         <span className="ml-auto hidden sm:inline">
           <kbd className="rounded border border-border px-1 font-sans">Esc</kbd> to stop

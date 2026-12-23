@@ -350,9 +350,8 @@ export function Composer({
             <div className="mb-2 flex items-center gap-2 rounded-lg bg-accent/10 px-2.5 py-1.5 text-2xs text-accent">
               <Hammer className="size-3.5 shrink-0" />
               <span className="min-w-0">
-                Build mode for this turn — up to{" "}
-                <span className="tnum">{BUILD_LIMITS.maxRounds}</span> tool rounds, $
-                <span className="tnum">{BUILD_LIMITS.maxUsd.toFixed(2)}</span> ceiling.
+                Building: files, a plan and a preview. Stops at{" "}
+                <span className="tnum">${BUILD_LIMITS.maxUsd.toFixed(2)}</span> of paid use.
               </span>
               {onDeclineAutoBuild && (
                 <button

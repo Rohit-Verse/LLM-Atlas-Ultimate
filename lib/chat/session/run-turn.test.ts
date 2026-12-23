@@ -8,7 +8,6 @@ import { EMPTY_RUN_METERS, type RunMeters } from "./run-store";
 import {
   INTERRUPTED_INSTRUCTION,
   runChatTurn,
-  runChatTurnWithRetry,
   type TurnCallbacks,
   type TurnSink,
 } from "./run-turn";
@@ -223,6 +222,7 @@ describe("runChatTurn", () => {
   it("asks for a key when the route requires one, and shows the error", async () => {
     const turn = await preparedTurn();
     const post = () =>
+      // eslint-disable-next-line require-yield -- it fails before it says anything
       (async function* (): AsyncIterable<WireEvent> {
         throw new SSEHttpError(402, "Add a key to use this model.", "key_required");
       })();
@@ -272,65 +272,93 @@ describe("runChatTurn", () => {
   });
 });
 
-describe("runChatTurnWithRetry", () => {
-  const base = async (post: ReturnType<typeof scripted>["post"], s = recordingSink()) => ({
-    asstId: "a1",
-    modelId: MODEL,
-    conversationId: "c1",
-    turn: await preparedTurn(),
-    resumeCount: 0,
-    ctrl: new AbortController(),
-    post,
-    runTool: async () => ({ content: "" }),
-    trimTranscript: false,
-    sink: s.sink,
-    callbacks: callbacks().cb,
-  });
+describe("runChatTurn when a request fails", () => {
+  const base = async (post: ReturnType<typeof scripted>["post"], s = recordingSink(), over: Partial<PrepareTurnInput> = {}) => {
+    const c = callbacks();
+    return {
+      asstId: "a1",
+      modelId: MODEL,
+      conversationId: "c1",
+      turn: await preparedTurn(over),
+      resumeCount: 0,
+      ctrl: new AbortController(),
+      post,
+      runTool: async () => ({ content: "" }),
+      trimTranscript: false,
+      sink: s.sink,
+      callbacks: c.cb,
+      wait: { random: () => 0, sleep: async () => {} },
+    };
+  };
+  const ok = (text: string): WireEvent[] => [{ type: "delta", text }, { type: "done", finishReason: "stop" }];
 
-  it("tries again after a transient failure that showed nothing, in the same bubble", async () => {
-    const { post, bodies } = scripted(
-      [{ type: "error", message: "Upstream error", code: "upstream_error" }],
-      [
-        { type: "delta", text: "Second time lucky." },
-        { type: "done", finishReason: "stop" },
-      ],
-    );
+  it("asks again, in the same bubble, and never turns red on the way", async () => {
+    const { post, bodies } = scripted([{ type: "error", message: "Upstream error", code: "upstream_error" }], ok("Second time lucky."));
     const s = recordingSink();
-    const waits: number[] = [];
-    const result = await runChatTurnWithRetry(await base(post, s), {
-      onRetry: (attempt, _max, until) => {
-        if (attempt) waits.push(attempt);
-        void until;
-      },
-      random: () => 0,
-      // Keep the test fast: one retry, and a real (short) backoff is fine.
-    });
+    const result = await runChatTurn(await base(post, s));
     expect(bodies).toHaveLength(2);
-    expect(waits).toEqual([2]);
     expect(result.failure).toBeUndefined();
     expect(s.node().content).toBe("Second time lucky.");
+    expect(s.patches.some((p) => p.error)).toBe(false);
+  });
+
+  it("keeps the tools it had run when the failure comes later", async () => {
+    const { post, bodies } = scripted(
+      [{ type: "tool_call", id: "t1", name: "web_search", arguments: '{"search_query":"x"}' }, { type: "done" }],
+      [{ type: "error", message: "Overloaded", code: "overloaded" }],
+      ok("Answer."),
+    );
+    const runTool = vi.fn(async () => ({ content: "found" }));
+    const s = recordingSink();
+    await runChatTurn({ ...(await base(post, s)), runTool });
+    expect(runTool).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(bodies[2].messages)).toContain("found");
+    expect(s.node().content).toBe("Answer.");
+  });
+
+  it("moves to another model, puts its name on the reply and says why", async () => {
+    const { post, bodies } = scripted([{ type: "error", message: "This model was retired", code: "not_found" }], ok("Hello."));
+    const s = recordingSink();
+    await runChatTurn({ ...(await base(post, s)), fallbackModels: () => ["glm-5-3-flash"] });
+    expect(bodies.map((b) => b.modelId)).toEqual([MODEL, "glm-5-3-flash"]);
+    expect(s.node().model).toBe("glm-5-3-flash");
+    expect(s.node().recoveryNote).toContain("took over");
     expect(s.node().error).toBeFalsy();
-  }, 10_000);
+  });
 
   it("does not retry a failure that will repeat", async () => {
-    const { post, bodies } = scripted([
-      { type: "error", message: "Add a key", code: "key_required" },
-    ]);
+    const { post, bodies } = scripted([{ type: "error", message: "Add a key", code: "key_required" }]);
     const s = recordingSink();
-    const result = await runChatTurnWithRetry(await base(post, s));
+    const result = await runChatTurn(await base(post, s));
     expect(bodies).toHaveLength(1);
     expect(result.failure?.code).toBe("key_required");
     expect(s.node().error).toBe(true);
   });
 
-  it("leaves the error in place when stopped during the wait", async () => {
+  it("asks a model that stopped at a promise to keep it", async () => {
+    const { post, bodies } = scripted(ok("Let me search for that."), ok("The answer is 4."));
+    const s = recordingSink();
+    await runChatTurn(await base(post, s));
+    expect(bodies).toHaveLength(2);
+    expect(s.node().content).toBe("The answer is 4.");
+  });
+
+  it("stops during a wait without an error the user did not cause", async () => {
     const { post } = scripted([{ type: "error", message: "Rate limited", code: "rate_limited" }]);
     const s = recordingSink();
     const o = await base(post, s);
-    const result = await runChatTurnWithRetry(o, { onRetry: (a) => a && o.ctrl.abort() });
-    expect(result.failure?.code).toBe("rate_limited");
-    expect(s.node().content).toBe("Rate limited");
-    expect(s.node().error).toBe(true);
+    await runChatTurn({
+      ...o,
+      wait: {
+        random: () => 0,
+        sleep: async () => {
+          o.ctrl.abort();
+          throw new DOMException("Aborted", "AbortError");
+        },
+      },
+    });
+    expect(s.node().error).toBeFalsy();
+    expect(s.node().streamState).toBeUndefined();
   });
 });
 

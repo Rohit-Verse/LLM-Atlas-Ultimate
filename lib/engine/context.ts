@@ -28,7 +28,7 @@ export interface CompactOptions {
   keepLastTurns?: number;
   /** Older tool results truncated to this many chars. */
   maxToolResultChars?: number;
-  /** Older user/assistant prose truncated to this many chars. */
+  /** Older assistant prose truncated to this many chars. */
   maxContentChars?: number;
   /** Terse fact block (plan state, decisions) prepended as a system message. */
   factBlock?: string;
@@ -56,7 +56,8 @@ export function compactHistory(history: RouterMsg[], opts: CompactOptions = {}):
     if (m.role === "tool" && m.content.length > maxToolResultChars) {
       return { ...m, content: `${m.content.slice(0, maxToolResultChars)}\n${REF_NOTE(m.name)}` };
     }
-    if ((m.role === "user" || m.role === "assistant") && m.content.length > maxContentChars) {
+    // Never the user's own words: cutting those is how an agent forgets what it was asked.
+    if (m.role === "assistant" && m.content.length > maxContentChars) {
       return { ...m, content: `${m.content.slice(0, maxContentChars)}\n[…compacted]` };
     }
     return m;

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LoopMessage, WireEvent } from "@/lib/agent-core/loop";
 import { BUILTIN_ROLES } from "@/lib/engine/orchestrator";
 import { createMemoryWorkspace, type Workspace } from "../workspace";
+import { SeenFiles } from "../tools";
 import { ShellManager } from "../tools/shells";
 import { runCodeTurn, type CodeEvent, type CodeTurnOptions, type CodeTurnPorts } from "./turn";
 import type { PermissionMode } from "./permissions";
@@ -37,9 +38,10 @@ const say = (text: string): WireEvent[] => [{ type: "delta", text }, { type: "do
 /** A memory workspace whose shell runs `npm test` by checking a file. */
 function shellWorkspace(files: Record<string, string>, test: (ws: Workspace) => Promise<boolean>): Workspace {
   const ws = createMemoryWorkspace(files);
-  ws.exec = async (cmd) => {
-    if (cmd === "npm test") return (await test(ws)) ? { code: 0, output: "ok" } : { code: 1, output: "AssertionError: expected 3, got 2\n    at test.js:4:1" };
-    return { code: 0, output: "" };
+  ws.spawn = async (cmd, onChunk) => {
+    const pass = cmd !== "npm test" || (await test(ws));
+    if (cmd === "npm test") onChunk(pass ? "ok" : "AssertionError: expected 3, got 2\n    at test.js:4:1");
+    return { exit: Promise.resolve(pass ? 0 : 1), kill() {} };
   };
   return ws;
 }
@@ -61,7 +63,7 @@ function setup(
     stream: (model, messages) => s.stream(model, messages),
     ws,
     shells: new ShellManager(() => ws),
-    seen: new Set(),
+    seen: new SeenFiles(),
     memoryShown: new Set(),
     costOf: (_m, p = 0, c = 0) => (p + c) / 1_000_000,
     uid: () => `u${++n}`,
@@ -132,9 +134,113 @@ describe("runCodeTurn", () => {
 
   it("says unverified when the project has no checks", async () => {
     const ws = createMemoryWorkspace({});
-    const t = setup(ws, [[call("c1", "write_file", { path: "a.txt", content: "hi" }), { type: "done" }], say("Wrote it.")]);
+    const t = setup(ws, [[call("c1", "write_file", { path: "a.js", content: "let a = 1;" }), { type: "done" }], say("Wrote it.")]);
     const r = await t.run();
     expect(r.report.verification).toBe("unverified");
+  });
+
+  it("does not run checks over a change to the notes", async () => {
+    let ran = 0;
+    const ws = shellWorkspace({ "package.json": PKG }, async () => (ran++, true));
+    const t = setup(ws, [[call("c1", "write_file", { path: "NOTES.md", content: "hi" }), { type: "done" }], say("Wrote it.")]);
+    const r = await t.run();
+    expect(r.report.verification).toBe("skipped");
+    expect(ran).toBe(0);
+  });
+
+  it("does not run a check again that the agent ran after its last change", async () => {
+    let ran = 0;
+    const ws = shellWorkspace({ "package.json": PKG }, async () => (ran++, true));
+    const t = setup(ws, [
+      [call("c1", "write_file", { path: "a.js", content: "let a = 1;" }), { type: "done" }],
+      [call("c2", "bash", { command: "npm test" }), { type: "done" }],
+      say("Done, tests pass."),
+    ]);
+    const r = await t.run();
+    expect(r.report.verification).toBe("passed");
+    expect(ran).toBe(1);
+  });
+
+  it("moves to another model when its own is down, and says so", async () => {
+    const ws = createMemoryWorkspace({});
+    const t = setup(
+      ws,
+      [
+        (_m, model) => (model === "main-model" ? [{ type: "error", message: "gone", status: 410 } as WireEvent] : say("Answered.")),
+        say("Answered."),
+      ],
+      {},
+      { fallbackModels: () => ["second-model"] },
+    );
+    const r = await t.run();
+    expect(r.ok).toBe(true);
+    expect(r.report.modelId).toBe("second-model");
+    expect(t.events.find((e) => e.type === "model")).toMatchObject({ from: "main-model", to: "second-model" });
+  });
+
+  it("always closes the row it opened, even when the model fails", async () => {
+    const t = setup(createMemoryWorkspace({}), [[{ type: "error", message: "no", code: "unauthorized" } as WireEvent]]);
+    const r = await t.run();
+    expect(r.ok).toBe(false);
+    expect(t.events.filter((e) => e.type === "assistant_start")).toHaveLength(1);
+    expect(t.events.filter((e) => e.type === "assistant_done")).toHaveLength(1);
+  });
+
+  it("sends a model back once when it says it changed a file and did not", async () => {
+    const ws = createMemoryWorkspace({ "a.js": "let a = 1;\n" });
+    const t = setup(ws, [
+      say("I've updated a.js to use const."),
+      [call("c1", "read_file", { path: "a.js" }), { type: "done" }],
+      [call("c2", "edit_file", { path: "a.js", old_string: "let", new_string: "const" }), { type: "done" }],
+      say("Now a.js uses const."),
+    ]);
+    const r = await t.run();
+    expect(await ws.readFile("a.js")).toBe("const a = 1;\n");
+    expect(r.report.files).toEqual([{ path: "a.js", kind: "modified" }]);
+  });
+
+  it("remembers what it had done when it is stopped", async () => {
+    const ws = createMemoryWorkspace({ "a.js": "let a = 1;\n" });
+    const ctrl = new AbortController();
+    const t = setup(
+      ws,
+      [
+        [call("c1", "read_file", { path: "a.js" }), { type: "done" }],
+        () => {
+          ctrl.abort();
+          return say("too late");
+        },
+      ],
+      { signal: ctrl.signal },
+    );
+    const r = await t.run();
+    expect(r.ok).toBe(false);
+    expect(r.messages.some((m) => m.role === "tool" && String(m.content).includes("let a = 1;"))).toBe(true);
+    // Every call in the record has its answer, or the next request is refused.
+    const asked = r.messages.flatMap((m) => m.tool_calls?.map((c) => c.id) ?? []);
+    const answered = r.messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id);
+    expect(answered).toEqual(asked);
+    expect(r.messages[r.messages.length - 1].role).toBe("assistant");
+  });
+
+  it("puts a plan written as a message to the user", async () => {
+    const plan = `# Plan\n\n1. Read the store and find where the total is computed, then write a failing test for it.\n2. Change the reducer so that a removed item is subtracted once, not twice.\n3. Run the whole test suite and check the cart page in the preview by hand.\n\nNothing else needs to change.`;
+    let asked = "";
+    const ws = createMemoryWorkspace({});
+    const t = setup(
+      ws,
+      [say(plan), say(plan), [call("c1", "write_file", { path: "a.txt", content: "x" }), { type: "done" }], say("Done.")],
+      { initialMode: "plan" },
+      {
+        approvePlan: async (p) => {
+          asked = p;
+          return { approved: true, mode: "auto" };
+        },
+      },
+    );
+    await t.run();
+    expect(asked).toContain("1. Read the store");
+    expect(await ws.readFile("a.txt")).toBe("x");
   });
 
   it("refuses edits in plan mode until the plan is approved, then carries on", async () => {

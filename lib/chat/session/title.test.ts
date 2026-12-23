@@ -54,6 +54,7 @@ describe("generateTitle", () => {
   it("returns null on a route error or a thrown request", async () => {
     expect(await generateTitle(post([{ type: "error", message: "x" }]), "m", "q", "a")).toBeNull();
     const boom = () =>
+      // eslint-disable-next-line require-yield -- it fails before it says anything
       (async function* (): AsyncIterable<WireEvent> {
         throw new Error("network");
       })();

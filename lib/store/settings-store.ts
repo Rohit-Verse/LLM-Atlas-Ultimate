@@ -101,28 +101,12 @@ interface SettingsState {
    * Build mode: the workspace, the task ledger, and the budgets a long build
    * needs (§4, long-horizon builds).
    *
-   * A build turn raises the tool-round cap from 4 to 20 and the output budget
-   * from 16k to 32k, so a single ill-judged run can cost many times an ordinary
-   * turn. That is why this was a plain off-by-default switch — and why the
-   * ordinary experience of asking Atlas to build something end to end was four
-   * rounds, no filesystem, no plan, and an apology. The toggle was right and
-   * nobody found it.
-   *
-   * Three states now. `"auto"` is the default: `lib/chat/agentic.ts` decides from
-   * the shape of the request, and the composer says so before anything is spent
-   * — a one-time consent dialog the first time it fires, then a pre-flight strip
-   * naming the round cap and the dollar ceiling on every auto turn, with a way
-   * out that sticks for the conversation. Detection without that disclosure would
-   * just be spending the user's money quietly, which is worse than the bug.
+   * `"auto"` is the default: `lib/chat/agentic.ts` decides from the shape of the
+   * request, and the composer says so in a strip that names the spending
+   * ceiling and offers a way out that sticks for the conversation. It never
+   * stops to ask first: someone who asked for a page wants the page.
    */
   agenticMode: AgenticMode;
-  /**
-   * Whether the auto-build consent dialog has been shown.
-   *
-   * Once per browser, not per conversation. Re-gating every build request would
-   * recreate the friction the whole change exists to remove.
-   */
-  seenAutoBuild: boolean;
   /**
    * Resume automatically after a *round-cap* stop, this many times.
    *
@@ -236,7 +220,6 @@ export const useSettingsStore = create<SettingsState>()(
       github: false,
       planMode: false,
       agenticMode: "auto",
-      seenAutoBuild: false,
       autoContinueRounds: 0,
       // On: the interpreter loads only when a turn actually runs code.
       codeExecution: true,

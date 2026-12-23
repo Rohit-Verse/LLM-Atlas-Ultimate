@@ -1,7 +1,7 @@
 /**
  * Turning "I highlighted this bit" into something the patch tool can act on.
  *
- * `applyArtifactPatch` refuses anything that is not exact and unique, which is
+ * An edit has to match one place only (`lib/agent-core/edit-match.ts`), which is
  * the right contract — a silent partial apply to a document nobody re-reads is
  * worse than a refusal. But a raw selection almost never satisfies it: highlight
  * `class="btn"` on a page with six buttons and the patch is ambiguous;

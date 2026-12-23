@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import type { WorkspaceTask } from "@/lib/chat/workspace/types";
+import { createBuildFinishCheck } from "./finish";
+
+const task = (title: string, status: WorkspaceTask["status"]): WorkspaceTask => ({ id: title, conversationId: "c", title, status, order: 0 });
+
+describe("createBuildFinishCheck", () => {
+  it("questions a build that wrote nothing, once", () => {
+    const check = createBuildFinishCheck();
+    expect(check("I've created the landing page.", { changed: false, tasks: [] })).toContain("nothing was written");
+    expect(check("I've created the landing page.", { changed: false, tasks: [] })).toBeNull();
+  });
+
+  it("counts code in the reply, and a real write, as delivered", () => {
+    expect(createBuildFinishCheck()("I've created it:\n```html\n<p>\n```", { changed: false, tasks: [] })).toBeNull();
+    expect(createBuildFinishCheck()("I've created it.", { changed: true, tasks: [] })).toBeNull();
+  });
+
+  it("holds a build to its plan, but not to a step that is blocked", () => {
+    const tasks = [task("Hero", "done"), task("Pricing", "pending"), task("Payments", "blocked")];
+    const said = createBuildFinishCheck()("The page is ready.", { changed: true, tasks });
+    expect(said).toContain("- Pricing");
+    expect(said).not.toContain("Payments");
+  });
+});

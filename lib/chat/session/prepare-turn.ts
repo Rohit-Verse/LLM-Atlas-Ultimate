@@ -15,7 +15,7 @@ import { VOICE_PROMPT } from "@/lib/voice/speech-plan";
 import { getModelById } from "@/lib/catalog";
 import { applyFold, hasFoldedContext, type FoldSummary } from "@/lib/chat/compact";
 import { detectBuildIntent, resolveAgentic, type AgenticMode } from "@/lib/chat/agentic";
-import { BuildBudget, limitsFor, maxMsFor, roundsFor } from "@/lib/chat/build-budget";
+import { BuildBudget, limitsFor, maxMsFor } from "@/lib/chat/build-budget";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecRuntime } from "@/lib/chat/exec/runtime";
 import { recallMemories, type MemoryItem } from "@/lib/chat/memory";
@@ -338,15 +338,10 @@ export async function prepareTurn(
   );
   if (input.followUp) routerMessages.push({ role: "user", content: input.followUp });
 
-  // Rounds and clock both follow the model: a million-token model should not be
-  // stopped by a counter sized for a 128k one, and a 550B model can need nine
-  // minutes for one long answer.
-  const model = getModelById(modelId);
+  // The clock follows the model: a 550B model can need nine minutes for one
+  // long answer.
   const budget = new BuildBudget(
-    limitsFor(buildMode, {
-      ...(buildMode ? { maxRounds: roundsFor(model?.contextWindow) } : {}),
-      maxMs: maxMsFor(model, limitsFor(buildMode)),
-    }),
+    limitsFor(buildMode, { maxMs: maxMsFor(getModelById(modelId), limitsFor(buildMode)) }),
   );
 
   return {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { anchorSelection, MAX_GROW_STEPS, selectionEditPrompt } from "./artifact-select";
-import { applyArtifactPatch } from "./artifact-patch";
+import { applyEditTo } from "@/lib/agent-core/edit-match";
 
 const PAGE = [
   "<html>",
@@ -44,15 +44,16 @@ describe("anchorSelection", () => {
     expect(a.snippet).not.toContain("One");
   });
 
-  // The output has to satisfy `applyArtifactPatch`'s contract, which is the
+  // The output has to satisfy the edit tool's contract, which is the
   // whole reason this module exists.
   it("produces a snippet the patch tool accepts", () => {
     const [from, to] = at(PAGE, 'class="btn"', 1);
     const a = anchorSelection(PAGE, from, to);
-    const patched = applyArtifactPatch(PAGE, a.snippet, "    <button>Changed</button>");
-    expect(patched.ok).toBe(true);
-    expect(patched.code).toContain("Changed");
-    expect(patched.code).toContain("Two");
+    const patched = applyEditTo(PAGE, { old_string: a.snippet, new_string: "    <button>Changed</button>" }, "p");
+    if (!patched.ok) throw new Error(patched.error);
+    expect(patched.how).toBe("exact");
+    expect(patched.content).toContain("Changed");
+    expect(patched.content).toContain("Two");
   });
 
   it("grows past a duplicated line until the block is unique", () => {
@@ -60,7 +61,7 @@ describe("anchorSelection", () => {
     const [from, to] = at(source, "dup", 1);
     const a = anchorSelection(source, from, to);
     expect(a.ok).toBe(true);
-    expect(applyArtifactPatch(source, a.snippet, "x").ok).toBe(true);
+    expect(applyEditTo(source, { old_string: a.snippet, new_string: "x" }, "p").ok).toBe(true);
   });
 
   it("rejects an empty or whitespace-only selection", () => {

@@ -17,7 +17,6 @@ import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
 
 import { ApprovalDialog } from "@/components/chat/approval-dialog";
-import { AutoBuildDialog } from "@/components/chat/auto-build-dialog";
 import { ChatRailMount } from "@/components/chat/chat-rail-mount";
 import { HistoryRail } from "@/components/chat/history-rail";
 import { PlanPanel } from "@/components/chat/plan-panel";
@@ -915,7 +914,6 @@ export function ChatClient() {
         }}
       />
       <ApprovalDialog pending={ext.pendingApproval} onDecide={ext.decide} />
-      <AutoBuildDialog open={turns.consentOpen} onDecide={turns.decideAutoBuild} />
       <Toaster />
       {/* Portalled to the body: the page sits inside the route fade, whose
           opacity animation is a stacking context, so a z-50 overlay rendered

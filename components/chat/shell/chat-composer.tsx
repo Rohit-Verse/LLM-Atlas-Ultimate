@@ -80,14 +80,13 @@ export function ChatComposer(p: ChatComposerProps) {
         onTogglePlanMode={() => settings.toggle("planMode")}
         agenticMode={settings.agenticMode}
         onAgenticModeChange={(mode) => {
-          settings.set({ agenticMode: mode, seenAutoBuild: true });
+          settings.set({ agenticMode: mode });
           p.onModeDecided();
         }}
         onModeChange={(mode) => {
           settings.set({
             agenticMode: mode === "build" ? "always" : mode === "auto" ? "auto" : "off",
             research: mode === "research",
-            seenAutoBuild: true,
           });
           p.onModeDecided();
         }}

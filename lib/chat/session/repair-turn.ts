@@ -21,7 +21,7 @@ import { BuildBudget, REPAIR_LIMITS } from "@/lib/chat/build-budget";
 import { applyFold, type FoldSummary } from "@/lib/chat/compact";
 import { outputBudget } from "@/lib/chat/continuation";
 import { messageCostUsd } from "@/lib/chat/cost";
-import { callSignature, classifyRound } from "@/lib/chat/progress";
+import { classifyRound } from "@/lib/chat/progress";
 import { runAgentLoop, type LoopMessage } from "@/lib/agent-core/loop";
 import { snapshotEvents } from "@/lib/agent-core/snapshots";
 import { executeTool, toolDefsFor } from "@/lib/chat/tools";
@@ -207,7 +207,6 @@ export async function runRepairTurn(
             toolWrote = true;
           }
           budget.completeRound(classifyRound(calls));
-          budget.noteCalls(calls.map(callSignature));
         },
         onError: () => {
           errored = true;

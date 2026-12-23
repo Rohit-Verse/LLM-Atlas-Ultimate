@@ -107,7 +107,10 @@ describe("persistWorkspace", () => {
     await inner.writeFile("c.js", "made by a command");
     await inner.deleteFile("a.js");
     const changed = await ws.reconcile();
-    expect(changed.sort()).toEqual(["a.js", "c.js"]);
+    expect(changed.sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: "a.js", before: "1", after: null },
+      { path: "c.js", before: null, after: "made by a command" },
+    ]);
     expect(saved[1]).toEqual({ "c.js": "made by a command", "a.js": null });
 
     // Nothing changed: nothing saved. Dependencies are never persisted.

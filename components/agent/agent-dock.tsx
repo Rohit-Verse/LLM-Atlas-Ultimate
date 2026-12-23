@@ -15,6 +15,7 @@ import { atlasGraph } from "@/lib/graph/atlas-graph";
 import { cachedNewsCorpus, primeNewsCorpus } from "@/lib/news/client-corpus";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
 import { runAskTurn, type ApprovalRequest, type AskTurn } from "@/lib/agent/ask-turn";
+import { fallbackModelsFor } from "@/lib/catalog/fallback";
 import type { MessagePart } from "@/lib/agent-core/types";
 import { describeSurface, useSurfaceStore } from "@/lib/agent/surface-context";
 import { useGraphStore } from "@/lib/store/graph-store";
@@ -157,6 +158,7 @@ export function AgentDock({
       await runAskTurn(
         {
           modelId,
+          fallbackModels: fallbackModelsFor(modelId, routeEnv),
           question,
           history: turns,
           surface: describeSurface(surface, pathname ?? undefined),

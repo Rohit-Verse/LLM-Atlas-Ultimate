@@ -11,6 +11,7 @@
  * uses — so the order of deny, ask and run is no longer written twice.
  */
 import { withGate } from "@/lib/agent-core/gate";
+import { createRecovery } from "@/lib/agent-core/recovery";
 import type { AgentToolResult } from "@/lib/agent-core/types";
 import { getModelById } from "@/lib/catalog";
 import { BuildBudget } from "@/lib/chat/build-budget";
@@ -102,6 +103,8 @@ export interface ChatToolRunnerOptions {
   fetchPage?: ToolContext["fetchPage"];
   post: ChatPost;
   costOf: (usage: { promptTokens?: number; completionTokens?: number; imageTokens?: number }) => number;
+  /** Models a sub-agent may move to when its own cannot answer. */
+  fallbackModels?: (modelId: string) => readonly string[];
   /** Read at call time, so a rule changed mid-turn applies to the next call. */
   toolPolicy: () => ApprovalPolicy;
   requestApproval: (pending: PendingApproval) => Promise<boolean>;
@@ -138,6 +141,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       maxContinuations: 0,
     });
     let spent = 0;
+    const model = createRecovery({ modelId: opts.modelId, signal, fallbacks: () => opts.fallbackModels?.(opts.modelId) ?? [] });
     const result = await runAgentLoop(
       [
         { role: "system", content: subagentPrompt(task) },
@@ -146,9 +150,9 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       {
         stream: (messages, toolDefs) =>
           opts.post({
-            modelId: opts.modelId,
+            modelId: model.modelId,
             messages,
-            maxTokens: outputBudget(getModelById(opts.modelId)?.maxOutput, 4_000),
+            maxTokens: outputBudget(getModelById(model.modelId)?.maxOutput, 8_000),
             ...(toolDefs?.length ? { tools: toolDefs } : {}),
           }),
         // Read-only by omission: no artifact writer, no exec, no memory store and
@@ -181,6 +185,9 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
         }).filter((d) => isSubagentTool(d.function.name)),
         maxRounds: SUBAGENT_LIMITS.maxRounds,
         maxContinuations: 0,
+        recover: model.recover,
+        maxNudges: 1,
+        signal,
         shouldStop: () => agentBudget.stop(),
       },
       (ev) => {

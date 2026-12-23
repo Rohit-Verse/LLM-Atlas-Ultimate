@@ -19,7 +19,7 @@ import { renderSkill } from "@/lib/skills/disclosure";
 import { getSkill, listEnabledSkills } from "@/lib/skills/registry";
 import type { Skill } from "@/lib/skills/parse";
 import { isMcpToolName } from "@/lib/mcp/protocol";
-import { applyArtifactPatch, describePatchFailure, summarizePatch } from "./artifact-patch";
+import { applyEditTo, CHAT_WORDS } from "@/lib/agent-core/edit-match";
 import { validFencePath } from "./artifact-extract";
 import { runFsCommand, type FsStore } from "./fs-commands";
 import { WORKSPACE_LIMITS, workspaceCommandSchema } from "./workspace/fs";
@@ -541,12 +541,17 @@ const artifact = defineTool({
       };
     }
 
-    const result = applyArtifactPatch(target.code, old_str ?? "", new_str ?? "");
-    if (!result.ok)
-      return { content: describePatchFailure(result, old_str ?? ""), isError: true };
-    await ctx.writeArtifact(result.code, target.path);
+    const result = applyEditTo(
+      target.code,
+      { old_string: old_str ?? "", new_string: new_str ?? "" },
+      target.path,
+      CHAT_WORDS,
+    );
+    if (!result.ok) return { content: result.error, isError: true };
+    await ctx.writeArtifact(result.content, target.path);
+    const count = (s: string) => `${s.split("\n").length} line${s.includes("\n") ? "s" : ""}`;
     return {
-      content: `${summarizePatch(old_str ?? "", new_str ?? "")} in ${target.path}. The preview has updated.`,
+      content: `${new_str ? `Replaced ${count(old_str ?? "")} with ${count(new_str)}` : `Removed ${count(old_str ?? "")}`} in ${target.path}. The preview has updated.`,
     };
   },
 });

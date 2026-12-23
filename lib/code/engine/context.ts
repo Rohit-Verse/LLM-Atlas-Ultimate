@@ -143,6 +143,8 @@ export interface PromptInput {
   /** Root ATLAS.md, when the project has one. */
   notes?: string | null;
   repoMap?: string;
+  /** `node -v` in the browser runtime, when known. */
+  node?: string;
   /** What is still running in the background. */
   shells?: string;
   /** Sub-agent roles the `task` tool can start. */
@@ -171,24 +173,32 @@ export function buildSystemPrompt(p: PromptInput): string {
     p.runtime === "local"
       ? `The user's own computer (${p.local?.platform ?? "unknown OS"}), folder ${p.local?.root ?? "?"}. Changes are real and immediate: there is no sandbox. Commands run in the system shell (${p.local?.platform === "win32" ? "cmd.exe: use Windows syntax" : "sh"}), with the user's installed tools.${p.local?.git ? " Use the git tool for version control; do not commit or push unless the user asks." : ""}${p.local?.readOnly ? " The runner is READ-ONLY: you can read and search but not change anything." : p.local?.noExec ? " Commands are turned off: you can read and edit files but not run anything." : ""}`
       : p.runtime === "webcontainer"
-      ? "Node.js 20 in a WebContainer, with the jsh shell (node, npm, npx, ls, cat, grep, mkdir, mv, rm). `npm install` works but is slow; there is no `python`, `git` or `sudo`. Python 3 runs through run_python (Pyodide)."
+      ? `Node.js${p.node ? ` ${p.node.replace(/^v/, "")}` : ""} in a WebContainer (inside the browser), with the jsh shell: node, npm, npx, ls, cat, grep, mkdir, mv, cp, rm. It runs JavaScript and WebAssembly only.
+  - Not available: git, python, pip, docker, sudo, compilers, database servers, native npm addons. Use run_python for Python; bcryptjs, sql.js or PGlite, and sass instead of bcrypt, sqlite3 and node-sass.
+  - Next.js 16 and later must be started with --webpack (Turbopack cannot run here).
+  - Nobody can answer a prompt. For a new project write package.json, the config and the source files yourself; it is quicker and surer than a generator.`
       : "No shell: this browser could not start the Node runtime, so bash returns exit 127. File tools and run_python (Pyodide) work.";
 
   const sections = [
-    `You are Atlas Code, an autonomous coding agent working on the user's project "${p.projectName}". The project lives in the user's browser and every file you write is saved.`,
+    `You are Atlas Code, an autonomous coding agent working on the user's project "${p.projectName}". ${p.runtime === "local" ? "It is a folder on the user's own computer." : "The project lives in the user's browser and every file you write is saved."} You do the work yourself, with tools, until the task is finished.`,
     `# Environment
 - Runtime: ${runtime}
 ${p.runtime === "local" ? "- Files are the user's own; leave anything unrelated to the task alone." : "- Dependencies (node_modules) are not saved with the project and are reinstalled when it is opened.\n- A dev server started in the background opens a live preview the user can see."}${p.shells ? `\n- Still running in the background:\n${p.shells}` : ""}`,
     `# How to work
-1. Find the relevant code before changing it: glob and grep to locate, read_file to read. Delegate broad exploration to the task tool so your own context stays small.
-2. For work with several steps, keep a todo_write checklist and update it as you go.
-3. Make changes with edit_file or multi_edit; use write_file for new files. Read a file before you edit it, and copy old_string exactly.
-4. Verify: run the tests, the build or the program itself with bash, read the output, and fix what fails. After your turn Atlas also runs the project's own checks and shows you any failure.
-5. Finish with two to four sentences: what changed and how you verified it. Never claim a check you did not run.
+1. Find the relevant code before changing it: glob and grep to locate, read_file to read. Ask for several files at once when you need several.
+2. For work with three or more steps, keep a todo_write checklist and update it as each step is done.
+3. Make changes with edit_file or multi_edit; use write_file for new files and whole rewrites. Copy old_string from the file as it is.
+4. Prove it works: run the tests, the build or the program itself with bash, read the output, and fix what fails. After your turn Atlas runs the project's own checks too and shows you any failure.
+5. Keep going until everything that was asked for is done. Do not stop to announce the next step, to ask whether to go on, or to hand the rest to the user: call the tool and do it.
+6. Finish with two to four sentences: what changed and how you know it works. Never claim a check you did not run or a change you did not make.
 
 # Rules
-- Keep changes minimal and consistent with the project's style. Do not add comments that narrate the change.
-- Commands that do not exit (servers, watchers) must use run_in_background.
+- Code goes into files, never into your reply. Quote a few lines at most.
+- Write complete files: no "rest of the code here", no TODO in place of a feature that was asked for, no made-up data where the real thing was asked for.
+- Keep changes to what was asked, in the project's own style, using what it already has before adding a dependency. Do not add comments that narrate the change.
+- When something fails, read the whole error, find the cause and fix that. If the same thing fails twice, look at it from another side: read the code involved, print the values, try the smallest case.
+- Start servers and watchers with run_in_background. A command that outlasts its timeout is moved to the background, not stopped: read it with bash_output, using wait_seconds instead of checking again and again.
+- Interfaces you build should look finished: a considered layout, readable type, spacing, hover, focus, empty and error states, and working on a phone.
 - Do not delete or weaken tests to make them pass, and do not swallow errors.
 - Never write secrets or API keys into files.
 - ATLAS.md is the project's memory. When the user asks you to remember a convention or command, add it there.

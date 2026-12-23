@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { runAskTurn, type AskTurn } from "@/lib/agent/ask-turn";
+import { fallbackModelsFor } from "@/lib/catalog/fallback";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
 import { DEFAULT_VAD, initVad, levelOf, processFrame, type VadState } from "@/lib/voice/vad";
 import {
@@ -401,6 +402,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
           runAskTurn(
             {
               modelId: optsRef.current.modelId,
+              fallbackModels: fallbackModelsFor(optsRef.current.modelId, optsRef.current.atlas?.routeEnv ?? null),
               question: input.question,
               history: input.history,
               surface: optsRef.current.surface,

@@ -23,7 +23,9 @@ import { browserTurnPorts } from "@/lib/chat/session/browser-ports";
 import { prepareTurn, type ProjectSnapshot } from "@/lib/chat/session/prepare-turn";
 import { runRepairTurn } from "@/lib/chat/session/repair-turn";
 import { EMPTY_RUN_METERS, NO_CONVERSATION, stopRun, useChatRunStore } from "@/lib/chat/session/run-store";
-import { runChatTurnWithRetry } from "@/lib/chat/session/run-turn";
+import { runChatTurn } from "@/lib/chat/session/run-turn";
+import { fallbackModelsFor } from "@/lib/catalog/fallback";
+import { getRouteEnv } from "@/lib/hooks/use-route-env";
 import { makeChatToolRunner, type ChatPost } from "@/lib/chat/session/tool-runner";
 import { createTurnSink } from "@/lib/chat/session/turn-sink";
 import { shouldOfferTools, toolSupportFor } from "@/lib/chat/tool-support";
@@ -119,10 +121,6 @@ export function useChatTurns(ctx: TurnContext) {
     conversationId: string;
     reasons: string[];
   } | null>(null);
-  /** The send held back by the one-time auto-build consent dialog. */
-  const [consent, setConsent] = React.useState<{ text: string; attachments: Attachment[] } | null>(
-    null,
-  );
   const [systemChars, setSystemChars] = React.useState(0);
   /**
    * A question the model put to the user (`ask_user`), with the promise its
@@ -160,8 +158,8 @@ export function useChatTurns(ctx: TurnContext) {
   const c = ctx;
   /**
    * Settings as they are now, not as they were when this render captured them.
-   * The consent dialog's "Just answer" switches the mode and re-sends in the
-   * same breath; a captured copy still said Auto, so the turn ran as a build.
+   * "Just answer" switches the mode and re-sends in the same breath; a captured
+   * copy still said Auto, so the turn ran as a build.
    */
   const live = () => useSettingsStore.getState();
   const post = (signal: AbortSignal): ChatPost => (body) =>
@@ -275,6 +273,8 @@ export function useChatTurns(ctx: TurnContext) {
     if (buildMode) c.openRail();
     const sink = createTurnSink(conversationId, asstId);
     const send = post(ctrl.signal);
+    const env = await getRouteEnv().catch(() => null);
+    const fallbackModels = (id: string) => fallbackModelsFor(id, env);
 
     const toolRunner = makeChatToolRunner({
       modelId,
@@ -299,6 +299,7 @@ export function useChatTurns(ctx: TurnContext) {
       fetchPage,
       post: send,
       costOf: (u) => messageCostUsd(modelId, u.promptTokens, u.completionTokens, u.imageTokens),
+      fallbackModels,
       toolPolicy: () => useSettingsStore.getState().toolPolicy,
       requestApproval: c.requestApproval,
       host: {
@@ -366,41 +367,33 @@ export function useChatTurns(ctx: TurnContext) {
 
     let failed = false;
     try {
-      const result = await runChatTurnWithRetry(
-        {
-          asstId,
-          modelId,
-          conversationId,
-          turn,
-          resumeCount,
-          ctrl,
-          post: send,
-          runTool: toolRunner.runTool,
-          trimTranscript: true,
-          sink,
-          continueFrom: opts?.continueFrom,
-          callbacks: {
-            onMeters: (update) => runs.setMeters(key, update),
-            onClock: (update) => runs.setClock(key, update),
-            onKeyRequired: c.openKeyDialog,
-            onToolsUnsupported: () => c.recordToolsUnsupported(modelId),
-            onToolsViaText: () => c.recordToolsViaText(modelId),
-            onWorkspaceChanged: c.bumpWorkspace,
-            onWarning: (warning) => setResearch((p) => (p ? { ...p, warning } : p)),
-            onComplete: (finalText) => {
-              announce("Response complete");
-              if (live().voiceAutoRead && finalText) c.tts.speak(asstId, finalText);
-            },
+      const result = await runChatTurn({
+        asstId,
+        modelId,
+        conversationId,
+        turn,
+        resumeCount,
+        ctrl,
+        post: send,
+        runTool: toolRunner.runTool,
+        trimTranscript: true,
+        sink,
+        fallbackModels,
+        continueFrom: opts?.continueFrom,
+        callbacks: {
+          onMeters: (update) => runs.setMeters(key, update),
+          onClock: (update) => runs.setClock(key, update),
+          onKeyRequired: c.openKeyDialog,
+          onToolsUnsupported: c.recordToolsUnsupported,
+          onToolsViaText: c.recordToolsViaText,
+          onWorkspaceChanged: c.bumpWorkspace,
+          onWarning: (warning) => setResearch((p) => (p ? { ...p, warning } : p)),
+          onComplete: (finalText) => {
+            announce("Response complete");
+            if (live().voiceAutoRead && finalText) c.tts.speak(asstId, finalText);
           },
         },
-        {
-          onRetry: (attempt, max, until) =>
-            runs.setMeters(key, (m) => ({
-              ...m,
-              retry: attempt ? { attempt, max, until } : undefined,
-            })),
-        },
-      );
+      });
       failed = !!result.failure;
     } finally {
       runs.end(key, ctrl);
@@ -712,37 +705,10 @@ export function useChatTurns(ctx: TurnContext) {
   async function send(
     text: string,
     atts: Attachment[],
-    sendOpts?: {
-      voice?: boolean;
-      /**
-       * Build or not for this conversation, decided before it existed (the
-       * consent dialog on a new chat's first message). Applied once it does.
-       */
-      buildOverride?: boolean;
-    },
+    sendOpts?: { voice?: boolean },
   ) {
     if ((!text.trim() && atts.length === 0) || streaming) return;
     c.stopSummary();
-
-    // The one-time consent gate for auto-build, read from the store because
-    // `decideAutoBuild` writes the decision and re-sends at once.
-    const now = live();
-    if (now.agenticMode === "auto" && !now.seenAutoBuild) {
-      const current = useChatStore.getState().activeId;
-      const intent = detectBuildIntent({
-        text,
-        attachments: atts.map((a) => ({ kind: a.kind, name: a.name })),
-        workspaceFileCount: c.workspaceSnap.files.length,
-        hasOpenArtifact: !!c.openArtifact,
-      });
-      if (
-        intent.verdict === "build" &&
-        (!current || useChatStore.getState().agenticOverrides[current] == null)
-      ) {
-        setConsent({ text, attachments: atts });
-        return;
-      }
-    }
 
     if (c.needsKey(c.activeModelId)) {
       c.openKeyDialog();
@@ -754,10 +720,6 @@ export function useChatTurns(ctx: TurnContext) {
     const store = useChatStore.getState();
     await store.ensureConversation(text || atts[0]?.name || "New chat", c.activeModelId, c.pendingProjectId);
     c.clearPendingProject();
-    if (sendOpts?.buildOverride !== undefined) {
-      const id = useChatStore.getState().activeId;
-      if (id) useChatStore.getState().setAgenticOverride(id, sendOpts.buildOverride);
-    }
 
     if (live().memory) {
       const fact = extractMemory(text);
@@ -901,24 +863,6 @@ export function useChatTurns(ctx: TurnContext) {
     setHelperBusy(false);
   }
 
-  /** Resolve the one-time auto-build consent dialog and run the held message. */
-  async function decideAutoBuild({
-    mode,
-    proceed,
-  }: {
-    mode: "off" | "auto" | "always";
-    proceed: boolean;
-  }) {
-    const held = consent;
-    setConsent(null);
-    useSettingsStore.getState().set({ agenticMode: mode, seenAutoBuild: true });
-    if (!held) return;
-    // A refusal answers the message as ordinary chat rather than dropping it.
-    // Passed into the send rather than set here: on a new chat there is no
-    // conversation yet to set it on, and the choice used to be lost.
-    await send(held.text, held.attachments, !proceed && mode !== "off" ? { buildOverride: false } : undefined);
-  }
-
   return {
     streaming,
     runKey,
@@ -932,8 +876,6 @@ export function useChatTurns(ctx: TurnContext) {
     setRepair,
     autoBuildTurn,
     setAutoBuildTurn,
-    consentOpen: !!consent,
-    decideAutoBuild,
     send,
     regenerate,
     secondOpinion,

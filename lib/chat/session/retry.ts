@@ -1,16 +1,10 @@
 /**
- * Trying a turn again when the failure was the network's, not the request's.
+ * Which failures clear up on their own, and how long to wait for them.
  *
  * The router already fails over across routes inside one request. What it
- * cannot recover from is the request itself not getting through — a dropped
- * connection, a 503 from the edge, every route rate-limited at once. Those
- * clear up on their own within seconds, and a reply that says "upstream error"
- * when waiting three seconds would have answered is a failure the user should
- * never have seen.
- *
- * Only a turn that produced nothing is retried. Once text has been shown or a
- * tool has run, a second attempt would either duplicate work with side effects
- * or replace an answer the user has started reading.
+ * cannot recover from is the request itself not getting through: a dropped
+ * connection, a 503 from the edge, every route rate-limited at once. What is
+ * done about one is decided in `lib/agent-core/recovery.ts`.
  */
 
 /** How a turn failed, as `runChatTurn` saw it. */
@@ -52,8 +46,6 @@ export function isTransient(f: TurnFailure): boolean {
   );
 }
 
-export const MAX_TURN_ATTEMPTS = 3;
-
 /**
  * The wait before attempt `attempt + 1`, where `attempt` counts from 1.
  *
@@ -79,25 +71,4 @@ export function sleep(ms: number, signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener("abort", onAbort, { once: true });
   });
-}
-
-export interface RetryPlan {
-  /** Whether to try again. */
-  retry: boolean;
-  /** How long to wait first, when retrying. */
-  delayMs: number;
-}
-
-/** The whole decision, in one place where it can be tested. */
-export function planRetry(
-  outcome: { failure?: TurnFailure; produced: boolean; aborted: boolean },
-  attempt: number,
-  maxAttempts = MAX_TURN_ATTEMPTS,
-  random?: () => number,
-): RetryPlan {
-  const no = { retry: false, delayMs: 0 };
-  if (!outcome.failure || outcome.produced || outcome.aborted) return no;
-  if (attempt >= maxAttempts) return no;
-  if (!isTransient(outcome.failure)) return no;
-  return { retry: true, delayMs: backoffMs(attempt, random) };
 }

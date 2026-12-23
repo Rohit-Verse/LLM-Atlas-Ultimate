@@ -31,10 +31,13 @@ function tapRouterCall(url: string, body: unknown): RouterCallRecorder | undefin
 export class SSEHttpError extends Error {
   status: number;
   code?: string;
-  constructor(status: number, message: string, code?: string) {
+  /** From `Retry-After`, when the server said how long to wait. */
+  retryAfterMs?: number;
+  constructor(status: number, message: string, code?: string, retryAfterMs?: number) {
     super(message);
     this.status = status;
     this.code = code;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -86,7 +89,8 @@ export async function* postSSE<T = any>(
       /* non-JSON error */
     }
     call?.fail(message);
-    throw new SSEHttpError(res.status, message, code);
+    const wait = Number(res.headers.get("Retry-After"));
+    throw new SSEHttpError(res.status, message, code, wait > 0 ? wait * 1000 : undefined);
   }
   if (!res.body) {
     call?.fail("No response body");
@@ -127,6 +131,10 @@ export async function* postSSE<T = any>(
     // generator's `return()` and would otherwise leave the record streaming
     // forever. `finish()` no-ops on a record already closed as ok or error.
     call?.finish();
+    // A consumer that stops early (a stalled model, a user who pressed stop)
+    // must also stop the request, or the model goes on writing to nobody and
+    // spends the rate limit the retry needs.
+    void reader.cancel().catch(() => {});
   }
 }
 

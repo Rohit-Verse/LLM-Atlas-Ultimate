@@ -96,7 +96,7 @@ export async function runnerInfo(creds: RunnerCreds): Promise<RunnerInfo> {
 /** Read an NDJSON command stream: output chunks, then the exit line. */
 async function streamExec(
   creds: RunnerCreds,
-  body: { command: string; cwd?: string; timeoutMs?: number },
+  body: { command: string; cwd?: string; timeoutMs?: number; env?: Record<string, string> },
   onChunk: ((s: string) => void) | undefined,
   signal: AbortSignal,
 ): Promise<ExecResult> {
@@ -192,7 +192,7 @@ export async function connectLocalWorkspace(creds: RunnerCreds): Promise<LocalWo
       const ctrl = new AbortController();
       active = ctrl;
       try {
-        return await streamExec(creds, { command, cwd: opts.cwd, timeoutMs }, onChunk, ctrl.signal);
+        return await streamExec(creds, { command, cwd: opts.cwd, timeoutMs, env: opts.env }, onChunk, ctrl.signal);
       } catch (e) {
         if ((e as Error).name === "AbortError") return { code: 130, output: "[stopped]" };
         throw e;
@@ -203,7 +203,7 @@ export async function connectLocalWorkspace(creds: RunnerCreds): Promise<LocalWo
     async spawn(command, onChunk, opts: ExecOptions = {}): Promise<ProcessHandle> {
       const ctrl = new AbortController();
       // No timeout: it runs until it exits or is killed, which closes the stream.
-      const exit = streamExec(creds, { command, cwd: opts.cwd, timeoutMs: 0 }, onChunk, ctrl.signal).then(
+      const exit = streamExec(creds, { command, cwd: opts.cwd, timeoutMs: 0, env: opts.env }, onChunk, ctrl.signal).then(
         (r) => r.code,
         () => 143,
       );

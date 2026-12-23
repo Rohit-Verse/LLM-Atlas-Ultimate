@@ -14,7 +14,8 @@
  */
 
 import { inSkippedDir, type FileContent } from "./files";
-import type { ExecOptions, ExecResult, ProcessHandle, Workspace } from "../workspace";
+import type { ExecOptions, ExecResult, FileDelta, FileEntry, ProcessHandle, Workspace } from "../workspace";
+import { onlyLooks } from "../tools/commands";
 
 export type SaveChanges = (changes: Record<string, FileContent | null>) => Promise<void>;
 
@@ -22,7 +23,7 @@ export interface PersistedWorkspace extends Workspace {
   /** Push pending writes to storage now. */
   flush(): Promise<void>;
   /** Compare the workspace with what was persisted, and save the difference. */
-  reconcile(): Promise<string[]>;
+  reconcile(): Promise<FileDelta[]>;
   /** Called after any change reaches storage, with the changed paths (null: unknown, re-read everything). */
   onPersisted(cb: (paths: string[] | null) => void): void;
 }
@@ -35,6 +36,24 @@ export interface PersistedWorkspace extends Workspace {
 export function directWorkspace(inner: Workspace): PersistedWorkspace {
   const listeners: ((paths: string[] | null) => void)[] = [];
   const notify = (paths: string[] | null) => listeners.forEach((l) => l(paths));
+  const listed = async () => new Map((await inner.listFiles().catch(() => [] as FileEntry[])).map((f) => [f.path, f]));
+  /** Which files a command touched, told by size and time: nobody keeps their contents. */
+  const watching = async (command: string) => {
+    if (onlyLooks(command)) return async () => [] as FileDelta[];
+    const before = await listed();
+    return async () => {
+      const after = await listed();
+      const out: FileDelta[] = [];
+      for (const [path, f] of after) {
+        const was = before.get(path);
+        if (!was) out.push({ path, before: null });
+        else if (was.size !== f.size || was.mtime !== f.mtime) out.push({ path });
+      }
+      for (const path of before.keys()) if (!after.has(path)) out.push({ path, after: null });
+      if (out.length) notify(out.map((d) => d.path));
+      return out;
+    };
+  };
   return Object.assign(Object.create(inner) as Workspace, inner, {
     async writeFile(path: string, content: FileContent) {
       await inner.writeFile(path, content);
@@ -45,21 +64,24 @@ export function directWorkspace(inner: Workspace): PersistedWorkspace {
       notify([path]);
     },
     async exec(command: string, onChunk?: (t: string) => void, timeoutMs?: number, execOpts?: ExecOptions): Promise<ExecResult> {
-      try {
-        return await inner.exec(command, onChunk, timeoutMs, execOpts);
-      } finally {
-        notify(null);
-      }
+      const settle = await watching(command);
+      const res = await inner.exec(command, onChunk, timeoutMs, execOpts);
+      return { ...res, changed: await settle() };
     },
     async spawn(command: string, onChunk: (t: string) => void, execOpts?: ExecOptions): Promise<ProcessHandle> {
+      const settle = await watching(command);
       const handle = await inner.spawn(command, onChunk, execOpts);
-      void handle.exit.then(() => notify(null));
-      return handle;
+      let changed: FileDelta[] = [];
+      const exit = handle.exit.then(async (code) => {
+        changed = await settle();
+        return code;
+      });
+      return { exit, kill: () => handle.kill(), changed: () => changed };
     },
     flush: async () => {},
     reconcile: async () => {
       notify(null);
-      return [] as string[];
+      return [] as FileDelta[];
     },
     onPersisted(cb: (paths: string[] | null) => void) {
       listeners.push(cb);
@@ -113,10 +135,10 @@ export function persistWorkspace(
     if (!timer) timer = setTimeout(() => void push(), delay);
   };
 
-  const reconcile = async (): Promise<string[]> => {
+  const reconcile = async (): Promise<FileDelta[]> => {
     const listed = await inner.listFiles();
     const seen = new Set<string>();
-    const changed: string[] = [];
+    const changed: FileDelta[] = [];
     for (const { path } of listed) {
       seen.add(path);
       let content: FileContent;
@@ -125,19 +147,31 @@ export function persistWorkspace(
       } catch {
         continue;
       }
-      if (!same(known.get(path), content)) {
+      const before = known.get(path);
+      if (!same(before, content)) {
         queue(path, content);
-        changed.push(path);
+        changed.push({ path, before: before ?? null, after: content });
       }
     }
     for (const path of [...known.keys()]) {
       if (!seen.has(path)) {
+        changed.push({ path, before: known.get(path) ?? null, after: null });
         queue(path, null);
-        changed.push(path);
       }
     }
     if (changed.length) await push();
     return changed;
+  };
+
+  /** After a command: save what it changed. One that only looks cannot have changed anything. */
+  const settle = async (command: string): Promise<FileDelta[]> => {
+    if (onlyLooks(command)) return [];
+    try {
+      return await reconcile();
+    } catch (e) {
+      opts.onError?.(e);
+      return [];
+    }
   };
 
   return {
@@ -165,16 +199,24 @@ export function persistWorkspace(
       await push();
     },
     async exec(command, onChunk, timeoutMs, execOpts?: ExecOptions): Promise<ExecResult> {
+      let changed: FileDelta[] = [];
       try {
-        return await inner.exec(command, onChunk, timeoutMs, execOpts);
-      } finally {
-        await reconcile().catch((e) => opts.onError?.(e));
+        const res = await inner.exec(command, onChunk, timeoutMs, execOpts);
+        changed = await settle(command);
+        return { ...res, changed };
+      } catch (e) {
+        await settle(command);
+        throw e;
       }
     },
     async spawn(command, onChunk, execOpts): Promise<ProcessHandle> {
       const handle = await inner.spawn(command, onChunk, execOpts);
-      void handle.exit.then(() => reconcile().catch((e) => opts.onError?.(e)));
-      return handle;
+      let changed: FileDelta[] = [];
+      const exit = handle.exit.then(async (code) => {
+        changed = await settle(command);
+        return code;
+      });
+      return { exit, kill: () => handle.kill(), changed: () => changed };
     },
     killActive: () => inner.killActive(),
     onServerReady: (cb) => inner.onServerReady(cb),

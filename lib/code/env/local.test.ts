@@ -5,7 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRunner, type Runner } from "../../../runner/atlas-runner.mjs";
 import { connectLocalWorkspace, isLocalRunnerUrl, lineShell, resolveCd, type LocalWorkspace } from "./local-runner";
-import { runCodeTool, type CodeToolContext } from "../tools";
+import { runCodeTool, SeenFiles, type CodeToolContext } from "../tools";
 import { ShellManager } from "../tools/shells";
 import { bashRuleMatches, commandRule, decide } from "../engine/permissions";
 import { capturePartialCheckpoint, planPartialRestore } from "../project/checkpoint";
@@ -35,7 +35,7 @@ afterAll(async () => {
   await fs.rm(tmp, { recursive: true, force: true });
 });
 
-const ctx = (): CodeToolContext => ({ ws, shells: new ShellManager(() => ws), seen: new Set(), memoryShown: new Set() });
+const ctx = (): CodeToolContext => ({ ws, shells: new ShellManager(() => ws), seen: new SeenFiles(), memoryShown: new Set() });
 const run = (c: CodeToolContext, name: string, args: unknown) => runCodeTool(name, JSON.stringify(args), c);
 
 describe("the local workspace", () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { callSignature, classifyCall, classifyRound, isLooping } from "./progress";
+import { classifyCall, classifyRound } from "./progress";
 import type { StoredToolCall } from "./types";
 
 let n = 0;
@@ -98,58 +98,5 @@ describe("classifyRound", () => {
 
   it("is barren with no calls at all", () => {
     expect(classifyRound([])).toBe("barren");
-  });
-});
-
-describe("callSignature", () => {
-  // Models re-emit the same request with the fields reordered and the
-  // whitespace different; comparing raw strings would miss every real repeat.
-  it("is stable across key order and whitespace", () => {
-    const a: StoredToolCall = { id: "1", name: "w", arguments: '{"a":1,"b":2}' };
-    const b: StoredToolCall = { id: "2", name: "w", arguments: '{ "b": 2, "a": 1 }' };
-    expect(callSignature(a)).toBe(callSignature(b));
-  });
-
-  it("separates different arguments and different tools", () => {
-    const base: StoredToolCall = { id: "1", name: "w", arguments: '{"a":1}' };
-    expect(callSignature(base)).not.toBe(callSignature({ ...base, arguments: '{"a":2}' }));
-    expect(callSignature(base)).not.toBe(callSignature({ ...base, name: "x" }));
-  });
-
-  it("handles nested objects, arrays and absent arguments", () => {
-    const a: StoredToolCall = { id: "1", name: "w", arguments: '{"o":{"y":2,"x":[1,{"b":1,"a":2}]}}' };
-    const b: StoredToolCall = { id: "2", name: "w", arguments: '{"o":{"x":[1,{"a":2,"b":1}],"y":2}}' };
-    expect(callSignature(a)).toBe(callSignature(b));
-    expect(callSignature({ id: "3", name: "w" })).toBe("w:");
-  });
-
-  // A malformed call repeated verbatim is still a repeat.
-  it("falls back to the raw string when arguments are unparseable", () => {
-    const a: StoredToolCall = { id: "1", name: "w", arguments: "{broken " };
-    const b: StoredToolCall = { id: "2", name: "w", arguments: "{broken" };
-    expect(callSignature(a)).toBe(callSignature(b));
-  });
-});
-
-describe("isLooping", () => {
-  it("fires at the third occurrence", () => {
-    expect(isLooping(["a", "a"])).toBe(false);
-    expect(isLooping(["a", "a", "a"])).toBe(true);
-  });
-
-  // A model alternating between two calls it has already made never produces a
-  // consecutive repeat, so a per-round or consecutive counter would never see it.
-  it("catches an alternating pair", () => {
-    expect(isLooping(["a", "b", "a", "b", "a"])).toBe(true);
-  });
-
-  it("does not fire on distinct calls", () => {
-    expect(isLooping(["a", "b", "c", "d", "e", "f"])).toBe(false);
-    expect(isLooping([])).toBe(false);
-  });
-
-  it("honours a custom threshold", () => {
-    expect(isLooping(["a", "a"], 2)).toBe(true);
-    expect(isLooping(["a", "a", "a"], 4)).toBe(false);
   });
 });

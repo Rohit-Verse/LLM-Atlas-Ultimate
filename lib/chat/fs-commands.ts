@@ -1,3 +1,4 @@
+import { applyEditTo, CHAT_WORDS } from "@/lib/agent-core/edit-match";
 import { z } from "zod";
 
 /**
@@ -425,25 +426,10 @@ export async function runFsCommand(
       const path = paths.path;
       const file = await store.read(path);
       if (!file) return { content: `No such file: ${path}`, isError: true };
-      // Count occurrences before replacing. A silent first-match replace is how
-      // an edit lands in the wrong place; making ambiguity an error forces the
-      // model to quote more surrounding context instead.
-      const parts = file.text.split(input.old_str!);
-      const hits = parts.length - 1;
-      if (hits === 0) {
-        return {
-          content: `old_str was not found in ${path}. View the file and copy the text exactly.`,
-          isError: true,
-        };
-      }
-      if (hits > 1) {
-        return {
-          content: `old_str appears ${hits} times in ${path}. Include more surrounding text so it matches exactly once.`,
-          isError: true,
-        };
-      }
       // Omitted new_str means "delete the matched text".
-      const next = parts.join(input.new_str ?? "");
+      const edited = applyEditTo(file.text, { old_string: input.old_str!, new_string: input.new_str ?? "" }, path, CHAT_WORDS);
+      if (!edited.ok) return { content: edited.error, isError: true };
+      const next = edited.content;
       const over = tooLarge(next, limits);
       if (over) return over;
       const overAll = await overTotal(store, path, next, limits);

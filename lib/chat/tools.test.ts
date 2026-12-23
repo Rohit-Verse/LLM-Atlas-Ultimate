@@ -1141,7 +1141,7 @@ describe("artifact tool", () => {
       c.base,
     );
     expect(r.isError).toBe(true);
-    expect(r.content).toContain("Could not find");
+    expect(r.content).toContain("old_str was not found");
     expect(c.written).toEqual([]);
   });
 

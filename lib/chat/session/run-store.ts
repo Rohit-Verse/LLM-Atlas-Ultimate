@@ -20,7 +20,7 @@ export interface RunMeters {
   /** One sentence about the finished run, for the panel footer. */
   summary?: string;
   /** Waiting to try again after a transient failure. */
-  retry?: { attempt: number; max: number; until: number };
+  retry?: { attempt: number; until: number; reason: string };
 }
 
 export interface RunClock {

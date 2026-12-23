@@ -10,7 +10,7 @@ import { AgentTimeline } from "@/components/code/agent/agent-timeline";
 import { AgentComposer } from "@/components/code/agent/agent-composer";
 import { useShallow } from "zustand/react/shallow";
 import { useCodeStore, type UiEvent } from "@/lib/store/code-store";
-import { commandRule } from "@/lib/code/engine/permissions";
+import { commandRules } from "@/lib/code/engine/permissions";
 import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
 import { getModelById } from "@/lib/catalog";
@@ -226,7 +226,7 @@ function isPush(p: { name: string; args: string }): boolean {
 function alwaysLabel(p: { name: string; args: string }): string {
   if (p.name !== "bash") return `Always allow ${p.name}`;
   try {
-    const rule = commandRule(String(JSON.parse(p.args).command ?? ""));
+    const rule = commandRules(String(JSON.parse(p.args).command ?? "")).join(", ");
     return `Always allow ${rule.slice(5, -3)} …`;
   } catch {
     return "Always allow this command";

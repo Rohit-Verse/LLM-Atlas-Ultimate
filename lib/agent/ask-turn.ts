@@ -3,6 +3,7 @@
 import { postSSE } from "@/lib/sse-client";
 import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
 import { withGate, type RunTool } from "@/lib/agent-core/gate";
+import { createRecovery } from "@/lib/agent-core/recovery";
 import type { MessagePart } from "@/lib/agent-core/types";
 import { settleParts, snapshotParts } from "@/lib/chat/parts";
 import { executeTool, toolDefsFor, type ToolAvailability } from "@/lib/chat/tools";
@@ -45,6 +46,8 @@ export interface AskTurn {
 
 export interface AskRequest {
   modelId: string;
+  /** Models to move to when that one cannot answer, best first. */
+  fallbackModels?: readonly string[];
   question: string;
   /** Prior turns, oldest first. Only their text is sent. */
   history?: readonly AskTurn[];
@@ -128,7 +131,7 @@ const DEFAULT_AVAILABILITY: ToolAvailability = {
 };
 
 /** How many tool rounds a panel turn may take. Lower than a build, on purpose. */
-export const MAX_ASK_ROUNDS = 4;
+export const MAX_ASK_ROUNDS = 24;
 
 /**
  * Ceiling on what one turn's `spawn_subagents` call may spend in total. A flat
@@ -163,10 +166,17 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
   availability.subagents = roles.length > 0;
   const tools: ToolDef[] = toolDefsFor(availability);
 
-  const post = (msgs: LoopMessage[], toolDefs: ToolDef[] | undefined, signal?: AbortSignal) =>
+  const recovery = (signal?: AbortSignal) =>
+    createRecovery({
+      modelId: req.modelId,
+      signal: signal ?? new AbortController().signal,
+      fallbacks: () => req.fallbackModels ?? [],
+    });
+  const model = recovery(req.signal);
+  const post = (modelId: string, msgs: LoopMessage[], toolDefs: ToolDef[] | undefined, signal?: AbortSignal) =>
     postSSE<WireEvent>(
       "/api/v1/router/chat",
-      { modelId: req.modelId, messages: msgs, tools: toolDefs },
+      { modelId, messages: msgs, tools: toolDefs },
       signal,
       req.openRouterKey ? { "x-openrouter-key": req.openRouterKey } : undefined,
     );
@@ -181,6 +191,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
 
   const runOneAgent: OrchestraPorts["runAgent"] = async ({ task, role, tools: allowedNames, maxUsd, maxRounds, signal, onEvent }) => {
     let spentUsd = 0;
+    const agentModel = recovery(signal);
     // Through the same gate as the outer turn: a sub-agent cannot reach a
     // write or spend tool without the same approval.
     const runTool = gated(
@@ -199,7 +210,9 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
       {
         toolDefs: tools.filter((t) => allowedNames.includes(t.function.name)),
         maxRounds,
-        stream: (msgs, toolDefs) => post(msgs, toolDefs, signal),
+        stream: (msgs, toolDefs) => post(agentModel.modelId, msgs, toolDefs, signal),
+        recover: agentModel.recover,
+        maxNudges: 1,
         runTool,
         isConcurrencySafe: (name) => isConcurrencySafeTool(name),
         // Withheld once this agent's share is spent, rather than aborted: the
@@ -208,7 +221,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
         signal,
       },
       (ev) => {
-        if (ev.type === "usage") spentUsd += messageCostUsd(req.modelId, ev.promptTokens, ev.completionTokens, ev.imageTokens);
+        if (ev.type === "usage") spentUsd += messageCostUsd(agentModel.modelId, ev.promptTokens, ev.completionTokens, ev.imageTokens);
       },
     );
     return { report: result.content || "(no report)", spentUsd };
@@ -266,7 +279,9 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
       {
         toolDefs: tools,
         maxRounds: MAX_ASK_ROUNDS,
-        stream: (msgs, toolDefs) => post(msgs, toolDefs, req.signal),
+        stream: (msgs, toolDefs) => post(model.modelId, msgs, toolDefs, req.signal),
+        recover: model.recover,
+        maxNudges: 1,
         runTool: gated(
           (name, args) =>
             executeTool(name, args, {

@@ -3,8 +3,8 @@
 // The Atlas Code workspace: a browser-side filesystem and runtime the agent
 // works in. Two backends behind one interface:
 //
-//  - WebContainerWorkspace: StackBlitz WebContainer (Node 20 and the jsh
-//    shell; npm works). Needs cross-origin isolation (COOP/COEP on /code).
+//  - WebContainerWorkspace: StackBlitz WebContainer (Node and the jsh shell;
+//    npm works). Needs cross-origin isolation (COOP/COEP on /code).
 //  - MemoryWorkspace: an in-memory filesystem, used when isolation or browser
 //    support is missing, and by the tests. File tools and Python still work;
 //    shell commands say they are unavailable instead of pretending.
@@ -23,24 +23,40 @@ export { isTextPath } from "./project/files";
 export interface FileEntry {
   path: string;
   size: number;
+  /** When it last changed, where the runtime says. */
+  mtime?: number;
+}
+
+/** A file a command created, changed or deleted. Undefined contents are not known. */
+export interface FileDelta {
+  path: string;
+  /** null: it did not exist. */
+  before?: FileContent | null;
+  /** null: it is gone. */
+  after?: FileContent | null;
 }
 
 export interface ExecResult {
   code: number;
   output: string;
   timedOut?: boolean;
+  /** What it changed on disk, where the workspace keeps track. */
+  changed?: FileDelta[];
 }
 
 export interface ExecOptions {
   /** Project-relative directory to run in. */
   cwd?: string;
+  env?: Record<string, string>;
 }
 
 /** A process left running: a dev server, a watcher, a long build. */
 export interface ProcessHandle {
-  /** Resolves with the exit code. */
+  /** Resolves with the exit code, once anything it changed has been saved. */
   exit: Promise<number>;
   kill(): void;
+  /** What it changed on disk. Known once it has exited. */
+  changed?(): FileDelta[];
 }
 
 /** An interactive shell on a pseudo-terminal: what the user types into. */
@@ -187,6 +203,10 @@ class WebContainerWorkspace implements Workspace {
     await this.wc.mount(toFsTree(files) as never);
   }
 
+  private spawnOptions(opts: ExecOptions) {
+    return { ...(opts.cwd ? { cwd: `/${opts.cwd}` } : {}), ...(opts.env ? { env: opts.env } : {}) };
+  }
+
   private pipe(proc: { output: ReadableStream<string> }, sink: (s: string) => void) {
     proc.output
       .pipeTo(new WritableStream<string>({ write: (data) => sink(stripAnsi(data)) }))
@@ -199,7 +219,7 @@ class WebContainerWorkspace implements Workspace {
     timeoutMs = 60_000,
     opts: ExecOptions = {},
   ): Promise<ExecResult> {
-    const proc = await this.wc.spawn("jsh", ["-c", command], opts.cwd ? { cwd: `/${opts.cwd}` } : undefined);
+    const proc = await this.wc.spawn("jsh", ["-c", command], this.spawnOptions(opts));
     let output = "";
     let timedOut = false;
     this.active = { kill: () => proc.kill() };
@@ -218,7 +238,7 @@ class WebContainerWorkspace implements Workspace {
   }
 
   async spawn(command: string, onChunk: (text: string) => void, opts: ExecOptions = {}): Promise<ProcessHandle> {
-    const proc = await this.wc.spawn("jsh", ["-c", command], opts.cwd ? { cwd: `/${opts.cwd}` } : undefined);
+    const proc = await this.wc.spawn("jsh", ["-c", command], this.spawnOptions(opts));
     this.pipe(proc, onChunk);
     return { exit: proc.exit, kill: () => proc.kill() };
   }

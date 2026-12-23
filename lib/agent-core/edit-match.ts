@@ -164,23 +164,35 @@ export function nearestText(content: string, old: string): { from: number; to: n
   return { from: from + 1, to, text };
 }
 
-function ambiguous(path: string, lines: number[]): EditOutcome {
+/** What the calling tool names its parameters, so an error names something the model can send. */
+export interface EditWords {
+  old: string;
+  next: string;
+  /** Whether the tool has `replace_all`. */
+  all: boolean;
+}
+
+const CODE_WORDS: EditWords = { old: "old_string", next: "new_string", all: true };
+/** Chat's file and artifact tools. */
+export const CHAT_WORDS: EditWords = { old: "old_str", next: "new_str", all: false };
+
+function ambiguous(path: string, lines: number[], w: EditWords): EditOutcome {
   const where = lines.slice(0, 6).join(", ") + (lines.length > 6 ? ", …" : "");
   return {
     ok: false,
     error:
-      `old_string appears ${lines.length} times in ${path} (lines ${where}). ` +
-      `Include more surrounding lines to make it unique, or set replace_all.`,
+      `${w.old} appears ${lines.length} times in ${path} (lines ${where}). ` +
+      `Include more surrounding lines to make it unique${w.all ? ", or set replace_all" : ""}.`,
   };
 }
 
 /** Apply one edit, or say why it cannot be applied and what the file says there instead. */
-export function applyEditTo(source: string, edit: EditRequest, path: string): EditOutcome {
+export function applyEditTo(source: string, edit: EditRequest, path: string, w: EditWords = CODE_WORDS): EditOutcome {
   if (!edit.old_string) {
-    return { ok: false, error: "old_string may not be empty. To create a file use write_file." };
+    return { ok: false, error: `${w.old} may not be empty: it is the exact text to replace.${w.all ? " To create a file use write_file." : ""}` };
   }
   if (edit.old_string === edit.new_string) {
-    return { ok: false, error: "old_string and new_string are the same; nothing to change." };
+    return { ok: false, error: `${w.old} and ${w.next} are the same; nothing to change.` };
   }
 
   // Matched on a view with plain line endings, then given the file's own back.
@@ -210,13 +222,13 @@ export function applyEditTo(source: string, edit: EditRequest, path: string): Ed
     if (exact.length === 1 || (exact.length > 1 && edit.replace_all)) {
       return done(splice(exact, find.length, put), exact.length, numbered ? "line numbers" : "exact");
     }
-    if (exact.length > 1) return ambiguous(path, exact.map((i) => lineAt(content, i)));
+    if (exact.length > 1) return ambiguous(path, exact.map((i) => lineAt(content, i)), w);
 
     const loose = occurrences(plain(content), plain(find));
     if (loose.length === 1 || (loose.length > 1 && edit.replace_all)) {
       return done(splice(loose, find.length, put), loose.length, numbered ? "line numbers" : "punctuation");
     }
-    if (loose.length > 1) return ambiguous(path, loose.map((i) => lineAt(content, i)));
+    if (loose.length > 1) return ambiguous(path, loose.map((i) => lineAt(content, i)), w);
 
     // Whole lines from here on. A newline at either end is layout.
     const fileLines = content.split("\n");
@@ -225,7 +237,7 @@ export function applyEditTo(source: string, edit: EditRequest, path: string): Ed
     for (const indentation of [false, true]) {
       const hits = lineMatches(fileLines, trimmed.split("\n"), indentation);
       if (!hits.length) continue;
-      if (hits.length > 1 && !edit.replace_all) return ambiguous(path, hits.map((h) => h.at + 1));
+      if (hits.length > 1 && !edit.replace_all) return ambiguous(path, hits.map((h) => h.at + 1), w);
       const size = trimmed.split("\n").length;
       const next = [...fileLines];
       for (const h of [...hits].reverse()) {
@@ -253,7 +265,7 @@ export function applyEditTo(source: string, edit: EditRequest, path: string): Ed
       return {
         ok: false,
         error:
-          `old_string was not found in ${path}, and new_string is already there at line ${lineAt(content, already)}. ` +
+          `${w.old} was not found in ${path}, and ${w.next} is already there at line ${lineAt(content, already)}. ` +
           `This edit may already have been made; check before sending it again.`,
       };
     }
@@ -262,9 +274,9 @@ export function applyEditTo(source: string, edit: EditRequest, path: string): Ed
   return {
     ok: false,
     error:
-      `old_string was not found in ${path}, so nothing was changed. ` +
+      `${w.old} was not found in ${path}, so nothing was changed. ` +
       (near
-        ? `The closest text is at lines ${near.from}-${near.to}:\n${near.text}\n\nCopy the text from the file exactly (without the line numbers) and send a corrected edit. Do not send the same old_string again.`
-        : `Nothing in the file is close to it. Read the file again before editing it, and do not send the same old_string again.`),
+        ? `The closest text is at lines ${near.from}-${near.to}:\n${near.text}\n\nCopy the text from the file exactly (without the line numbers) and send a corrected edit. Do not send the same ${w.old} again.`
+        : `Nothing in the file is close to it. Read the file again before editing it, and do not send the same ${w.old} again.`),
   };
 }

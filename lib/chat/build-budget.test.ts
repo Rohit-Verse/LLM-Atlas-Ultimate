@@ -17,32 +17,27 @@ function clock(start = 0) {
 }
 
 describe("limitsFor", () => {
-  // The regression that matters: an ordinary conversation must be unchanged.
-  it("gives ordinary chat exactly the previous constants", () => {
-    const l = limitsFor(false);
-    expect(l.maxRounds).toBe(4);
-    expect(l.maxContinuations).toBe(3);
-    expect(l.outputCeiling).toBe(MAX_OUTPUT_BUDGET);
+  // Four rounds is a search and a page or two: a question that takes more
+  // looking up than that must still get its answer.
+  it("lets an ordinary reply do real work", () => {
+    expect(limitsFor(false).maxRounds).toBeGreaterThanOrEqual(40);
   });
 
-  it("raises rounds, continuations and output in build mode", () => {
+  it("gives a build more rounds and time than a reply", () => {
     const l = limitsFor(true);
     expect(l.maxRounds).toBeGreaterThan(CHAT_LIMITS.maxRounds);
     expect(l.maxContinuations).toBeGreaterThan(CHAT_LIMITS.maxContinuations);
-    expect(l.outputCeiling).toBeGreaterThan(CHAT_LIMITS.outputCeiling);
+    expect(l.maxMs).toBeGreaterThan(CHAT_LIMITS.maxMs);
   });
 
   it("accepts overrides, so a user-set spend ceiling wins", () => {
     expect(limitsFor(true, { maxUsd: 0.5 }).maxUsd).toBe(0.5);
   });
 
-  // No-progress halting only makes sense where there is a build to make progress
-  // on; in plain chat a round that only searches is perfectly normal.
-  it("does not halt ordinary chat for lack of progress", () => {
+  // A question can take a lot of reading, and nothing is written in chat.
+  it("does not halt ordinary chat for only reading", () => {
     const b = new BuildBudget(limitsFor(false));
-    // Every round short of the cap, so the assertion is about progress rather
-    // than about running out of rounds.
-    for (let i = 0; i < CHAT_LIMITS.maxRounds - 1; i++) b.completeRound("barren");
+    for (let i = 0; i < CHAT_LIMITS.maxRounds - 1; i++) b.completeRound("informative");
     expect(b.stopReason()).toBeNull();
   });
 });
@@ -173,43 +168,6 @@ describe("no-progress halt", () => {
   });
 });
 
-/**
- * A model alternating between two calls it has already made never produces a
- * consecutive repeat, so no per-round counter can catch it. Repetition is a
- * property of the whole turn.
- */
-describe("loop detection", () => {
-  it("stops once one call has been made three times", () => {
-    const b = new BuildBudget(BUILD_LIMITS);
-    b.noteCalls(['workspace:{"command":"view"}']);
-    b.completeRound("informative");
-    b.noteCalls(['workspace:{"command":"view"}']);
-    b.completeRound("informative");
-    expect(b.stopReason()).toBeNull();
-    b.noteCalls(['workspace:{"command":"view"}']);
-    expect(b.stopReason()).toBe("looping");
-    expect(b.describeStop()).toContain("repeated three times");
-  });
-
-  it("catches an alternating pair, which no consecutive counter would", () => {
-    const b = new BuildBudget(BUILD_LIMITS);
-    for (let i = 0; i < 3; i++) {
-      b.noteCalls(["a:{}", "b:{}"]);
-      b.completeRound("informative");
-    }
-    expect(b.stopReason()).toBe("looping");
-  });
-
-  it("does not fire on distinct calls", () => {
-    const b = new BuildBudget(BUILD_LIMITS);
-    for (let i = 0; i < 6; i++) {
-      b.noteCalls([`workspace:{"path":"f${i}"}`]);
-      b.completeRound("productive");
-    }
-    expect(b.stopReason()).toBeNull();
-  });
-});
-
 describe("precedence", () => {
   // Rounds is checked first so the message names the cap the user can reason
   // about, rather than whichever limit happened to trip in the same round.
@@ -220,17 +178,6 @@ describe("precedence", () => {
     c.advance(100);
     b.chargeUsd(1);
     expect(b.stopReason()).toBe("rounds");
-  });
-
-  // A loop outranks "nothing happened": naming the repeated call is advice the
-  // user can act on, where "no progress" is only a description.
-  it("prefers the loop diagnosis over the barren one", () => {
-    const b = new BuildBudget(BUILD_LIMITS);
-    for (let i = 0; i < BUILD_LIMITS.maxBarrenRounds; i++) {
-      b.noteCalls(["same:{}"]);
-      b.completeRound("barren");
-    }
-    expect(b.stopReason()).toBe("looping");
   });
 
   it("is not exhausted before anything happens", () => {
