@@ -14,6 +14,9 @@
  *     these as multiples of the Free plan ("5x Free"), never as raw figures,
  *     because model prices move and the multiple is the promise.
  *
+ * Allowances are sized to stay under half of each plan's price, so a plan
+ * used to its limit still covers payment fees and leaves margin.
+ *
  * Indian recurring payments above INR 15,000 per charge need fresh customer
  * authentication on every renewal (RBI e-mandate rules), so every monthly INR
  * price must stay at or under that line. `validatePlans` enforces it.
@@ -50,7 +53,10 @@ export interface PlanAllowance {
   burstMicroUsd: number;
   /** Burst window length in hours. */
   burstWindowHours: number;
-  /** Most models one Compare run may fan out to. */
+  /**
+   * Most models one Compare run may fan out to. Capped at 6 by Compare itself
+   * (MAX_LANES: one lane per band of the elevation ramp), so no plan may promise more.
+   */
   compareLanes: number;
 }
 
@@ -133,7 +139,7 @@ export const PLANS: readonly Plan[] = [
     name: "Pro",
     tagline: "The full platform for builders and researchers.",
     rank: 2,
-    prices: { INR: { monthly: 1_999_00, yearly: 19_999_00 }, USD: { monthly: 20_00, yearly: 200_00 } },
+    prices: { INR: { monthly: 749_00, yearly: 7_499_00 }, USD: { monthly: 11_00, yearly: 110_00 } },
     verticals: ["learn", "research", "develop", "create", "agents"],
     modelTiers: ["free", "standard", "premium"],
     features: [
@@ -145,12 +151,12 @@ export const PLANS: readonly Plan[] = [
       "taskLoop",
       "longContext",
     ],
-    allowance: { periodMicroUsd: 8 * USD, burstMicroUsd: 1.5 * USD, burstWindowHours: 5, compareLanes: 6 },
+    allowance: { periodMicroUsd: 5 * USD, burstMicroUsd: 1 * USD, burstWindowHours: 5, compareLanes: 6 },
     byok: true,
     featured: true,
     highlights: [
       "Everything in Starter",
-      "Premium models, about 16x Free usage",
+      "Premium models, about 10x Free usage",
       "Deep research with cited reports",
       "Code agent task loop and subagents",
       "Create and Agents workspaces",
@@ -161,7 +167,7 @@ export const PLANS: readonly Plan[] = [
     name: "Max",
     tagline: "Heavy daily use with priority routing.",
     rank: 3,
-    prices: { INR: { monthly: 8_499_00, yearly: 84_999_00 }, USD: { monthly: 100_00, yearly: 1_000_00 } },
+    prices: { INR: { monthly: 1_299_00, yearly: 12_999_00 }, USD: { monthly: 19_00, yearly: 190_00 } },
     verticals: ["learn", "research", "develop", "create", "agents"],
     modelTiers: ["free", "standard", "premium"],
     features: [
@@ -174,11 +180,11 @@ export const PLANS: readonly Plan[] = [
       "longContext",
       "priorityRouting",
     ],
-    allowance: { periodMicroUsd: 40 * USD, burstMicroUsd: 6 * USD, burstWindowHours: 5, compareLanes: 10 },
+    allowance: { periodMicroUsd: 9 * USD, burstMicroUsd: 1.8 * USD, burstWindowHours: 5, compareLanes: 6 },
     byok: true,
     highlights: [
       "Everything in Pro",
-      "About 5x Pro usage",
+      "About 2x Pro usage",
       "Priority routing when providers are busy",
       "Early access to new verticals",
     ],
@@ -204,7 +210,7 @@ export function planAllowsModelTier(plan: Plan, tier: ModelTier): boolean {
   return plan.modelTiers.includes(tier);
 }
 
-/** Usage relative to the Free plan, rounded for display ("about 16x"). */
+/** Usage relative to the Free plan, rounded for display ("about 10x"). */
 export function usageMultiple(plan: Plan, base: Plan = DEFAULT_PLAN): number {
   if (base.allowance.periodMicroUsd <= 0) return 0;
   return Math.round(plan.allowance.periodMicroUsd / base.allowance.periodMicroUsd);
@@ -260,6 +266,11 @@ export function validatePlans(plans: readonly Plan[] = PLANS): string[] {
       if ((pr.monthly === 0) !== (pr.yearly === 0)) problems.push(`${p.id}: ${c} free on one interval only`);
     }
     const a = p.allowance;
+    // USD minor units are cents; 1 cent = 10,000 micro-USD.
+    const monthlyMicroUsd = p.prices.USD.monthly * 10_000;
+    if (monthlyMicroUsd > 0 && a.periodMicroUsd > monthlyMicroUsd / 2) {
+      problems.push(`${p.id}: allowance exceeds half the monthly USD price`);
+    }
     if (a.burstMicroUsd > a.periodMicroUsd) problems.push(`${p.id}: burst exceeds period allowance`);
     if (a.burstWindowHours <= 0) problems.push(`${p.id}: burst window must be positive`);
   }

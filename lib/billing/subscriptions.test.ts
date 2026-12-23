@@ -67,6 +67,31 @@ describe("handleWebhook", () => {
     expect((await store.subscriptionsFor("u1"))[0].status).toBe("canceled");
   });
 
+  it("keeps a subscription active when a same-second 'authenticated' arrives after 'activated'", async () => {
+    // Razorpay stamps events in whole seconds and does not order deliveries.
+    const store = createMemoryStore();
+    const at = "2026-12-01T10:00:00Z";
+    await deliver(store, { id: "evt_act", type: "subscription.activated", occurredAt: at, subscription: sub() });
+    const r = await deliver(store, {
+      id: "evt_auth",
+      type: "subscription.authenticated",
+      occurredAt: at,
+      subscription: sub({ status: "incomplete" }),
+    });
+    expect(r).toEqual({ ok: true, applied: 0, duplicates: 0, stale: 1 });
+    expect((await store.subscriptionsFor("u1"))[0].status).toBe("active");
+  });
+
+  it("still applies a same-second change that is not a regression to incomplete", async () => {
+    const store = createMemoryStore();
+    const at = "2026-12-01T10:00:00Z";
+    await deliver(store, { id: "e1", type: "subscription.authenticated", occurredAt: at, subscription: sub({ status: "incomplete" }) });
+    await deliver(store, { id: "e2", type: "subscription.activated", occurredAt: at, subscription: sub() });
+    expect((await store.subscriptionsFor("u1"))[0].status).toBe("active");
+    await deliver(store, { id: "e3", type: "subscription.cancelled", occurredAt: at, subscription: sub({ status: "canceled" }) });
+    expect((await store.subscriptionsFor("u1"))[0].status).toBe("canceled");
+  });
+
   it("records events it does not act on", async () => {
     const store = createMemoryStore();
     const r = await deliver(store, { id: "evt_x", type: "payment.captured", occurredAt: "2026-12-01T00:00:00Z" });

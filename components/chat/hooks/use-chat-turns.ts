@@ -37,6 +37,7 @@ import type { WorkspaceSnapshot } from "@/lib/chat/workspace/types";
 import type { useTTS } from "@/lib/hooks/use-speech";
 import type { PendingApproval } from "@/lib/mcp/approval";
 import type { Connector } from "@/lib/mcp/registry";
+import { featureAllowed } from "@/lib/store/entitlements-store";
 import { describeRun, runResearch, type RoundReport } from "@/lib/research/run";
 import { localPlanner } from "@/lib/research/planner";
 import { announce } from "@/lib/atlas-events";
@@ -168,7 +169,7 @@ export function useChatTurns(ctx: TurnContext) {
   /** Research fan-out or a one-shot pre-search, for models that cannot search themselves. */
   async function maybeSearch(text: string): Promise<WebSource[] | undefined> {
     if (!text.trim()) return undefined;
-    if (live().research) {
+    if (live().research && featureAllowed("deepResearch")) {
       setResearch({ rounds: [], done: false });
       const result = await runResearch(text, {
         plan: localPlanner(),

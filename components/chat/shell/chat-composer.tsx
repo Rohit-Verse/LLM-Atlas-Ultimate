@@ -5,6 +5,7 @@ import { Composer } from "@/components/chat/composer";
 import type { ChatDialog } from "@/components/chat/shell/chat-dialogs";
 import type { Attachment } from "@/lib/chat/types";
 import { useIncognitoStore } from "@/lib/store/incognito-store";
+import { useFeature } from "@/lib/store/entitlements-store";
 import { useSettingsStore } from "@/lib/store/settings-store";
 
 export interface ChatComposerProps {
@@ -45,6 +46,7 @@ export function ChatComposer(p: ChatComposerProps) {
   const settings = useSettingsStore();
   const incognito = useIncognitoStore((s) => s.active);
   const toggleIncognito = useIncognitoStore((s) => s.toggle);
+  const researchAvailable = useFeature("deepResearch");
   const fileRef = React.useRef<HTMLInputElement>(null);
 
   return (
@@ -68,7 +70,7 @@ export function ChatComposer(p: ChatComposerProps) {
         onReasoningChange={(r) => settings.set({ reasoningEffort: r })}
         research={settings.research}
         onToggleResearch={() => settings.toggle("research")}
-        researchAvailable
+        researchAvailable={researchAvailable}
         github={settings.github}
         onToggleGithub={() => settings.toggle("github")}
         onOpenGithub={() => p.onOpenDialog("github")}

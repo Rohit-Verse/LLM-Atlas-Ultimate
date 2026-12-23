@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Check, Minus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import {
   PLANS,
   displayMonthly,
@@ -20,6 +21,7 @@ import {
   type Vertical,
 } from "@/lib/billing/plans";
 import { cn } from "@/lib/utils";
+import { useLocalCurrency } from "./use-local-currency";
 
 const VERTICAL_LABELS: Record<Vertical, string> = {
   learn: "Learn",
@@ -40,7 +42,7 @@ const FEATURE_LABELS: Record<FeatureKey, string> = {
   priorityRouting: "Priority routing",
 };
 
-function Toggle<T extends string>({
+export function Toggle<T extends string>({
   value,
   options,
   onChange,
@@ -120,11 +122,15 @@ function PlanCard({
         <p className="mt-2 text-xs font-medium text-action">About {multiple}x Free usage</p>
       )}
 
-      <Button asChild variant={plan.featured ? "primary" : "outline"} className="mt-6 w-full">
-        <Link href={free ? "/register" : `/register?plan=${plan.id}&interval=${interval}`}>
-          {free ? "Start free" : confirmed ? `Get ${plan.name}` : "Join the waitlist"}
-        </Link>
-      </Button>
+      {free || confirmed ? (
+        <Button asChild variant={plan.featured ? "primary" : "outline"} className="mt-6 w-full">
+          <Link href={free ? "/register" : `/register?plan=${plan.id}&interval=${interval}&currency=${currency}`}>
+            {free ? "Start free" : `Get ${plan.name}`}
+          </Link>
+        </Button>
+      ) : (
+        <WaitlistForm plan={plan} interval={interval} currency={currency} />
+      )}
 
       <ul className="mt-6 space-y-2.5 text-sm">
         {plan.highlights.map((h) => (
@@ -138,11 +144,103 @@ function PlanCard({
   );
 }
 
+/**
+ * "Join the waitlist" for a paid plan while prices are unconfirmed. Opens an
+ * email field in place, and records the signup through
+ * /api/v1/billing/waitlist so the page's "we'll email you" is actually kept.
+ */
+export function WaitlistForm({
+  plan,
+  interval,
+  currency,
+  className = "mt-6",
+}: {
+  plan: Plan;
+  interval: BillingInterval;
+  currency: Currency;
+  className?: string;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [email, setEmail] = React.useState("");
+  const [state, setState] = React.useState<"idle" | "sending" | "done" | "error">("idle");
+  const [message, setMessage] = React.useState("");
+  const inputId = React.useId();
+  const variant = plan.featured ? "primary" : "outline";
+
+  if (state === "done") {
+    return (
+      <p role="status" className={cn(className, "rounded-xl border border-border bg-surface-2/60 px-3 py-2.5 text-sm")}>
+        You&apos;re on the {plan.name} list. We&apos;ll email {email} when it opens.
+      </p>
+    );
+  }
+
+  if (!open) {
+    return (
+      <Button variant={variant} className={cn(className, "w-full")} onClick={() => setOpen(true)}>
+        Join the waitlist
+      </Button>
+    );
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setState("sending");
+    setMessage("");
+    try {
+      const res = await fetch("/api/v1/billing/waitlist", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, planId: plan.id, interval, currency }),
+      });
+      if (res.ok) {
+        setState("done");
+        return;
+      }
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      setMessage(body?.error ?? "Couldn't join the waitlist. Please try again.");
+    } catch {
+      setMessage("You appear to be offline. Please try again.");
+    }
+    setState("error");
+  }
+
+  return (
+    <form onSubmit={submit} className={cn(className, "space-y-2")} noValidate>
+      <label htmlFor={inputId} className="sr-only">
+        Email for the {plan.name} waitlist
+      </label>
+      <Input
+        id={inputId}
+        type="email"
+        autoComplete="email"
+        required
+        autoFocus
+        placeholder="you@example.com"
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+        aria-invalid={state === "error" || undefined}
+        aria-describedby={message ? `${inputId}-msg` : undefined}
+      />
+      <Button type="submit" variant={variant} className="w-full" disabled={state === "sending" || !email.trim()}>
+        {state === "sending" ? "Joining…" : `Notify me about ${plan.name}`}
+      </Button>
+      {message && (
+        <p id={`${inputId}-msg`} role="alert" className="text-xs text-danger">
+          {message}
+        </p>
+      )}
+    </form>
+  );
+}
+
 function Cell({ on }: { on: boolean }) {
+  // role="img" is what makes screen readers announce an SVG's aria-label;
+  // without it the comparison table reads as a grid of empty cells.
   return on ? (
-    <Check className="mx-auto size-4 text-success" aria-label="Included" />
+    <Check role="img" className="mx-auto size-4 text-success" aria-label="Included" />
   ) : (
-    <Minus className="mx-auto size-4 text-muted-foreground/50" aria-label="Not included" />
+    <Minus role="img" className="mx-auto size-4 text-muted-foreground/50" aria-label="Not included" />
   );
 }
 
@@ -153,7 +251,7 @@ export function PricingTable({
   confirmed: boolean;
   defaultCurrency?: Currency;
 }) {
-  const [currency, setCurrency] = React.useState<Currency>(defaultCurrency);
+  const [currency, setCurrency] = useLocalCurrency(defaultCurrency);
   const [interval, setInterval] = React.useState<BillingInterval>("month");
 
   const verticals = Object.keys(VERTICAL_LABELS) as Vertical[];

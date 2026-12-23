@@ -116,6 +116,8 @@ export interface PrepareTurnInput {
 /** The async stores a turn reads. Injected so tests can stand them in. */
 export interface PrepareTurnPorts {
   flag: (name: TurnFlag) => boolean;
+  /** Whether the user's plan includes parallel sub-agents. Absent: it does. */
+  subagentsAllowed?: () => boolean;
   workspaceSnapshot: (conversationId: string) => Promise<WorkspaceSnapshot>;
   bindWorkspace: (conversationId: string) => Promise<BuildStores>;
   listMemoryFiles: () => Promise<MemoryFile[]>;
@@ -290,7 +292,7 @@ export async function prepareTurn(
     hasFoldedContext: foldedContext,
     // Three parallel model runs is the most expensive thing one call can do, so
     // it is offered only where a dollar ceiling and its meter are already shown.
-    subagents: buildMode,
+    subagents: buildMode && (ports.subagentsAllowed?.() ?? true),
     atlasTools: settings.atlasTools,
   };
 

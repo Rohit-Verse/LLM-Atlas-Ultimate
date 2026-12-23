@@ -38,3 +38,16 @@ test("POST /api/v1/router/chat explains an unknown model instead of crashing", a
   const body = await res.json();
   expect(typeof body.error).toBe("string");
 });
+
+test("POST /api/v1/billing/webhook/{provider} 404s an unknown or unconfigured provider", async ({ request }) => {
+  for (const id of ["nope", "paddle", "razorpay", "fake"]) {
+    const res = await request.post(`/api/v1/billing/webhook/${id}`, { data: {} });
+    expect(res.status(), id).toBe(404);
+    expect(typeof (await res.json()).error).toBe("string");
+  }
+});
+
+test("POST /api/v1/billing/waitlist is off when the pricing page is", async ({ request }) => {
+  const res = await request.post("/api/v1/billing/waitlist", { data: { email: "a@b.co", planId: "pro" } });
+  expect(res.status()).toBe(404);
+});

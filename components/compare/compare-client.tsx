@@ -22,6 +22,7 @@ import { compareRepo } from "@/lib/compare/repo";
 import { headlines as runHeadlines } from "@/lib/compare/analysis";
 import { getModelById } from "@/lib/catalog";
 import { MAX_LANES, type Depth } from "@/lib/compare/types";
+import { useLaneCap } from "@/lib/store/entitlements-store";
 import type { Attachment } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 import { Composer } from "./composer";
@@ -71,6 +72,14 @@ export function CompareClient({ initialIds }: { initialIds?: string[] }) {
     const init = resolveModelIds(initialIds ?? []);
     return (init.length ? init : defaultCompareModels()).slice(0, MAX_LANES);
   });
+  // The plan's lane allowance (never above MAX_LANES). Read through a ref in
+  // the callbacks below so they keep stable identities.
+  const { cap: laneCap, loaded: capLoaded } = useLaneCap(MAX_LANES);
+  const capRef = React.useRef(laneCap);
+  capRef.current = laneCap;
+  React.useEffect(() => {
+    if (capLoaded) setSelected((s) => (s.length > laneCap ? s.slice(0, laneCap) : s));
+  }, [capLoaded, laneCap]);
   const [syncScroll, setSyncScroll] = React.useState(false);
   const [focusedId, setFocusedId] = React.useState<string | null>(null);
   const [resumeOffer, setResumeOffer] = React.useState<{ id: string; label: string } | null>(null);
@@ -211,9 +220,9 @@ export function CompareClient({ initialIds }: { initialIds?: string[] }) {
               case "clear":
                 return [];
               case "set":
-                return command.modelIds.slice(0, MAX_LANES);
+                return command.modelIds.slice(0, capRef.current);
               case "add":
-                return [...new Set([...current, ...command.modelIds])].slice(0, MAX_LANES);
+                return [...new Set([...current, ...command.modelIds])].slice(0, capRef.current);
               case "remove":
                 return current.filter((id) => !command.modelIds.includes(id));
             }
@@ -226,7 +235,7 @@ export function CompareClient({ initialIds }: { initialIds?: string[] }) {
   );
 
   const toggleModel = React.useCallback((id: string) => {
-    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id].slice(0, MAX_LANES)));
+    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id].slice(0, capRef.current)));
   }, []);
 
   const start = React.useCallback(() => {
@@ -234,7 +243,7 @@ export function CompareClient({ initialIds }: { initialIds?: string[] }) {
     setResumeOffer(null);
     setFocusedId(null);
     void compareRuntime.start({
-      config: { question, modelIds: selected, depth, web },
+      config: { question, modelIds: selected.slice(0, capRef.current), depth, web },
       env,
       incognito,
       headers: keyHeaders,
@@ -371,7 +380,7 @@ export function CompareClient({ initialIds }: { initialIds?: string[] }) {
         <div className="min-w-0">
         <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">Compare</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          One question, up to {MAX_LANES} models, all answering from the same evidence — then
+          One question, up to {laneCap} models, all answering from the same evidence — then
           scored, and merged into a single answer.
         </p>
         </div>

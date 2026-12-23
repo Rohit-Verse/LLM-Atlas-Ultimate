@@ -84,6 +84,7 @@ import { postSSE } from "@/lib/sse-client";
 import { outputBudget } from "@/lib/chat/continuation";
 import { useKeysStore } from "@/lib/store/keys-store";
 import { useSettingsStore } from "@/lib/store/settings-store";
+import { featureAllowed } from "@/lib/store/entitlements-store";
 import { formatArgsForReview } from "@/lib/mcp/approval";
 
 export type WsStatus = "idle" | "booting" | "ready" | "fallback" | "missing" | "disconnected" | "error";
@@ -1156,8 +1157,9 @@ export const useCodeStore = create<CodeState>()(
                 content: isTextPath(f.path) && f.size <= MAX_MAP_FILE_BYTES ? await w.readFile(f.path).catch(() => undefined) : undefined,
               })),
             );
-            let roles: Record<string, AgentRole> = mergeRoles([]);
-            const agentFiles = paths.filter((p) => p.startsWith(".atlas/agents/") && p.endsWith(".md"));
+            const subagents = featureAllowed("chatSubagents");
+            let roles: Record<string, AgentRole> = subagents ? mergeRoles([]) : {};
+            const agentFiles = subagents ? paths.filter((p) => p.startsWith(".atlas/agents/") && p.endsWith(".md")) : [];
             if (agentFiles.length) {
               const loaded = await Promise.all(agentFiles.map(async (path) => ({ path, content: await w.readFile(path).catch(() => "") })));
               roles = mergeRoles(loaded.filter((f) => f.content));

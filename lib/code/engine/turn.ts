@@ -390,7 +390,8 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     TODO_DEF,
     ...(ports.askUser ? [ASK_DEF] : []),
     ...(ports.approvePlan ? [EXIT_PLAN_DEF] : []),
-    taskDef(o.roles),
+    // No roles means no sub-agents: the plan leaves them out, or none are defined.
+    ...(Object.keys(o.roles).length ? [taskDef(o.roles)] : []),
     ...(ports.externalToolDefs ?? []),
   ];
 

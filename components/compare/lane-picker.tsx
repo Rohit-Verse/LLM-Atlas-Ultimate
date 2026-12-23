@@ -2,6 +2,8 @@
 
 import { ModelMultiPicker } from "@/components/catalog/model-picker";
 import { MAX_LANES } from "@/lib/compare/types";
+import { lowestPlanWithLanes } from "@/lib/billing/entitlements";
+import { useLaneCap } from "@/lib/store/entitlements-store";
 
 /**
  * Add a model to the run.
@@ -24,13 +26,17 @@ export function LanePicker({
   onToggle: (id: string) => void;
   disabled?: boolean;
 }) {
+  const { cap } = useLaneCap(MAX_LANES);
+  // Below the product ceiling the limit is the plan's, so say which plan lifts it.
+  const full =
+    cap < MAX_LANES ? `${cap} on your plan. ${lowestPlanWithLanes(cap + 1).name} runs more` : `${MAX_LANES} is the limit`;
   return (
     <ModelMultiPicker
       selected={selected}
       onToggle={onToggle}
       disabled={disabled}
-      max={MAX_LANES}
-      fullLabel={`${MAX_LANES} is the limit`}
+      max={cap}
+      fullLabel={full}
     />
   );
 }
