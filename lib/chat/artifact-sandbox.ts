@@ -134,9 +134,9 @@ export function cspFor(origin: string): string {
  * The frame has an opaque origin (that is the security boundary), so reading
  * `localStorage` or `sessionStorage` throws a SecurityError — and models reach
  * for `localStorage` in nearly every page that keeps state, so a working
- * counter rendered as a crash. In-memory stand-ins make those pages run; the
- * values last until the preview reloads. `window.storage` is the persistent
- * path, and the system prompt points models at it.
+ * counter rendered as a crash. In-memory stand-ins make those pages run. Where
+ * the page has an artifact to save into, `localStorageScript` replaces the
+ * first of them with one that lasts.
  *
  * `window.tailwind` is stubbed because pages written for the Tailwind Play CDN
  * assign `tailwind.config`; Atlas loads Tailwind v4 locally, which has no such

@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useTheme } from "next-themes";
+import { useMounted } from "@/lib/hooks/use-media-query";
 import { Compass, KeyRound, LifeBuoy, MessagesSquare, Moon, PanelLeft, SquarePen, SquareTerminal, Sun, type LucideIcon } from "lucide-react";
 import { AccountMenu } from "@/components/auth/account-menu";
 import { AtlasMark, Wordmark } from "@/components/brand/logo";
@@ -187,6 +188,8 @@ function ExploreMenu() {
 
 function Footer() {
   const { resolvedTheme, setTheme } = useTheme();
+  // The server cannot know the theme, so its label must not claim to.
+  const mounted = useMounted();
   const openKeys = useKeysStore((s) => s.setKeyModalOpen);
   const keys = useKeysStore((s) => s.keysPresent.length);
   return (
@@ -200,7 +203,7 @@ function Footer() {
           <KeyRound />
         </IconButton>
         <IconButton
-          label={resolvedTheme === "dark" ? "Light theme" : "Dark theme"}
+          label={!mounted ? "Change theme" : resolvedTheme === "dark" ? "Light theme" : "Dark theme"}
           side="top"
           onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
         >

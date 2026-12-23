@@ -1,6 +1,6 @@
 "use client";
 
-import { storageDelete, storageGet, storageList, storageSet } from "./artifact-repo";
+import { storageDelete, storageEntries, storageGet, storageList, storageSet } from "./artifact-repo";
 
 /**
  * Parent half of the `window.storage` bridge for sandboxed artifacts (spec §4).
@@ -329,6 +329,46 @@ export function storageClientScript(): string {
     list:function(prefix){return call('list',{prefix:prefix})}
   };
 })();<\/script>`;
+}
+
+/** Where a page's `localStorage` lives inside its artifact's storage. */
+const LOCAL = "localStorage:";
+
+/**
+ * A `localStorage` that is still there after a reload.
+ *
+ * The frame has no storage of its own, and pages reach for `localStorage`
+ * before anything else, so a to-do list forgot its items on every rebuild and
+ * looked broken. What was saved is written into the document, because reads are
+ * synchronous; writes go out over the same bridge `window.storage` uses, into
+ * this artifact's own namespace.
+ */
+export function localStorageScript(saved: Record<string, unknown>): string {
+  const data = Object.fromEntries(Object.entries(saved).map(([k, v]) => [k, String(v)]));
+  return `<script>(function(){
+  var P=${JSON.stringify(BRIDGE_PROTOCOL)},L=${JSON.stringify(LOCAL)},d=Object.assign(Object.create(null),${JSON.stringify(data).replace(/</g, "\\u003c")});
+  function tell(op,k,v){try{parent.postMessage({protocol:P,requestId:'local',op:op,key:L+k,value:v},'*')}catch(e){}}
+  var api={
+    key:function(i){var k=Object.keys(d);return i<k.length?k[i]:null},
+    getItem:function(k){k=String(k);return k in d?d[k]:null},
+    setItem:function(k,v){k=String(k);v=String(v);d[k]=v;tell('set',k,v)},
+    removeItem:function(k){k=String(k);if(k in d){delete d[k];tell('delete',k)}},
+    clear:function(){Object.keys(d).forEach(api.removeItem)}
+  };
+  try{Object.defineProperty(window,'localStorage',{configurable:true,enumerable:true,value:new Proxy(api,{
+    get:function(t,k){return k==='length'?Object.keys(d).length:k in t?t[k]:d[k]},
+    set:function(t,k,v){t.setItem(k,v);return true},
+    deleteProperty:function(t,k){t.removeItem(k);return true},
+    has:function(t,k){return k in t||k in d},
+    ownKeys:function(){return Object.keys(d)},
+    getOwnPropertyDescriptor:function(t,k){return k in d?{value:d[k],writable:true,enumerable:true,configurable:true}:undefined}
+  })})}catch(e){}
+})();<\/script>`;
+}
+
+/** The script above, with what this artifact has saved so far. */
+export async function savedLocalStorage(artifactId: string): Promise<string> {
+  return localStorageScript(await storageEntries(artifactId, LOCAL).catch(() => ({})));
 }
 
 /**

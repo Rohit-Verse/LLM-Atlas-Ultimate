@@ -20,9 +20,7 @@ import {
 } from "lucide-react";
 import { ApprovalCard, Checklist, PlanCard, QuestionCard } from "@/components/conversation/cards";
 import { ThreadActionsProvider, type ThreadActions } from "@/components/conversation/actions";
-import { UserMessage } from "@/components/conversation/message";
 import { Suggestion, Thread } from "@/components/conversation/thread";
-import { Working } from "@/components/conversation/working";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,17 +38,19 @@ import { ChangesView } from "@/components/code/changes-view";
 import { CodeComposer } from "@/components/code/composer";
 import { ConfigDialog } from "@/components/code/config-dialog";
 import { ConnectForm, RunnerInstructions } from "@/components/code/connect-folder";
+import { BrowserPane } from "@/components/code/panes/browser";
 import { FilesPane } from "@/components/code/panes/files";
 import { ProcessesPane } from "@/components/code/panes/processes";
 import { TerminalPane } from "@/components/code/panes/terminal";
-import { PreviewPane } from "@/components/code/preview-pane";
 import { PublishDialog } from "@/components/code/publish-dialog";
 import { clearStart, peekStart, taskHref, useCodeShell } from "@/components/code/shell";
+import { Starting } from "@/components/code/starting";
 import { CodeThread } from "@/components/code/thread";
 import { popEscalation } from "@/lib/chat/escalate";
 import { describeApproval } from "@/lib/code/approval-text";
 import { downloadProject } from "@/lib/code/project/actions";
 import { updateProject } from "@/lib/code/project/repo";
+import { howItRuns } from "@/lib/code/project/run";
 import { useDraft } from "@/lib/hooks/use-draft";
 import { useIsolation } from "@/lib/hooks/use-isolation";
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
@@ -79,9 +79,10 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
   const sessionId = useCodeStore((s) => s.sessionId);
   const name = useCodeStore((s) => s.sessions.find((x) => x.id === s.sessionId)?.name ?? null);
   const running = useCodeStore((s) => s.running);
+  const commands = useCodeStore((s) => s.commands);
   const silent = useCodeStore((s) => s.trace.length === 0);
   const empty = !project || silent;
-  const ready = !!project && (status === "ready" || status === "fallback");
+  const ready = !!project && status === "ready";
   // The files, the terminal and the servers belong to the project, and so do the panes they are in.
   const layoutKey = keyFor("code", projectId);
 
@@ -93,8 +94,12 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
     if (isolated) void useCodeStore.getState().boot(projectId, wanted.current);
   }, [isolated, projectId]);
 
-  /** A task typed on the page before this one, until it is running. */
+  /** A task typed on the page before this one, until its message is in the conversation. */
   const [starting, setStarting] = React.useState(() => peekStart(projectId));
+  const begun = React.useRef(false);
+  React.useEffect(() => {
+    if (begun.current && !silent) setStarting(null);
+  }, [silent]);
 
   const send = React.useCallback(async (text: string, files: File[] = []) => {
     const s = useCodeStore.getState();
@@ -110,6 +115,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
     if (next) {
       clearStart();
       s.clearConversation();
+      begun.current = true;
       void send(next.text, next.files).finally(() => setStarting(null));
       return;
     }
@@ -152,7 +158,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
   const live = useCodeStore((s) => s.shells.filter((x) => x.status === "running").length);
   const panes = React.useMemo<Pane[]>(
     () => [
-      { id: "browser", title: "Browser", icon: Globe, keep: true, keys: "Ctrl+Shift+B", body: () => <PreviewPane onClose={() => useWorkbench.getState().closePane(layoutKey, "browser")} /> },
+      { id: "browser", title: "Browser", icon: Globe, keep: true, keys: "Ctrl+Shift+B", body: () => <BrowserPane /> },
       {
         id: "changes",
         title: "Changes",
@@ -182,6 +188,23 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
     if (previewUrl && !hadPreview.current) show("browser");
     hadPreview.current = previewUrl;
   }, [previewUrl, show]);
+
+  // So is the page a task has made. It needs no server, so nothing else says it is there.
+  const shownFor = React.useRef<string | null>(null);
+  const wasRunning = React.useRef(running);
+  React.useEffect(() => {
+    const ended = wasRunning.current && !running;
+    wasRunning.current = running;
+    const s = useCodeStore.getState();
+    if (!ended || !s.sessionId || shownFor.current === s.sessionId || s.previewUrl || window.innerWidth < 1024) return;
+    if (!Object.keys(s.changedMap).some((p) => /\.(html?|css|m?js|jsx|tsx?|svg)$/i.test(p))) return;
+    const id = s.sessionId;
+    void s.readProject().then((files) => {
+      if (howItRuns(files).kind !== "page" || useCodeStore.getState().sessionId !== id) return;
+      shownFor.current = id;
+      show("browser");
+    });
+  }, [running, show]);
 
   const actions = React.useMemo<ThreadActions>(
     () => ({
@@ -273,10 +296,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
 
   const opening = !ready && status !== "missing" && status !== "disconnected" && status !== "error";
   const turns = starting ? (
-    <div className="space-y-4">
-      <UserMessage text={starting.text} />
-      <Working startedAt={null} label="Starting the workspace" />
-    </div>
+    <Starting text={starting.text} />
   ) : empty ? null : (
     <CodeThread onSend={(t) => void send(t)} />
   );
@@ -338,9 +358,14 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
           )
         }
         footnote={
-          status === "fallback" && (
+          ready &&
+          commands === "off" &&
+          !project.local && (
             <p className="pb-3 text-center text-xs text-muted-foreground">
-              This browser cannot run commands. Files are still saved, and Python works.
+              Node could not start here, so commands cannot run. Files and Python still work.{" "}
+              <button type="button" onClick={() => window.location.reload()} className="underline underline-offset-2 hover:text-foreground">
+                Try again
+              </button>
             </p>
           )
         }

@@ -89,7 +89,7 @@ import { useSettingsStore } from "@/lib/store/settings-store";
 import { featureAllowed } from "@/lib/store/entitlements-store";
 import { formatArgsForReview } from "@/lib/mcp/approval";
 
-export type WsStatus = "idle" | "booting" | "ready" | "fallback" | "missing" | "disconnected" | "error";
+export type WsStatus = "idle" | "booting" | "ready" | "missing" | "disconnected" | "error";
 
 /** This tab's pairing with a project's runner. Never stored beyond the tab. */
 const runnerKey = (projectId: string) => `atlas-runner:${projectId}`;
@@ -162,7 +162,10 @@ const SHELL_SETTLE_MS = 1_200;
 interface CodeState {
   status: WsStatus;
   bootNote: string;
-  wsKind: "webcontainer" | "memory" | "local" | null;
+  /** Whether commands can run here. Files never wait for it. */
+  commands: "starting" | "on" | "off";
+  /** Goes up whenever a file reached storage. */
+  fsTick: number;
   project: ProjectMeta | null;
   /** The runner, when the project is a folder on this computer. */
   local: RunnerInfo | null;
@@ -264,6 +267,10 @@ interface CodeState {
   /** Let go of the open project: stop what runs in it and forget it. */
   close: () => Promise<void>;
   refreshTree: () => Promise<void>;
+  /** Every text file as it is now, by path. */
+  readProject: () => Promise<Map<string, string>>;
+  /** Start a command that keeps running, such as a dev server. */
+  startProcess: (command: string) => Promise<void>;
 
   /** Open (or switch to) a file's tab, optionally at a line. */
   openFile: (path: string, line?: number) => Promise<void>;
@@ -322,6 +329,7 @@ interface CodeState {
 // ── Module plumbing (not reactive) ──────────────────────────────────────────
 
 let raw: Workspace | null = null;
+const COMMANDS = { starting: "starting", ready: "on", failed: "off" } as const;
 /** The project last asked to boot, so a runner pairing can resume it. */
 let lastBootId: string | null = null;
 /** The project being opened now, and which opening it is: a later one wins. */
@@ -425,7 +433,7 @@ const EMPTY_TASK = {
 /** A workspace that has not been opened yet. */
 const EMPTY_WORKSPACE = {
   local: null,
-  wsKind: null,
+  commands: "starting" as const,
   paths: [],
   extraDirs: [],
   tabs: [],
@@ -633,7 +641,8 @@ export const useCodeStore = create<CodeState>()(
 
       /** Asked once: the browser runtime's Node moves with its own releases, not ours. */
       const nodeVersion = async (): Promise<string | undefined> => {
-        if (raw?.kind !== "webcontainer") return undefined;
+        // Not worth holding a turn up for: the next one will know.
+        if (raw?.kind !== "webcontainer" || get().commands !== "on") return undefined;
         nodeV ??= raw.exec("node -v", undefined, 15_000).then(
           (r) => /v\d+[\d.]*/.exec(r.output)?.[0],
           () => undefined,
@@ -674,7 +683,8 @@ export const useCodeStore = create<CodeState>()(
       return {
         status: "idle",
         bootNote: "",
-        wsKind: null,
+        commands: "starting",
+        fsTick: 0,
         project: null,
         local: null,
         async connectRunner(creds) {
@@ -851,7 +861,7 @@ export const useCodeStore = create<CodeState>()(
         async boot(pid, task) {
           const st = get();
           if (booting === pid) return;
-          if (st.project?.id === pid && (st.status === "ready" || st.status === "fallback")) return;
+          if (st.project?.id === pid && st.status === "ready") return;
           booting = pid;
           const mine = (bootSeq += 1);
           /** Another project was opened meanwhile. */
@@ -887,7 +897,7 @@ export const useCodeStore = create<CodeState>()(
             shell?.kill();
             shell = null;
             let files: Record<string, import("@/lib/code/project/files").FileContent> = {};
-            let note: string;
+            let note = "";
             let local: RunnerInfo | null = null;
             if (meta.local) {
               // A folder on this computer: its runner, paired in this tab.
@@ -912,19 +922,18 @@ export const useCodeStore = create<CodeState>()(
               note = `${local.root}${local.readOnly ? ", read-only" : local.noExec ? ", no commands" : ""}`;
             } else {
               files = await readProjectFiles(pid);
-              const boot = await getWorkspace();
               if (left()) return;
-              raw = boot.workspace;
+              raw = getWorkspace();
               await raw.reset(files);
               ws = persistWorkspace(raw, files, (c) => applyFileChanges(pid, c), {
                 onError: (e) => complain(`Could not save a file to browser storage: ${(e as Error).message}`),
               });
-              note = boot.note;
             }
             // Commands, Python and the agent all change files; whatever reaches
             // storage refreshes the tree and the open tabs.
             ws.onPersisted((changed) => {
               void get().refreshTree();
+              set((s) => ({ fsTick: s.fsTick + 1 }));
               if (!get().running) void syncTabs(changed ?? undefined);
             });
             shells?.killAll();
@@ -932,6 +941,14 @@ export const useCodeStore = create<CodeState>()(
             shells.subscribe((list) => set({ shells: list }));
             if (!runtimeListeners && raw.kind !== "local") {
               runtimeListeners = true;
+              getWorkspace().onRuntime((state) => {
+                if (raw?.kind === "local") return;
+                // One that came late after all gives the terminal its chance too.
+                set((s) => ({
+                  commands: COMMANDS[state],
+                  shellState: state === "failed" ? "unavailable" : s.shellState === "unavailable" ? "off" : s.shellState,
+                }));
+              });
               raw.onServerReady((port, url) => {
                 set((s) => ({
                   servers: [...s.servers.filter((x) => x.port !== port), { port, url }].sort((a, b) => a.port - b.port),
@@ -965,9 +982,9 @@ export const useCodeStore = create<CodeState>()(
             if (left()) return;
             set({
               local,
-              status: raw.kind === "memory" ? "fallback" : "ready",
+              status: "ready",
               bootNote: note,
-              wsKind: raw.kind,
+              commands: local ? (local.noExec ? "off" : "on") : COMMANDS[getWorkspace().runtime],
               shellState: raw.kind === "memory" ? "unavailable" : "off",
             });
 
@@ -1003,6 +1020,14 @@ export const useCodeStore = create<CodeState>()(
           const paths = files.map((f) => f.path);
           // A folder made in the tree stops being "extra" once it has a file.
           set((s) => ({ paths, extraDirs: s.extraDirs.filter((d) => !paths.some((p) => under(p, d))) }));
+        },
+
+        async readProject() {
+          return new Map(ws ? (await readTextFiles(ws)).map((f) => [f.path, f.content]) : []);
+        },
+
+        async startProcess(command) {
+          await shells?.start(command);
         },
 
         async openFile(path, line) {
@@ -1177,8 +1202,11 @@ export const useCodeStore = create<CodeState>()(
             return;
           }
           set({ shellState: "starting" });
+          const mine = bootSeq;
           try {
             const session = await raw.openShell(onShellData, { cols, rows });
+            // Another project was opened while this waited for Node.
+            if (mine !== bootSeq) return session?.kill();
             if (!session) {
               set({ shellState: "unavailable" });
               return;

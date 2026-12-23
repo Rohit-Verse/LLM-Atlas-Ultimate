@@ -83,7 +83,7 @@ export function XtermTerminal({ visible }: { visible: boolean }) {
       // loading (a local folder connects in milliseconds); the effect below
       // only fires on a change, so start the shell from here too.
       const st = useCodeStore.getState();
-      if ((st.status === "ready" || st.status === "fallback") && st.shellState === "off") {
+      if (st.status === "ready" && st.shellState === "off") {
         void st.startShell(term.cols, term.rows);
       }
       const observer = new ResizeObserver(() => {
@@ -113,7 +113,7 @@ export function XtermTerminal({ visible }: { visible: boolean }) {
   // The shell starts once the workspace is up and the terminal has a size.
   React.useEffect(() => {
     const term = termRef.current;
-    if ((status === "ready" || status === "fallback") && shellState === "off" && term) {
+    if (status === "ready" && shellState === "off" && term) {
       void useCodeStore.getState().startShell(term.cols, term.rows);
     }
   }, [status, shellState]);
@@ -142,9 +142,9 @@ export function XtermTerminal({ visible }: { visible: boolean }) {
   return (
     <div className="relative h-full w-full bg-code">
       <div ref={host} className="absolute inset-0 px-2 py-1" aria-label="Terminal" />
-      {shellState === "unavailable" && (
-        <p className="pointer-events-none absolute bottom-2 right-3 text-2xs text-amber">
-          No shell in this browser; the agent&rsquo;s Python still runs.
+      {(shellState === "unavailable" || shellState === "starting") && (
+        <p className="pointer-events-none absolute inset-x-0 top-1/3 px-6 text-center text-sm text-muted-foreground" role="status">
+          {shellState === "starting" ? "Starting Node. The first time can take a minute." : "Node could not start in this browser, so there is no terminal here."}
         </p>
       )}
     </div>

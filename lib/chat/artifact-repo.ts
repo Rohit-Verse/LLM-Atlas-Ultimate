@@ -476,6 +476,14 @@ export async function storageDelete(artifactId: string, key: string): Promise<vo
 }
 
 /** Keys for an artifact, optionally filtered by prefix. Sorted for stability. */
+/** Everything an artifact saved under a prefix, by the rest of its key. */
+export async function storageEntries(artifactId: string, prefix: string): Promise<Record<string, unknown>> {
+  const s = await artifactStore();
+  if (!s) return {};
+  const rows = await s.allByIndex<ArtifactStorageRow>(ARTIFACT_STORAGE, BY_ARTIFACT, artifactId);
+  return Object.fromEntries(rows.filter((r) => r.key.startsWith(prefix)).map((r) => [r.key.slice(prefix.length), r.value]));
+}
+
 export async function storageList(artifactId: string, prefix?: string): Promise<string[]> {
   const s = await artifactStore();
   if (!s) return [];

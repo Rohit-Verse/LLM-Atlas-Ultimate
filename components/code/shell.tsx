@@ -19,6 +19,7 @@ import { Recents, type Recent } from "@/components/workbench/recents";
 import { NavRow, SideNav } from "@/components/workbench/side-nav";
 import { projectHref } from "@/lib/code/project/actions";
 import { codeSessions } from "@/lib/code/sessions";
+import { getWorkspace } from "@/lib/code/workspace";
 import { allTasks, useCodeIndex } from "@/lib/store/code-index-store";
 import { useCodeStore } from "@/lib/store/code-store";
 import { useAtlasEvent } from "@/lib/atlas-events";
@@ -103,6 +104,11 @@ export function CodeShell({ children }: { children: React.ReactNode }) {
   );
 
   useAtlasEvent("new", () => api.newTask(useCodeStore.getState().project?.id));
+
+  // Node is on its way before the first task needs it.
+  React.useEffect(() => {
+    if (window.crossOriginIsolated) getWorkspace();
+  }, []);
 
   return (
     <Context.Provider value={api}>

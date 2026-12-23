@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Check, ChevronDown, Folder, FolderPlus } from "lucide-react";
 import { Busy, useAddProject } from "@/components/code/add-project";
 import { CodeComposer } from "@/components/code/composer";
+import { Starting } from "@/components/code/starting";
 import { useCodeShell } from "@/components/code/shell";
 import { Suggestion, Thread } from "@/components/conversation/thread";
 import {
@@ -47,15 +48,27 @@ export function CodeHome() {
   const [text, setText] = useDraft("code:home");
   const [files, setFiles] = React.useState<File[]>([]);
 
+  /** What was sent, on screen while the workspace it runs in is opening. */
+  const [sent, setSent] = React.useState<string | null>(null);
+
   const start = () => {
     const said = text.trim();
-    const sent = files;
-    if (!said && !sent.length) return;
+    const attached = files;
+    if ((!said && !attached.length) || sent !== null) return;
     shell.startTask(async () => {
-      const id = project?.id ?? (await newProject(projectNameFor(said), "empty", PROJECT_TEMPLATES.find((t) => t.id === "empty")!.files));
+      setSent(said);
       setText("");
       setFiles([]);
-      return { projectId: id, text: said, files: sent };
+      try {
+        const id = project?.id ?? (await newProject(projectNameFor(said), "empty", PROJECT_TEMPLATES.find((t) => t.id === "empty")!.files));
+        return { projectId: id, text: said, files: attached };
+      } catch (e) {
+        // Back in the box, or it would have to be typed again.
+        setSent(null);
+        setText(said);
+        setFiles(attached);
+        throw e;
+      }
     });
   };
 
@@ -64,9 +77,9 @@ export function CodeHome() {
       <Header title={null} />
       <div className="min-h-0 flex-1">
         <Thread
-          turns={null}
+          turns={sent === null ? null : <Starting text={sent} />}
           resetKey="home"
-          running={false}
+          running={sent !== null}
           greeting={<h1 className="font-display text-3xl text-foreground sm:text-4xl">What are we building?</h1>}
           onFiles={(list) => setFiles((f) => [...f, ...Array.from(list)])}
           composer={
@@ -77,7 +90,7 @@ export function CodeHome() {
               onFiles={(list) => setFiles((f) => [...f, ...list])}
               files={files}
               onRemoveFile={(i) => setFiles((f) => f.filter((_, n) => n !== i))}
-              disabled={!!add.busy}
+              disabled={!!add.busy || sent !== null}
               placeholder={project ? `What should change in ${project.name}?` : "Describe what you want built"}
               paths={NO_PATHS}
               focusKey={target ?? "new"}

@@ -276,8 +276,7 @@ export function createMemoryWorkspace(files: Record<string, FileContent> = {}): 
   return new MemoryWorkspace(files);
 }
 
-const NO_SHELL =
-  "Shell unavailable: this browser session lacks cross-origin isolation, so the Node runtime (WebContainer) could not start. File tools and run_python still work.";
+const NO_SHELL = "Commands cannot run here: Node could not start in this browser. The file tools and run_python still work.";
 
 class MemoryWorkspace implements Workspace {
   readonly kind = "memory" as const;
@@ -324,6 +323,11 @@ class MemoryWorkspace implements Workspace {
     this.files = new Map(Object.entries(files));
   }
 
+  /** Every file, to move them somewhere else. */
+  all(): Record<string, FileContent> {
+    return Object.fromEntries(this.files);
+  }
+
   async exec(): Promise<ExecResult> {
     return { code: 127, output: NO_SHELL };
   }
@@ -344,69 +348,169 @@ class MemoryWorkspace implements Workspace {
   }
 }
 
-// ── Boot ─────────────────────────────────────────────────────────────────────
+// ── The browser workspace ────────────────────────────────────────────────────
 
-export interface WorkspaceBoot {
-  workspace: Workspace;
-  /** What actually started, for the status line. */
-  note: string;
+/** Whether commands can run: Node is on its way, up, or not coming. */
+export type RuntimeState = "starting" | "ready" | "failed";
+
+/** How long a command waits for Node before it is told there is none. */
+export const RUNTIME_WAIT_MS = 120_000;
+
+export interface BrowserWorkspace extends Workspace {
+  readonly runtime: RuntimeState;
+  /** Called on every change of `runtime`. */
+  onRuntime(cb: (state: RuntimeState) => void): void;
+}
+
+/**
+ * Files at once, commands when Node is up.
+ *
+ * Node is several megabytes from another site, and on a slow line it takes
+ * longer than anyone should sit and wait for. Reading and writing files does
+ * not need it. So a task starts on files held in memory, they move into the
+ * runtime the moment it is up, and only a command ever waits. A runtime that
+ * comes after the wait is over is still taken.
+ */
+export function createBrowserWorkspace(boot: () => Promise<Workspace>, waitMs = RUNTIME_WAIT_MS): BrowserWorkspace {
+  const files = new MemoryWorkspace({});
+  const began = Date.now();
+  let live: Workspace | null = null;
+  let state: RuntimeState = "starting";
+  /** What changes while the files are being copied across. */
+  let missed: { path: string; content: FileContent | null }[] | null = null;
+  /** A reset replaces everything, so a copy under way starts over. */
+  let epoch = 0;
+  const watchers: ((s: RuntimeState) => void)[] = [];
+  const onServer: ((port: number, url: string) => void)[] = [];
+  const onPort: ((port: number, type: "open" | "close", url: string) => void)[] = [];
+  /** Commands waiting for Node, so Stop can let them go. */
+  const waiting = new Set<() => void>();
+
+  const node = () => live;
+  const become = (s: RuntimeState) => {
+    if (s === state) return;
+    state = s;
+    for (const w of watchers) w(s);
+  };
+
+  const move = async (runtime: Workspace) => {
+    for (const cb of onServer) runtime.onServerReady(cb);
+    for (const cb of onPort) runtime.onPort(cb);
+    for (let at = -1; at !== epoch; ) {
+      at = epoch;
+      missed = [];
+      await runtime.reset(files.all());
+      while (at === epoch && missed.length) {
+        const { path, content } = missed.shift()!;
+        if (content === null) await runtime.deleteFile(path).catch(() => {});
+        else await runtime.writeFile(path, content);
+      }
+    }
+    // In one step, so no write falls between the two.
+    missed = null;
+    live = runtime;
+    become("ready");
+  };
+
+  const up = Promise.resolve()
+    .then(boot)
+    .then(move)
+    .catch((e) => {
+      console.warn("[code] Node did not start", e);
+      become("failed");
+    });
+
+  const runtime = async (stoppable = false): Promise<Workspace | "failed" | "stopped"> => {
+    if (state === "starting") {
+      let stop = () => {};
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const first = await Promise.race([
+        up.then(() => "up" as const),
+        new Promise<"stopped">((resolve) => {
+          stop = () => resolve("stopped");
+          if (stoppable) waiting.add(stop);
+        }),
+        new Promise<"late">((resolve) => {
+          timer = setTimeout(() => resolve("late"), Math.max(0, waitMs - (Date.now() - began)));
+        }),
+      ]);
+      clearTimeout(timer);
+      waiting.delete(stop);
+      if (first === "stopped") return "stopped";
+      if (first === "late") become("failed");
+    }
+    return node() ?? "failed";
+  };
+
+  return {
+    get kind() {
+      return state === "failed" ? ("memory" as const) : ("webcontainer" as const);
+    },
+    get runtime() {
+      return state;
+    },
+    onRuntime: (cb) => void watchers.push(cb),
+    listFiles: () => (live ?? files).listFiles(),
+    readFile: (p) => (live ?? files).readFile(p),
+    readRaw: (p) => (live ?? files).readRaw(p),
+    exists: (p) => (live ?? files).exists(p),
+    async writeFile(path, content) {
+      if (live) return live.writeFile(path, content);
+      checkSize(path, content);
+      missed?.push({ path, content });
+      return files.writeFile(path, content);
+    },
+    async deleteFile(path) {
+      if (live) return live.deleteFile(path);
+      missed?.push({ path, content: null });
+      return files.deleteFile(path);
+    },
+    async reset(next) {
+      if (live) return live.reset(next);
+      epoch += 1;
+      return files.reset(next);
+    },
+    async exec(command, onChunk, timeoutMs, opts) {
+      if (state === "starting") onChunk?.("Waiting for Node to start. The first time can take a minute.\n");
+      const rt = await runtime(true);
+      if (rt === "stopped") return { code: 130, output: "Stopped before it could run." };
+      return rt === "failed" ? files.exec() : rt.exec(command, onChunk, timeoutMs, opts);
+    },
+    async spawn(command, onChunk, opts) {
+      const rt = await runtime();
+      return typeof rt === "string" ? files.spawn(command, onChunk) : rt.spawn(command, onChunk, opts);
+    },
+    killActive() {
+      for (const stop of [...waiting]) stop();
+      live?.killActive();
+    },
+    onServerReady(cb) {
+      onServer.push(cb);
+      live?.onServerReady(cb);
+    },
+    onPort(cb) {
+      onPort.push(cb);
+      live?.onPort(cb);
+    },
+    async openShell(onData, size) {
+      const rt = await runtime();
+      return typeof rt === "string" ? null : rt.openShell(onData, size);
+    },
+  };
 }
 
 declare global {
   // Survives HMR and strict-mode double effects: WebContainer.boot() may only
   // be called once per page.
   // eslint-disable-next-line no-var
-  var __atlasWorkspace: Promise<WorkspaceBoot> | undefined;
+  var __atlasNode: BrowserWorkspace | undefined;
 }
 
-/** How long WebContainer gets to start before the workspace falls back to memory. */
-export const BOOT_TIMEOUT_MS = 30_000;
-
-/** `p`, or a rejection with `message` if it has not settled within `ms`. */
-export function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(message)), ms);
-    p.then(
-      (v) => {
-        clearTimeout(t);
-        resolve(v);
-      },
-      (e) => {
-        clearTimeout(t);
-        reject(e);
-      },
-    );
-  });
-}
-
-async function bootInner(): Promise<WorkspaceBoot> {
-  if (typeof window === "undefined") throw new Error("workspace is browser-only");
-
-  if (!crossOriginIsolated) {
-    return {
-      workspace: new MemoryWorkspace({}),
-      note: "In-memory files (no cross-origin isolation, so no Node runtime). Reload this page to retry.",
-    };
-  }
-
-  try {
+/** The page's workspace. It starts empty; mount a project with `reset`. */
+export function getWorkspace(): BrowserWorkspace {
+  return (globalThis.__atlasNode ??= createBrowserWorkspace(async () => {
+    if (!crossOriginIsolated) throw new Error("this page is not cross-origin isolated");
     const { WebContainer } = await import("@webcontainer/api");
-    // The runtime loads from stackblitz.com. Where that host is blocked (a
-    // corporate proxy, a privacy extension) boot() never settles, and /code sat
-    // on "starting…" for good. Fall back to in-memory files instead.
-    const wc = await withTimeout(WebContainer.boot(), BOOT_TIMEOUT_MS, "timed out reaching the WebContainer runtime");
-    return { workspace: new WebContainerWorkspace(wc), note: "Node (WebContainer) + jsh + Python (Pyodide)" };
-  } catch (e) {
-    console.warn("[code] WebContainer boot failed, using in-memory files", e);
-    return {
-      workspace: new MemoryWorkspace({}),
-      note: `In-memory files (WebContainer did not start: ${(e as Error).message?.slice(0, 120)})`,
-    };
-  }
-}
-
-/** Boot (or reuse) the page-wide workspace. It starts empty; mount a project with `reset`. */
-export function getWorkspace(): Promise<WorkspaceBoot> {
-  if (!globalThis.__atlasWorkspace) globalThis.__atlasWorkspace = bootInner();
-  return globalThis.__atlasWorkspace;
+    return new WebContainerWorkspace(await WebContainer.boot());
+  }));
 }

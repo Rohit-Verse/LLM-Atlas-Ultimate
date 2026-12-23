@@ -63,13 +63,18 @@ export function useArtifactDoc({
   page,
   origin,
   head,
+  early,
 }: {
   project: ArtifactProject | null;
   /** The project path being shown. */
   page: string;
   origin: string;
   head: string;
+  /** Head markup read each time a finished page is built, ahead of `head`: what it has saved. */
+  early?: () => Promise<string>;
 }): ArtifactDocState {
+  const earlyRef = React.useRef(early);
+  earlyRef.current = early;
   const code = project?.files.get(page);
   const type: ArtifactType | undefined = project?.types.get(page);
   const missing = !!project && code === undefined;
@@ -134,7 +139,9 @@ export function useArtifactDoc({
           >[0]["transform"])
         : undefined;
       if (!alive) return;
-      const result = mod.buildArtifactDoc({ files: map, entry: page, artifact, origin, head, transform });
+      const before = (await earlyRef.current?.().catch(() => "")) ?? "";
+      if (!alive) return;
+      const result = mod.buildArtifactDoc({ files: map, entry: page, artifact, origin, head: before + head, transform });
       if (!alive) return;
       setBuilt({ key: buildKey, doc: result.doc, errors: result.errors, warnings: result.warnings });
     })();

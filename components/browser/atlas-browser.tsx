@@ -39,7 +39,7 @@ import {
   type BrowserHistory,
   type BrowserPage,
 } from "@/lib/browser/address";
-import { attachArtifactBridge, attachArtifactErrorListener } from "@/lib/chat/artifact-bridge";
+import { attachArtifactBridge, attachArtifactErrorListener, savedLocalStorage } from "@/lib/chat/artifact-bridge";
 import { attachArtifactNavListener, navClientScript, sendFrameHash } from "@/lib/chat/artifact-nav";
 import { ARTIFACT_SANDBOX } from "@/lib/chat/artifact-sandbox";
 import type { WebSource } from "@/lib/chat/types";
@@ -405,6 +405,7 @@ function ProjectPage({
     page: page.path,
     origin,
     head: fullHead,
+    early: project.artifactId ? () => savedLocalStorage(project.artifactId!) : undefined,
   });
 
   const report = React.useRef({ onBuild, onRuntimeErrors, onTitle, onNavigate, onHash });
