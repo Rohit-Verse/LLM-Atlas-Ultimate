@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Github, LogOut, Shield, KeyRound, Loader2 } from "lucide-react";
+import { Github, LogOut, Shield, KeyRound, Loader2, Gauge } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -12,6 +12,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import { pricingPageEnabled } from "@/lib/billing/plans";
 import { Badge } from "@/components/ui/badge";
 import { useAuth, signOut } from "@/lib/hooks/use-auth";
 import { useKeysStore } from "@/lib/store/keys-store";
@@ -125,6 +126,14 @@ export function AccountMenu({ className }: { className?: string }) {
             <Link href="/admin">
               <Shield />
               Admin
+            </Link>
+          </DropdownMenuItem>
+        )}
+        {pricingPageEnabled() && (
+          <DropdownMenuItem asChild>
+            <Link href="/account">
+              <Gauge />
+              Plan and usage
             </Link>
           </DropdownMenuItem>
         )}

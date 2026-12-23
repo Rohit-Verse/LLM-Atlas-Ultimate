@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { AlertCircle, Coins, Play, Square, Zap } from "lucide-react";
+import { isAccessCode } from "@/lib/billing/access-notice";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Markdown } from "@/components/markdown";
@@ -108,7 +109,7 @@ export function PromptTest({ rendered }: { rendered: string }) {
       });
     } catch (e) {
       if (ctrl.signal.aborted) return;
-      if (e instanceof SSEHttpError && (e.code === "key_required" || e.status === 402)) {
+      if (e instanceof SSEHttpError && !isAccessCode(e.code) && (e.code === "key_required" || e.status === 402)) {
         setKeyModalOpen(true);
       }
       setError(e instanceof Error ? e.message : "The run failed.");

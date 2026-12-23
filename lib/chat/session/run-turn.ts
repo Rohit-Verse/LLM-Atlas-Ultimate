@@ -16,6 +16,7 @@
  * loop (`lib/agent-core/recovery.ts`), so everything the turn had already done
  * is kept.
  */
+import { isAccessCode } from "@/lib/billing/access-notice";
 import { roomFor, summarise } from "@/lib/agent-core/compact";
 import { createRecovery, failureReason } from "@/lib/agent-core/recovery";
 import type { MessagePart } from "@/lib/agent-core/types";
@@ -614,7 +615,8 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         e instanceof SSEHttpError
           ? { message: msg, code: e.code, status: e.status }
           : { message: msg, network: e instanceof TypeError };
-      if (e instanceof SSEHttpError && (e.code === "key_required" || e.status === 402))
+      // A spent plan or a sign-in wall has its own dialog; see `access-notice.ts`.
+      if (e instanceof SSEHttpError && !isAccessCode(e.code) && (e.code === "key_required" || e.status === 402))
         cb.onKeyRequired();
       sink.patch({
         content: acc || msg,

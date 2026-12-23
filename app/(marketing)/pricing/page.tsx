@@ -2,11 +2,15 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PricingTable } from "@/components/pricing/pricing-table";
 import { pricesConfirmed, pricingPageEnabled } from "@/lib/billing/plans";
+import { checkoutEnabled } from "@/lib/billing/checkout";
 
 export const metadata: Metadata = {
   title: "Pricing",
   description: "Plans for LLM Atlas: learn, research and build with every major model.",
 };
+
+// Read per request: checkout is switched on by env, not at build time.
+export const dynamic = "force-dynamic";
 
 // Off unless the deployment sells plans. A self-hosted install has nothing to
 // sell, so the route simply does not exist there.
@@ -31,11 +35,11 @@ export default function PricingPage() {
       </div>
 
       <div className="mt-12">
-        <PricingTable confirmed={pricesConfirmed} />
+        <PricingTable confirmed={pricesConfirmed} checkout={checkoutEnabled()} />
       </div>
 
       <p className="mx-auto mt-10 max-w-2xl text-center text-xs text-muted-foreground">
-        Prices exclude applicable taxes. Usage allowances reset each billing period and are shared across all
+        Prices exclude applicable taxes. Usage allowances cover a rolling 30 days and are shared across all
         workspaces. Requests that use your own API key don&apos;t count against your allowance.
       </p>
     </div>

@@ -198,6 +198,13 @@ export function getPlan(id: string): Plan | undefined {
 /** The plan anyone without a subscription is on. */
 export const DEFAULT_PLAN: Plan = PLANS[0];
 
+/** The next plan up, for an upgrade prompt. Undefined on the top plan. */
+export function nextPlan(id: string): Plan | undefined {
+  const rank = getPlan(id)?.rank;
+  if (rank === undefined) return undefined;
+  return [...PLANS].sort((a, b) => a.rank - b.rank).find((p) => p.rank > rank);
+}
+
 export function planAllowsFeature(plan: Plan, feature: FeatureKey): boolean {
   return plan.features.includes(feature);
 }

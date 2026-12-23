@@ -12,11 +12,9 @@ import { getCatalogSnapshot } from "@/lib/catalog/store";
 import { guardApi, MODEL_KEY_HEADERS } from "@/lib/auth/api-guard";
 import { readUserKeys } from "@/lib/router/user-keys";
 import { RateLimiter, callerKey } from "@/lib/compare/rate-limit";
-import { meterCall, parseVertical } from "@/lib/billing/meter";
-import { allowanceMessage, checkAllowance } from "@/lib/billing/allowance";
+import { allowanceBlock } from "@/lib/billing/gate";
+import { messagesText, parseVertical, startMeter } from "@/lib/billing/meter";
 import { TEST_PLAN_COOKIE } from "@/lib/billing/entitlements";
-import { resolveEntitlements, testPlanFromCookies } from "@/lib/billing/entitlements-server";
-import { DEFAULT_PLAN, getPlan } from "@/lib/billing/plans";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -135,21 +133,9 @@ export async function POST(req: NextRequest) {
   // Plan allowance: signed-in callers on the operator's keys, where plans are
   // sold. Anonymous use is bounded by the quota ledger and `chatLimiter`; calls
   // on the caller's own key are never limited by a plan.
-  if (operatorFunded && access.user) {
-    const ent = await resolveEntitlements({
-      userId: access.user.id,
-      testPlan: testPlanFromCookies(req.headers.get("cookie"), TEST_PLAN_COOKIE),
-    });
-    if (ent.source !== "open") {
-      const plan = getPlan(ent.planId) ?? DEFAULT_PLAN;
-      const decision = await checkAllowance(access.user.id, plan);
-      if (!decision.ok) {
-        return Response.json(
-          { error: allowanceMessage(decision, plan), code: "plan_allowance_exhausted", scope: decision.scope },
-          { status: 429, headers: { "Retry-After": String(Math.ceil(decision.retryAfterMs / 1000)) } },
-        );
-      }
-    }
+  if (operatorFunded) {
+    const blocked = await allowanceBlock(req.headers, access.user?.id);
+    if (blocked) return blocked;
   }
 
   // Only requests on the operator's dime are capped; see `chatLimiter`.
@@ -180,8 +166,15 @@ export async function POST(req: NextRequest) {
     async start(controller) {
       const send = (e: unknown) => controller.enqueue(encoder.encode(sse(e)));
       send({ type: "meta", provider: providerId });
-      let usage: { promptTokens?: number; completionTokens?: number; imageTokens?: number } | null = null;
-      let servedBy = providerId;
+      const meter = startMeter({
+        userId: access.user?.id,
+        route: "router/chat",
+        vertical: parseVertical(body.vertical),
+        modelId: body.modelId,
+        provider: providerId,
+        byok: !operatorFunded,
+        promptText: messagesText(body.messages),
+      });
       try {
         for await (const ev of streamChatEvents({
           modelId: body.modelId,
@@ -211,8 +204,14 @@ export async function POST(req: NextRequest) {
         })) {
           // `delta` is kept for back-compat with existing chat/playground/
           // compare clients; the richer events are additive.
-          if (ev.type === "token") send({ type: "delta", text: ev.text });
-          else if (ev.type === "reasoning") send({ type: "reasoning", text: ev.text });
+          if (ev.type === "token") {
+            meter.output(ev.text);
+            send({ type: "delta", text: ev.text });
+          }
+          else if (ev.type === "reasoning") {
+            meter.output(ev.text);
+            send({ type: "reasoning", text: ev.text });
+          }
           // Images are already validated and size-capped by lib/router/images.ts;
           // the route only forwards them.
           else if (ev.type === "image")
@@ -228,7 +227,7 @@ export async function POST(req: NextRequest) {
           else if (ev.type === "tool_protocol")
             send({ type: "tool_protocol", protocol: ev.protocol });
           else if (ev.type === "usage") {
-            usage = ev.usage;
+            meter.usage(ev.usage);
             send({ type: "usage", ...ev.usage });
           }
           else if (ev.type === "done")
@@ -236,7 +235,7 @@ export async function POST(req: NextRequest) {
           // Free models can fall through to a backup provider mid-request
           // (first choice 429/5xx) — correct the earlier optimistic meta.
           else if (ev.type === "provider") {
-            servedBy = ev.provider;
+            meter.provider(ev.provider);
             send({ type: "meta", provider: ev.provider, ...(ev.model ? { model: ev.model } : {}) });
           }
           // The route rejected `tools` and the request was retried without them.
@@ -257,15 +256,7 @@ export async function POST(req: NextRequest) {
       }
       // After close, so the client never waits on the ledger write. Signed-in
       // callers only; anonymous use is counted by the operator quota instead.
-      await meterCall({
-        userId: access.user?.id,
-        route: "router/chat",
-        vertical: parseVertical(body.vertical),
-        modelId: body.modelId,
-        provider: servedBy,
-        byok: !operatorFunded,
-        usage,
-      });
+      await meter.finish();
     },
   });
 

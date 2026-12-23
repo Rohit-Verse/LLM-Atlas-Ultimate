@@ -1,47 +1,79 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/supabase/server", () => ({ getSupabaseServer: () => null }));
-
-import { meterCall, parseVertical } from "./meter";
+import { beforeEach, describe, expect, it } from "vitest";
+import { messagesText, startMeter, parseVertical } from "./meter";
 import { resetUsageMemory, spendSince } from "./ledger";
-import { allModels } from "@/lib/catalog";
+import { MODELS } from "@/lib/catalog/models";
 
-// Any catalog model with a list price, so the recorded cost is non-zero.
-const priced = allModels().find((m) => m.pricing.inputPerM > 0 && m.pricing.outputPerM > 0)!;
+const priced = MODELS.find((m) => m.pricing.inputPerM > 0 && m.pricing.outputPerM > 0)!;
 
-const base = {
+const opts = {
   userId: "u1",
   route: "router/chat",
   vertical: "develop" as const,
   modelId: priced.id,
   byok: false,
-  usage: { promptTokens: 1000, completionTokens: 500 },
+  promptText: "hello there, how are you today?",
 };
 
-describe("meterCall", () => {
+describe("startMeter", () => {
   beforeEach(() => resetUsageMemory());
 
-  it("records a signed-in operator-funded call so allowances can see it", async () => {
-    expect(await meterCall(base)).toBe("memory");
+  it("records reported usage once, however often finish is called", async () => {
+    const m = startMeter(opts);
+    m.usage({ promptTokens: 1_000, completionTokens: 500 });
+    await m.finish();
+    await m.finish();
+    const once = await spendSince("u1", 0);
+    expect(once).toBeGreaterThan(0);
+    const m2 = startMeter(opts);
+    m2.usage({ promptTokens: 1_000, completionTokens: 500 });
+    await m2.finish();
+    expect(await spendSince("u1", 0)).toBe(once * 2);
+  });
+
+  it("estimates when the provider reports no usage", async () => {
+    const m = startMeter(opts);
+    m.output("x".repeat(4_000));
+    await m.finish();
     expect(await spendSince("u1", 0)).toBeGreaterThan(0);
   });
 
-  it("skips anonymous callers and calls with no usage", async () => {
-    expect(await meterCall({ ...base, userId: null })).toBe("skipped");
-    expect(await meterCall({ ...base, usage: null })).toBe("skipped");
-    expect(await meterCall({ ...base, usage: { promptTokens: 0, completionTokens: 0 } })).toBe("skipped");
+  it("does nothing for anonymous callers", async () => {
+    const m = startMeter({ ...opts, userId: null });
+    m.usage({ promptTokens: 1_000, completionTokens: 500 });
+    await m.finish();
+    expect(await spendSince("u1", 0)).toBe(0);
   });
 
-  it("records BYOK calls but never counts them against the allowance", async () => {
-    expect(await meterCall({ ...base, byok: true })).toBe("memory");
+  it("records BYOK calls without spending the allowance", async () => {
+    const m = startMeter({ ...opts, byok: true });
+    m.usage({ promptTokens: 1_000, completionTokens: 500 });
+    await m.finish();
+    expect(await spendSince("u1", 0)).toBe(0);
+  });
+
+  it("skips a call that produced nothing and asked nothing", async () => {
+    const m = startMeter({ ...opts, promptText: "" });
+    await m.finish();
     expect(await spendSince("u1", 0)).toBe(0);
   });
 });
 
+describe("messagesText", () => {
+  it("flattens string and multi-part content", () => {
+    expect(
+      messagesText([
+        { content: "a" },
+        { content: [{ type: "text", text: "b" }, { type: "image_url", image_url: { url: "x" } }] },
+        { content: null },
+      ]),
+    ).toBe("a\nb\n\n");
+  });
+});
+
 describe("parseVertical", () => {
-  it("accepts known verticals and falls back otherwise", () => {
+  it("keeps a vertical the ledger accepts and falls back for anything else", () => {
     expect(parseVertical("learn")).toBe("learn");
-    expect(parseVertical("nope")).toBe("develop");
-    expect(parseVertical(undefined, "research")).toBe("research");
+    expect(parseVertical("nonsense")).toBe("develop");
+    expect(parseVertical(7, "research")).toBe("research");
   });
 });

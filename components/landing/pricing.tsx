@@ -7,7 +7,7 @@ import { ArrowRight, Check } from "lucide-react";
 import { AppLink } from "@/components/nav/app-link";
 import { Button } from "@/components/ui/button";
 import { Reveal } from "@/components/motion/reveal";
-import { Toggle, WaitlistForm } from "@/components/pricing/pricing-table";
+import { CheckoutButton, Toggle, WaitlistForm } from "@/components/pricing/pricing-table";
 import { useLocalCurrency } from "@/components/pricing/use-local-currency";
 import {
   PLANS,
@@ -132,12 +132,14 @@ function PlanColumn({
   interval,
   tallest,
   index,
+  checkout,
 }: {
   plan: Plan;
   currency: Currency;
   interval: BillingInterval;
   tallest: number;
   index: number;
+  checkout: boolean;
 }) {
   const free = plan.prices.USD.monthly === 0;
   // "Everything in X" restates the column to the left, which the layout
@@ -179,6 +181,8 @@ function PlanColumn({
           <Button asChild variant="outline" className="w-full">
             <AppLink href="/chat">Open the workspace</AppLink>
           </Button>
+        ) : checkout ? (
+          <CheckoutButton plan={plan} currency={currency} interval={interval} className="" />
         ) : pricesConfirmed ? (
           <Button asChild variant={plan.featured ? "primary" : "outline"} className="w-full">
             <Link href={`/register?plan=${plan.id}&interval=${interval}&currency=${currency}`}>Get {plan.name}</Link>
@@ -191,7 +195,7 @@ function PlanColumn({
   );
 }
 
-export function Pricing() {
+export function Pricing({ checkout = false }: { checkout?: boolean }) {
   const [currency, setCurrency] = useLocalCurrency("USD");
   const [interval, setInterval] = React.useState<BillingInterval>("month");
   const tallest = Math.max(...PLANS.map((p) => usageMultiple(p)), 1);
@@ -235,7 +239,7 @@ export function Pricing() {
         <Reveal delay={0.08} y={24} className="mt-12">
           <div className="grid divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface/40 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
             {PLANS.map((p, i) => (
-              <PlanColumn key={p.id} plan={p} currency={currency} interval={interval} tallest={tallest} index={i} />
+              <PlanColumn key={p.id} plan={p} currency={currency} interval={interval} tallest={tallest} index={i} checkout={checkout} />
             ))}
           </div>
         </Reveal>

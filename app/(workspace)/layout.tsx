@@ -6,6 +6,7 @@ import { Shortcuts } from "@/components/shortcuts";
 import { PageTransition } from "@/components/shell/page-transition";
 import { CatalogHeal } from "@/components/catalog/catalog-heal-mount";
 import { AgentDockMount } from "@/components/agent/agent-dock-mount";
+import { AccessNoticeMount } from "@/components/billing/access-notice-mount";
 import { TestPlanSwitcherMount } from "@/components/billing/test-plan-switcher-mount";
 import { pricingPageEnabled } from "@/lib/billing/plans";
 
@@ -29,6 +30,7 @@ export default function WorkspaceLayout({
       <Shortcuts />
       <CatalogHeal />
       <AgentDockMount />
+      <AccessNoticeMount />
       {/* Billing test mode; only where plans are sold, and it hides itself outside test mode. */}
       {pricingPageEnabled() && <TestPlanSwitcherMount />}
     </div>

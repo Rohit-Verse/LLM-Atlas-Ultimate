@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -82,22 +82,21 @@ describe("the local workspace", () => {
     let out = "";
     const sh = lineShell(ws, ws.info, (d) => (out += d));
     sh.write('node -e "console.log(7*6)"\r');
-    await new Promise((r) => setTimeout(r, 1500));
-    expect(out).toContain("42");
+    // Real programs: wait for the output, not for a clock a busy machine can miss.
+    await vi.waitFor(() => expect(out).toContain("42"), { timeout: 15_000, interval: 50 });
     // Typed ahead: cd, then a command, in one burst. They run in order, and
     // the command runs in the new folder.
     await fs.mkdir(path.join(tmp, "sub"), { recursive: true });
     await fs.writeFile(path.join(tmp, "sub", "here.txt"), "x");
     out = "";
     sh.write('cd sub\rnode -e "console.log(require(\'fs\').readdirSync(\'.\').join(\',\'))"\r');
-    await new Promise((r) => setTimeout(r, 2000));
-    expect(out).toContain("here.txt");
+    await vi.waitFor(() => expect(out).toContain("here.txt"), { timeout: 15_000, interval: 50 });
     expect(out).toContain("/sub");
     expect(resolveCd("src", "..")).toBe("");
     expect(resolveCd("", "..")).toBeNull();
     expect(resolveCd("a/b", "../c")).toBe("a/c");
     sh.kill();
-  });
+  }, 40_000);
 });
 
 describe("permissions on a real machine", () => {

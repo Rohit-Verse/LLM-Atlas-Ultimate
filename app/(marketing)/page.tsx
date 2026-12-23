@@ -7,6 +7,7 @@ import { Architecture } from "@/components/landing/architecture";
 import { SocialProof, type CoverageData } from "@/components/landing/social-proof";
 import { ClosingCTA } from "@/components/landing/closing-cta";
 import { Pricing } from "@/components/landing/pricing";
+import { checkoutEnabled } from "@/lib/billing/checkout";
 import { pricingPageEnabled } from "@/lib/billing/plans";
 import { modelAvailability } from "@/lib/catalog/availability";
 import { isSelectable } from "@/lib/catalog";
@@ -76,7 +77,7 @@ export default async function LandingPage() {
       <Architecture />
       <SocialProof coverage={coverage} />
       {/* Only on deployments that sell plans; a self-hosted install has nothing to price. */}
-      {pricingPageEnabled() && <Pricing />}
+      {pricingPageEnabled() && <Pricing checkout={checkoutEnabled()} />}
       <ClosingCTA />
     </>
   );
