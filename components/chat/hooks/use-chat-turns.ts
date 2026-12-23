@@ -77,6 +77,8 @@ export interface TurnContext {
   connectors: Connector[];
   skillCount: number;
   requestApproval: (p: PendingApproval) => Promise<boolean>;
+  /** Refuse whatever is waiting for approval. */
+  dropApprovals: () => void;
   openArtifact: { path: string; artifact: ArtifactFile["versions"][number] } | null;
   artifactFiles: ArtifactFile[];
   workspaceSnap: WorkspaceSnapshot;
@@ -167,14 +169,14 @@ export function useChatTurns(ctx: TurnContext) {
     postSSE<WireEvent>("/api/v1/router/chat", body, signal, c.keyHeaders);
 
   /** Research fan-out or a one-shot pre-search, for models that cannot search themselves. */
-  async function maybeSearch(text: string): Promise<WebSource[] | undefined> {
+  async function maybeSearch(text: string, signal: AbortSignal): Promise<WebSource[] | undefined> {
     if (!text.trim()) return undefined;
     if (live().research && featureAllowed("deepResearch")) {
       setResearch({ rounds: [], done: false });
       const result = await runResearch(text, {
         plan: localPlanner(),
         search: async (q) => (await c.search(q, 5)).sources,
-        signal: abortRef.current?.signal,
+        signal,
         onProgress: (report) =>
           setResearch((p) => ({ rounds: [...(p?.rounds ?? []), report], done: false })),
       });
@@ -187,6 +189,39 @@ export function useChatTurns(ctx: TurnContext) {
       return undefined;
     const { sources } = await c.search(text, 5);
     return sources.length ? sources : undefined;
+  }
+
+  /**
+   * Search for a message that is already on screen, and attach what was found.
+   * Null when the user pressed Stop or went to another conversation meanwhile:
+   * there is no reply to start then.
+   */
+  async function searchFor(userId: string, text: string): Promise<{ sources?: WebSource[] } | null> {
+    const conversationId = useChatStore.getState().activeId;
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setHelperBusy(true);
+    try {
+      const found = await Promise.race([
+        maybeSearch(text, ctrl.signal).then((sources) => ({ sources })),
+        // At once, not when the search under way has come back.
+        new Promise<null>((resolve) => {
+          ctrl.signal.addEventListener("abort", () => resolve(null), { once: true });
+        }),
+      ]);
+      if (!found || useChatStore.getState().activeId !== conversationId) {
+        setResearch(null);
+        return null;
+      }
+      if (found.sources) {
+        useChatStore.getState().patchMessage(userId, { sources: found.sources });
+        await useChatStore.getState().persistMessage(userId);
+      }
+      return found;
+    } finally {
+      if (abortRef.current === ctrl) abortRef.current = null;
+      setHelperBusy(false);
+    }
   }
 
   /**
@@ -727,18 +762,22 @@ export function useChatTurns(ctx: TurnContext) {
       if (fact) c.addMemory(fact, "auto");
     }
 
-    const sources = await maybeSearch(text);
+    // On screen first: research can take a minute, and the message must not
+    // seem lost while it runs.
+    const userId = uuid();
     await useChatStore.getState().addMessage(
       {
-        id: uuid(),
+        id: userId,
         role: "user",
         content: text,
         attachments: atts.length ? atts : undefined,
-        sources,
         createdAt: Date.now(),
       },
       true,
     );
+    const found = await searchFor(userId, text);
+    if (!found) return;
+    const { sources } = found;
 
     // Compact between turns, never mid-turn: the user's message is recorded,
     // nothing is streaming, and the fold shows before the answer starts.
@@ -826,23 +865,23 @@ export function useChatTurns(ctx: TurnContext) {
       if (toUnfold.length) await store.foldMessages(toUnfold, false);
       c.clearFoldNotice();
     }
-    const sources = await maybeSearch(newText);
     const u2: ChatMessage = {
       id: uuid(),
       role: "user",
       content: newText,
       attachments: u.attachments,
-      sources,
       parentId: u.parentId ?? null,
       createdAt: Date.now(),
     };
     await useChatStore.getState().addMessage(u2, true);
+    const found = await searchFor(u2.id, newText);
+    if (!found) return;
     const asstId = uuid();
     await useChatStore.getState().addMessage(
       { id: asstId, role: "assistant", content: "", model: c.activeModelId, parentId: u2.id, createdAt: Date.now() },
       false,
     );
-    await streamInto(asstId, c.activeModelId, sources);
+    await streamInto(asstId, c.activeModelId, found.sources);
   }
 
   /**
@@ -854,7 +893,10 @@ export function useChatTurns(ctx: TurnContext) {
   function stop(opts?: { keepTurn?: boolean }) {
     // Leaving a question open while switching away keeps it for when the user
     // comes back; Stop means nobody will answer it.
-    if (!opts?.keepTurn) answerQuestion("");
+    if (!opts?.keepTurn) {
+      answerQuestion("");
+      c.dropApprovals();
+    }
     planStopRef.current = true;
     abortRef.current?.abort();
     if (!opts?.keepTurn) stopRun(useChatStore.getState().activeId ?? NO_CONVERSATION);

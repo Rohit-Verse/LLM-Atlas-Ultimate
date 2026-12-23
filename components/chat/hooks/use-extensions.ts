@@ -10,19 +10,29 @@ import { useSettingsStore } from "@/lib/store/settings-store";
  * Installed skills and connectors, and the approval prompt their tools raise.
  *
  * The prompt parks the tool loop on a promise that `decide` resolves, so a
- * click resumes exactly the call that raised it. A second request while one is
- * open is refused rather than queued: stacked prompts would make it ambiguous
- * which call a click approved.
+ * click resumes exactly the call that raised it. Requests wait their turn: one
+ * is on screen at a time and a click answers that one, so it is never unclear
+ * which call was approved, and none is refused for arriving second.
  */
+
+interface Waiting {
+  pending: PendingApproval;
+  resolve: (approved: boolean) => void;
+}
+
 export function useExtensions() {
   // Whether anything is installed, so the `skill` tool isn't offered into an
   // empty registry.
   const [skillCount, setSkillCount] = React.useState(0);
   const [connectors, setConnectors] = React.useState<Connector[]>([]);
-  const [pending, setPending] = React.useState<{
-    pending: PendingApproval;
-    resolve: (approved: boolean) => void;
-  } | null>(null);
+  // Read through the ref, shown through the state: answering must happen once,
+  // and React may run a state updater twice.
+  const [waiting, setWaiting] = React.useState<Waiting[]>([]);
+  const waitingRef = React.useRef<Waiting[]>([]);
+  const setQueue = React.useCallback((next: Waiting[]) => {
+    waitingRef.current = next;
+    setWaiting(next);
+  }, []);
 
   const refreshSkills = React.useCallback(() => {
     void listEnabledSkills()
@@ -41,41 +51,48 @@ export function useExtensions() {
   const requestApproval = React.useCallback(
     (p: PendingApproval) =>
       new Promise<boolean>((resolve) => {
-        setPending((current) => {
-          if (current) {
-            resolve(false);
-            return current;
-          }
-          return { pending: p, resolve };
-        });
+        setQueue([...waitingRef.current, { pending: p, resolve }]);
       }),
-    [],
+    [setQueue],
   );
+
+  /** The run was stopped, so nobody will answer what is waiting. */
+  const dropApprovals = React.useCallback(() => {
+    const dropped = waitingRef.current;
+    if (!dropped.length) return;
+    setQueue([]);
+    for (const w of dropped) w.resolve(false);
+  }, [setQueue]);
 
   const decide = React.useCallback(
     (approved: boolean, remember: ApprovalRule | null) => {
-      setPending((current) => {
-        if (!current) return null;
-        if (remember) {
-          // Per tool, never per surface, so one yes is never a blank cheque.
-          // Atlas's own tools remember in settings; a connector's choice lives
-          // on the connector record, where it is shown and revoked.
-          if (current.pending.surface === "atlas") {
-            useSettingsStore.getState().setToolRule(current.pending.toolName, remember);
-          } else {
-            const connector = connectors.find((c) => c.id === current.pending.connectorId);
-            if (connector) {
-              void updateConnector(connector.id, {
-                approvals: setRule(connector.approvals, current.pending.toolName, remember),
-              }).then(refreshConnectors);
-            }
+      const [current, ...rest] = waitingRef.current;
+      if (!current) return;
+      if (remember) {
+        // Per tool, never per surface, so one yes is never a blank cheque.
+        // Atlas's own tools remember in settings; a connector's choice lives
+        // on the connector record, where it is shown and revoked.
+        if (current.pending.surface === "atlas") {
+          useSettingsStore.getState().setToolRule(current.pending.toolName, remember);
+        } else {
+          const connector = connectors.find((c) => c.id === current.pending.connectorId);
+          if (connector) {
+            void updateConnector(connector.id, {
+              approvals: setRule(connector.approvals, current.pending.toolName, remember),
+            }).then(refreshConnectors);
           }
         }
-        current.resolve(approved);
-        return null;
-      });
+      }
+      // A remembered answer is also the answer for the same tool further back.
+      const answered = (w: Waiting) =>
+        remember !== null &&
+        w.pending.connectorId === current.pending.connectorId &&
+        w.pending.toolName === current.pending.toolName;
+      setQueue(rest.filter((w) => !answered(w)));
+      current.resolve(approved);
+      for (const w of rest) if (answered(w)) w.resolve(approved);
     },
-    [connectors, refreshConnectors],
+    [connectors, refreshConnectors, setQueue],
   );
 
   return {
@@ -83,8 +100,9 @@ export function useExtensions() {
     connectors,
     refreshSkills,
     refreshConnectors,
-    pendingApproval: pending?.pending ?? null,
+    pendingApproval: waiting[0]?.pending ?? null,
     requestApproval,
     decide,
+    dropApprovals,
   };
 }

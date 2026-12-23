@@ -262,6 +262,7 @@ export function ChatClient() {
     connectors: ext.connectors,
     skillCount: ext.skillCount,
     requestApproval: ext.requestApproval,
+    dropApprovals: ext.dropApprovals,
     openArtifact: arts.openArtifact,
     artifactFiles: arts.artifactFiles,
     workspaceSnap: arts.workspaceSnap,
