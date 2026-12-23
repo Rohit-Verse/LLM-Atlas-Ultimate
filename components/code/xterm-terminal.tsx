@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useTheme } from "next-themes";
 import "@xterm/xterm/css/xterm.css";
-import { terminalBus } from "@/lib/code/terminal-bus";
+import type { TerminalBus } from "@/lib/code/terminal-bus";
 import { useCodeStore } from "@/lib/store/code-store";
 import { tokenHex } from "@/components/code/token-color";
 
@@ -20,18 +20,26 @@ function themeFor() {
 }
 
 /**
- * The workspace terminal: a real terminal emulator on an interactive shell.
+ * One terminal screen.
  *
- * What the user types goes to a persistent `jsh` session, so `cd`, history,
- * Ctrl+C and running a dev server all behave as in any terminal. The commands
- * the agent and the checks run are separate processes, and their output is
- * written into the same screen (dimmed), so everything that ran is in one
- * place.
+ * With `shell`, what the person types goes to a persistent `jsh` session, so
+ * `cd`, history, Ctrl+C and running a dev server all behave as in any terminal.
+ * Without it the screen only shows what a bus prints.
  *
- * The screen is rebuilt from the scrollback in `terminalBus` on mount, so
- * collapsing the panel or switching to Problems loses nothing.
+ * The screen is rebuilt from the bus's scrollback on mount, so closing the
+ * panel loses nothing.
  */
-export function XtermTerminal({ visible }: { visible: boolean }) {
+export function XtermTerminal({
+  bus,
+  visible,
+  shell = false,
+  label,
+}: {
+  bus: TerminalBus;
+  visible: boolean;
+  shell?: boolean;
+  label: string;
+}) {
   const host = React.useRef<HTMLDivElement>(null);
   const termRef = React.useRef<import("@xterm/xterm").Terminal | null>(null);
   const fitRef = React.useRef<import("@xterm/addon-fit").FitAddon | null>(null);
@@ -49,7 +57,9 @@ export function XtermTerminal({ visible }: { visible: boolean }) {
         fontFamily: "var(--font-mono), 'JetBrains Mono', ui-monospace, monospace",
         fontSize: 12.5,
         lineHeight: 1.25,
-        cursorBlink: true,
+        cursorBlink: shell,
+        disableStdin: !shell,
+        ...(shell ? {} : { cursorInactiveStyle: "none" as const }),
         convertEol: false,
         scrollback: 5_000,
         allowProposedApi: false,
@@ -65,12 +75,13 @@ export function XtermTerminal({ visible }: { visible: boolean }) {
       } catch {
         /* hidden: fitted again when shown */
       }
-      term.write(terminalBus.scrollback());
-      const unsubscribe = terminalBus.subscribe(
+      term.write(bus.scrollback());
+      const unsubscribe = bus.subscribe(
         (d) => term.write(d),
-        () => term.clear(),
+        () => (shell ? term.clear() : term.reset()),
       );
       const input = term.onData((d) => {
+        if (!shell) return;
         const st = useCodeStore.getState();
         if (st.shellState === "off" && /\r/.test(d)) {
           void st.startShell(term.cols, term.rows);
@@ -78,12 +89,12 @@ export function XtermTerminal({ visible }: { visible: boolean }) {
         }
         st.shellInput(d);
       });
-      const resize = term.onResize(({ cols, rows }) => useCodeStore.getState().shellResize(cols, rows));
+      const resize = term.onResize(({ cols, rows }) => shell && useCodeStore.getState().shellResize(cols, rows));
       // The workspace may have become ready while the terminal was still
       // loading (a local folder connects in milliseconds); the effect below
       // only fires on a change, so start the shell from here too.
       const st = useCodeStore.getState();
-      if (st.status === "ready" && st.shellState === "off") {
+      if (shell && st.status === "ready" && st.shellState === "off") {
         void st.startShell(term.cols, term.rows);
       }
       const observer = new ResizeObserver(() => {
@@ -108,15 +119,15 @@ export function XtermTerminal({ visible }: { visible: boolean }) {
       disposed = true;
       cleanup();
     };
-  }, []);
+  }, [bus, shell]);
 
   // The shell starts once the workspace is up and the terminal has a size.
   React.useEffect(() => {
     const term = termRef.current;
-    if (status === "ready" && shellState === "off" && term) {
+    if (shell && status === "ready" && shellState === "off" && term) {
       void useCodeStore.getState().startShell(term.cols, term.rows);
     }
-  }, [status, shellState]);
+  }, [shell, status, shellState]);
 
   React.useEffect(() => {
     if (!visible) return;
@@ -126,10 +137,10 @@ export function XtermTerminal({ visible }: { visible: boolean }) {
       } catch {
         /* ignore */
       }
-      termRef.current?.focus();
+      if (shell) termRef.current?.focus();
     });
     return () => cancelAnimationFrame(id);
-  }, [visible]);
+  }, [shell, visible]);
 
   React.useEffect(() => {
     // Tokens change with the theme class; read them after it is applied.
@@ -141,8 +152,8 @@ export function XtermTerminal({ visible }: { visible: boolean }) {
 
   return (
     <div className="relative h-full w-full bg-code">
-      <div ref={host} className="absolute inset-0 px-2 py-1" aria-label="Terminal" />
-      {(shellState === "unavailable" || shellState === "starting") && (
+      <div ref={host} className="absolute inset-0 px-2 py-1" aria-label={label} />
+      {shell && (shellState === "unavailable" || shellState === "starting") && (
         <p className="pointer-events-none absolute inset-x-0 top-1/3 px-6 text-center text-sm text-muted-foreground" role="status">
           {shellState === "starting" ? "Starting Node. The first time can take a minute." : "Node could not start in this browser, so there is no terminal here."}
         </p>

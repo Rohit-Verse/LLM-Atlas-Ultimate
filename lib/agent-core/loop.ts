@@ -53,6 +53,8 @@ export type WireEvent =
   | { type: "usage"; promptTokens?: number; completionTokens?: number; imageTokens?: number }
   | { type: "error"; message: string; code?: string }
   | { type: "meta"; provider?: string; model?: string }
+  /** The model asked for is quiet or down, so this one has been asked as well. */
+  | { type: "asking"; model: string; because: "slow" | "failed" }
   /** The route refused something and the request was retried without it. */
   | { type: "capability"; capability: "tools"; supported: false }
   | { type: "done"; finishReason?: string };
@@ -601,6 +603,9 @@ async function run(
               break;
             case "meta":
               emit({ type: "meta", provider: ev.provider, model: ev.model });
+              break;
+            case "asking":
+              emit({ type: "asking", model: ev.model, because: ev.because });
               break;
             case "tool_call": {
               closeThinking();

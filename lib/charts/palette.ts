@@ -3,12 +3,11 @@
 import * as React from "react";
 
 /**
- * Chart colour, drawn from the elevation ramp.
+ * Chart colour.
  *
- * Every chart in the app used to hardcode a dark-theme hex, so nothing
- * responded to the theme toggle and the light theme rendered near-invisible
- * series on white. There were also three colours in those tables — `#34C799`,
- * `#38BDF8`, `#F472B6` — that existed nowhere else in the design system.
+ * Four series colours for things with no order among them, checked for people
+ * who see red and green alike in both themes. The elevation ramp that used to
+ * serve for this is an ordered scale, and its neighbours are too close.
  *
  * Two ways to consume this:
  *
@@ -20,21 +19,15 @@ import * as React from "react";
  *     axis `tick.fill`, `CartesianGrid stroke` — plus canvas and Monaco.
  */
 
-/** The ramp, in order: deep water → shelf → lowland → upland → ridge → summit. */
+/** Always used from the first on. A fifth series is a second chart. */
 export const SERIES = [
-  "rgb(var(--elev-0))",
-  "rgb(var(--elev-1))",
-  "rgb(var(--elev-2))",
-  "rgb(var(--elev-3))",
-  "rgb(var(--elev-4))",
-  "rgb(var(--elev-5))",
+  "rgb(var(--chart-1))",
+  "rgb(var(--chart-2))",
+  "rgb(var(--chart-3))",
+  "rgb(var(--chart-4))",
 ] as const;
 
-/**
- * A categorical series colour. The ramp is an ordered scale, so this is only
- * correct where the categories genuinely have no order — benchmark suites, for
- * instance. Where a value *is* ordered, index the ramp by the value.
- */
+/** The colour of a series, by its place in a fixed order, not by its rank. */
 export function seriesAt(index: number): string {
   return SERIES[index % SERIES.length];
 }
@@ -62,7 +55,7 @@ const SSR: Resolved = {
   text: "#E9E9EA",
   action: "#D9752F",
   accent: "#46B3AE",
-  series: ["#2C5F8A", "#2E8F8C", "#5DA84E", "#D9B740", "#D9752F", "#E8E4DA"],
+  series: ["#2BA59F", "#C98325", "#6C8FE8", "#C96A9B"],
 };
 
 function readVar(cs: CSSStyleDeclaration, name: string, fallback: string) {
@@ -97,7 +90,7 @@ export function useChartColors(): Resolved {
         text: readVar(cs, "--foreground", SSR.text),
         action: readVar(cs, "--action", SSR.action),
         accent: readVar(cs, "--accent", SSR.accent),
-        series: SSR.series.map((fb, i) => readVar(cs, `--elev-${i}`, fb)),
+        series: SSR.series.map((fb, i) => readVar(cs, `--chart-${i + 1}`, fb)),
       });
     };
     read();

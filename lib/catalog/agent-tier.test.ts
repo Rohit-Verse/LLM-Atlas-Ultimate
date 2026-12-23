@@ -106,14 +106,15 @@ describe("agentGradeFreeModels", () => {
 describe("autoFreeModel", () => {
   it("resolves through getModelById without being a catalog row", () => {
     const auto = getModelById(AUTO_FREE_MODEL_ID);
-    expect(auto?.name).toBe("Auto (free)");
+    expect(auto?.name).toBe("Best free model");
     expect(routableModels().some((m) => m.id === AUTO_FREE_MODEL_ID)).toBe(false);
   });
 
-  it("carries only the tier's free routes, in tier order", () => {
+  it("carries the free routes of every model that may answer, the probed ones first", () => {
     expect(autoFreeModel()!.routes).toEqual([
       { provider: "openrouter", model: `x/${FIRST}:free` },
       { provider: "nvidia", model: `y/${SECOND}` },
+      { provider: "nvidia", model: "z/stranger" },
     ]);
   });
 
@@ -126,7 +127,7 @@ describe("autoFreeModel", () => {
 
   it("sizes itself to the smallest model it may be routed to", () => {
     const auto = autoFreeModel()!;
-    expect(auto.contextWindow).toBe(100_000);
+    expect(auto.contextWindow).toBe(64_000);
     expect(auto.maxOutput).toBe(8_000);
     expect(auto.capabilities.toolUse).toBe(true);
   });

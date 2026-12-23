@@ -17,7 +17,12 @@ describe("describeToolCall", () => {
 
   it("uses the present tense while running and says when it failed", () => {
     expect(describeToolCall({ name: "web_search", status: "running" }).label).toBe("Searching the web");
-    expect(describeToolCall({ name: "run_python", status: "error" }).label).toBe("Ran Python (failed)");
+    expect(describeToolCall({ name: "web_search", status: "error" }).label).toBe("Could not search the web");
+    expect(describeToolCall({ name: "write_file", arguments: '{"path":"a.js"}', status: "error" }).label).toBe("Could not write");
+    expect(describeToolCall({ name: "delete_file", arguments: '{"path":"a.js"}', status: "error" }).label).toBe("Could not delete");
+    // These did run, whatever came of it.
+    expect(describeToolCall({ name: "run_python", status: "error" }).label).toBe("Ran Python, with an error");
+    expect(describeToolCall({ name: "bash", arguments: '{"command":"npm test"}', status: "error" }).label).toBe("Ran, with errors:");
     expect(
       summarizeCalls([
         { name: "run_python", status: "error", display: "declined by user" },
@@ -28,6 +33,13 @@ describe("describeToolCall", () => {
     expect(describeToolCall({ name: "run_python", status: "error", display: "declined by user" }).label).toBe(
       "Run Python: declined by user",
     );
+  });
+
+  it("does not count a write that was refused as written", () => {
+    const write = (status: string) => ({ name: "write_file", arguments: '{"path":"index.html"}', status });
+    expect(summarizeCalls([{ name: "read_file", arguments: '{"path":"a.css"}', status: "done" }, write("error")])).toBe("Read a.css");
+    expect(summarizeCalls([write("error"), write("done")])).toBe("Wrote index.html");
+    expect(summarizeCalls([{ name: "bash", arguments: '{"command":"npm test"}', status: "error" }])).toBe("Ran npm test");
   });
 
   it("shows code and output for Python, targeting its first real line", () => {

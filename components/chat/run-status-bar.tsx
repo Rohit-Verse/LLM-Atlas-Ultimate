@@ -43,18 +43,17 @@ export function RunStatusBar({
 
   // Between attempts after a transient failure. Said plainly, with the count,
   // so a pause reads as the app handling it rather than as a hang.
-  if (meters.retry && meters.retry.until > 0) {
-    const secs = Math.max(0, Math.ceil((meters.retry.until - Date.now()) / 1000));
+  if (meters.waiting) {
+    const secs = Math.max(0, Math.ceil(((meters.waiting.until ?? 0) - Date.now()) / 1000));
     return (
       <div
         role="status"
         className="mx-auto mb-1.5 flex max-w-3xl items-center gap-2 px-2 text-2xs text-muted-foreground"
       >
         <Loader2 className="size-3 shrink-0 animate-spin text-warning" aria-hidden />
-        <span className="font-medium text-foreground/80">Couldn&rsquo;t reach the model</span>
-        <span aria-hidden>·</span>
-        <span className="tnum">
-          {meters.retry.reason}; trying again{secs > 0 ? ` in ${secs}s` : "…"}
+        <span className="tnum text-foreground/80">
+          {meters.waiting.text}
+          {secs > 0 ? `. Trying again in ${secs}s` : ""}
         </span>
         <span className="ml-auto hidden sm:inline">
           <kbd className="rounded border border-border px-1 font-sans">Esc</kbd> to stop

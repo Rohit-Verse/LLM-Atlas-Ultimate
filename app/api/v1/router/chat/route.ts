@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import {
   streamChatEvents,
-  resolveServableCandidates,
+  candidatesFor,
   RouterError,
   type ChatMessage,
   type StreamParams,
@@ -75,6 +75,8 @@ interface Body {
   tools?: StreamParams["tools"];
   toolChoice?: StreamParams["toolChoice"];
   toolProtocol?: StreamParams["toolProtocol"];
+  /** Another free model may answer when this free one is silent. See `StreamParams`. */
+  freeSwap?: boolean;
   /** Which product vertical made the call, for the usage ledger. Optional. */
   vertical?: string;
 }
@@ -112,7 +114,13 @@ export async function POST(req: NextRequest) {
   let providerId: string;
   let operatorFunded: boolean;
   try {
-    const candidates = await resolveServableCandidates(body.modelId, userKeys);
+    const candidates = await candidatesFor({
+      modelId: body.modelId,
+      messages: body.messages,
+      maxTokens: body.maxTokens,
+      freeSwap: body.freeSwap === true,
+      userKeys,
+    });
     providerId = candidates[0].route.provider;
     operatorFunded = candidates[0].runtime.credential === "operator";
   } catch (e) {
@@ -191,6 +199,7 @@ export async function POST(req: NextRequest) {
           responseFormat: body.responseFormat,
           tools: body.tools,
           toolChoice: body.toolChoice,
+          freeSwap: body.freeSwap === true,
           // Every agent surface reaches models through this route, so the
           // default lives here: a route that rejects native `tools` gets them
           // through the prompt instead of silently losing them. A caller that
@@ -238,6 +247,10 @@ export async function POST(req: NextRequest) {
             meter.provider(ev.provider);
             send({ type: "meta", provider: ev.provider, ...(ev.model ? { model: ev.model } : {}) });
           }
+          // The first choice is silent or down, so another free model was asked
+          // as well. Sent so a wait can say what is happening.
+          else if (ev.type === "asking")
+            send({ type: "asking", model: ev.model, because: ev.because });
           // The route rejected `tools` and the request was retried without them.
           // Forwarded so the client can tell the user AND remember it, rather
           // than paying for the same rejection on every subsequent turn.

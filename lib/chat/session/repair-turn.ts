@@ -50,6 +50,8 @@ export interface RepairTurnPorts {
   onArtifactChanged: () => void;
   /** The file on screen moved or went away. */
   onSelectPath: (path: string | null) => void;
+  /** What a request cost the person. The list price unless told otherwise. */
+  costOf?: typeof messageCostUsd;
   /** Rewrite the reply's own text, to keep the transcript in step with the fix. */
   patchMessage: (id: string, patch: Partial<ChatMessage>) => void;
 }
@@ -189,7 +191,7 @@ export async function runRepairTurn(
           text = t;
         },
         onUsage: (u) => {
-          const spent = messageCostUsd(modelId, u.promptTokens, u.completionTokens, u.imageTokens);
+          const spent = (ports.costOf ?? messageCostUsd)(modelId, u.promptTokens, u.completionTokens, u.imageTokens);
           if (spent) {
             spentUsd += spent;
             budget.chargeUsd(spent);

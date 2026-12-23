@@ -14,17 +14,24 @@ import type { CatalogModel, ProviderId } from "./types";
 // `components/shell/model-switcher.tsx`. `baseline.ts` (which pulls in all 91 KB
 // of `models.ts`) must never be imported from here.
 
+/**
+ * The counts every page shows. How many run free is not among them: that depends
+ * on the keys of this server and this person, so see `catalogCounts`.
+ */
 export interface CatalogStats {
+  /** Models one can choose: not merely announced, and not withdrawn. */
   models: number;
-  free: number;
-  byok: number;
-  /** Distinct brand/family owners (Anthropic, Meta, …). */
-  brandProviders: number;
+  /** Who makes those models (Anthropic, Meta, …). */
+  makers: number;
+  /** Of those models, how many have a score. See `./score`. */
+  rated: number;
+  /** Announced, not out yet. */
+  upcoming: number;
+  /** Withdrawn by every provider, and kept for a while as a record. */
+  deprecated: number;
   /** Route providers the app can dispatch to. */
   routeProviders: number;
   benchmarks: number;
-  upcoming: number;
-  deprecated: number;
 }
 
 export type CatalogDiffKind = "new_model" | "price_change" | "deprecation";
@@ -109,13 +116,12 @@ export interface CatalogSnapshotRecord extends CatalogSnapshot {
 
 export const EMPTY_STATS: CatalogStats = {
   models: 0,
-  free: 0,
-  byok: 0,
-  brandProviders: 0,
-  routeProviders: 0,
-  benchmarks: 0,
+  makers: 0,
+  rated: 0,
   upcoming: 0,
   deprecated: 0,
+  routeProviders: 0,
+  benchmarks: 0,
 };
 
 /**

@@ -42,6 +42,8 @@ const config: Config = {
           DEFAULT: "rgb(var(--muted) / <alpha-value>)",
           foreground: "rgb(var(--muted-foreground) / <alpha-value>)",
         },
+        // Sentences under a heading, menu rows at rest.
+        soft: "rgb(var(--soft-foreground) / <alpha-value>)",
         // Third text tier. Use instead of `text-muted-foreground/NN`, which
         // fails contrast once the opacity drops below ~85%.
         faint: "rgb(var(--faint-foreground) / <alpha-value>)",
@@ -57,6 +59,7 @@ const config: Config = {
         // buttons, active nav, focus, live state — is `action` now.
         action: {
           DEFAULT: "rgb(var(--action) / <alpha-value>)",
+          hover: "rgb(var(--action-hover) / <alpha-value>)",
           foreground: "rgb(var(--action-foreground) / <alpha-value>)",
         },
         code: "rgb(var(--code) / <alpha-value>)",
@@ -64,6 +67,18 @@ const config: Config = {
         success: "rgb(var(--success) / <alpha-value>)",
         warning: "rgb(var(--warning) / <alpha-value>)",
         danger: "rgb(var(--danger) / <alpha-value>)",
+
+        // Chart series in their fixed order. See `lib/charts/palette.ts`.
+        chart: {
+          1: "rgb(var(--chart-1) / <alpha-value>)",
+          2: "rgb(var(--chart-2) / <alpha-value>)",
+          3: "rgb(var(--chart-3) / <alpha-value>)",
+          4: "rgb(var(--chart-4) / <alpha-value>)",
+        },
+        diff: {
+          add: "rgb(var(--diff-add) / <alpha-value>)",
+          del: "rgb(var(--diff-del) / <alpha-value>)",
+        },
 
         // The elevation ramp: deep water → shelf → lowland → upland → ridge →
         // summit. Chart series, leaderboard bars, module glyphs and the hero
@@ -99,28 +114,36 @@ const config: Config = {
         // Sits between `sm` and `base` because 16px is too loose for a
         // message list and 14px is too tight to read for minutes at a time.
         body: ["0.9375rem", { lineHeight: "1.6" }],
-        // Fraunces is a serif, so it carries less optical weight per pixel
-        // than Space Grotesk did — the display sizes lose a little of their
-        // negative tracking to compensate.
+        // Fraunces: a section's title, a page's title, and the sizes only the
+        // home page uses.
+        title: ["1.5625rem", { lineHeight: "1.25", letterSpacing: "-0.008em" }],
+        headline: ["2.125rem", { lineHeight: "1.14", letterSpacing: "-0.012em" }],
         "display-sm": ["2.5rem", { lineHeight: "1.08", letterSpacing: "-0.015em" }],
         "display-md": ["4rem", { lineHeight: "1.04", letterSpacing: "-0.022em" }],
         "display-lg": ["6rem", { lineHeight: "1", letterSpacing: "-0.028em" }],
       },
       borderRadius: {
-        sm: "calc(var(--radius) - 4px)",
-        md: "calc(var(--radius) - 2px)",
+        sm: "calc(var(--radius) - 3px)",
+        md: "calc(var(--radius) - 1px)",
         lg: "var(--radius)",
-        xl: "calc(var(--radius) + 4px)",
-        "2xl": "calc(var(--radius) + 10px)",
-        "3xl": "calc(var(--radius) + 18px)",
+        xl: "calc(var(--radius) + 5px)",
+        "2xl": "calc(var(--radius) + 11px)",
+        "3xl": "calc(var(--radius) + 17px)",
+      },
+      transitionTimingFunction: {
+        atlas: "var(--ease-atlas)",
       },
       boxShadow: {
+        // Menus, notes and cards that float over the page.
+        pop: "var(--shadow-pop)",
+        // Windows, over everything.
+        window: "var(--shadow-window)",
         // `glow` is a hairline ring, not a glow — the name predates the
         // palette. Left alone because 29 call sites rely on the ring.
         hairline: "0 0 0 1px rgb(var(--border) / 1)",
         glow: "0 1px 0 0 rgb(255 255 255 / 0.04) inset, 0 0 0 1px rgb(var(--border) / 1)",
-        lift: "0 20px 50px -20px rgb(0 0 0 / 0.45)",
-        float: "0 30px 80px -28px rgb(0 0 0 / 0.55)",
+        lift: "var(--shadow-pop)",
+        float: "var(--shadow-pop)",
       },
       backgroundImage: {
         // A hypsometric wash, deep water to summit. The one gradient Terrain
@@ -156,7 +179,7 @@ const config: Config = {
           "50%": { opacity: "0.35" },
         },
         "fade-up": {
-          "0%": { opacity: "0", transform: "translateY(12px)" },
+          "0%": { opacity: "0", transform: "translateY(8px)" },
           "100%": { opacity: "1", transform: "translateY(0)" },
         },
         "border-flow": {
@@ -177,7 +200,7 @@ const config: Config = {
         float: "float 6s ease-in-out infinite",
         "pulse-ring": "pulse-ring 2s cubic-bezier(0.4,0,0.6,1) infinite",
         "pulse-dot": "pulse-dot 1.4s ease-in-out infinite",
-        "fade-up": "fade-up 0.6s cubic-bezier(0.16,1,0.3,1) both",
+        "fade-up": "fade-up 0.24s var(--ease-atlas) both",
         "border-flow": "border-flow 4s ease infinite",
         "caret-blink": "caret-blink 1.1s steps(1) infinite",
         "spin-slow": "spin-slow 16s linear infinite",

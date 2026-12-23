@@ -165,13 +165,12 @@ describe("servableModelId — what the connected providers can actually serve", 
     expect(servableChatModel({ configured: ["nvidia"] })).toBe(defaultChatModel());
   });
 
-  it("moves off a default no connected provider can reach", () => {
+  it("offers Auto wherever something free can answer, whichever provider it is", () => {
     // The bug this exists for: `gpt-oss-120b` routes via groq/nvidia/openrouter/
     // local, so a Google-only operator was parked on a model that 503s on every
     // question while Google-served models sat unselected.
     const google = servableChatModel({ configured: ["google"] });
-    expect(google).toBeDefined();
-    expect(google).not.toBe(defaultChatModel());
+    expect(google).toBe(defaultChatModel());
     const routes = getModelById(google!)!.routes.map((r) => r.provider);
     expect(routes).toContain("google");
   });

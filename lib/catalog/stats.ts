@@ -1,6 +1,7 @@
-import { intrinsicAccess, type RoutableModel } from "./availability";
+import { intrinsicAccess, modelAvailability, type RoutableModel, type RouteEnv } from "./availability";
 import { BENCHMARKS } from "./benchmarks";
 import { PROVIDER_LIST } from "./providers";
+import { modelScore } from "./score";
 import type { CatalogStats } from "./snapshot";
 import type { CatalogModel, ModelAccess } from "./types";
 
@@ -47,29 +48,31 @@ export function isSelectable(m: CatalogModel): boolean {
   return m.status !== "upcoming" && m.status !== "deprecated";
 }
 
-export function computeCatalogStats(models: CatalogModel[]): CatalogStats {
-  let free = 0;
-  let byok = 0;
-  let upcoming = 0;
-  let deprecated = 0;
-  const brands = new Set<string>();
-
-  for (const m of models) {
-    brands.add(m.provider);
-    if (m.status === "upcoming") upcoming++;
-    else if (m.status === "deprecated") deprecated++;
-    else if (modelAccess(m) === "free") free++;
-    else byok++;
-  }
-
+export function computeCatalogStats(models: readonly CatalogModel[]): CatalogStats {
+  const usable = models.filter(isSelectable);
   return {
-    models: models.length,
-    free,
-    byok,
-    brandProviders: brands.size,
+    models: usable.length,
+    makers: new Set(usable.map((m) => m.provider)).size,
+    rated: usable.filter((m) => modelScore(m) !== undefined).length,
+    upcoming: models.filter((m) => m.status === "upcoming").length,
+    deprecated: models.filter((m) => m.status === "deprecated").length,
     routeProviders: PROVIDER_LIST.length,
     benchmarks: BENCHMARKS.length,
-    upcoming,
-    deprecated,
+  };
+}
+
+export interface CatalogCounts extends CatalogStats {
+  /** Run at no cost here and now, on the keys this server and this person have. */
+  free: number;
+}
+
+/** The numbers a page shows, with how many run free where it is shown. */
+export function catalogCounts(
+  catalog: { models: readonly CatalogModel[]; stats: CatalogStats },
+  env: RouteEnv,
+): CatalogCounts {
+  return {
+    ...catalog.stats,
+    free: catalog.models.filter((m) => isSelectable(m) && modelAvailability(m, env).kind === "free").length,
   };
 }

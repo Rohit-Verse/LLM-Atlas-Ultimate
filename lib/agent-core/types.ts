@@ -80,5 +80,7 @@ export type AgentEvent =
   | { type: "capability"; capability: "tools"; supported: false }
   | { type: "tool_protocol"; protocol: "text" }
   | { type: "meta"; provider?: string; model?: string }
+  /** The model asked for is quiet or down, so this one has been asked as well. See `swap.ts`. */
+  | { type: "asking"; model: string; because: "slow" | "failed" }
   | { type: "steering"; messages: number }
   | { type: "error"; message: string; code?: string };

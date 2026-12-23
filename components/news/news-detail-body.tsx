@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Bookmark, BookmarkCheck, ExternalLink, Flag, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { getModelById, blendedPrice, intelligenceIndex } from "@/lib/catalog";
+import { getModelById, blendedPrice, modelScore } from "@/lib/catalog";
 import { absoluteTime, fullTime, relativeTime, sourceAccent, sourceMonogram } from "@/lib/news/format";
 import { topicLabel } from "@/lib/news/topics";
 import type { NewsArticle } from "@/lib/news/types";
@@ -174,7 +174,7 @@ export function NewsDetailBody({
                       <span className="block text-2xs text-muted-foreground">
                         {model.provider} · {(model.contextWindow / 1000).toFixed(0)}k ctx
                         {price > 0 && ` · $${price.toFixed(2)}/Mtok`}
-                        {` · index ${intelligenceIndex(model).toFixed(0)}`}
+                        {modelScore(model) !== undefined && ` · score ${modelScore(model)}`}
                       </span>
                     </span>
                     <span className="shrink-0 text-2xs text-action">Compare →</span>

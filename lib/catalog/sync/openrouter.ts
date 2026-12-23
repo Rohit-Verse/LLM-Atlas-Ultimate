@@ -4,9 +4,11 @@ import { isChatCapable } from "./denylist";
 import {
   atlasId,
   clampBlurb,
+  isSideListing,
   isoDate,
   matchKey,
   perMillion,
+  plainName,
   stripVariant,
   variantOf,
 } from "./normalize";
@@ -118,7 +120,7 @@ function benchmarksOf(m: OpenRouterModel, measuredAt: string): BenchmarkScore[] 
   // `design_arena` reports one row per arena/category. Take the strongest.
   // Deliberately its own key: Design Arena Elo is not on the same scale as the
   // LMSYS Arena Elo the curated catalog records under `arena`, and blending them
-  // would corrupt both that column and `intelligenceIndex`'s fallback.
+  // would corrupt that column.
   const arenas = m.benchmarks?.design_arena ?? [];
   let bestElo: number | undefined;
   for (const row of arenas) {
@@ -198,6 +200,8 @@ export function normalizeOpenRouter(
 
   for (const [baseId, group] of groupVariants(models.filter(isChatModel))) {
     const m = group.base;
+    // Only listings nobody can chat with, and no model behind them.
+    if (isSideListing(m.id)) continue;
     // The listed id, not `canonical_slug`: the canonical slug carries a snapshot
     // date (`anthropic/claude-opus-5-20260601`), so building public ids from it
     // would change every URL each time a vendor dates a new build. The slug is
@@ -208,7 +212,7 @@ export function normalizeOpenRouter(
     const brand = brandFor(baseId);
     const rawName = (m.name ?? "").trim();
     // OpenRouter prefixes display names with the vendor: "OpenAI: GPT-5.5".
-    const name = rawName ? rawName.replace(/^[^:]{1,24}:\s*/, "") : titleizeModelId(baseId);
+    const name = rawName ? plainName(rawName.replace(/^[^:]{1,24}:\s*/, "")) : titleizeModelId(baseId);
 
     const contextWindow = m.top_provider?.context_length || m.context_length || 32_768;
     // Clamped: a handful of upstream entries report a completion cap above their

@@ -52,7 +52,7 @@ export const NON_CHAT_RULES: DenyRule[] = [
   // and a one-token probe *succeeds*, so liveness cannot tell them apart from a
   // chat model. Only the id can.
   { pattern: /detector/i, example: "nvidia/ai-synthetic-video-detector" },
-  { pattern: /(^|[-/])gliner(-|$)/i, example: "nvidia/gliner-pii" },
+  { pattern: /(^|[-/])gliner\d*(-|$)/i, example: "fastino/gliner2-pii" },
   { pattern: /(^|[-/])ising-calibration/i, example: "nvidia/ising-calibration-1-35b-a3b" },
 ];
 
@@ -62,7 +62,7 @@ export const NON_CHAT_RULES: DenyRule[] = [
  * Excluded deliberately, not incidentally. They are not models:
  *
  *   1. **No stable identity.** The weights serving a request change per request,
- *      so `contextWindow`, `pricing`, `benchmarks` and `intelligenceIndex` are
+ *      so `contextWindow`, `pricing`, `benchmarks` and the score are
  *      fabrications wherever they are rendered — the leaderboard, the cost
  *      frontier, compare.
  *   2. **Unclassifiable cost.** `openrouter/auto` bills at the *selected* model's
@@ -77,6 +77,10 @@ export const NON_CHAT_RULES: DenyRule[] = [
  */
 export const META_ROUTER_RULES: DenyRule[] = [
   { pattern: /^openrouter\//i, example: "openrouter/auto" },
+  { pattern: /\/(switchyard|jev-router)$/i, example: "typesafe/jev-router" },
+  // A name that moves to whatever is newest. The model it stands for today is
+  // listed under its own name.
+  { pattern: /^~/, example: "~anthropic/claude-opus-latest" },
 ];
 
 export const ALL_DENY_RULES: DenyRule[] = [...NON_CHAT_RULES, ...META_ROUTER_RULES];
@@ -103,12 +107,15 @@ const RETIRED_ATLAS_IDS = new Set([
   "fusion",
   "bodybuilder",
   "pareto-code",
+  "switchyard",
+  "jev-router",
 ]);
 
 export function isDeniedAtlasId(id: string, routes: readonly { model: string }[] = []): boolean {
   if (RETIRED_ATLAS_IDS.has(id)) return true;
   if (NON_CHAT_PATTERNS.some((re) => re.test(id))) return true;
   // A carried-forward entry still records its upstream ids, which is the most
-  // reliable thing to match on.
-  return routes.some((r) => ALL_DENY_RULES.some((rule) => rule.pattern.test(r.model)));
+  // reliable thing to match on. All of them: a real model may once have been
+  // reached through a moving name as well.
+  return routes.length > 0 && routes.every((r) => ALL_DENY_RULES.some((rule) => rule.pattern.test(r.model)));
 }

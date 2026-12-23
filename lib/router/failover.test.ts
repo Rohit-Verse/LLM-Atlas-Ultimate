@@ -3,8 +3,11 @@ import { makeModel, makeSnapshot } from "@/lib/catalog/__fixtures__/snapshots";
 import { installSnapshot, resetSnapshot } from "@/lib/catalog/snapshot";
 import { resetLedgerMemory } from "@/lib/quota";
 import { forgetQuirks } from "./adapt";
+import { forgetTrouble } from "./pace";
 import {
   CONNECT_TIMEOUT_MS,
+  FREE_PATIENCE_AFTER_TROUBLE_MS,
+  FREE_PATIENCE_MS,
   FIRST_CHUNK_TIMEOUT_MS,
   IDLE_TIMEOUT_MS,
   idleTimeoutFor,
@@ -174,6 +177,7 @@ beforeEach(() => {
   // for quota it never used — OpenRouter's free tier is only 20 rpm.
   resetLedgerMemory();
   forgetQuirks();
+  forgetTrouble();
   resetSnapshot();
   installSnapshot(makeSnapshot([twoRoute, meteredOnly]));
   process.env.NVIDIA_API_KEY = "nvapi-test";
@@ -824,5 +828,128 @@ describe("a route that never answered cannot veto the diagnosis", () => {
       // address nor the reason.
       expect((e as RouterError).message).toContain("fetch failed");
     }
+  });
+});
+
+/**
+ * Another free model may answer, but only when the caller allows it.
+ *
+ * Measured live: the default free model took 56–60 s to its first word, and one
+ * step of a coding task sat on "Thinking" for three minutes, while two other
+ * free models would have answered in five seconds.
+ */
+describe("freeSwap", () => {
+  const helper = makeModel({
+    id: "helper",
+    name: "Helper",
+    contextWindow: 200_000,
+    capabilities: { toolUse: true, structuredOutput: false, reasoning: false, caching: false },
+    routes: [{ provider: "openrouter", model: "x/helper:free" }],
+  });
+  const lone = makeModel({
+    id: "lone",
+    name: "Lone",
+    contextWindow: 200_000,
+    modalities: ["text", "vision"],
+    routes: [{ provider: "nvidia", model: "x/lone" }],
+  });
+
+  beforeEach(() => {
+    resetSnapshot();
+    installSnapshot(makeSnapshot([lone, helper, meteredOnly]));
+  });
+
+  it("asks the next free model after ten seconds and names the one that answered", async () => {
+    vi.useFakeTimers();
+    const { seen } = scriptFetch([{ slowHeaders: 60_000 }, ok("quick")]);
+    const p = drain(stream("lone", { freeSwap: true }));
+    await vi.advanceTimersByTimeAsync(FREE_PATIENCE_MS + 10);
+    const events = await p;
+    expect(seen).toHaveLength(2);
+    expect(events[0]).toEqual({ type: "asking", model: "helper", because: "slow" });
+    expect(events).toContainEqual({ type: "provider", provider: "openrouter", model: "helper" });
+    expect(events).toContainEqual({ type: "token", text: "quick" });
+  });
+
+  it("lets the chosen model win when it speaks first after all", async () => {
+    vi.useFakeTimers();
+    scriptFetch([{ slowHeaders: 12_000 }, { slowHeaders: 60_000 }]);
+    const p = drain(stream("lone", { freeSwap: true }));
+    await vi.advanceTimersByTimeAsync(12_100);
+    const events = await p;
+    expect(events).toContainEqual({ type: "token", text: "late" });
+    expect(events.some((e) => e.type === "provider")).toBe(false);
+  });
+
+  it("moves on at once when the chosen model is refused", async () => {
+    const { seen } = scriptFetch([fail(429), ok("stand-in")]);
+    const events = await drain(stream("lone", { freeSwap: true }));
+    expect(seen).toHaveLength(2);
+    expect(events[0]).toEqual({ type: "asking", model: "helper", because: "failed" });
+  });
+
+  it("answers only from the chosen model unless told otherwise", async () => {
+    const { seen } = scriptFetch([fail(429)]);
+    await expect(drain(stream("lone"))).rejects.toMatchObject({ code: "rate_limited" });
+    expect(seen).toHaveLength(1);
+  });
+
+  it("never replaces a model the user pays for", async () => {
+    const { seen } = scriptFetch([fail(500)]);
+    await expect(
+      drain(stream("metered-only", { freeSwap: true, userKeys: { openrouter: "sk-or-v1-mine" } })),
+    ).rejects.toBeInstanceOf(RouterError);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("does not hand a picture to a model that cannot see", async () => {
+    const { seen } = scriptFetch([fail(500)]);
+    const messages = [
+      { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }] },
+    ];
+    await expect(drain(stream("lone", { freeSwap: true, messages }))).rejects.toBeInstanceOf(RouterError);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("does not hand a long conversation to a model it does not fit", async () => {
+    const { seen } = scriptFetch([fail(500)]);
+    const messages = [{ role: "user", content: "x".repeat(900_000) }];
+    await expect(drain(stream("lone", { freeSwap: true, messages }))).rejects.toBeInstanceOf(RouterError);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("waits less for a route that was slow a moment ago", async () => {
+    vi.useFakeTimers();
+    scriptFetch([{ slowHeaders: 60_000 }, ok("one")]);
+    const first = drain(stream("lone", { freeSwap: true }));
+    await vi.advanceTimersByTimeAsync(FREE_PATIENCE_MS + 10);
+    await first;
+
+    const { seen } = scriptFetch([{ slowHeaders: 60_000 }, ok("two")]);
+    const second = drain(stream("lone", { freeSwap: true }));
+    await vi.advanceTimersByTimeAsync(FREE_PATIENCE_AFTER_TROUBLE_MS + 10);
+    expect(await second).toContainEqual({ type: "token", text: "two" });
+    expect(seen[0]).not.toContain("openrouter");
+  });
+
+  it("does not take a frame with only a role for an answer", async () => {
+    vi.useFakeTimers();
+    const opened = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(`data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\n\n`));
+      },
+    });
+    scriptFetch([new Response(opened, { status: 200 }), ok("quick")]);
+    const p = drain(stream("lone", { freeSwap: true }));
+    await vi.advanceTimersByTimeAsync(FREE_PATIENCE_MS + 10);
+    expect(await p).toContainEqual({ type: "token", text: "quick" });
+  });
+
+  it("moves on when a provider refuses inside the stream", async () => {
+    scriptFetch([
+      new Response(sseBody([`data: {"error":{"message":"No capacity","code":503}}\n\n`]), { status: 200 }),
+      ok("stand-in"),
+    ]);
+    expect(await drain(stream("lone", { freeSwap: true }))).toContainEqual({ type: "token", text: "stand-in" });
   });
 });

@@ -28,6 +28,7 @@ import {
   type ParsedChunk,
 } from "@/lib/agent-core/protocol/text-tools";
 import { dropExhausted, recordSpend as recordLaneSpend } from "@/lib/quota";
+import { byPace, noteAnswer, noteTrouble, troubleFrom, troubleWith } from "./pace";
 
 /** A single part of a multimodal message (vision). */
 export type ChatContentPart =
@@ -123,6 +124,11 @@ export type RouterEvent =
    *  caller's pre-flight resolveRoute() when a free model fell through to a
    *  backup provider after a 429/5xx from the first-choice one. */
   | { type: "provider"; provider: ProviderId; model?: string }
+  /**
+   * The model being waited for has gone quiet or failed, so this one has been
+   * asked as well. Before the first token, and only for `freeSwap` requests.
+   */
+  | { type: "asking"; model: string; because: "slow" | "failed" }
   /**
    * Tools were delivered to this route through the prompt rather than the
    * provider's native `tools` field, and calls are being read back out of the
@@ -518,6 +524,79 @@ export async function resolveServableCandidates(
   return dropExhaustedCandidates(resolveCandidates(modelId, userKeys), userKeys, now);
 }
 
+/** Free models asked besides the chosen one. Each costs a request from a daily allowance. */
+const MAX_STAND_INS = 3;
+
+/** Characters of text in a request. Images are left out: they are not sized in characters. */
+function textLength(messages: readonly ChatMessage[]): number {
+  let n = 0;
+  for (const m of messages) {
+    if (typeof m.content === "string") n += m.content.length;
+    else for (const p of m.content ?? []) if (p.type === "text") n += p.text.length;
+    for (const c of m.tool_calls ?? []) n += c.function.arguments.length;
+    n += m.reasoning_content?.length ?? 0;
+  }
+  return n;
+}
+
+/** Whether a model can take this request: it fits the conversation, and sees when there are pictures. */
+function suitsRequest(params: Pick<StreamParams, "messages" | "maxTokens">): (m: CatalogModel) => boolean {
+  const sees = params.messages.some(
+    (m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image_url"),
+  );
+  const needs = textLength(params.messages) / 3.5 + Math.min(params.maxTokens ?? 1_000, 4_000);
+  return (m) => m.contextWindow >= needs && (!sees || m.modalities.includes("vision"));
+}
+
+/**
+ * The free models that could answer this request in the chosen one's place.
+ *
+ * Empty unless the chosen model is itself free here, so a swap can never change
+ * who pays. Only models that can do the job: big enough for the conversation,
+ * and able to see when it holds pictures.
+ */
+function standIns(modelId: string, params: Pick<StreamParams, "messages" | "userKeys" | "maxTokens">): ResolvedRoute[] {
+  const model = getModelById(modelId);
+  const env = routeEnv(params.userKeys);
+  if (!model || modelAvailability(model, env).kind !== "free") return [];
+  const suits = suitsRequest(params);
+  const out: ResolvedRoute[] = [];
+  let models = 0;
+  for (const m of agentGradeFreeModels(env)) {
+    if (models >= MAX_STAND_INS) break;
+    if (m.id === model.id || !suits(m)) continue;
+    try {
+      out.push(...resolveCandidates(m.id, params.userKeys));
+      models++;
+    } catch {
+      // Cannot be dialled right now. The next one may.
+    }
+  }
+  return out;
+}
+
+/**
+ * Everyone to ask for this request, in order, with spent allowances left out.
+ *
+ * Also what the API checks before it starts streaming, so "nothing can answer
+ * this" is still an HTTP error rather than a broken stream.
+ */
+export async function candidatesFor(
+  params: Pick<StreamParams, "modelId" | "messages" | "userKeys" | "maxTokens" | "freeSwap">,
+): Promise<ResolvedRoute[]> {
+  const auto = params.modelId === AUTO_FREE_MODEL_ID;
+  let own = resolveCandidates(params.modelId, params.userKeys);
+  if (auto) {
+    const suits = suitsRequest(params);
+    const able = own.filter((c) => suits(c.model));
+    if (able.length) own = able;
+  }
+  const others = params.freeSwap && !auto ? standIns(params.modelId, params) : [];
+  const servable = await dropExhaustedCandidates([...own, ...others], params.userKeys);
+  // The alias has no chosen model, so a slow member simply goes to the back.
+  return byPace(servable.map((c) => ({ ...c, chosen: !auto && c.model.id === own[0].model.id })));
+}
+
 export interface StreamParams {
   modelId: string;
   messages: ChatMessage[];
@@ -557,6 +636,15 @@ export interface StreamParams {
    * See `lib/agent-core/protocol/text-tools.ts`.
    */
   toolProtocol?: "native" | "auto" | "text";
+  /**
+   * When this model is free and stays silent, ask the next free models too and
+   * take the first answer. The `provider` event names the one that answered.
+   *
+   * Off by default, because some callers are asking about *this* model: a
+   * comparison or a benchmark must not be answered by another one. Never moves
+   * to a model anybody pays for, and never applies to one that is paid for.
+   */
+  freeSwap?: boolean;
   signal?: AbortSignal;
   userKeys?: UserKeys;
 }
@@ -710,70 +798,72 @@ export function idleTimeoutFor(model?: { throughputTps?: number } | null): numbe
  */
 export const PATIENT_DEADLINE_MS = 180_000;
 
-/** Marker for "this promise has not settled inside the deadline". */
-const SLOW = Symbol("slow");
-type Slow = typeof SLOW;
+/**
+ * Silence, from the moment of asking, after which another *free* route is asked
+ * as well. Shorter than the two deadlines above together: asking twice costs
+ * nobody anything, so there is no reason to wait for headers and then again for
+ * a first word.
+ */
+export const FREE_PATIENCE_MS = 10_000;
+
+/** The same, for a route that kept somebody waiting in the last few minutes. */
+export const FREE_PATIENCE_AFTER_TROUBLE_MS = 3_000;
 
 /**
- * Await `p`, or give up waiting at `ms` — **without** disturbing `p`.
- *
- * The distinction from {@link readWithTimeout} is the whole of the fix above:
- * this reports that something is taking too long, and leaves the caller to
- * decide whether that means abandoning it.
+ * A frame that carries something: words, thinking, a tool call or a picture.
+ * A frame naming only the role, or with empty content, does not.
  */
-function raceDeadline<T>(p: Promise<T>, ms: number): Promise<T | Slow> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const clear = () => {
-    if (timer) clearTimeout(timer);
-  };
-  return Promise.race([
-    p.then(
-      (v) => {
-        clear();
-        return v;
-      },
-      (e) => {
-        clear();
-        throw e;
-      },
-    ),
-    new Promise<Slow>((resolve) => {
-      timer = setTimeout(() => resolve(SLOW), ms);
-    }),
-  ]);
+const SAYS_SOMETHING =
+  /"(?:content|reasoning|reasoning_content|text|thinking|partial_json)"\s*:\s*"[^"]|"(?:tool_calls|images|reasoning_details)"\s*:\s*\[\s*\{|"type"\s*:\s*"tool_use"/;
+
+const FIRST_ERROR = /^data:\s*(\{.*"error"\s*:\s*[{"].*\})\s*$/m;
+
+/** An error frame sent before any answer, in the words the provider used. */
+function errorIn(text: string): { message: string; status?: number } | null {
+  const line = text.match(FIRST_ERROR)?.[1];
+  if (!line) return null;
+  try {
+    const json = JSON.parse(line);
+    const err = json.error;
+    if (!err) return null;
+    const status = Number(typeof err === "object" ? (err.code ?? err.status) : undefined);
+    return {
+      message: typeof err === "string" ? err : (err.message ?? "The provider reported an error."),
+      ...(status >= 400 ? { status } : {}),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Read until the stream produces its first `data:` frame.
+ * Read until the stream says something.
  *
  * A route that has sent *bytes* has not necessarily answered. OpenRouter opens
  * every stream with `: OPENROUTER PROCESSING` comment lines while the upstream
- * provider is still queueing — measured on
- * `nvidia/nemotron-3-ultra-550b-a55b:free`, two of them before anything else.
- * Treating those as "this route works" is how a keepalive beats a route that was
- * about to send real tokens: the committed stream then delivers nothing, the
- * better route has already been abandoned, and the turn ends with an empty
- * assistant message and no error to explain it. Seen live, mid-build.
+ * provider is still queueing, and several hosts send a frame with only the role
+ * long before the first word. Treating either as "this route works" is how a
+ * keepalive beats a route that was about to send real tokens: the committed
+ * stream then delivers nothing, the better route has already been abandoned,
+ * and the turn ends with an empty assistant message. Seen live, mid-build.
  *
  * Every chunk consumed here is handed back so the parser sees the stream whole.
  */
-async function readUntilData(
+async function readUntilAnswer(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-): Promise<{ chunks: Uint8Array[] } | { empty: true } | { err: Error }> {
+): Promise<{ chunks: Uint8Array[] } | { empty: true } | { refused: { message: string; status?: number } }> {
   const chunks: Uint8Array[] = [];
   const decoder = new TextDecoder();
   let text = "";
-  try {
-    for (;;) {
-      const r = await reader.read();
-      if (r.done) return { empty: true };
-      if (!r.value) continue;
-      chunks.push(r.value);
-      text += decoder.decode(r.value, { stream: true });
-      if (/^data:/m.test(text)) return { chunks };
-    }
-  } catch (err) {
-    return { err: err as Error };
+  for (;;) {
+    const r = await reader.read();
+    if (r.done) return { empty: true };
+    if (!r.value) continue;
+    chunks.push(r.value);
+    text += decoder.decode(r.value, { stream: true });
+    if (SAYS_SOMETHING.test(text)) return { chunks };
+    const refused = errorIn(text);
+    if (refused) return { refused };
   }
 }
 
@@ -911,6 +1001,9 @@ function aggregateFailure(
  * (OpenAI-compatible chat/completions). Routing / transport failures throw
  * `RouterError`; the API layer converts those to `error` frames on the wire.
  *
+ * Who answers is a race with a head start, see `race`. A request with
+ * `freeSwap` may be answered by another free model; the `provider` event says so.
+ *
  * Failover policy: **advance on every failure except a caller abort.** The
  * previous rule — retry only on 429/5xx — meant a 404 from the first route
  * aborted the whole request, and because NVIDIA sorts first in `ROUTE_PRIORITY`,
@@ -922,28 +1015,29 @@ function aggregateFailure(
 export async function* streamChatEvents(
   params: StreamParams,
 ): AsyncGenerator<RouterEvent, void, unknown> {
-  const resolved = resolveCandidates(params.modelId, params.userKeys);
   // Taken BEFORE the ledger filter, deliberately. `preferred` exists to tell the
   // client when the serving provider differs from what its own pre-flight
   // `resolveRoute` predicted — and that prediction is unfiltered. Reading it off
   // the filtered list would make a ledger-skipped lane look like the intended
   // one and silently suppress the `provider` event.
-  const preferred = resolved[0].route.provider;
-  const candidates = await dropExhaustedCandidates(resolved, params.userKeys);
-  const model = candidates[0].model;
+  const chosen = resolveCandidates(params.modelId, params.userKeys)[0];
+  const preferred = chosen.route.provider;
+  const candidates = await candidatesFor(params);
+  const model = params.modelId === AUTO_FREE_MODEL_ID ? candidates[0].model : chosen.model;
+  const freeHere = modelAvailability(model, routeEnv(params.userKeys)).kind === "free";
 
   const attempts: RouteAttempt[] = [];
 
   interface Committed {
     reader: ReadableStreamDefaultReader<Uint8Array>;
     provider: ProviderId;
-    /** Chunks consumed while waiting for the first data frame, replayed intact. */
+    /** Chunks consumed while waiting for the first words, replayed intact. */
     first: Uint8Array[];
     /** The committed attempt ran without the `tools` the caller supplied. */
     toolsDropped: boolean;
     /** Tools went through the prompt; calls are parsed out of the reply. */
     textTools: boolean;
-    /** The catalog model this route belongs to — differs from the request for `auto-free`. */
+    /** The catalog model this route belongs to — not always the one asked for. */
     modelId: string;
     /** This attempt spent the operator's allowance, so the ledger counts it. */
     operatorFunded: boolean;
@@ -958,20 +1052,22 @@ export async function* streamChatEvents(
     /** Send tools through the prompt. Implies `omitTools`. */
     textTools?: boolean;
   }
-  /** A route still in flight past its failover deadline. See PATIENT_DEADLINE_MS. */
-  interface ParkedRoute {
-    /** Wait on it properly, now that nothing else has answered. */
-    resume: () => Promise<Committed | null>;
-    /** Another route won; stop this one so it is not billed for output nobody reads. */
-    abandon: () => void;
-  }
   type Outcome =
     | { kind: "committed"; value: Committed }
     | { kind: "requeue"; item: QueueItem }
-    | { kind: "failed" }
-    | { kind: "slow"; parked: ParkedRoute };
-
-  let committed: Committed | null = null;
+    | { kind: "failed" };
+  /** One request in flight. */
+  interface Asked {
+    cand: ResolvedRoute;
+    outcome: Promise<Outcome>;
+    /** Resolves when its patience runs out. The request itself goes on. */
+    quiet: Promise<void>;
+    /** Still inside its patience, so nobody else is asked yet. */
+    fresh: boolean;
+    askedAt: number;
+    /** Somebody else answered; stop this one so nobody pays for output nobody reads. */
+    stop: () => void;
+  }
 
   // Token spend for the quota ledger, accumulated across the stream. Requests
   // are counted at commit; tokens cannot be, because nothing knows them yet.
@@ -988,16 +1084,12 @@ export async function* streamChatEvents(
     omitTools: startInText,
     textTools: startInText,
   }));
-  const parked: ParkedRoute[] = [];
+  const asked = new Set<Asked>();
+  /** An error a provider sent inside a stream that had said nothing else. */
+  let refusal: RouterError | null = null;
 
-  /**
-   * One attempt at one route.
-   *
-   * `patient` is set on the second pass, where there is nothing left to fail
-   * over to: missing the deadline there is a real failure rather than a reason
-   * to look elsewhere, so nothing is parked.
-   */
-  const attemptOne = async (item: QueueItem, patient: boolean): Promise<Outcome> => {
+  /** Make one request to one route. */
+  const ask = (item: QueueItem): Asked => {
     const { cand, quirks, omitTools } = item;
     const textTools = !!item.textTools;
     // In text mode the transcript itself has to change: a route that will not
@@ -1007,13 +1099,17 @@ export async function* streamChatEvents(
         ? { ...params, messages: toTextTranscript(params.messages, params.tools) }
         : params;
     const started = Date.now();
-    const record = (patch: Partial<RouteAttempt>) =>
+    let stopped = false;
+    const record = (patch: Partial<RouteAttempt>) => {
+      // One we stopped ourselves has not failed.
+      if (stopped) return;
       attempts.push({
         provider: cand.route.provider,
         routeModel: cand.route.model,
         ms: Date.now() - started,
         ...patch,
       });
+    };
 
     // A dedicated controller per attempt. Deliberately NOT `AbortSignal.timeout`
     // handed to `fetch`: that same signal governs the response body, so a 60 s
@@ -1021,7 +1117,27 @@ export async function* streamChatEvents(
     const ac = new AbortController();
     const onCallerAbort = () => ac.abort();
     params.signal?.addEventListener("abort", onCallerAbort, { once: true });
-    const release = () => params.signal?.removeEventListener("abort", onCallerAbort);
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const giveUp = setTimeout(() => ac.abort(), PATIENT_DEADLINE_MS);
+
+    // Free routes get one short window from the moment of asking. A metered one
+    // gets the longer two-part wait, because a second request may cost money.
+    let quietTimer: ReturnType<typeof setTimeout> | undefined;
+    let goneQuiet = () => {};
+    const quiet = new Promise<void>((resolve) => {
+      goneQuiet = resolve;
+    });
+    const waitFor = (ms: number) => {
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(goneQuiet, ms);
+    };
+    waitFor(
+      !freeHere
+        ? CONNECT_TIMEOUT_MS
+        : troubleWith(cand.route) === "slow"
+          ? FREE_PATIENCE_AFTER_TROUBLE_MS
+          : FREE_PATIENCE_MS,
+    );
 
     const body =
       cand.runtime.protocol === "anthropic"
@@ -1029,36 +1145,83 @@ export async function* streamChatEvents(
         : buildBody(cand.route, attemptParams, quirks, omitTools);
     if (cand.runtime.protocol === "anthropic") for (const key of quirks.omit) delete body[key];
 
-    // Settled into a value rather than left to reject, so `raceDeadline` can
-    // report "still waiting" without also having to catch.
-    const fetching = fetch(endpointFor(cand.runtime.protocol, cand.runtime.baseUrl), {
-      method: "POST",
-      headers: cand.runtime.headers,
-      body: JSON.stringify(body),
-      signal: ac.signal,
-    }).then(
-      (res) => ({ res }) as const,
-      (err: unknown) => ({ err: err as Error }) as const,
-    );
+    /** Settles with `p`, or rejects as soon as this request is aborted. */
+    const orAborted = <T,>(p: Promise<T>): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+        if (ac.signal.aborted) return onAbort();
+        ac.signal.addEventListener("abort", onAbort, { once: true });
+        p.then(resolve, reject).finally(() => ac.signal.removeEventListener("abort", onAbort));
+      });
 
-    /** Everything from the first data frame on. Shared, so the passes cannot drift. */
-    const commitOrFail = (
-      res: Response,
-      reader: ReadableStreamDefaultReader<Uint8Array>,
-      read: Awaited<ReturnType<typeof readUntilData>>,
-    ): Outcome => {
-      release();
-      if ("err" in read) {
+    const run = async (): Promise<Outcome> => {
+      let res: Response;
+      try {
+        res = await fetch(endpointFor(cand.runtime.protocol, cand.runtime.baseUrl), {
+          method: "POST",
+          headers: cand.runtime.headers,
+          body: JSON.stringify(body),
+          signal: ac.signal,
+        });
+      } catch (err) {
+        // A caller abort is the user pressing stop — never failover, never mask it.
+        if (params.signal?.aborted) throw err;
+        record({ error: ac.signal.aborted ? "timeout" : "network", detail: (err as Error).message });
+        return { kind: "failed" };
+      }
+
+      if (!res.ok || !res.body) {
+        const text = await res.text().catch(() => "");
+        // Retry this same route without `tools` before giving up on it. Without
+        // this, a route that rejects tool calling is spent rather than
+        // downgraded — and since most NIM-only models have exactly one route, the
+        // queue empties and the whole turn fails with `all_routes_failed` instead
+        // of answering. The retry costs one round trip on a request that streamed
+        // nothing and is not billed.
+        if (!omitTools && params.tools?.length && rejectsTools(res.status, text)) {
+          // In `auto` the tools are kept and moved into the prompt instead.
+          return {
+            kind: "requeue",
+            item: { cand, quirks, omitTools: true, textTools: params.toolProtocol === "auto" },
+          };
+        }
+        // Same remedy for any other single field. Each retry gives up something
+        // it had, so this cannot go on for long.
+        const adapted = adaptRequest(res.status, text, body, quirks);
+        if (adapted) return { kind: "requeue", item: { ...item, quirks: adapted } };
+        const trouble = troubleFrom(res.status);
+        if (trouble) noteTrouble(cand.route, trouble);
+        record({ status: res.status, detail: scrubSecrets(text).slice(0, 200) });
+        return { kind: "failed" };
+      }
+
+      // Headers are not enough — read until it says something before committing,
+      // so a provider that accepts and then hangs, or that only sends
+      // keepalives, still falls through to the next route.
+      if (!freeHere) waitFor(FIRST_CHUNK_TIMEOUT_MS);
+      reader = res.body.getReader();
+      let read: Awaited<ReturnType<typeof readUntilAnswer>>;
+      try {
+        read = await orAborted(readUntilAnswer(reader));
+      } catch (err) {
         void reader.cancel().catch(() => undefined);
-        ac.abort();
-        if (params.signal?.aborted) throw read.err;
-        record({ error: "network" });
+        if (params.signal?.aborted) throw err;
+        record({ error: ac.signal.aborted ? "timeout" : "network", detail: (err as Error).message });
         return { kind: "failed" };
       }
       if ("empty" in read) {
-        // Accepted, streamed no data frame at all — keepalives at most. Not a
-        // usable answer; try the next route.
+        // Accepted, then said nothing at all. Not a usable answer.
         record({ status: res.status, detail: "empty stream" });
+        return { kind: "failed" };
+      }
+      if ("refused" in read) {
+        void reader.cancel().catch(() => undefined);
+        ac.abort();
+        const trouble = read.refused.status ? troubleFrom(read.refused.status) : undefined;
+        if (trouble) noteTrouble(cand.route, trouble);
+        const message = scrubSecrets(read.refused.message);
+        refusal ??= new RouterError("upstream_error", message, 502, attempts);
+        record({ status: res.status, detail: message.slice(0, 200) });
         return { kind: "failed" };
       }
       rememberQuirks(cand.route, quirks);
@@ -1077,148 +1240,95 @@ export async function* streamChatEvents(
       };
     };
 
-    /** Headers have arrived (or failed). Everything downstream of that. */
-    const afterHeaders = async (
-      settled: { res: Response } | { err: Error },
-      firstChunkMs: number,
-    ): Promise<Outcome> => {
-      if ("err" in settled) {
-        release();
-        // A caller abort is the user pressing stop — never failover, never mask it.
-        if (params.signal?.aborted) throw settled.err;
-        record({ error: ac.signal.aborted ? "timeout" : "network", detail: settled.err.message });
-        return { kind: "failed" };
-      }
-      const res = settled.res;
+    const outcome = run().finally(() => {
+      clearTimeout(giveUp);
+      clearTimeout(quietTimer);
+      params.signal?.removeEventListener("abort", onCallerAbort);
+    });
+    // Only the race below looks at it, and it may be over by the time this
+    // rejects.
+    outcome.catch(() => undefined);
 
-      if (!res.ok || !res.body) {
-        const text = await res.text().catch(() => "");
-        release();
-        // Retry this same route without `tools` before giving up on it. Without
-        // this, a route that rejects tool calling is spent rather than
-        // downgraded — and since most NIM-only models have exactly one route, the
-        // queue empties and the whole turn fails with `all_routes_failed` instead
-        // of answering. The retry costs one round trip on a request that streamed
-        // nothing and is not billed.
-        if (!omitTools && params.tools?.length && rejectsTools(res.status, text)) {
-          // In `auto` the tools are kept and moved into the prompt instead.
-          return {
-            kind: "requeue",
-            item: { cand, quirks, omitTools: true, textTools: params.toolProtocol === "auto" },
-          };
-        }
-        // Same remedy for any other single field. Each retry gives up something
-        // it had, so this cannot go on for long.
-        const adapted = adaptRequest(res.status, text, body, quirks);
-        if (adapted) return { kind: "requeue", item: { ...item, quirks: adapted } };
-        record({ status: res.status, detail: scrubSecrets(text).slice(0, 200) });
-        return { kind: "failed" };
-      }
-
-      // Headers are not enough — read until a real data frame before committing,
-      // so a provider that accepts and then hangs, or that only sends
-      // keepalives, still falls through to the next route.
-      const reader = res.body.getReader();
-      const reading = readUntilData(reader);
-      const first = await raceDeadline(reading, firstChunkMs);
-      if (first !== SLOW) return commitOrFail(res, reader, first);
-
-      if (patient) {
-        release();
-        void reader.cancel().catch(() => undefined);
-        ac.abort();
-        record({ error: "timeout" });
-        return { kind: "failed" };
-      }
-      return {
-        kind: "slow",
-        parked: {
-          resume: async () => {
-            const late = await raceDeadline(reading, PATIENT_DEADLINE_MS);
-            if (late === SLOW) {
-              release();
-              void reader.cancel().catch(() => undefined);
-              ac.abort();
-              record({ error: "timeout" });
-              return null;
-            }
-            const out = commitOrFail(res, reader, late);
-            return out.kind === "committed" ? out.value : null;
-          },
-          abandon: () => {
-            release();
-            void reader.cancel().catch(() => undefined);
-            ac.abort();
-          },
-        },
-      };
-    };
-
-    const settled = await raceDeadline(fetching, patient ? PATIENT_DEADLINE_MS : CONNECT_TIMEOUT_MS);
-    if (settled !== SLOW) return afterHeaders(settled, patient ? PATIENT_DEADLINE_MS : FIRST_CHUNK_TIMEOUT_MS);
-
-    if (patient) {
-      release();
-      ac.abort();
-      record({ error: "timeout" });
-      return { kind: "failed" };
-    }
     return {
-      kind: "slow",
-      parked: {
-        resume: async () => {
-          const late = await raceDeadline(fetching, PATIENT_DEADLINE_MS);
-          if (late === SLOW) {
-            release();
-            ac.abort();
-            record({ error: "timeout" });
-            return null;
-          }
-          const out = await afterHeaders(late, PATIENT_DEADLINE_MS);
-          if (out.kind === "committed") return out.value;
-          // A provider that answered late *and* rejected one field is rare
-          // enough to re-issue rather than complicate the parked path — and by
-          // this point the first request streamed nothing, so nothing is
-          // re-paid for.
-          if (out.kind === "requeue") {
-            const retry = await attemptOne(out.item, true);
-            return retry.kind === "committed" ? retry.value : null;
-          }
-          return null;
-        },
-        abandon: () => {
-          release();
-          ac.abort();
-        },
+      cand,
+      outcome,
+      quiet,
+      fresh: true,
+      askedAt: started,
+      stop: () => {
+        stopped = true;
+        ac.abort();
+        void reader?.cancel().catch(() => undefined);
       },
     };
   };
 
-  // Pass one: every candidate, on the failover deadlines. A route that is merely
-  // slow is set aside rather than killed, so this pass moves at exactly the
-  // speed it always did.
-  while (queue.length > 0) {
-    const item = queue.shift()!;
-    if (params.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    const out = await attemptOne(item, false);
-    if (out.kind === "committed") {
-      committed = out.value;
-      break;
+  const stopAll = () => {
+    for (const a of asked) {
+      a.stop();
+      // It was asked, so it counts against the operator's allowance all the same.
+      if (a.cand.runtime.credential === "operator") {
+        void recordLaneSpend(a.cand.route.provider, undefined, { requests: 1 });
+      }
     }
-    if (out.kind === "requeue") queue.unshift(out.item);
-    else if (out.kind === "slow") parked.push(out.parked);
-  }
+    asked.clear();
+  };
 
-  // Pass two: nothing answered in time, but something may still be thinking.
-  // This is the only path on which a 550B model is reachable at all.
-  while (!committed && parked.length > 0) {
-    if (params.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    committed = await parked.shift()!.resume();
-  }
+  /**
+   * Ask, and keep asking until somebody answers.
+   *
+   * One at a time while each stays inside its patience. One that runs out of it
+   * is not cancelled: it goes on in the background, the next is asked as well,
+   * and whoever speaks first wins. So a dead route costs seconds, and a model
+   * that really needs a minute is still waited for when nobody else answers.
+   */
+  const race = async function* (): AsyncGenerator<RouterEvent, Committed | null, unknown> {
+    let because: "slow" | "failed" = "failed";
+    for (;;) {
+      if (params.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      if (queue.length > 0 && ![...asked].some((a) => a.fresh)) {
+        const next = ask(queue.shift()!);
+        asked.add(next);
+        const known = attempts.length > 0 || asked.size > 1;
+        if (params.freeSwap && known && next.cand.model.id !== model.id) {
+          yield { type: "asking", model: next.cand.model.id, because };
+        }
+      }
+      if (asked.size === 0) return null;
 
-  if (!committed) {
-    for (const p of parked) p.abandon();
-    throw aggregateFailure(model, attempts, params.userKeys);
+      const { a, out } = await Promise.race(
+        [...asked].flatMap((a) => {
+          const settled = a.outcome.then((out): { a: Asked; out: Outcome | null } => ({ a, out }));
+          return a.fresh ? [settled, a.quiet.then(() => ({ a, out: null }))] : [settled];
+        }),
+      );
+      if (!out) {
+        a.fresh = false;
+        because = "slow";
+        noteTrouble(a.cand.route, "slow");
+        continue;
+      }
+      asked.delete(a);
+      if (out.kind === "committed") {
+        // Good time is the full patience, even for a route on a shorter one.
+        if (Date.now() - a.askedAt <= FREE_PATIENCE_MS) noteAnswer(a.cand.route);
+        return out.value;
+      }
+      if (out.kind === "requeue") queue.unshift(out.item);
+      else because = "failed";
+    }
+  };
+
+  const nobody = () => refusal ?? aggregateFailure(model, attempts, params.userKeys);
+
+  let committed: Committed;
+  try {
+    const first = yield* race();
+    if (!first) throw nobody();
+    committed = first;
+  } finally {
+    // Whoever is still thinking has lost, or the caller has gone.
+    stopAll();
   }
 
   const readUsage = (u: any): Usage | null => {
@@ -1417,7 +1527,7 @@ export async function* streamChatEvents(
         } else {
           let chunk: ReadableStreamReadResult<Uint8Array>;
           try {
-            chunk = await readWithTimeout(reader, idleTimeoutFor(model));
+            chunk = await readWithTimeout(reader, idleTimeoutFor(getModelById(c.modelId) ?? model));
           } catch (e) {
             if (params.signal?.aborted) throw e;
             // Past the first chunk the caller has already seen output, so
@@ -1561,10 +1671,9 @@ export async function* streamChatEvents(
     }
   };
 
-  // A route that committed and then said nothing has not answered, and the
-  // routes parked behind it may still be about to. Measured live: an OpenRouter
-  // free route won the race with keepalives and an error frame while the NVIDIA
-  // route that would have produced the page sat parked and was discarded.
+  // A route that committed and then turned out to carry nothing has not
+  // answered. Rare, now that committing takes a first word, but a stream can
+  // still open with something that parses to nothing.
   for (;;) {
     // Count the spend the moment a route commits, not when it finishes: the
     // request has already been made by then, and a caller that disconnects
@@ -1580,7 +1689,7 @@ export async function* streamChatEvents(
     }
 
     const servedBy = committed.modelId !== params.modelId ? committed.modelId : undefined;
-    if (committed.provider !== preferred || servedBy) {
+    if (committed.provider !== preferred || committed.provider !== candidates[0].route.provider || servedBy) {
       yield {
         type: "provider",
         provider: committed.provider,
@@ -1604,11 +1713,9 @@ export async function* streamChatEvents(
       ms: 0,
       detail: "committed but streamed no answer",
     });
-    const next = parked.length ? await parked.shift()!.resume() : null;
-    if (!next) {
-      for (const p of parked) p.abandon();
-      throw aggregateFailure(model, attempts, params.userKeys);
-    }
+    const next = yield* race();
+    stopAll();
+    if (!next) throw nobody();
     committed = next;
   }
 
@@ -1621,8 +1728,6 @@ export async function* streamChatEvents(
   if (committed.operatorFunded && billedTokens > 0) {
     void recordLaneSpend(committed.provider, undefined, { requests: 0, tokens: billedTokens });
   }
-
-  for (const p of parked) p.abandon();
 }
 
 /**

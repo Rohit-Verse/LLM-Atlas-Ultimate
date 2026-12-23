@@ -175,7 +175,7 @@ describe("runCodeTurn", () => {
     const r = await t.run();
     expect(r.ok).toBe(true);
     expect(r.report.modelId).toBe("second-model");
-    expect(t.events.find((e) => e.type === "model")).toMatchObject({ from: "main-model", to: "second-model" });
+    expect(t.events.find((e) => e.type === "model")).toMatchObject({ from: "main-model", to: "second-model", text: expect.stringContaining("took over") });
   });
 
   it("always closes the row it opened, even when the model fails", async () => {

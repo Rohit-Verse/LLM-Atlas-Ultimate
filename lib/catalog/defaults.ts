@@ -1,8 +1,8 @@
-import { getModelById, intelligenceIndex, modelAccess, routableModels } from "./index";
+import { byStrength, getModelById, modelAccess, routableModels, strength } from "./index";
 import { modelAvailability, type RouteEnv } from "./availability";
 import { resolveModelIds, type FallbackPreference } from "./resolve";
 import type { CatalogModel } from "./types";
-import { AGENT_GRADE_FREE } from "./agent-tier";
+import { AGENT_GRADE_FREE, AUTO_FREE_MODEL_ID, agentGradeFreeModels, autoFreeModel } from "./agent-tier";
 
 // Default model selections, in one place.
 //
@@ -39,7 +39,7 @@ function pick(preferred: readonly string[], count: number, pref: FallbackPrefere
     .filter((m) => !taken.has(m.id) && suits(m, pref))
     // Copy before sorting: selector results are shared and frozen in dev.
     .slice()
-    .sort((a, b) => intelligenceIndex(b) - intelligenceIndex(a));
+    .sort(byStrength);
 
   for (const m of candidates) {
     if (chosen.length >= count) break;
@@ -73,19 +73,25 @@ function pick(preferred: readonly string[], count: number, pref: FallbackPrefere
   return chosen;
 }
 
-/** Chat, Learn, and the topbar model switcher. Free so it works with no user key. */
+// Every list below is led by the probed tier: a default is applied without
+// anybody choosing it, so it has to be a model that is free and does answer.
+
+/**
+ * Chat and Code. "Auto" asks the free models in order and says who answered, so
+ * one slow model never decides how the first message goes.
+ */
 export function defaultChatModel(): string {
-  return pick(["gpt-oss-120b", "llama-3-3-70b", "deepseek-v4-pro"], 1, { free: true })[0] ?? "";
+  return autoFreeModel() ? AUTO_FREE_MODEL_ID : (pick([], 1, { free: true })[0] ?? "");
 }
 
-/** Compare's initial columns — a deliberate free/frontier/open mix. */
+/** Compare's initial columns. */
 export function defaultCompareModels(): string[] {
-  return pick(["claude-sonnet-4-5", "deepseek-v4-pro", "gpt-oss-120b"], 3);
+  return pick(AGENT_GRADE_FREE, 3, { free: true });
 }
 
-/** Bench's initial models. Free, so a run costs the user nothing. */
+/** Bench's initial models. */
 export function defaultBenchModels(): string[] {
-  return pick(["gpt-oss-120b", "llama-3-3-70b", "qwen3-32b"], 3, { free: true });
+  return pick(AGENT_GRADE_FREE, 3, { free: true });
 }
 
 /** Cost's initial comparison set — spans the price range on purpose. */
@@ -96,33 +102,19 @@ export function defaultCostModels(): string[] {
   );
 }
 
-/**
- * Playground's initial models. Free, like Bench's.
- *
- * These are *defaults*, applied without anyone choosing them, so they have to be
- * models a visitor with no key can actually run — otherwise the first thing the
- * surface does is offer two lanes that answer 402. Comparing a paid model
- * against a free one is a perfectly good thing to want; it is just not something
- * to decide on the user's behalf before they have picked anything.
- */
+/** Playground's initial models. */
 export function defaultPlaygroundModels(): string[] {
-  return pick(["gpt-oss-120b", "deepseek-v4-pro", "llama-3-3-70b"], 2, { free: true });
+  return pick(AGENT_GRADE_FREE, 2, { free: true });
 }
 
-/** Flow agent nodes. Needs tool calling to be useful. */
+/** Flow's steps. They need tool calling to be useful. */
 export function defaultFlowModel(): string {
-  return pick(["llama-3-3-70b", "gpt-oss-120b"], 1, { free: true, tools: true })[0] ?? "";
+  return pick(AGENT_GRADE_FREE, 1, { free: true, tools: true })[0] ?? "";
 }
 
-/**
- * Atlas Code's agent. Tool calling is mandatory there.
- *
- * Led by the probed tier (`./agent-tier`) rather than a hand-kept list: those
- * are the free models that have actually been seen to call a tool and use the
- * result on this kind of deployment.
- */
+/** Atlas Code's agent. Tool calling is mandatory there, and every member of the tier has it. */
 export function defaultAgentModel(): string {
-  return pick([...AGENT_GRADE_FREE, "gpt-oss-120b", "qwen3-coder"], 1, { free: true, tools: true })[0] ?? "";
+  return autoFreeModel() ? AUTO_FREE_MODEL_ID : defaultFlowModel();
 }
 
 /* ------------------------------------------------------------------ */
@@ -180,7 +172,7 @@ export function servableModelId(
   const strongest = (list: readonly CatalogModel[]): CatalogModel | undefined => {
     let winner: CatalogModel | undefined;
     for (const m of list) {
-      if (!winner || intelligenceIndex(m) > intelligenceIndex(winner)) winner = m;
+      if (!winner || strength(m) > strength(winner)) winner = m;
     }
     return winner;
   };
@@ -190,7 +182,5 @@ export function servableModelId(
 
 /** {@link defaultChatModel}, narrowed to what the connected providers can serve. */
 export function servableChatModel(env: RouteEnv): string | undefined {
-  return servableModelId(env, ["gpt-oss-120b", "llama-3-3-70b", "deepseek-v4-pro"], {
-    free: true,
-  });
+  return agentGradeFreeModels(env, 1).length ? AUTO_FREE_MODEL_ID : servableModelId(env, [], { free: true });
 }

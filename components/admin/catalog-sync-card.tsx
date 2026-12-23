@@ -63,8 +63,7 @@ export function CatalogSyncCard() {
               {status.origin === "synced" && <span>{syncedAgo(status.syncedAt)}</span>}
               {status.stats && (
                 <span className="tabular-nums">
-                  {status.stats.models} models · {status.stats.free} free ·{" "}
-                  {status.stats.deprecated} retiring
+                  {status.stats.models} models, {status.stats.rated} rated, {status.stats.deprecated} retiring
                 </span>
               )}
             </>

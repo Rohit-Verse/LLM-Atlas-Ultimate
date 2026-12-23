@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useCatalogCounts } from "@/lib/hooks/use-catalog-counts";
 import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
 import Link from "next/link";
 import { AppLink } from "@/components/nav/app-link";
@@ -28,7 +29,8 @@ import {
   trendingModels,
   newModels,
   modelAccess,
-  intelligenceIndex,
+  byStrength,
+  modelScore,
 } from "@/lib/catalog";
 import type { CatalogModel } from "@/lib/catalog/types";
 import { useKeysStore } from "@/lib/store/keys-store";
@@ -42,6 +44,7 @@ export function HubClient() {
   // One subscription drives every rail: a synced snapshot is a new object
   // identity, so all five memos below recompute exactly once when it lands.
   const snapshot = useCatalogSnapshot();
+  const counts = useCatalogCounts();
 
   // Memoized, not called inline: at ~400 models `newModels` sorts the whole
   // catalog, and these rails re-render on every key-modal toggle.
@@ -60,11 +63,11 @@ export function HubClient() {
   // already computed these.
   const stats = React.useMemo(
     () => ({
-      total: snapshot.stats.models - snapshot.stats.upcoming,
-      free: snapshot.stats.free,
-      byok: snapshot.stats.byok,
+      total: counts.models,
+      free: counts.free ?? 0,
+      byok: counts.models - (counts.free ?? 0),
     }),
-    [snapshot],
+    [counts],
   );
 
   return (
@@ -249,7 +252,7 @@ function Rail({
 
 function ModelCard({ model, index }: { model: CatalogModel; index: number }) {
   const free = modelAccess(model) === "free";
-  const intel = intelligenceIndex(model);
+  const intel = modelScore(model);
   return (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
@@ -274,7 +277,7 @@ function ModelCard({ model, index }: { model: CatalogModel; index: number }) {
 
       <div className="mb-3 mt-auto flex items-center gap-2 text-2xs text-muted-foreground">
         <span className="font-mono">{formatContext(model.contextWindow)} ctx</span>
-        {intel > 0 && (
+        {intel !== undefined && (
           <>
             <span className="opacity-40">·</span>
             <span className="font-mono">intel {intel}</span>
@@ -306,5 +309,5 @@ function ModelCard({ model, index }: { model: CatalogModel; index: number }) {
 }
 
 function byIntelligence(list: CatalogModel[]): CatalogModel[] {
-  return [...list].sort((a, b) => intelligenceIndex(b) - intelligenceIndex(a));
+  return [...list].sort(byStrength);
 }

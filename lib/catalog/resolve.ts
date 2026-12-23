@@ -1,6 +1,6 @@
 import { activeSnapshot, EMPTY_SNAPSHOT } from "./snapshot";
 import { BASELINE_SNAPSHOT } from "./baseline";
-import { getModelById, intelligenceIndex, modelAccess, routableModels } from "./index";
+import { getModelById, modelAccess, routableModels, strength } from "./index";
 import { matchKey } from "./sync/normalize";
 import type { CatalogModel } from "./types";
 
@@ -72,10 +72,6 @@ export interface FallbackPreference {
   vision?: boolean;
 }
 
-function scoreFor(m: CatalogModel): number {
-  return intelligenceIndex(m);
-}
-
 /**
  * The best available substitute when a stored id cannot be resolved.
  *
@@ -98,7 +94,7 @@ export function fallbackModelId(pref: FallbackPreference = {}): string {
   const best = (list: readonly CatalogModel[]): CatalogModel | undefined => {
     let winner: CatalogModel | undefined;
     for (const m of list) {
-      if (!winner || scoreFor(m) > scoreFor(winner)) winner = m;
+      if (!winner || strength(m) > strength(winner)) winner = m;
     }
     return winner;
   };

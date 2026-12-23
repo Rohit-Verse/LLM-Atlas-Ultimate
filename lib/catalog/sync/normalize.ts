@@ -18,7 +18,28 @@ export const VARIANT_SUFFIXES = [
   ":nitro",
   ":floor",
   ":online",
+  ":batch",
+  ":tee",
 ] as const;
+
+/**
+ * Listings nobody can chat with: `:batch` answers hours later, `:tee` is the
+ * same model in a sealed machine at another price. They are folded away and
+ * their routes are not used.
+ */
+export const isSideListing = (providerId: string): boolean => /:(batch|tee)$/.test(providerId);
+
+/**
+ * The id without the size NVIDIA puts in the names of its own models on NIM.
+ * `nvidia/nemotron-3.5-super-vl-120b-a12b` is `nvidia/nemotron-3.5-super-vl`
+ * everywhere else. Other makers use the size to tell two models apart.
+ */
+export function withoutSize(providerId: string): string {
+  return providerId.startsWith("nvidia/") ? providerId.replace(/-\d+(\.\d+)?b(-a\d+(\.\d+)?b)?$/i, "") : providerId;
+}
+
+/** "Toolcall (free)" → "Toolcall": what it costs is not part of its name. */
+export const plainName = (name: string): string => name.replace(/\s*\((free|batch|tee)\)$/i, "");
 
 /** Strip a known variant suffix. Returns the input unchanged when there is none. */
 export function stripVariant(providerId: string): string {

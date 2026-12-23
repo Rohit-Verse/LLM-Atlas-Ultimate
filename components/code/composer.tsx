@@ -190,6 +190,7 @@ export function CodeComposer({
           <ModelPicker
             quiet
             value={modelId}
+            placeholder="Model"
             onChange={setModelId}
             require={{ tools: true }}
             disabled={running}

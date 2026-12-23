@@ -14,7 +14,7 @@ import { runArtifactRepair } from "@/lib/chat/artifact-repair-run";
 import { verifyArtifactInBrowser } from "@/lib/chat/artifact-verify-browser";
 import type { StopReason } from "@/lib/chat/build-budget";
 import { ancestorsOf, keepRecentFor, shouldAutoCompact, type FoldSummary } from "@/lib/chat/compact";
-import { messageCostUsd } from "@/lib/chat/cost";
+import { paidUsd } from "@/lib/chat/paid";
 import { extractMemory } from "@/lib/chat/memory";
 import { resumeInstruction, shouldAutoResume } from "@/lib/chat/resume";
 import { afterTurn } from "@/lib/chat/session/after-turn";
@@ -166,7 +166,9 @@ export function useChatTurns(ctx: TurnContext) {
    */
   const live = () => useSettingsStore.getState();
   const post = (signal: AbortSignal): ChatPost => (body) =>
-    postSSE<WireEvent>("/api/v1/router/chat", body, signal, c.keyHeaders);
+    // A free model that stays silent may be stood in for by another free one;
+    // the reply says which one answered.
+    postSSE<WireEvent>("/api/v1/router/chat", { freeSwap: true, ...body }, signal, c.keyHeaders);
 
   /** Research fan-out or a one-shot pre-search, for models that cannot search themselves. */
   async function maybeSearch(text: string, signal: AbortSignal): Promise<WebSource[] | undefined> {
@@ -334,7 +336,7 @@ export function useChatTurns(ctx: TurnContext) {
       search: c.search,
       fetchPage,
       post: send,
-      costOf: (u) => messageCostUsd(modelId, u.promptTokens, u.completionTokens, u.imageTokens),
+      costOf: (u) => paidUsd(modelId, u.promptTokens, u.completionTokens, u.imageTokens),
       fallbackModels,
       toolPolicy: () => useSettingsStore.getState().toolPolicy,
       requestApproval: c.requestApproval,
@@ -415,6 +417,7 @@ export function useChatTurns(ctx: TurnContext) {
         trimTranscript: true,
         sink,
         fallbackModels,
+        costOf: paidUsd,
         continueFrom: opts?.continueFrom,
         callbacks: {
           onMeters: (update) => runs.setMeters(key, update),
@@ -468,8 +471,7 @@ export function useChatTurns(ctx: TurnContext) {
       },
       {
         // Its own request, so Stop on the next turn cannot cut the title.
-        post: (body) =>
-          postSSE<WireEvent>("/api/v1/router/chat", body, AbortSignal.timeout(45_000), c.keyHeaders),
+        post: post(AbortSignal.timeout(45_000)),
         currentTitle: (id) => useChatStore.getState().conversations.find((x) => x.id === id)?.title,
         rename: (id, title) => void useChatStore.getState().rename(id, title),
         onArtifactChanged: c.bumpArtifacts,
@@ -490,8 +492,7 @@ export function useChatTurns(ctx: TurnContext) {
       !extractMemory(userText)
     ) {
       void proposeMemories(
-        (body) =>
-          postSSE<WireEvent>("/api/v1/router/chat", body, AbortSignal.timeout(45_000), c.keyHeaders),
+        post(AbortSignal.timeout(45_000)),
         modelId,
         userText,
         finalText,
@@ -659,6 +660,7 @@ export function useChatTurns(ctx: TurnContext) {
               onArtifactChanged: c.bumpArtifacts,
               onSelectPath: c.selectPath,
               patchMessage: useChatStore.getState().patchMessage,
+              costOf: paidUsd,
             },
           );
         } finally {

@@ -122,7 +122,9 @@ describe("BASELINE_SNAPSHOT", () => {
   it("describes the bundled catalog", () => {
     expect(BASELINE_SNAPSHOT.origin).toBe("baseline");
     expect(BASELINE_SNAPSHOT.models.length).toBeGreaterThan(0);
-    expect(BASELINE_SNAPSHOT.stats.models).toBe(BASELINE_SNAPSHOT.models.length);
+    expect(BASELINE_SNAPSHOT.stats.models + BASELINE_SNAPSHOT.stats.upcoming + BASELINE_SNAPSHOT.stats.deprecated).toBe(
+      BASELINE_SNAPSHOT.models.length,
+    );
     expect(BASELINE_SNAPSHOT.warnings).toEqual([]);
   });
 

@@ -4,7 +4,7 @@ import * as React from "react";
 import type { FoldNoticeState } from "@/components/chat/shell/notices";
 import { getModelById } from "@/lib/catalog";
 import { keepRecentFor, planCompaction, type FoldSummary } from "@/lib/chat/compact";
-import { messageCostUsd } from "@/lib/chat/cost";
+import { paidUsd } from "@/lib/chat/paid";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import { loadFoldSummary, saveFoldSummary } from "@/lib/chat/fold-repo";
 import { indexFoldedTurns } from "@/lib/chat/recall";
@@ -78,6 +78,7 @@ export function useFold(activeId: string | null, keyHeaders: Record<string, stri
               "/api/v1/router/chat",
               {
                 modelId,
+                freeSwap: true,
                 messages: [
                   { role: "system", content: system },
                   { role: "user", content: user },
@@ -94,7 +95,7 @@ export function useFold(activeId: string | null, keyHeaders: Record<string, stri
           },
           // The conversation's own model, at its own rate.
           estimateUsd: (inputChars, outputChars) =>
-            messageCostUsd(modelId, Math.ceil(inputChars / 4), Math.ceil(outputChars / 4)),
+            paidUsd(modelId, Math.ceil(inputChars / 4), Math.ceil(outputChars / 4)),
           save: saveFoldSummary,
           index: (msgs) => indexFoldedTurns(conversationId, msgs, lexicalEmbedder),
           shouldStop: () =>

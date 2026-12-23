@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import {
   blendedPrice,
-  intelligenceIndex,
+  modelScore,
   modelAccess,
   routableModels,
   type CatalogModel,
@@ -60,7 +60,7 @@ export function ScalingViz() {
       .map((m) => ({
         model: m,
         price: Math.max(blendedPrice(m), 0.01),
-        quality: intelligenceIndex(m),
+        quality: modelScore(m) ?? 0,
       }))
       .filter((p) => p.quality > 0);
 
@@ -120,7 +120,7 @@ export function ScalingViz() {
           ]}
         />
       }
-      footer="Quality is Atlas's intelligence index (mean of MMLU, GPQA, HumanEval, MATH). Price is blended at a 3:1 input:output ratio. Both are approximations — use them to shortlist, not to decide."
+      footer="Quality is the Artificial Analysis Intelligence Index; models without one are left out. Price assumes three parts reading to one part writing. Use both to shortlist, not to decide."
     >
       <svg
         viewBox={`0 0 ${W} ${H}`}

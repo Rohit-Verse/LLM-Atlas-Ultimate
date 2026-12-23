@@ -10,6 +10,7 @@ import { NVIDIA_SAMPLE, OPENROUTER_SAMPLE } from "./__fixtures__/providers";
 import { REMOVAL_GRACE_SYNCS, ROUTE_PRIORITY, mergeSnapshot, type MergeInput } from "./merge";
 import { normalizeNvidia } from "./nvidia";
 import { normalizeOpenRouter } from "./openrouter";
+import type { OpenRouterModel } from "./types";
 
 // Reconciliation is where a bug is most expensive: it decides what disappears
 // from the product. These tests exist mostly to pin the *refusals* — the cases
@@ -637,10 +638,8 @@ describe("aliases", () => {
 describe("stats", () => {
   it("agrees with the model list", () => {
     const record = merge();
-    expect(record.stats.models).toBe(record.models.length);
-    expect(record.stats.free + record.stats.byok + record.stats.upcoming + record.stats.deprecated).toBe(
-      record.models.length,
-    );
+    expect(record.stats.models + record.stats.upcoming + record.stats.deprecated).toBe(record.models.length);
+    expect(record.stats.rated).toBeLessThanOrEqual(record.stats.models);
   });
 });
 
@@ -902,5 +901,50 @@ describe("a retired model stays retired", () => {
     expect(revived.tombstones.map((t) => t.id)).not.toContain("comeback");
     // And the gravestone is cleared, so `resolveModelId` stops reading it as gone.
     expect(revived.aliases.comeback).toBeUndefined();
+  });
+});
+
+describe("one row per model", () => {
+  const listed = (id: string, name: string, over: Partial<OpenRouterModel> = {}): OpenRouterModel => ({
+    ...OPENROUTER_SAMPLE[0],
+    id,
+    canonical_slug: id,
+    name,
+    ...over,
+  });
+  const sync = (models: OpenRouterModel[], over: Partial<MergeInput> = {}) =>
+    merge({ openrouter: normalizeOpenRouter([...OPENROUTER_SAMPLE, ...models], { today: NOW.slice(0, 10) }), ...over });
+
+  it("does not publish batch, sealed or moving listings", () => {
+    const record = sync([
+      listed("qwen/qwen9", "Qwen: Qwen9"),
+      listed("qwen/qwen9:batch", "Qwen: Qwen9 (batch)"),
+      listed("qwen/qwen9:tee", "Qwen: Qwen9 (TEE)"),
+      listed("lonely/thing:batch", "Lonely: Thing (batch)"),
+      listed("~qwen/qwen-latest", "Qwen: Qwen Latest"),
+    ]);
+    const names = record.models.map((m) => m.name);
+    expect(names).toContain("Qwen9");
+    expect(names.filter((n) => /batch|tee|latest|thing/i.test(n))).toEqual([]);
+    expect(byId(record).get("qwen9")!.routes.map((r) => r.model)).toEqual(["qwen/qwen9"]);
+  });
+
+  it("knows NVIDIA's own model by its name without the size", () => {
+    const record = sync([listed("nvidia/nemotron-9-vl", "NVIDIA: Nemotron 9 VL")], {
+      nvidia: [...nvChat(), { id: "nvidia/nemotron-9-vl-120b-a12b", object: "model", created: 1, owned_by: "nvidia" }],
+    });
+    const model = byId(record).get("nemotron-9-vl")!;
+    expect(model.routes.map((r) => r.provider)).toEqual(expect.arrayContaining(["nvidia", "openrouter"]));
+    expect(byId(record).has("nemotron-9-vl-120b-a12b")).toBe(false);
+    expect(record.aliases["nemotron-9-vl-120b-a12b"]).toBe("nemotron-9-vl");
+  });
+
+  it("does not carry a model forward under an older name", () => {
+    const first = sync([listed("google/helium", "Google: Helium")]);
+    const old = first.models.find((m) => m.id === "helium")!;
+    const previous = { ...first, models: first.models.map((m) => (m === old ? { ...old, id: "helium-latest" } : m)) };
+    const next = sync([listed("google/helium", "Google: Helium")], { previous, now: LATER });
+    expect(next.models.filter((m) => /helium/i.test(m.id)).map((m) => m.id)).toEqual(["helium"]);
+    expect(next.aliases["helium-latest"]).toBe("helium");
   });
 });

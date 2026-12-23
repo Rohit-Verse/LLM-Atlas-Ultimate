@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import type { RouteEnv } from "@/lib/catalog/availability";
-import { loadProviders, useProviders } from "./use-providers";
+import { loadProviders, providersNow, useProviders } from "./use-providers";
 import { useKeysStore } from "@/lib/store/keys-store";
 
 // The client half of the availability contract.
@@ -19,15 +19,24 @@ import { useKeysStore } from "@/lib/store/keys-store";
 // guessing — claiming a model is free before we know which keys exist is the
 // exact mistake this whole design removes.
 
+type Providers = Awaited<ReturnType<typeof loadProviders>>;
+
+const envOf = (p: Providers): RouteEnv => ({
+  configured: p.configured,
+  userKeys: useKeysStore.getState().keysPresent,
+  servePaid: p.servePaid,
+  freeCeilingPerM: p.freeCeilingPerM,
+});
+
 /** The routing environment outside React, for the stores that run turns. */
 export async function getRouteEnv(): Promise<RouteEnv> {
-  const p = await loadProviders();
-  return {
-    configured: p.configured,
-    userKeys: useKeysStore.getState().keysPresent,
-    servePaid: p.servePaid,
-    freeCeilingPerM: p.freeCeilingPerM,
-  };
+  return envOf(await loadProviders());
+}
+
+/** The same, if it is known already. Null means "not known yet", as below. */
+export function routeEnvNow(): RouteEnv | null {
+  const p = providersNow();
+  return p && envOf(p);
 }
 
 /**

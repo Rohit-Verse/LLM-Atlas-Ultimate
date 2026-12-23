@@ -23,6 +23,7 @@ import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core
 import { roomFor, summarise } from "@/lib/agent-core/compact";
 import { withGate } from "@/lib/agent-core/gate";
 import { createRecovery, failureReason, type RecoveryState } from "@/lib/agent-core/recovery";
+import { followSwaps } from "@/lib/agent-core/swap";
 import type { AgentToolResult } from "@/lib/agent-core/types";
 import { trimToolTranscript, trimPolicyFor } from "@/lib/chat/transcript-trim";
 import { getModelById } from "@/lib/catalog";
@@ -114,11 +115,11 @@ export type CodeEvent =
   | { type: "reasoning"; id: string; delta: string }
   /** The request failed and is being made again: the row's text goes back to `content`. */
   | { type: "text_rewind"; id: string; content: string }
-  | { type: "assistant_done"; id: string; promptTokens?: number; completionTokens?: number }
-  /** Nothing is happening until `until`, and why. Over when the next round starts. */
-  | { type: "waiting"; text: string; until: number }
-  /** The turn has moved to another model. */
-  | { type: "model"; from: string; to: string; reason: string }
+  | { type: "assistant_done"; id: string; modelId: string; promptTokens?: number; completionTokens?: number }
+  /** What the turn is held up by, and when it tries again. Over with the next sign of life. */
+  | { type: "waiting"; text: string; until?: number }
+  /** The turn has moved to another model. `text` says why, for the conversation. */
+  | { type: "model"; from: string; to: string; text?: string }
   | { type: "compacted"; before: number; after: number }
   | { type: "agent_step"; id: string; step: AgentStep }
   /** The model is still writing this call: `args` is what there is so far. */
@@ -342,13 +343,17 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
       signal,
       fallbacks: () => ports.fallbackModels?.(modelId) ?? [],
       onWait: ({ modelId: id, delayMs, failure }) => {
-        if (!quiet) onEvent({ type: "waiting", text: `${nameOf(id)}: ${failureReason(failure)}. Trying again`, until: Date.now() + delayMs });
+        if (!quiet) onEvent({ type: "waiting", text: `${nameOf(id)}: ${failureReason(failure)}`, until: Date.now() + delayMs });
       },
       onSwitch: ({ from, to, failure }) => {
-        if (!quiet) onEvent({ type: "model", from, to, reason: failureReason(failure) });
+        if (!quiet) onEvent({ type: "model", from, to, text: `${nameOf(from)} could not carry on: ${failureReason(failure)}. ${nameOf(to)} took over.` });
       },
     });
   const main = recoveryFor(o.modelId);
+  const follow = followSwaps(main, {
+    onWaiting: (text) => onEvent({ type: "waiting", text }),
+    onSwap: (s) => onEvent({ type: "model", ...s }),
+  });
 
   /** A model call outside the conversation: no tools, text back. */
   const ask = async (modelId: string, system: string, user: string): Promise<string> => {
@@ -531,6 +536,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     const label = role.name.toLowerCase();
     let used = 0;
     const run = gate(1);
+    const followAgent = followSwaps(model);
     const result = await runAgentLoop(
       [
         {
@@ -567,6 +573,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
         signal,
       },
       (ev) => {
+        followAgent(ev);
         if (ev.type === "usage") {
           charge(model.modelId, ev.promptTokens, ev.completionTokens);
           onEvent({ type: "usage", promptTokens: ev.promptTokens, completionTokens: ev.completionTokens, modelId: model.modelId });
@@ -716,7 +723,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     let failed = false;
     const started = new Set<string>();
     const close = () => {
-      if (open) onEvent({ type: "assistant_done", id: asstId, ...usage });
+      if (open) onEvent({ type: "assistant_done", id: asstId, modelId: main.modelId, ...usage });
       open = false;
     };
     try {
@@ -750,6 +757,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
           signal,
         },
         (ev) => {
+          follow(ev);
           switch (ev.type) {
             case "round_start":
               // The same round again is the same answer being resumed or

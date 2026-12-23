@@ -11,7 +11,7 @@
 // about an unusable model when the provider answered 402 mid-stream.
 
 import { modelAvailability, unavailableReason, type RouteEnv } from "@/lib/catalog/availability";
-import { getModelById, intelligenceIndex, routableModels } from "@/lib/catalog";
+import { byStrength, getModelById, routableModels } from "@/lib/catalog";
 import type { CatalogModel } from "@/lib/catalog/types";
 import { estimateTokens } from "@/lib/engine/context";
 import {
@@ -312,7 +312,7 @@ export function planLanes(input: PlanInput): LanePlanResult {
 export function arbiterCandidates(limit = 12): string[] {
   return routableModels()
     .filter((m) => m.capabilities?.structuredOutput)
-    .sort((a, b) => intelligenceIndex(b) - intelligenceIndex(a))
+    .sort(byStrength)
     .slice(0, limit)
     .map((m) => m.id);
 }

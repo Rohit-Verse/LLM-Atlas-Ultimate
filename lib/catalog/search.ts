@@ -1,5 +1,5 @@
 import { modelAvailability, type RouteEnv } from "./availability";
-import { byokModels, freeModels, getModelById, intelligenceIndex, routableModels } from "./index";
+import { byokModels, byStrength, freeModels, getModelById, routableModels, strength } from "./index";
 import type { CatalogModel, ProviderId } from "./types";
 
 // Scored model search for the pickers.
@@ -61,7 +61,7 @@ export function scoreModel(model: CatalogModel, query: string): number {
   else if (id.includes(q) || provider.includes(q)) score = Score.IdSubstring;
   else return 0;
 
-  return score + Math.min(intelligenceIndex(model), 100) / 1000;
+  return score + Math.min(strength(model), 101) / 1000;
 }
 
 export interface SearchOptions {
@@ -89,7 +89,7 @@ export function searchModels(query: string, options: SearchOptions = {}): Catalo
 
 function topBy(list: readonly CatalogModel[], count: number): CatalogModel[] {
   // Copy first: selector results are shared and frozen in development.
-  return [...list].sort((a, b) => intelligenceIndex(b) - intelligenceIndex(a)).slice(0, count);
+  return [...list].sort(byStrength).slice(0, count);
 }
 
 export interface Shortlist {
@@ -199,7 +199,7 @@ export function browseModels(env: RouteEnv, filters: BrowseFilters = {}): Browse
       const d = scoreModel(b.model, q) - scoreModel(a.model, q);
       if (d !== 0) return d;
     }
-    return intelligenceIndex(b.model) - intelligenceIndex(a.model);
+    return byStrength(a.model, b.model);
   });
 
   return { rows, counts };

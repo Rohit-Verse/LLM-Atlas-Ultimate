@@ -132,11 +132,28 @@ export function parseSearchResult(text: string | undefined) {
   return out;
 }
 
-/** Present tense while running, past once done. */
+/** "Writing" → "write". The regular ones only lose their ending. */
+const IRREGULAR: Record<string, string> = {
+  Choosing: "choose",
+  Deleting: "delete",
+  Renaming: "rename",
+  Rewriting: "rewrite",
+  Running: "run",
+  Stopping: "stop",
+  Typing: "type",
+  Updating: "update",
+  Using: "use",
+  Writing: "write",
+};
+
+/** Present tense while running, past once done, and what did not happen when it failed. */
 function tense(status: StepStatus, running: string, done: string) {
-  if (status === "error") return `${done} (failed)`;
+  if (status === "error") return `Could not ${running.replace(/^[A-Z][a-z]+/, (w) => IRREGULAR[w] ?? lower(w.replace(/ing$/, "")))}`;
   return status === "done" ? done : running;
 }
+
+/** A command that ended badly did run, so it is not something that "could not" be done. */
+const ranOr = (status: StepStatus) => (status === "error" ? "Ran, with errors:" : status === "done" ? "Ran" : "Running");
 
 const FS_VERBS: Record<string, [string, string]> = {
   view: ["Reading", "Read"],
@@ -221,6 +238,7 @@ export function describeToolCall(call: ToolCallLike): StepView {
   return view;
 }
 
+const COMMANDS = new Set(["bash", "git", "run_python"]);
 const RAN: Pick<Tally, "key" | "verb" | "many"> = { key: "command", verb: "ran", many: "commands" };
 
 function describeRun(call: ToolCallLike): StepView {
@@ -264,7 +282,7 @@ function describeRun(call: ToolCallLike): StepView {
       const short = !!command && command.length <= 28;
       return {
         icon: "code",
-        label: what && !short ? (status === "error" ? `${what} (failed)` : what) : tense(status, "Running", "Ran"),
+        label: what && !short ? (status === "error" ? `${what} (failed)` : what) : ranOr(status),
         target: what && !short ? undefined : clip(command, 90),
         mono: true,
         detail: { kind: "code", lang: "bash", code: command ?? "", output: result },
@@ -280,7 +298,7 @@ function describeRun(call: ToolCallLike): StepView {
       const command = `git ${list.join(" ")}`.trim();
       return {
         icon: "git",
-        label: tense(status, "Running", "Ran"),
+        label: ranOr(status),
         target: clip(command, 90),
         mono: true,
         detail: { kind: "code", lang: "bash", code: command, output: result },
@@ -291,10 +309,10 @@ function describeRun(call: ToolCallLike): StepView {
       const what = clip(str(args.description) ?? str(args.prompt), 80);
       return {
         icon: "agents",
-        label: tense(status, "Sub-agent working", "Sub-agent finished"),
+        label: status === "error" ? "Helper could not finish" : status === "done" ? "Helper finished" : "Helper working",
         target: what,
         detail: textOr(result),
-        tally: { key: "agents", verb: "ran", many: "sub-agents", one: "a sub-agent" },
+        tally: { key: "agents", verb: "used", many: "helpers", one: "a helper" },
       };
     }
     case "exit_plan_mode":
@@ -357,6 +375,7 @@ function describeRun(call: ToolCallLike): StepView {
       return {
         icon: "code",
         ...said("Running Python", "Ran Python"),
+        ...(status === "error" ? { label: "Ran Python, with an error" } : {}),
         target: clip(code.split("\n").find((l) => l.trim() && !l.trim().startsWith("#")), 60),
         mono: true,
         detail: { kind: "code", lang: "python", code, output: result },
@@ -380,9 +399,9 @@ function describeRun(call: ToolCallLike): StepView {
       const n = Array.isArray(args.tasks) ? args.tasks.length : 0;
       return {
         icon: "agents",
-        label: tense(status, n ? `Running ${n} sub-agents` : "Running sub-agents", n ? `Ran ${n} sub-agents` : "Ran sub-agents"),
+        label: tense(status, n ? `Using ${n} helpers` : "Using helpers", n ? `Used ${n} helpers` : "Used helpers"),
         detail: textOr(result),
-        tally: { key: "agents", verb: "ran sub-agents" },
+        tally: { key: "agents", verb: "used helpers" },
       };
     }
     case "skill":
@@ -455,13 +474,14 @@ function browserStep(name: string, args: Record<string, unknown>, status: StepSt
 /**
  * Several calls as one line: "Read 3 files, edited app.js, ran 2 commands".
  * Like actions are counted together, in the order they first ran. A call that
- * was refused did not happen, so it is not in the line.
+ * was refused or failed did not do what it says, so it is not in the line. A
+ * command did run, however it ended.
  */
 export function summarizeCalls(calls: readonly { name: string; arguments?: string; status?: string; display?: string }[]): string {
   const order: Tally[] = [];
   const seen = new Map<string, { calls: number; what: Set<string> }>();
   for (const c of calls) {
-    if (wasRefused(c)) continue;
+    if (wasRefused(c) || (c.status === "error" && !COMMANDS.has(c.name))) continue;
     const { tally } = describeToolCall({ name: c.name, arguments: c.arguments, status: "done" });
     const at = seen.get(tally.key);
     if (at) at.calls++;

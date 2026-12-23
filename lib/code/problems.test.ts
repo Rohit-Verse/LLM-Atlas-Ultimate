@@ -42,8 +42,10 @@ describe("TerminalBus", () => {
     bus.subscribe((d) => seen.push(d));
     bus.write("live");
     expect(bus.scrollback()).toContain("\x1b[38;5;208m$ npm test\x1b[0m\r\n");
-    expect(bus.scrollback()).toContain("\x1b[2mok\x1b[0m\r\n");
+    expect(bus.scrollback()).toContain("\r\nok\r\n");
     expect(seen).toEqual(["live"]);
+    bus.writeAgent("[server ready on port 3000]\n");
+    expect(bus.scrollback()).toContain("\x1b[2m[server ready on port 3000]\x1b[0m");
     bus.clear();
     expect(bus.scrollback()).toBe("");
   });

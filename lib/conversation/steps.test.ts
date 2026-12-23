@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blocksOf, duration, groupLabel, liveLabel, type Step, type ToolStep } from "./steps";
+import { blocksOf, currentThought, duration, groupLabel, liveLabel, type Step, type ToolStep } from "./steps";
 
 const tool = (over: Partial<ToolStep> & { name: string }): ToolStep => ({
   kind: "tool",
@@ -49,6 +49,22 @@ describe("labels", () => {
     // Between two calls the model is thinking, not still doing the last one.
     expect(liveLabel([tool({ name: "read_file" })])).toBe("Thinking");
     expect(liveLabel([])).toBe("Working");
+  });
+
+  it("names what could not be done when nothing else was", () => {
+    expect(groupLabel([tool({ name: "write_file", args: '{"path":"index.html"}', status: "error" })])).toBe("Could not write index.html");
+  });
+
+  it("shows the thought it is on, once it is finished", () => {
+    expect(currentThought("The user wants a timer. I will start with the layout. Then the but")).toBe("I will start with the layout");
+    expect(currentThought("**Planning the page**\n\nThe header goes first. Then")).toBe("Planning the page");
+    expect(currentThought("Let me th")).toBeUndefined();
+    expect(currentThought("const a = 1;\nfunction go() {\n}")).toBeUndefined();
+    const long = currentThought(`${"This sentence simply goes on and on ".repeat(6)}. `)!;
+    expect(long.length).toBeLessThanOrEqual(110);
+    expect(long.endsWith("…")).toBe(true);
+    expect(liveLabel([{ kind: "thinking", id: "t", text: "First, read the file. Then" }])).toBe("First, read the file");
+    expect(liveLabel([{ kind: "thinking", id: "t", text: "Hm" }])).toBe("Thinking");
   });
 
   it("writes durations the way people say them", () => {

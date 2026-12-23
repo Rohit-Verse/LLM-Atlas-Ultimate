@@ -1,4 +1,4 @@
-import { getModelById, intelligenceIndex, isNewModel } from "./index";
+import { getModelById, isNewModel, strength } from "./index";
 import { isSelectable } from "./stats";
 import { modelAvailability, type RouteEnv } from "./availability";
 import { browseModels, scoreModel, SEARCH_LIMIT, type BrowseRow } from "./search";
@@ -71,7 +71,7 @@ export interface PickerOptions {
 
 export interface PickerSections {
   /**
-   * The routed alias ("Auto (free)"), when the tier behind it is free here.
+   * The routed alias ("Best free model"), when the tier behind it is free here.
    *
    * Its own field rather than the first row of `free`: it is not a catalog
    * model, so counting it there would make the Free heading disagree with the
@@ -185,7 +185,7 @@ export function pickerSections(
   const alias = getModelById(AUTO_FREE_MODEL_ID);
   if (alias && !seen.has(alias.id) && !require.vision && !require.reasoning) {
     const availability = modelAvailability(alias, env);
-    const wanted = !searching || "auto (free)".includes(q.toLowerCase());
+    const wanted = !searching || "best free model auto".includes(q.toLowerCase());
     if (availability.kind === "free" && wanted) auto = { model: alias, availability };
   }
 
@@ -233,7 +233,7 @@ function groupByBrand(
     else buckets.set(row.model.provider, [row]);
   }
 
-  const rank = (m: CatalogModel) => (searching ? scoreModel(m, query) : intelligenceIndex(m));
+  const rank = (m: CatalogModel) => (searching ? scoreModel(m, query) : strength(m));
   const perBrand = searching ? SEARCH_LIMIT : PER_BRAND_LIMIT;
   const brandCap = searching ? buckets.size : BRAND_LIMIT;
 

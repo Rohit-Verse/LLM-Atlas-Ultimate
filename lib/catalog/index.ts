@@ -7,14 +7,16 @@ import {
   type CatalogSnapshot,
   type CatalogStats,
 } from "./snapshot";
-import { computeCatalogStats, isFree, isSelectable, modelAccess } from "./stats";
+import { byStrength, modelScore, NOT_RATED, SCORE_SOURCE, scoreLabel, strength } from "./score";
+import { catalogCounts, computeCatalogStats, isFree, isSelectable, modelAccess } from "./stats";
 import type { CatalogModel, ProviderId } from "./types";
 // A cycle with `./agent-tier`, which reads this module's selectors. Safe: each
 // side only calls the other from inside a function, never at module load.
 import { AUTO_FREE_MODEL_ID, autoFreeModel } from "./agent-tier";
 
 export { BENCHMARKS, BENCHMARK_MAP, benchmarkLabel, PROVIDERS, PROVIDER_LIST };
-export { isFree, isSelectable, modelAccess, computeCatalogStats };
+export { isFree, isSelectable, modelAccess, catalogCounts, computeCatalogStats };
+export { byStrength, modelScore, NOT_RATED, SCORE_SOURCE, scoreLabel, strength };
 export * from "./types";
 export {
   EMPTY_SNAPSHOT,
@@ -277,49 +279,7 @@ export function blendedPrice(model: CatalogModel): number {
   return (inputPerM * 3 + outputPerM) / 4;
 }
 
-const INTELLIGENCE_KEYS = ["mmlu", "gpqa", "humaneval", "math"] as const;
-
-// Keyed on the model object, so a snapshot swap that reuses an unchanged entry
-// keeps its cached score and a changed entry (a new object) misses naturally.
-// The leaderboard calls this O(n log n) times per sort and once more per row.
-const intelligenceCache = new WeakMap<CatalogModel, number>();
-
-/**
- * A coarse "intelligence index" (0–100) from available benchmarks for sorting.
- *
- * Curated benchmark scores are tried first so the hand-audited ranking of the
- * baseline catalog does not churn when synced data arrives. Artificial Analysis'
- * intelligence index (published by OpenRouter for a majority of models) is the
- * next-best signal and is already on a 0–100 scale; normalized Arena Elo is the
- * last resort.
- */
-export function intelligenceIndex(model: CatalogModel): number {
-  const hit = intelligenceCache.get(model);
-  if (hit !== undefined) return hit;
-
-  const vals = INTELLIGENCE_KEYS.map((k) => getBenchmark(model, k)).filter(
-    (v): v is number => v !== undefined,
-  );
-
-  let score: number;
-  if (vals.length > 0) {
-    score = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
-  } else {
-    const aa = getBenchmark(model, "aa-intelligence");
-    if (aa !== undefined) {
-      score = Math.round(aa);
-    } else {
-      // fall back to arena elo normalized
-      const elo = getBenchmark(model, "arena");
-      score = elo ? Math.round(((elo - 1100) / 300) * 100) : 0;
-    }
-  }
-
-  intelligenceCache.set(model, score);
-  return score;
-}
-
-/** Headline ecosystem stats for the landing proof strip. */
+/** The counts of the catalogue in use. For how many run free, see `catalogCounts`. */
 export function catalogStats(): CatalogStats {
   return snap().stats;
 }

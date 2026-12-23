@@ -17,12 +17,12 @@ import {
   brandProviders,
   groupedByProvider,
   modelCountByRouteProvider,
-  intelligenceIndex,
+  catalogCounts,
   catalogStats,
-  getBenchmark,
+  modelScore,
   providersForModel,
 } from "./index";
-import { installSnapshot, resetSnapshot, type CatalogSnapshot } from "./snapshot";
+import { activeSnapshot, installSnapshot, resetSnapshot, type CatalogSnapshot } from "./snapshot";
 
 // These tests pin the *contents* of the memoized selectors against a freshly
 // computed filter, so the caches added for performance can never drift from the
@@ -214,49 +214,26 @@ describe.each(SNAPSHOTS)("catalog selectors (%s snapshot)", (_name, build) => {
     });
   });
 
-  describe("intelligenceIndex", () => {
-    it("prefers curated benchmarks, then aa-intelligence, then arena", () => {
-      for (const m of allModels()) {
-        const vals = ["mmlu", "gpqa", "humaneval", "math"]
-          .map((k) => getBenchmark(m, k))
-          .filter((v): v is number => v !== undefined);
-
-        let expected: number;
-        if (vals.length > 0) {
-          expected = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
-        } else {
-          const aa = getBenchmark(m, "aa-intelligence");
-          if (aa !== undefined) {
-            expected = Math.round(aa);
-          } else {
-            const elo = getBenchmark(m, "arena");
-            expected = elo ? Math.round(((elo - 1100) / 300) * 100) : 0;
-          }
-        }
-        expect(intelligenceIndex(m)).toBe(expected);
-      }
-    });
-
-    it("is stable across repeated calls (cache correctness)", () => {
-      for (const m of allModels().slice(0, 20)) {
-        expect(intelligenceIndex(m)).toBe(intelligenceIndex(m));
-      }
-    });
-  });
-
   describe("catalogStats", () => {
     it("reports the catalog size and derived counts", () => {
       const stats = catalogStats();
-      expect(stats.models).toBe(allModels().length);
-      expect(stats.brandProviders).toBe(brandProviders().length);
+      expect(stats.models).toBe(routableModels().length);
+      expect(stats.makers).toBe(new Set(routableModels().map((m) => m.provider)).size);
+      expect(stats.rated).toBe(routableModels().filter((m) => modelScore(m) !== undefined).length);
       expect(stats.upcoming).toBe(
         allModels().filter((m) => m.status === "upcoming").length,
       );
       expect(stats.deprecated).toBe(
         allModels().filter((m) => m.status === "deprecated").length,
       );
-      expect(stats.free).toBe(freeModels().length);
-      expect(stats.byok).toBe(byokModels().length);
+    });
+
+    it("counts as free what runs free on the keys that are there", () => {
+      const none = catalogCounts(activeSnapshot(), { configured: [] });
+      const all = catalogCounts(activeSnapshot(), ALL_PROVIDERS);
+      expect(none.free).toBe(0);
+      expect(all.free).toBe(freeModels().length);
+      expect(all.models).toBe(none.models);
     });
 
     it("returns equal values on repeated calls", () => {
@@ -281,7 +258,7 @@ describe("snapshot swaps re-derive", () => {
 
   it("falls back to the bundled baseline before anything is installed", () => {
     expect(allModels()).toBe(BASELINE_SNAPSHOT.models);
-    expect(catalogStats().models).toBe(BASELINE_SNAPSHOT.models.length);
+    expect(catalogStats().models).toBe(BASELINE_SNAPSHOT.models.filter(isSelectable).length);
   });
 
   it("serves the new catalog after an install, with no baseline leakage", () => {
@@ -289,7 +266,7 @@ describe("snapshot swaps re-derive", () => {
     installSnapshot(synthetic);
 
     expect(allModels()).toBe(synthetic.models);
-    expect(catalogStats().models).toBe(50);
+    expect(catalogStats().models).toBe(synthetic.models.filter(isSelectable).length);
     // Baseline ids must no longer resolve — a stale index here would keep
     // retired models reachable forever.
     expect(getModelById(BASELINE_SNAPSHOT.models[0].id)).toBeUndefined();

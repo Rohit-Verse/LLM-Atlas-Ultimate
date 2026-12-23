@@ -46,6 +46,11 @@ export interface RecoveryState {
   /** The model the next request should go to. */
   readonly modelId: string;
   recover(failure: StreamFailure, attempt: number): Promise<Recovery>;
+  /**
+   * Another free model answered in its place. The run stays with that one: going
+   * back would pay for the slow one's silence again at every step.
+   */
+  answeredBy(modelId: string): void;
 }
 
 export function createRecovery(o: RecoveryOptions): RecoveryState {
@@ -65,6 +70,12 @@ export function createRecovery(o: RecoveryOptions): RecoveryState {
   return {
     get modelId() {
       return modelId;
+    },
+    answeredBy(id) {
+      if (id === modelId) return;
+      tried.add(id);
+      modelId = id;
+      failures = 0;
     },
     async recover(failure, attempt) {
       if (attempt === 1) failures = 0;

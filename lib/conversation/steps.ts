@@ -100,8 +100,11 @@ export function groupLabel(steps: readonly Step[]): string {
   const calls = steps.filter((s): s is ToolStep => s.kind === "tool");
   const said = summarizeCalls(calls.map((c) => ({ name: c.name, arguments: c.args, status: c.status, display: c.display })));
   if (said) return said;
-  const refused = calls.find((c) => c.status === "error");
-  if (refused) return stepLabel(refused).label;
+  const failed = calls.find((c) => c.status === "error");
+  if (failed) {
+    const { label, target } = stepLabel(failed);
+    return target && !label.includes(":") ? `${label} ${target}` : label;
+  }
   const thought = steps.reduce((n, s) => n + (s.kind === "thinking" ? (s.ms ?? 0) : 0), 0);
   if (steps.some((s) => s.kind === "thinking")) return thought >= 1000 ? `Thought for ${duration(thought)}` : "Thought";
   return steps.find((s): s is NoteStep => s.kind === "note")?.text ?? "Details";
@@ -114,11 +117,30 @@ export function stepLabel(step: ToolStep): { label: string; target?: string; mon
   return { label: v.label, target: v.target, mono: v.mono, extra: lines > 1 ? `${lines} lines` : undefined };
 }
 
+/**
+ * The thought a model is on, as one line.
+ *
+ * Models think out loud in running text, some of them under headings. The last
+ * heading says it best, else the last finished sentence. Never an unfinished
+ * one: the line would change with every word. Nothing when it is not prose.
+ */
+export function currentThought(text: string): string | undefined {
+  const tail = text.slice(-2_000);
+  const lines = tail.split("\n").map((l) => l.trim());
+  const heading = lines.map((l) => /^(?:\*\*([^*]{3,90})\*\*|#{1,4}\s+(.{3,90}))$/.exec(l)).filter(Boolean).pop();
+  // A full stop only ends a sentence once something follows it, if just a space.
+  const prose = lines.filter((l) => !/^[`|<{}[\]()/]|[;{}>]$/.test(l)).join(" ") + (/\s$/.test(tail) ? " " : "");
+  const sentence = prose.match(/[A-Z"'“][^.!?]{8,}?[.!?](?=\s)/g)?.pop();
+  const said = (heading?.[1] ?? heading?.[2] ?? sentence)?.replace(/[*_`#>]/g, "").replace(/\s+/g, " ").replace(/[.:]$/, "").trim();
+  if (!said) return undefined;
+  return said.length > 110 ? `${said.slice(0, 108).replace(/\s+\S*$/, "")}…` : said;
+}
+
 /** What a group still working is doing right now. */
 export function liveLabel(steps: readonly Step[]): string {
   const last = steps[steps.length - 1];
   if (!last || last.kind === "note") return "Working";
-  if (last.kind === "thinking") return "Thinking";
+  if (last.kind === "thinking") return currentThought(last.text) ?? "Thinking";
   if (!isBusy(last)) return "Thinking";
   const { label, target, extra } = stepLabel(last);
   return [target ? `${label} ${target}` : label, extra].filter(Boolean).join(", ");

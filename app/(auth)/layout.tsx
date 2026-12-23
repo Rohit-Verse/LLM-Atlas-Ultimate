@@ -41,8 +41,8 @@ export default async function AuthLayout({
   const selectable = snapshot.models.filter(isSelectable);
 
   const stats: PlateStats = {
-    models: selectable.length,
-    providers: new Set(selectable.map((m) => m.provider)).size,
+    models: snapshot.stats.models,
+    providers: snapshot.stats.makers,
     benchmarks: snapshot.stats.benchmarks,
     // Only a real sync gets a timestamp. The bundled baseline carries the date
     // it was built, which would read as a badly neglected catalog rather than

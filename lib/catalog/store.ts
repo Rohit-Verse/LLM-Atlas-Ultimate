@@ -4,6 +4,7 @@ import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { getSupabaseServer, isSupabaseServerConfigured } from "@/lib/supabase/server";
 import { BASELINE_SNAPSHOT } from "./baseline";
 import { readDiskRecord, writeDiskRecord } from "./disk-cache";
+import { oneRowPerModel } from "./variants";
 import {
   installSnapshot,
   toWireSnapshot,
@@ -74,7 +75,8 @@ async function readLocal(): Promise<CatalogSnapshotRecord | null> {
     });
     await diskRead;
   }
-  return readMemory();
+  const record = readMemory();
+  return record && oneRowPerModel(record);
 }
 
 function isUsableRecord(record: unknown): record is CatalogSnapshotRecord {
@@ -102,7 +104,7 @@ export async function loadSnapshotRecord(): Promise<CatalogSnapshotRecord | null
   // known catalog rather than all the way to the bundled one.
   const local = readMemory();
   if (!local || record.syncedAt >= local.syncedAt) writeMemory(record);
-  return record;
+  return oneRowPerModel(record);
 }
 
 export async function saveSnapshotRecord(record: CatalogSnapshotRecord): Promise<void> {

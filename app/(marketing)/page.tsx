@@ -9,8 +9,7 @@ import { ClosingCTA } from "@/components/landing/closing-cta";
 import { Pricing } from "@/components/landing/pricing";
 import { checkoutEnabled } from "@/lib/billing/checkout";
 import { pricingPageEnabled } from "@/lib/billing/plans";
-import { modelAvailability } from "@/lib/catalog/availability";
-import { isSelectable } from "@/lib/catalog";
+import { catalogCounts, isSelectable } from "@/lib/catalog";
 import { BENCHMARKS } from "@/lib/catalog/benchmarks";
 import { PROVIDER_LIST } from "@/lib/catalog/providers";
 import { brandDepth, heroLabels } from "@/lib/catalog/hero-labels";
@@ -30,20 +29,16 @@ export const revalidate = 3_600;
 
 export default async function LandingPage() {
   const snapshot = await getCatalogSnapshot();
-  const env = routeEnv();
+  const counts = catalogCounts(snapshot, routeEnv());
 
   const selectable = snapshot.models.filter(isSelectable);
   const brands = new Set(selectable.map((m) => m.provider));
-  // "Free to run" is deliberately the *runnable* count, not the catalog-wide
-  // `stats.free` tier: it is a promise made to a visitor, so it has to mean the
-  // models this deployment's keys can actually serve today.
-  const free = selectable.filter((m) => modelAvailability(m, env).kind === "free").length;
 
   const stats: ProofStats = {
-    models: selectable.length,
-    brands: brands.size,
-    free,
-    benchmarks: snapshot.stats.benchmarks,
+    models: counts.models,
+    brands: counts.makers,
+    free: counts.free,
+    benchmarks: counts.benchmarks,
   };
 
   // The constellation names the newest release of each major lab in the live
@@ -59,10 +54,10 @@ export default async function LandingPage() {
     brands: [...brands].sort((a, b) => a.localeCompare(b)),
     providers: PROVIDER_LIST.map((p) => p.name),
     benchmarks: BENCHMARKS.map((b) => b.label),
-    modelCount: selectable.length,
-    byok: snapshot.stats.byok,
+    modelCount: counts.models,
+    byok: counts.models - counts.free,
     openWeights: selectable.filter((m) => m.license === "open").length,
-    upcoming: snapshot.stats.upcoming,
+    upcoming: counts.upcoming,
     brandDepth: brandDepth(selectable),
     syncedAt: snapshot.syncedAt,
   };

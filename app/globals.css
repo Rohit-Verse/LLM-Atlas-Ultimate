@@ -34,6 +34,8 @@
        `muted-foreground/60–80` opacity trick, which composited down to
        2.6–4.3:1. Floor: 4.5:1 on background, surface and surface-2. */
     --faint-foreground: 104 106 112; /* #686A70 — 5.0:1 bg, 4.7:1 surface-2 */
+    /* Between the two: sentences that support a heading, menu rows at rest. */
+    --soft-foreground: 68 70 75; /* #44464B */
 
     --border: 226 224 220; /* #E2E0DC */
     --border-strong: 207 204 199; /* #CFCCC7 */
@@ -42,6 +44,7 @@
 
     /* The one chrome hue. Primary buttons, active nav, focus, live state. */
     --action: 176 82 26; /* #B0521A — 5.2:1 on background */
+    --action-hover: 154 69 18; /* #9A4512 */
     --action-foreground: 255 255 255;
     --primary: 176 82 26;
     --primary-foreground: 255 255 255;
@@ -64,7 +67,23 @@
     --elev-4: 176 82 26; /* ridge   #B0521A — 4.8:1 */
     --elev-5: 107 98 85; /* summit  #6B6255 — 5.6:1 */
 
-    --radius: 0.85rem;
+    /* Chart series, for things with no order among them. Four at most, always
+       in this order, and told apart by people who see red and green alike:
+       `lib/design/rules.test.ts` measures that, so change them there first. */
+    --chart-1: 0 137 123; /* #00897B */
+    --chart-2: 180 105 14; /* #B4690E */
+    --chart-3: 74 99 201; /* #4A63C9 */
+    --chart-4: 168 69 122; /* #A8457A */
+
+    --diff-add: 225 241 223; /* #E1F1DF */
+    --diff-del: 250 226 229; /* #FAE2E5 */
+
+    /* The two shadows there are: over the page, and over everything. */
+    --shadow-pop: 0 10px 30px -6px rgb(28 24 18 / 0.16);
+    --shadow-window: 0 24px 64px -12px rgb(28 24 18 / 0.24);
+
+    /* Controls take it as it is. Cards and menus are 14px, the message box 20. */
+    --radius: 0.5625rem;
   }
 
   .dark {
@@ -82,6 +101,7 @@
     --muted: 26 27 29;
     --muted-foreground: 144 146 154; /* #90929A — 6.1:1 on background */
     --faint-foreground: 136 138 145; /* #888A91 — 5.5:1 bg, 4.6:1 surface-2 */
+    --soft-foreground: 185 187 193; /* #B9BBC1 */
 
     --border: 41 43 46; /* #292B2E */
     --border-strong: 58 61 66; /* #3A3D42 */
@@ -89,6 +109,7 @@
     --ring: 217 117 47;
 
     --action: 217 117 47; /* #D9752F — 5.9:1 on background */
+    --action-hover: 230 135 63; /* #E6873F */
     --action-foreground: 36 16 4; /* #241004 */
     --primary: 217 117 47;
     --primary-foreground: 36 16 4;
@@ -100,7 +121,7 @@
     --warning: 217 183 64;
     /* ~30° off the action orange. Destructive controls always pair this with
        an icon so the distinction never rests on hue alone. */
-    --danger: 224 69 90; /* #E0455A */
+    --danger: 236 106 123; /* #EC6A7B — 5.9:1 on surface */
 
     /* `--elev-0` is lighter than a literal deep-water blue would be: at
        #2C5F8A it only reached 2.8:1 here, and it carries code attributes and
@@ -111,6 +132,17 @@
     --elev-3: 217 183 64; /* upland  #D9B740 — 9.7:1 */
     --elev-4: 217 117 47; /* ridge   #D9752F — 5.9:1 */
     --elev-5: 232 228 218; /* summit  #E8E4DA — 14.9:1 */
+
+    --chart-1: 43 165 159; /* #2BA59F */
+    --chart-2: 201 131 37; /* #C98325 */
+    --chart-3: 108 143 232; /* #6C8FE8 */
+    --chart-4: 201 106 155; /* #C96A9B */
+
+    --diff-add: 20 41 26; /* #14291A */
+    --diff-del: 51 25 30; /* #33191E */
+
+    --shadow-pop: 0 12px 36px -4px rgb(0 0 0 / 0.5);
+    --shadow-window: 0 28px 80px -8px rgb(0 0 0 / 0.65);
   }
 
   * {
@@ -128,17 +160,16 @@
     text-rendering: optimizeLegibility;
   }
 
-  /* Fraunces ships three variable axes and the defaults are wrong for this
-     product: high optical size sharpens the terminals at display sizes, SOFT 0
-     keeps the joints crisp instead of rounded, and WONK 0 disables the
-     cursive-leaning alternates that read as decorative next to a data table.
-     Tailwind has no utility for `font-variation-settings`, so it is pinned to
-     the family here and every `font-display` call site inherits it. */
+  /* Fraunces is for titles of 24px and up, and nothing else. SOFT 0 keeps the
+     joints crisp and WONK 0 turns off the cursive alternates. The optical size
+     is left to the browser, which cuts the letters for the size they are shown
+     at: pinned to its largest cut, the thin strokes broke up in small titles. */
   .font-display {
     font-variation-settings:
-      "opsz" 120,
       "SOFT" 0,
       "WONK" 0;
+    font-optical-sizing: auto;
+    font-weight: 400;
   }
 
   /* Every figure in the product is meant to be compared against the one above
@@ -200,7 +231,7 @@
 
   /* Hairline surface card */
   .surface-card {
-    @apply rounded-2xl border border-border bg-surface shadow-glow;
+    @apply rounded-xl border border-border bg-surface;
   }
 
   /* A hairline in the action hue. Was an animated cyan→violet sweep; the
@@ -473,7 +504,7 @@
    layer without !important on every declaration. */
 :root {
   /* Mirrors EASE in lib/motion.ts. */
-  --ease-atlas: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-atlas: cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
 /* While a handle is dragging. Monaco sets `cursor: text` and every button sets

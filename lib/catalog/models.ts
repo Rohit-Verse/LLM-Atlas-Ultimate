@@ -887,7 +887,10 @@ export const MODELS: CatalogModel[] = [
     benchmarks: [b("mmlu", 79.0, "Google", "https://deepmind.google")],
     latencyMs: 280, throughputTps: 160, rating: 4.2,
     blurb: "Sparse-MoE Gemma 4 — 26B total, ~4B active for fast, cheap open inference.",
-    routes: [{ provider: "google", model: "gemma-4-26b-a4b-it" }],
+    routes: [
+      { provider: "google", model: "gemma-4-26b-a4b-it" },
+      { provider: "openrouter", model: "google/gemma-4-26b-a4b-it" },
+    ],
     tags: ["open", "cheap", "fast"],
   },
   {

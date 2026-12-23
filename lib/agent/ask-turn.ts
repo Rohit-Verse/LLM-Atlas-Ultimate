@@ -8,7 +8,8 @@ import type { MessagePart } from "@/lib/agent-core/types";
 import { settleParts, snapshotParts } from "@/lib/chat/parts";
 import { executeTool, toolDefsFor, type ToolAvailability } from "@/lib/chat/tools";
 import type { SubagentTask, SubagentTurnState } from "@/lib/chat/subagent";
-import { messageCostUsd } from "@/lib/chat/cost";
+import { followSwaps } from "@/lib/agent-core/swap";
+import { paidUsd } from "@/lib/chat/paid";
 import { classify, isConcurrencySafeTool, needsApproval } from "@/lib/tools/spec";
 import type { ToolDef } from "@/lib/router";
 import type { WebSource } from "@/lib/chat/types";
@@ -176,7 +177,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
   const post = (modelId: string, msgs: LoopMessage[], toolDefs: ToolDef[] | undefined, signal?: AbortSignal) =>
     postSSE<WireEvent>(
       "/api/v1/router/chat",
-      { modelId, messages: msgs, tools: toolDefs },
+      { modelId, messages: msgs, tools: toolDefs, freeSwap: true },
       signal,
       req.openRouterKey ? { "x-openrouter-key": req.openRouterKey } : undefined,
     );
@@ -192,6 +193,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
   const runOneAgent: OrchestraPorts["runAgent"] = async ({ task, role, tools: allowedNames, maxUsd, maxRounds, signal, onEvent }) => {
     let spentUsd = 0;
     const agentModel = recovery(signal);
+    const follow = followSwaps(agentModel);
     // Through the same gate as the outer turn: a sub-agent cannot reach a
     // write or spend tool without the same approval.
     const runTool = gated(
@@ -221,7 +223,8 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
         signal,
       },
       (ev) => {
-        if (ev.type === "usage") spentUsd += messageCostUsd(agentModel.modelId, ev.promptTokens, ev.completionTokens, ev.imageTokens);
+        follow(ev);
+        if (ev.type === "usage") spentUsd += paidUsd(agentModel.modelId, ev.promptTokens, ev.completionTokens, ev.imageTokens);
       },
     );
     return { report: result.content || "(no report)", spentUsd };
@@ -272,6 +275,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
     cb.onParts?.(snapshotParts(parts));
   };
 
+  const follow = followSwaps(model);
   let result: Awaited<ReturnType<typeof runAgentLoop>>;
   try {
     result = await runAgentLoop(
@@ -299,6 +303,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
         parts,
       },
       (ev) => {
+        follow(ev);
         switch (ev.type) {
           case "text":
             cb.onText?.(ev.content);

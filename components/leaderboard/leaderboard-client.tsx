@@ -56,7 +56,8 @@ const ModelDetail = dynamic(
 import {
   allModels,
   brandProviders,
-  intelligenceIndex,
+  byStrength,
+  modelScore,
   getBenchmark,
   getModelById,
   modelAccess,
@@ -147,7 +148,7 @@ function sortModels(list: CatalogModel[], key: SortKey): CatalogModel[] {
   const arr = [...list];
   switch (key) {
     case "intelligence":
-      return arr.sort((a, b) => intelligenceIndex(b) - intelligenceIndex(a));
+      return arr.sort(byStrength);
     case "arena":
       return arr.sort(
         (a, b) => (getBenchmark(b, "arena") ?? 0) - (getBenchmark(a, "arena") ?? 0),
@@ -513,7 +514,7 @@ const ModelRow = React.memo(function ModelRow({
   inCompare: boolean;
   onCompare: (id: string) => void;
 }) {
-  const intel = intelligenceIndex(model);
+  const intel = modelScore(model);
   const elo = getBenchmark(model, "arena");
   return (
     <motion.div
@@ -594,11 +595,11 @@ const ModelRow = React.memo(function ModelRow({
           <div className="h-1.5 w-16 overflow-hidden rounded-full bg-surface-3">
             <div
               className="h-full rounded-full bg-action"
-              style={{ width: `${Math.min(100, intel)}%` }}
+              style={{ width: `${Math.min(100, intel ?? 0)}%` }}
             />
           </div>
           <span className="font-mono text-xs text-muted-foreground">
-            {intel || "—"}
+            {intel ?? "—"}
           </span>
         </div>
 

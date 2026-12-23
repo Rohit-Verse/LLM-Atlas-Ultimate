@@ -1,7 +1,8 @@
 /**
- * Everything the terminal shows, as one stream: the interactive shell's
- * output, and the commands the agent and the checks run (which are separate
- * processes, so their output would otherwise never reach the screen).
+ * What the terminal shows: two streams, one per tab. The person's own shell,
+ * and what Atlas and the project's checks run, which are separate processes.
+ * They used to share a screen, so a build Atlas started printed into the middle
+ * of a command somebody was typing.
  *
  * Kept outside React with a capped scrollback, so the terminal can be
  * collapsed, remounted or opened late and still show what happened.
@@ -29,19 +30,16 @@ export class TerminalBus {
   }
 
   /**
-   * Plain text from a tool or a check: line ends made terminal-safe, and
-   * shown dim so it reads apart from what the user typed. A `$ command` line
-   * is shown in the action colour.
+   * Plain text from a tool or a check, with line ends made terminal-safe. The
+   * `$ command` lines stand out, and the app's own remarks step back.
    */
   writeAgent(text: string): void {
     const out = text
       .replace(/\r?\n/g, "\r\n")
       .split("\r\n")
-      .map((line, i, all) => {
-        if (!line) return line;
+      .map((line) => {
         if (line.startsWith("$ ") || line.startsWith(">>> ")) return `\x1b[38;5;208m${line}\x1b[0m`;
-        if (/^\[.*\]$/.test(line.trim())) return `\x1b[2m${line}\x1b[0m`;
-        return i < all.length ? `\x1b[2m${line}\x1b[0m` : line;
+        return /^\[.*\]$/.test(line.trim()) ? `\x1b[2m${line}\x1b[0m` : line;
       })
       .join("\r\n");
     this.write(out);
@@ -67,5 +65,7 @@ export class TerminalBus {
   }
 }
 
-/** The page's one terminal stream. */
-export const terminalBus = new TerminalBus();
+/** The person's own shell. */
+export const shellBus = new TerminalBus();
+/** What Atlas runs. */
+export const atlasBus = new TerminalBus();

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { blendedPrice, getModelById, intelligenceIndex } from "@/lib/catalog";
+import { blendedPrice, getModelById, modelScore, SCORE_SOURCE } from "@/lib/catalog";
 import { searchModels } from "@/lib/catalog/search";
 import { modelAvailability, type RouteEnv } from "@/lib/catalog/availability";
 import { BENCHMARK_MAP } from "@/lib/catalog/benchmarks";
@@ -177,7 +177,7 @@ function detail(m: CatalogModel): string {
   const scores = m.benchmarks
     .map((b) => `${BENCHMARK_MAP[b.key]?.label ?? b.key} ${b.score} (${b.source}, ${b.measuredAt})`)
     .join("; ");
-  const idx = intelligenceIndex(m);
+  const score = modelScore(m);
   return [
     `${m.name} (${m.id})`,
     `Brand: ${m.provider} - Family: ${m.family} - Licence: ${m.license} - Status: ${m.status}`,
@@ -186,7 +186,9 @@ function detail(m: CatalogModel): string {
     `Modalities in: ${m.modalities.join(", ")}${m.outputModalities ? ` - out: ${m.outputModalities.join(", ")}` : ""}`,
     caps.length ? `Capabilities: ${caps.join(", ")}` : "Capabilities: none declared",
     scores ? `Benchmarks: ${scores}` : "Benchmarks: none recorded",
-    Number.isFinite(idx) ? `Atlas intelligence index: ${idx.toFixed(1)}` : "",
+    score === undefined
+      ? "Score: not rated. No independent index exists for it; the maker's own benchmark results are not comparable with one."
+      : `Score: ${score} (${SCORE_SOURCE.name} Intelligence Index)`,
     m.routes.length
       ? `Routes: ${m.routes.map((r) => `${r.provider}/${r.model}`).join(", ")}`
       : "Routes: none - this model cannot be called",

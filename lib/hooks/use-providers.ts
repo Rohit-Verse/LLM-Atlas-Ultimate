@@ -88,6 +88,11 @@ export async function loadProviders(): Promise<ProvidersInfo> {
   return cached ?? { ...IDLE, loading: false };
 }
 
+/** What is known already, without asking. Null before the first answer. */
+export function providersNow(): ProvidersInfo | null {
+  return cached;
+}
+
 /** Fetches which inference providers are configured (keys live server-side). */
 export function useProviders(): ProvidersInfo {
   // Always starts at `loading: true`, even on a warm cache, so the first render

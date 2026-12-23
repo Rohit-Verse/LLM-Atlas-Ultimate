@@ -65,7 +65,7 @@ import {
   type ToolPolicy,
 } from "@/lib/code/engine/permissions";
 import { problemsFromVerdicts, type Problem } from "@/lib/code/problems";
-import { terminalBus } from "@/lib/code/terminal-bus";
+import { atlasBus, shellBus } from "@/lib/code/terminal-bus";
 import { changesOf, codeSessions, ownChanges, takeLegacySessions, type CodeSessionMeta, type CodeSessionState } from "@/lib/code/sessions";
 import { toast } from "@/components/ui/toast";
 import { getModelById } from "@/lib/catalog";
@@ -80,7 +80,7 @@ import { appendTrace, patchTraceEvent, projectUiEvents, type TraceInput } from "
 import { buildHandoffBrief, compactHistory, estimateTokens } from "@/lib/engine/context";
 import { mergeRoles, type AgentRole } from "@/lib/engine/orchestrator";
 import { expandTemplate, matchTemplateInput } from "@/lib/engine/templates";
-import { messageCostUsd } from "@/lib/chat/cost";
+import { paidUsd } from "@/lib/chat/paid";
 import { diffAgainstOrigin, fingerprintAll, type FileChange } from "@/lib/github/push";
 import { postSSE } from "@/lib/sse-client";
 import { outputBudget } from "@/lib/chat/continuation";
@@ -186,7 +186,7 @@ interface CodeState {
   /** How much the model is being sent, in characters, as of the last round. */
   contextChars: number;
   /** Waiting before asking the model again, and why. */
-  waiting: { text: string; until: number } | null;
+  waiting: { text: string; until?: number } | null;
 
   paths: string[];
   /** Folders made in the tree that have no files yet. */
@@ -292,7 +292,6 @@ interface CodeState {
   shellInput: (data: string) => void;
   shellResize: (cols: number, rows: number) => void;
   restartShell: () => Promise<void>;
-  clearTerminal: () => void;
 
   runTask: (goal: string, keyHeaders: Record<string, string>) => Promise<void>;
   stop: () => void;
@@ -483,7 +482,7 @@ export const useCodeStore = create<CodeState>()(
       };
 
       /** What tools, checks and Atlas itself print, shown in the terminal. */
-      const appendTerminal = (text: string) => terminalBus.writeAgent(text);
+      const appendTerminal = (text: string) => atlasBus.writeAgent(text);
 
       /** Ask the user about a call. Waits its turn when others were asked first. */
       const askApproval = (name: string, args: string) =>
@@ -607,7 +606,7 @@ export const useCodeStore = create<CodeState>()(
           let text = "";
           for await (const ev of postSSE<WireEvent>(
             "/api/v1/router/chat",
-            { modelId, messages: [{ role: "system", content: system }, { role: "user", content: user }], temperature: 0.2, maxTokens: 4_000 },
+            { modelId, messages: [{ role: "system", content: system }, { role: "user", content: user }], temperature: 0.2, maxTokens: 4_000, freeSwap: true },
             signal,
             headers,
           )) {
@@ -651,9 +650,16 @@ export const useCodeStore = create<CodeState>()(
       };
 
       const loadSessionState = (state: CodeSessionState) => {
-        seen = new SeenFiles();
         memoryShown = new Set();
         const changes = changesOf(state);
+        // What it wrote is in the conversation, so it still knows those files.
+        // An edit by hand since then is noticed, because the text differs.
+        seen = new SeenFiles();
+        for (const c of changes) {
+          if (c.tool === "editor" || c.tool === "restore") continue;
+          if (c.after === null) seen.delete(c.path);
+          else seen.add(c.path, c.after);
+        }
         set({
           trace: state.trace,
           events: projectUiEvents(state.trace),
@@ -670,7 +676,7 @@ export const useCodeStore = create<CodeState>()(
 
       /** The shell printed something: once it goes quiet, save what it changed. */
       const onShellData = (data: string) => {
-        terminalBus.write(data);
+        shellBus.write(data);
         if (!shellTyped) return;
         if (shellSettle) clearTimeout(shellSettle);
         shellSettle = setTimeout(() => {
@@ -975,7 +981,8 @@ export const useCodeStore = create<CodeState>()(
               });
             }
             void updateProject(pid, { openedAt: Date.now() });
-            terminalBus.clear();
+            shellBus.clear();
+            atlasBus.clear();
             await get().refreshTree();
             const first = ["README.md", "ATLAS.md"].find((p) => get().paths.includes(p)) ?? get().paths[0];
             if (first) await get().openFile(first);
@@ -1217,12 +1224,12 @@ export const useCodeStore = create<CodeState>()(
               if (shell === session) {
                 shell = null;
                 set({ shellState: "off" });
-                terminalBus.write("\r\n\x1b[2m[shell exited; press Enter to start a new one]\x1b[0m\r\n");
+                shellBus.write("\r\n\x1b[2m[shell exited; press Enter to start a new one]\x1b[0m\r\n");
               }
             });
           } catch (e) {
             set({ shellState: "off" });
-            terminalBus.write(`\r\n[could not start a shell: ${(e as Error).message}]\r\n`);
+            shellBus.write(`\r\n[could not start a shell: ${(e as Error).message}]\r\n`);
           }
         },
 
@@ -1242,10 +1249,6 @@ export const useCodeStore = create<CodeState>()(
           set({ shellState: "off" });
         },
 
-        clearTerminal() {
-          terminalBus.clear();
-        },
-
         async runTask(rawGoal, keyHeaders) {
           const pid = projectId();
           const w = ws;
@@ -1261,7 +1264,7 @@ export const useCodeStore = create<CodeState>()(
             begin();
             const before = get().history;
             abortCtrl = new AbortController();
-            set({ running: true, startedAt: Date.now(), waiting: { text: "Summarising the conversation", until: 0 } });
+            set({ running: true, startedAt: Date.now(), waiting: { text: "Summarising the conversation" } });
             try {
               const after = await compact(before, modelId, keyHeaders, abortCtrl.signal, "compacted on request");
               if (after === before) systemNote("Nothing to compact yet.");
@@ -1329,7 +1332,7 @@ export const useCodeStore = create<CodeState>()(
             let history = get().history;
             const ctxWindow = getModelById(modelId)?.contextWindow ?? 128_000;
             if (estimateTokens(history) > ctxWindow * 0.6) {
-              set({ waiting: { text: "Summarising the conversation to make room", until: 0 } });
+              set({ waiting: { text: "Summarising the conversation to make room" } });
               history = await compact(history, modelId, keyHeaders, signal, "compacted near the context limit");
               set({ waiting: null });
             }
@@ -1399,6 +1402,8 @@ export const useCodeStore = create<CodeState>()(
                     {
                       modelId: mid,
                       messages,
+                      // A free model that stays silent may be stood in for by another free one.
+                      freeSwap: true,
                       temperature: 0.2,
                       maxTokens: outputBudget(getModelById(mid)?.maxOutput, CODE_OUTPUT_TOKENS),
                       ...(tools?.length ? { tools, toolChoice: "auto" } : {}),
@@ -1429,7 +1434,7 @@ export const useCodeStore = create<CodeState>()(
                   }),
                 requestApproval: (name, args) => askApproval(name, args),
                 fallbackModels: (id) => fallbackModelsFor(id, env),
-                costOf: (mid, p, c) => messageCostUsd(mid, p, c),
+                costOf: paidUsd,
                 uid,
               },
               {
@@ -1473,7 +1478,7 @@ export const useCodeStore = create<CodeState>()(
                       set({ waiting: { text: ev.text, until: ev.until } });
                       break;
                     case "model":
-                      systemNote(`${getModelById(ev.from)?.name ?? ev.from} could not carry on: ${ev.reason}. ${getModelById(ev.to)?.name ?? ev.to} has taken over this turn.`);
+                      if (ev.text) systemNote(ev.text);
                       break;
                     case "compacted":
                       pushTrace({
@@ -1500,6 +1505,7 @@ export const useCodeStore = create<CodeState>()(
                       break;
                     }
                     case "reasoning": {
+                      if (get().waiting) set({ waiting: null });
                       const p = pending.get(ev.id);
                       if (p) p.reasoning += ev.delta;
                       scheduleFlush();
@@ -1532,7 +1538,7 @@ export const useCodeStore = create<CodeState>()(
                       if (ev.promptTokens || ev.completionTokens) {
                         set((s) => ({
                           runTokens: s.runTokens + (ev.promptTokens ?? 0) + (ev.completionTokens ?? 0),
-                          runCostUsd: s.runCostUsd + messageCostUsd(modelId, ev.promptTokens, ev.completionTokens),
+                          runCostUsd: s.runCostUsd + paidUsd(ev.modelId, ev.promptTokens, ev.completionTokens),
                         }));
                       }
                       break;
@@ -1540,7 +1546,7 @@ export const useCodeStore = create<CodeState>()(
                     case "usage":
                       set((s) => ({
                         runTokens: s.runTokens + (ev.promptTokens ?? 0) + (ev.completionTokens ?? 0),
-                        runCostUsd: s.runCostUsd + messageCostUsd(ev.modelId, ev.promptTokens, ev.completionTokens),
+                        runCostUsd: s.runCostUsd + paidUsd(ev.modelId, ev.promptTokens, ev.completionTokens),
                       }));
                       break;
                     case "context":

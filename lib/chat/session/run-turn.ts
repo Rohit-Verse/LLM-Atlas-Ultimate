@@ -36,6 +36,7 @@ import {
 import { summarizeRun } from "@/lib/chat/run-model";
 import { runAgentLoop, type LoopMessage } from "@/lib/agent-core/loop";
 import { snapshotEvents } from "@/lib/agent-core/snapshots";
+import { followSwaps, modelName } from "@/lib/agent-core/swap";
 import { TOOL_DOWNGRADE_NOTE } from "@/lib/chat/tool-support";
 import { trimPolicyFor, trimToolTranscript } from "@/lib/chat/transcript-trim";
 import type { Attachment, ChatMessage, StoredToolCall, WebSource } from "@/lib/chat/types";
@@ -97,6 +98,8 @@ export interface RunChatTurnOptions {
   continueFrom?: string;
   /** Models the turn may move to when its own cannot answer, best first. */
   fallbackModels?: (modelId: string) => readonly string[];
+  /** What a request cost the person. The list price unless told otherwise. */
+  costOf?: typeof messageCostUsd;
   /** For tests: no jitter, no real waiting. */
   wait?: { random?: () => number; sleep?: (ms: number, signal: AbortSignal) => Promise<void> };
 }
@@ -142,6 +145,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     o.turn;
   const reasoningParam = o.turn.reasoningEffort;
   const toolsEnabled = offeredDefs.length > 0;
+  const costOf = o.costOf ?? messageCostUsd;
 
   const prefix = o.continueFrom ?? "";
   let acc = prefix;
@@ -186,23 +190,33 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     }
   };
   sink.patch({ streamState: "streaming" });
-  const nameOf = (id: string) => getModelById(id)?.name ?? id;
+  /** On screen while the run is held up; gone with the next sign of life. */
+  let waiting = false;
+  const wait = (text: string, until?: number) => {
+    waiting = true;
+    cb.onMeters((m) => ({ ...m, waiting: { text, until } }));
+  };
+  const waitOver = () => {
+    if (waiting) cb.onMeters((m) => ({ ...m, waiting: undefined }));
+    waiting = false;
+  };
   /** Which model to ask, and what to do when it does not answer. */
   const model = createRecovery({
     modelId,
     signal: ctrl.signal,
     fallbacks: () => o.fallbackModels?.(modelId) ?? [],
-    onWait: ({ delayMs, attempt, failure: f }) =>
-      cb.onMeters((m) => ({
-        ...m,
-        retry: { attempt: attempt + 1, until: Date.now() + delayMs, reason: failureReason(f) },
-      })),
+    onWait: ({ modelId: id, delayMs, failure: f }) => wait(`${modelName(id)}: ${failureReason(f)}`, Date.now() + delayMs),
     onSwitch: ({ from, to, failure: f }) =>
       sink.patch({
         model: to,
-        recoveryNote: `${nameOf(from)} could not carry on: ${failureReason(f)}. ${nameOf(to)} took over.`,
+        recoveryNote: `${modelName(from)} could not carry on: ${failureReason(f)}. ${modelName(to)} took over.`,
       }),
     ...o.wait,
+  });
+  const follow = followSwaps(model, {
+    onWaiting: wait,
+    // Recorded on the message, so its name and its cost belong to whoever did the work.
+    onSwap: ({ to, text }) => sink.patch({ model: to, ...(text ? { recoveryNote: `${text}.` } : {}) }),
   });
   const spec = () => getModelById(model.modelId);
   /** Something was written, moved or ticked off in this turn. */
@@ -289,7 +303,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
               })) {
                 if (ev.type === "delta") text += ev.text;
                 else if (ev.type === "usage") {
-                  budget.chargeUsd(messageCostUsd(model.modelId, ev.promptTokens, ev.completionTokens));
+                  budget.chargeUsd(costOf(model.modelId, ev.promptTokens, ev.completionTokens));
                 } else if (ev.type === "error") throw new Error(ev.message);
               }
               return text;
@@ -327,10 +341,9 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // A tool starting or finishing changes the parts without changing
         // the text, so it needs its own nudge to reach the screen.
         onEvent: (ev) => {
+          follow(ev);
           if (ev.type === "tool_start" || ev.type === "tool_result") schedule();
-          else if (ev.type === "round_start") {
-            cb.onMeters((m) => (m.retry ? { ...m, retry: undefined } : m));
-          }
+          else if (ev.type === "round_start" || ev.type === "text" || ev.type === "thinking" || ev.type === "tool_writing") waitOver();
         },
         onText: (t) => {
           acc = prefix ? stitch(prefix, t) : t;
@@ -350,17 +363,12 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           liveTools.pending.set(call.id, { id: call.id, name: call.name, arguments: call.args });
           paintLiveTools(first);
         },
-        // A routed alias (Auto) is answered by a real model. Recorded on the
-        // message so the label and the cost belong to whoever did the work.
-        onMeta: (meta) => {
-          if (meta.model && meta.model !== model.modelId) sink.patch({ model: meta.model });
-        },
         onSources: (s) => sink.patch({ sources: s }),
         onUsage: (u) => {
           // Charged from reported usage rather than estimated up front: the
           // ceiling should stop a turn that has actually cost that much, not
           // one predicted to.
-          const spent = messageCostUsd(
+          const spent = costOf(
             model.modelId,
             u.promptTokens,
             u.completionTokens,
@@ -504,7 +512,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
             acc = text;
             schedule();
           } else if (ev.type === "usage") {
-            const spent = messageCostUsd(model.modelId, ev.promptTokens, ev.completionTokens);
+            const spent = costOf(model.modelId, ev.promptTokens, ev.completionTokens);
             if (spent) budget.chargeUsd(spent);
           } else if (ev.type === "done") {
             finish = ev.finishReason;
@@ -578,7 +586,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           "The plan and workspace are saved — ask again to continue from here. " +
           "A smaller model in the same family will answer far faster if this keeps happening.";
       } else if (outcome.empty && !finalText.trim() && !outcome.toolCalls.length && !outcome.images.length) {
-        finalText = `${nameOf(model.modelId)} ended without an answer. Try again, or pick another model.`;
+        finalText = `${modelName(model.modelId)} ended without an answer. Try again, or pick another model.`;
       }
 
       sink.patch({
@@ -630,7 +638,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     // produced rather than what was permitted.
     cb.onMeters((s) => ({
       ...s,
-      retry: undefined,
+      waiting: undefined,
       rounds: budget.roundsUsed,
       spentUsd: budget.spentUsd,
       summary: summarizeRun(tools, budget.elapsedMs, budget.spentUsd) || undefined,

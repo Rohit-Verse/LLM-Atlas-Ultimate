@@ -80,7 +80,7 @@ describe("media-generation and meta-router rules", () => {
     expect(isChatCapable("google/lyria-3-clip-preview")).toBe(false);
   });
 
-  it("excludes every OpenRouter meta-router with one rule", () => {
+  it("excludes routers and names that move, whoever lists them", () => {
     for (const id of [
       "openrouter/auto",
       "openrouter/auto-beta",
@@ -88,10 +88,15 @@ describe("media-generation and meta-router rules", () => {
       "openrouter/fusion",
       "openrouter/bodybuilder",
       "openrouter/pareto-code",
+      "nvidia/switchyard",
+      "typesafe/jev-router",
+      "~anthropic/claude-opus-latest",
+      "~z-ai/glm-latest:free",
     ]) {
       expect(isChatCapable(id), id).toBe(false);
     }
-    expect(META_ROUTER_RULES).toHaveLength(1);
+    // Each rule still excludes its own example.
+    for (const r of META_ROUTER_RULES) expect(r.pattern.test(r.example), r.example).toBe(true);
   });
 
   it("does not exclude a real model merely for mentioning a vendor", () => {

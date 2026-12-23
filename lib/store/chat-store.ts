@@ -17,7 +17,7 @@ import {
 } from "@/lib/chat/tree";
 import { clearBranchState, loadBranchState } from "@/lib/chat/branch-state";
 import { isIncognito } from "@/lib/chat/incognito";
-import { messageCostUsd } from "@/lib/chat/cost";
+import { paidUsd } from "@/lib/chat/paid";
 import { overlayInflight } from "@/lib/chat/session/inflight";
 
 function titleFrom(text: string): string {
@@ -130,7 +130,7 @@ function withCost(msg: ChatMessage): ChatMessage {
   ) {
     return {
       ...msg,
-      costUsd: messageCostUsd(
+      costUsd: paidUsd(
         msg.model,
         msg.promptTokens,
         msg.completionTokens,

@@ -7,7 +7,7 @@ import type {
 import { computeCatalogStats } from "../stats";
 import type { BenchmarkScore, CatalogModel, ProviderId } from "../types";
 import { isDeniedAtlasId } from "./denylist";
-import { fnv1a, matchKey } from "./normalize";
+import { atlasId, fnv1a, matchKey, withoutSize } from "./normalize";
 import { readHealth, type RouteHealth } from "./probe";
 import { draftFromNvidiaId } from "./nvidia";
 import type { ModelDraft, NvidiaModel } from "./types";
@@ -263,7 +263,7 @@ function survivingRoutes(
 
 /**
  * Reuse the previous object when the merge produced something structurally
- * identical. Selectors and `intelligenceIndex` cache on object identity, so
+ * identical. Selectors cache on object identity, so
  * this keeps every unchanged model's cached derivations warm across a sync.
  */
 function preserveIdentity(next: CatalogModel, previous: CatalogModel | undefined): CatalogModel {
@@ -423,8 +423,11 @@ export function mergeSnapshot(input: MergeInput): CatalogSnapshotRecord {
     const existing =
       draftByMatchKey.get(key) ??
       draftByRoute.get(nvRouteKey) ??
-      (viaOverlay ? draftByOverlayId.get(viaOverlay.id) : undefined);
+      (viaOverlay ? draftByOverlayId.get(viaOverlay.id) : undefined) ??
+      draftByRoute.get(routeKey({ provider: "openrouter", model: withoutSize(nv.id) }));
     if (existing) {
+      const alias = atlasId(nv.id);
+      if (alias !== existing.atlasId && !existing.aliasIds.includes(alias)) existing.aliasIds.push(alias);
       // NIM serves it on the operator's key, so it leads the failover order.
       //
       // Deliberately no longer sets `access = "free"`. A NIM *listing* is not a
@@ -556,6 +559,7 @@ export function mergeSnapshot(input: MergeInput): CatalogSnapshotRecord {
   // it while *burying* a model — so it stops meaning "live upstream" the moment
   // this loop begins. Revival has to key off the narrower fact.
   const listedIds = new Set(claimedIds);
+  const listedByRoute = new Map(models.flatMap((m) => m.routes.map((r) => [routeKey(r), m.id] as const)));
 
   // Ids a previous run already confirmed gone, and the tombstone list carried
   // into this one.
@@ -597,6 +601,13 @@ export function mergeSnapshot(input: MergeInput): CatalogSnapshotRecord {
     // Already confirmed gone by an earlier run. The overlay would otherwise
     // re-offer it forever — see the note on `buried` above.
     if (buried.has(id)) continue;
+    // One of its routes now belongs to a model a provider lists, so it is that
+    // model under an older name, and not a second one.
+    const now = candidate.routes.map((r) => listedByRoute.get(routeKey(r))).find(Boolean);
+    if (now) {
+      aliases[id] = now;
+      continue;
+    }
 
     // Withdraw anything the denylist now covers. Without this the carry-forward
     // re-admits it every run, so a model that predates a denylist entry — the

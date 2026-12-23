@@ -1,5 +1,18 @@
 import { type ClassValue, clsx } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
+
+/**
+ * Atlas's own size and shadow names. Without them `text-body` is taken for a
+ * colour, and joining it with a real one silently drops whichever came first.
+ */
+const twMerge = extendTailwindMerge({
+  extend: {
+    classGroups: {
+      "font-size": [{ text: ["2xs", "body", "title", "headline", "display-sm", "display-md", "display-lg"] }],
+      shadow: [{ shadow: ["pop", "window", "hairline", "glow", "lift", "float"] }],
+    },
+  },
+});
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));

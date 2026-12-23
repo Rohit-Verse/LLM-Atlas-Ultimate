@@ -1,7 +1,7 @@
 import type { Variants, Transition } from "framer-motion";
 
 /** Signature easing for the whole product — confident, settled. */
-export const EASE = [0.16, 1, 0.3, 1] as const;
+export const EASE = [0.2, 0.9, 0.3, 1] as const;
 export const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 export const springSoft: Transition = {
@@ -51,3 +51,9 @@ export const pageTransition: Variants = {
   show: { opacity: 1, y: 0, transition: { duration: 0.35, ease: EASE } },
   exit: { opacity: 0, y: -8, transition: { duration: 0.2, ease: EASE } },
 };
+
+/** The same easing for CSS and the Web Animations API. */
+export const EASE_CSS = "cubic-bezier(0.2, 0.9, 0.3, 1)";
+
+/** Whether movement should be left out. Only for code that runs in a browser. */
+export const wantsCalm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches || document.hidden;
