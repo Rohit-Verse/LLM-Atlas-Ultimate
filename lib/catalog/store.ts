@@ -3,6 +3,7 @@ import { after } from "next/server";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { getSupabaseServer, isSupabaseServerConfigured } from "@/lib/supabase/server";
 import { BASELINE_SNAPSHOT } from "./baseline";
+import { readDiskRecord, writeDiskRecord } from "./disk-cache";
 import {
   installSnapshot,
   toWireSnapshot,
@@ -12,10 +13,11 @@ import {
 
 // Server-side snapshot storage and the read path every server surface uses.
 //
-// Three layers, in order: the Next data cache (shared across instances, 24h),
-// Supabase (durable, shared, optional), and the bundled baseline (always
-// present). Every layer is allowed to be absent — the app is designed to run
-// with no database and no provider keys at all.
+// Four layers, in order: the Next data cache (shared across instances, 24h),
+// Supabase (durable, shared, optional), the last sync kept in the temp folder
+// (survives a restart), and the bundled baseline (always present). Every layer
+// is allowed to be absent — the app is designed to run with no database and no
+// provider keys at all.
 
 export const CATALOG_CACHE_TAG = "catalog";
 
@@ -61,6 +63,20 @@ function writeMemory(record: CatalogSnapshotRecord | null): void {
   (globalThis as MemoryHost)[MEMORY_KEY] = record;
 }
 
+/** What this process knows, or what the last one on this machine left behind. */
+let diskRead: Promise<void> | null = null;
+
+async function readLocal(): Promise<CatalogSnapshotRecord | null> {
+  // A server told not to sync wants the bundled list, not someone else's sync.
+  if (!readMemory() && process.env.ATLAS_CATALOG_SYNC_DISABLED !== "true") {
+    diskRead ??= readDiskRecord().then((record) => {
+      if (record && !readMemory()) writeMemory(record);
+    });
+    await diskRead;
+  }
+  return readMemory();
+}
+
 function isUsableRecord(record: unknown): record is CatalogSnapshotRecord {
   const r = record as CatalogSnapshotRecord | null;
   // A truncated or hand-edited row must not take the catalog down.
@@ -70,7 +86,7 @@ function isUsableRecord(record: unknown): record is CatalogSnapshotRecord {
 /** The newest known record: Supabase when configured, else this process's own. */
 export async function loadSnapshotRecord(): Promise<CatalogSnapshotRecord | null> {
   const supabase = getSupabaseServer();
-  if (!supabase) return readMemory();
+  if (!supabase) return readLocal();
 
   const { data, error } = await supabase
     .from("catalog_snapshots")
@@ -79,7 +95,7 @@ export async function loadSnapshotRecord(): Promise<CatalogSnapshotRecord | null
     .limit(1)
     .maybeSingle();
 
-  if (error || !isUsableRecord(data?.payload)) return readMemory();
+  if (error || !isUsableRecord(data?.payload)) return readLocal();
 
   const record = data.payload as CatalogSnapshotRecord;
   // Keep the local tier warm too, so a later database blip degrades to the last
@@ -91,6 +107,7 @@ export async function loadSnapshotRecord(): Promise<CatalogSnapshotRecord | null
 
 export async function saveSnapshotRecord(record: CatalogSnapshotRecord): Promise<void> {
   writeMemory(record);
+  await writeDiskRecord(record);
 
   const supabase = getSupabaseServer();
   if (!supabase) return;
@@ -166,15 +183,14 @@ const cachedRecord = unstable_cache(
  * and nobody waits for it.
  */
 export async function getCatalogSnapshot(): Promise<CatalogSnapshot> {
-  let record: CatalogSnapshotRecord | null = readMemory();
+  let record: CatalogSnapshotRecord | null = await readLocal();
 
   if (isSupabaseServerConfigured()) {
     try {
-      record = (await cachedRecord()) ?? readMemory();
+      record = (await cachedRecord()) ?? record;
     } catch {
-      // A database blip degrades to this process's last known catalog, and only
-      // then to the bundled one — never a 500 on every page that reads models.
-      record = readMemory();
+      // A database blip degrades to the last known catalog, and only then to the
+      // bundled one — never a 500 on every page that reads models.
     }
   }
 

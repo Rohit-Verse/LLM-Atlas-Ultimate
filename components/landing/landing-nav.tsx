@@ -43,7 +43,9 @@ export function LandingNav() {
           <BrandLockup size={28} />
         </Link>
 
-        <nav className="ml-4 hidden items-center gap-1 md:flex">
+        {/* Tighter below lg: with Pricing in the row, the full spacing pushed the
+            main button off the edge of a tablet. */}
+        <nav className="ml-2 hidden items-center lg:ml-4 lg:gap-1 md:flex [&>a]:px-2 lg:[&>a]:px-3 [&>button]:px-2 lg:[&>button]:px-3">
           <Popover>
             <PopoverTrigger className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground">
               Modules
@@ -105,7 +107,7 @@ export function LandingNav() {
             href="https://github.com"
             target="_blank"
             rel="noreferrer"
-            className="hidden items-center gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2 text-sm font-medium transition-colors hover:border-border-strong sm:inline-flex"
+            className="hidden items-center gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2 text-sm font-medium transition-colors hover:border-border-strong lg:inline-flex"
           >
             {/* No star count. The number here was hardcoded to 2,438 against a
                 repository this build has no way to query. */}
@@ -113,7 +115,7 @@ export function LandingNav() {
             Source
           </a>
           <ThemeToggle />
-          <Button asChild variant="ghost" className="hidden sm:inline-flex">
+          <Button asChild variant="ghost" className="hidden px-2 sm:inline-flex lg:px-4">
             <Link href="/login">Sign in</Link>
           </Button>
           <Button asChild variant="primary" className="hidden sm:inline-flex">
