@@ -1,6 +1,9 @@
 import type { ToolDef } from "@/lib/router";
 import { normalizeImageUrl } from "@/lib/router/images";
 import { MAX_CONTINUATIONS, RESUME_INSTRUCTION, shouldContinue, stitch } from "@/lib/chat/continuation";
+import { repairCall, repairNote, resolveToolName } from "./call-repair";
+import { createLoopGuard, type LoopGuard, type LoopGuardOptions } from "./loop-guard";
+import { classifyReply, NUDGE } from "./replies";
 import type { AgentEvent, AgentToolResult, MessagePart, ToolPart } from "./types";
 
 /**
@@ -22,6 +25,14 @@ import type { AgentEvent, AgentToolResult, MessagePart, ToolPart } from "./types
  *  - **Steering.** Messages the user queued mid-run join at a round boundary.
  *  - **No half-written calls.** A call cut off by the output limit is answered
  *    with an error instead of being run on truncated arguments.
+ *  - **Repair.** A call that is almost right is put right (`call-repair.ts`),
+ *    and one that is not is answered with what was wrong.
+ *  - **Recovery.** A request that fails can be made again, by the host's rules,
+ *    without losing the rounds already done.
+ *  - **Finishing.** A reply that is empty, or that only announces the next
+ *    step, does not count as an answer; the model is asked to carry on.
+ *  - **Loop detection.** Repeating a call that changes nothing is pointed out,
+ *    then refused, then ends the run (`loop-guard.ts`).
  *
  * Knows nothing about React, the DOM, or fetch.
  */
@@ -34,7 +45,9 @@ export type WireEvent =
   /** A call has been announced; its arguments are still streaming. */
   | { type: "tool_call_start"; id: string; index: number; name: string }
   | { type: "tool_call_delta"; id: string; argsDelta: string }
-  | { type: "tool_call"; id: string; name: string; arguments?: string }
+  | { type: "tool_call"; id: string; name: string; arguments?: string; extra_content?: unknown }
+  /** The round's reasoning as signed blocks, to be sent back unchanged. */
+  | { type: "reasoning_details"; details: unknown[] }
   /** Tools are travelling through the prompt on this route, not the native field. */
   | { type: "tool_protocol"; protocol: "text" }
   | { type: "usage"; promptTokens?: number; completionTokens?: number; imageTokens?: number }
@@ -48,10 +61,38 @@ export type WireEvent =
 export interface LoopMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: unknown;
-  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
+  tool_calls?: {
+    id: string;
+    type: "function";
+    function: { name: string; arguments: string };
+    /** A provider's signature for the call. Only the model that made it can read it. */
+    extra_content?: unknown;
+  }[];
   tool_call_id?: string;
   name?: string;
+  /**
+   * What the model thought before these tool calls. Several providers need it
+   * back (DeepSeek refuses the next request without it), and models that plan
+   * in it lose the plan otherwise. The router drops it where it is not wanted.
+   */
+  reasoning_content?: string;
+  /** The same in signed form, for hosts that check it. Only valid for the model that wrote it. */
+  reasoning_details?: unknown[];
 }
+
+/** Why a model request did not complete. */
+export interface StreamFailure {
+  message: string;
+  /** The route's error code, when it sent one; "stalled" when it went quiet. */
+  code?: string;
+  /** The HTTP status, when the request itself was refused. */
+  status?: number;
+  /** Thrown by the network rather than reported by the route. */
+  network?: boolean;
+}
+
+/** What to do about a failed request. After `new_model`, signatures the old one made are dropped. */
+export type Recovery = "retry" | "new_model" | "give_up";
 
 export interface LoopCall {
   id: string;
@@ -107,6 +148,33 @@ export interface AgentLoopDeps {
    * a run that never returns because it was aborted. Copy before storing.
    */
   parts?: MessagePart[];
+  /**
+   * A request failed: wait, or switch model, and say so to make it again.
+   * `attempt` counts failures in a row, from 1. The rounds already done are
+   * kept, so a provider error at step 17 costs one request, not the task.
+   */
+  recover?: (failure: StreamFailure, attempt: number) => Promise<Recovery>;
+  /**
+   * How many times to ask the model to carry on when it ends its turn with an
+   * empty reply, or by announcing a step it did not take. 0 (the default) takes
+   * every reply as final.
+   */
+  maxNudges?: number;
+  /**
+   * The host's last word before a reply ends the turn. Text sends it back to
+   * the model as a reason to continue. At most `MAX_FINISH_BLOCKS` times.
+   */
+  beforeFinish?: (reply: { content: string; toolCalls: readonly LoopCall[] }) => string | null;
+  /** Whether a finished call changed something, which clears the repeat record. */
+  didChange?: (name: string, args: string, result: AgentToolResult) => boolean;
+  /** Loop detection. On by default; `false` turns it off. */
+  loopGuard?: LoopGuardOptions | false;
+  /**
+   * Summarise older rounds once the request passes `compactAtChars`. Given the
+   * messages to replace; null leaves them as they are.
+   */
+  compact?: (messages: LoopMessage[]) => Promise<string | null>;
+  compactAtChars?: number;
 }
 
 export interface AgentLoopResult {
@@ -126,6 +194,8 @@ export interface AgentLoopResult {
   images: { url: string; mime?: string }[];
   truncated: boolean;
   stalled: boolean;
+  /** The model ended the turn without saying or doing anything, more than once. */
+  empty: boolean;
   toolsRejected: boolean;
   /** The whole turn, in order: thinking, text, tools, text. */
   parts: MessagePart[];
@@ -157,11 +227,22 @@ export const TRUNCATED_CALL_NOTE =
   "This tool call was cut off before its arguments were complete, so it was not run. " +
   "Call the tool again with complete arguments. If the content is long, split it into smaller calls.";
 
+/** How often `beforeFinish` may send the model back to work in one run. */
+export const MAX_FINISH_BLOCKS = 3;
+
+/** Rounds left as they are when older ones are summarised. */
+export const COMPACT_KEEP_ROUNDS = 4;
+
+/** What follows a summary of earlier rounds, so the conversation still alternates. */
+export const COMPACT_CONTINUE =
+  "The steps above were summarised to save space. Files you read then may need to be read again before you edit them. Carry on with the task from there.";
+
 /** Whole-request size, for the context meter. Counts what the wire will carry. */
 function charsOfConvo(convo: LoopMessage[]): number {
   let n = 0;
   for (const m of convo) {
     n += typeof m.content === "string" ? m.content.length : charsOfUnknown(m.content);
+    n += m.reasoning_content?.length ?? 0;
     for (const c of m.tool_calls ?? []) n += c.function.name.length + c.function.arguments.length;
   }
   return n;
@@ -188,6 +269,33 @@ function isJsonObject(s: string): boolean {
 
 function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+}
+
+/** A thrown error, in the terms `recover` decides on. */
+export function describeFailure(e: unknown): StreamFailure {
+  const err = e as { message?: string; code?: unknown; status?: unknown };
+  return {
+    message: err?.message || "The request failed.",
+    ...(typeof err?.code === "string" ? { code: err.code } : {}),
+    ...(typeof err?.status === "number" ? { status: err.status } : {}),
+    ...(e instanceof TypeError ? { network: true } : {}),
+  };
+}
+
+/** A message without what only the model that wrote it can read. */
+function withoutSignatures(m: LoopMessage): LoopMessage {
+  if (!m.reasoning_details && !m.tool_calls?.some((c) => c.extra_content !== undefined)) return m;
+  const { reasoning_details: _signed, ...rest } = m;
+  return { ...rest, ...(m.tool_calls ? { tool_calls: m.tool_calls.map(({ extra_content: _x, ...c }) => c) } : {}) };
+}
+
+/** Where the last `keep` rounds begin: at an assistant message that called tools. */
+function keepFrom(convo: LoopMessage[], boundary: number, keep: number): number {
+  let seen = 0;
+  for (let i = convo.length - 1; i >= boundary; i--) {
+    if (convo[i].role === "assistant" && convo[i].tool_calls?.length && ++seen === keep) return i;
+  }
+  return boundary;
 }
 
 /** Run `jobs` at most `limit` at a time. Rejections propagate — an abort must stop the batch. */
@@ -233,6 +341,16 @@ export async function runAgentLoop(
   let stalled = false;
   let toolsRejected = false;
   let textProtocol = false;
+  let empty = false;
+  let nudgesLeft = deps.maxNudges ?? 0;
+  let finishBlocks = 0;
+  /** Model requests that failed since the last one that worked. */
+  let failures = 0;
+  /** Said to the model with the next request only. */
+  let aside: string | null = null;
+  const guard: LoopGuard | null = deps.loopGuard === false ? null : createLoopGuard(deps.loopGuard);
+  /** Some hosts restart their ids every request; results are matched and shown by id. */
+  const usedIds = new Set<string>();
   const toolCalls: LoopCall[] = [];
   const sources: { title: string; url: string; snippet: string }[] = [];
   const images: { url: string; mime?: string }[] = [];
@@ -266,6 +384,23 @@ export async function runAgentLoop(
     const roundCalls: LoopCall[] = [];
     /** Calls announced but not yet complete, by id. */
     const pending = new Map<string, ToolPart>();
+    /** The provider's id → the one used here. */
+    const ids = new Map<string, string>();
+    const idFor = (given: string): string => {
+      const known = given ? ids.get(given) : undefined;
+      if (known) return known;
+      // The router generates an id when a provider sends none, but an older
+      // deployment may not: two blank ids would make the second result
+      // overwrite the first when they are sent back.
+      const id = given && !usedIds.has(given) ? given : `call_${usedIds.size + 1}_${Date.now().toString(36)}`;
+      usedIds.add(id);
+      if (given) ids.set(given, id);
+      return id;
+    };
+    const drop = (part: MessagePart) => {
+      const at = parts.indexOf(part);
+      if (at >= 0) parts.splice(at, 1);
+    };
     truncated = false;
 
     // Text for this round, split into what earlier resume attempts already
@@ -281,6 +416,12 @@ export async function runAgentLoop(
     let thinkingPart: Extract<MessagePart, { type: "thinking" }> | null = null;
     let thinkingStarted = 0;
     let textPart: Extract<MessagePart, { type: "text" }> | null = null;
+    /** This round's own thinking, sent back with the calls it led to. */
+    let roundReasoning = "";
+    let roundDetails: unknown[] = [];
+    /** Provider signatures, by call id. */
+    const signatures = new Map<string, unknown>();
+    const imagesBefore = images.length;
     const closeThinking = () => {
       if (thinkingPart && thinkingStarted && thinkingPart.ms === undefined) {
         thinkingPart.ms = Date.now() - thinkingStarted;
@@ -297,6 +438,23 @@ export async function runAgentLoop(
         convo.push(...next);
       }
     }
+    if (deps.compact && deps.compactAtChars && charsOfConvo(convo) > deps.compactAtChars) {
+      const cut = keepFrom(convo, boundary, COMPACT_KEEP_ROUNDS);
+      if (cut > boundary + 2) {
+        const before = charsOfConvo(convo);
+        const summary = await deps.compact(convo.slice(boundary, cut));
+        throwIfAborted(deps.signal);
+        if (summary?.trim()) {
+          convo.splice(
+            boundary,
+            cut - boundary,
+            { role: "assistant", content: summary.trim() },
+            { role: "user", content: COMPACT_CONTINUE },
+          );
+          emit({ type: "compacted", before, after: charsOfConvo(convo) });
+        }
+      }
+    }
     emit({ type: "context", chars: charsOfConvo(convo) });
 
     // The resume request carries the partial answer back as context, so it
@@ -305,132 +463,200 @@ export async function runAgentLoop(
     let streamMessages: LoopMessage[] =
       offersTools && !offerThisRound && round > 0 && !toolsRejected
         ? [...convo, { role: "user", content: NO_MORE_TOOLS_NOTE }]
-        : convo;
+        : aside
+          ? [...convo, { role: "user", content: aside }]
+          : convo;
+    aside = null;
     const roundBase = streamMessages;
     let finishReason: string | undefined;
 
+    /** Undo what a failed request streamed, so it can be made again. */
+    const rewind = () => {
+      segment = "";
+      content = committed;
+      if (textPart) {
+        if (committed) textPart.text = committed;
+        else {
+          drop(textPart);
+          textPart = null;
+        }
+      }
+      if (thinkingPart) drop(thinkingPart);
+      thinkingPart = null;
+      thinkingStarted = 0;
+      reasoning = reasoning.slice(0, reasoning.length - roundReasoning.length);
+      roundReasoning = "";
+      roundDetails = [];
+      for (const part of pending.values()) drop(part);
+      pending.clear();
+      ids.clear();
+      toolCalls.splice(toolCalls.length - roundCalls.length, roundCalls.length);
+      roundCalls.length = 0;
+      emit({ type: "text_rewind", content: committed });
+    };
+
     for (;;) {
       finishReason = undefined;
+      let failure: StreamFailure | null = null;
+      let thrown: unknown;
       emit({ type: "round_start", round, resume: resumes });
 
-      for await (const ev of deps.stream(streamMessages, offerThisRound ? deps.toolDefs : undefined)) {
-        switch (ev.type) {
-          case "delta":
-            closeThinking();
-            segment += ev.text;
-            content = merged();
-            if (!textPart) {
-              textPart = { type: "text", text: "" };
-              parts.push(textPart);
-            }
-            textPart.text = content;
-            emit({ type: "text", delta: ev.text, content });
-            break;
-          case "reasoning":
-            reasoning += ev.text;
-            if (!thinkingPart) {
-              thinkingPart = { type: "thinking", text: "" };
-              thinkingStarted = Date.now();
-              parts.push(thinkingPart);
-            }
-            thinkingPart.text += ev.text;
-            emit({ type: "thinking", delta: ev.text });
-            break;
-          case "tool_call_start": {
-            closeThinking();
-            const part: ToolPart = { type: "tool", id: ev.id, name: ev.name, arguments: "", status: "writing" };
-            pending.set(ev.id, part);
-            parts.push(part);
-            emit({ type: "tool_writing", id: ev.id, name: ev.name, args: "" });
-            break;
-          }
-          case "tool_call_delta": {
-            const part = pending.get(ev.id);
-            if (part) {
-              part.arguments += ev.argsDelta;
-              emit({ type: "tool_writing", id: part.id, name: part.name, args: part.arguments });
-            }
-            break;
-          }
-          case "tool_protocol":
-            if (!textProtocol) {
-              textProtocol = true;
-              emit({ type: "tool_protocol", protocol: "text" });
-            }
-            break;
-          case "meta":
-            emit({ type: "meta", provider: ev.provider, model: ev.model });
-            break;
-          case "tool_call": {
-            closeThinking();
-            const call: LoopCall = {
-              // The router generates an id when a provider sends none, but an
-              // older deployment may not: two blank ids would make the second
-              // result overwrite the first when they are sent back.
-              id: ev.id || `call_${toolCalls.length + 1}_${Date.now().toString(36)}`,
-              name: ev.name,
-              arguments: ev.arguments ?? "",
-            };
-            roundCalls.push(call);
-            toolCalls.push(call);
-            // Adopt the part that was announced, or make one for a provider
-            // that never streamed the call.
-            let part = pending.get(ev.id);
-            if (!part) {
-              part = { type: "tool", id: call.id, name: call.name, arguments: "", status: "writing" };
+      try {
+        for await (const ev of deps.stream(streamMessages, offerThisRound ? deps.toolDefs : undefined)) {
+          switch (ev.type) {
+            case "delta":
+              closeThinking();
+              segment += ev.text;
+              content = merged();
+              if (!textPart) {
+                textPart = { type: "text", text: "" };
+                parts.push(textPart);
+              }
+              textPart.text = content;
+              emit({ type: "text", delta: ev.text, content });
+              break;
+            case "reasoning":
+              reasoning += ev.text;
+              roundReasoning += ev.text;
+              if (!thinkingPart) {
+                thinkingPart = { type: "thinking", text: "" };
+                thinkingStarted = Date.now();
+                parts.push(thinkingPart);
+              }
+              thinkingPart.text += ev.text;
+              emit({ type: "thinking", delta: ev.text });
+              break;
+            case "tool_call_start": {
+              closeThinking();
+              const id = idFor(ev.id);
+              const part: ToolPart = { type: "tool", id, name: ev.name, arguments: "", status: "writing" };
+              pending.set(id, part);
               parts.push(part);
+              emit({ type: "tool_writing", id, name: ev.name, args: "" });
+              break;
             }
-            part.id = call.id;
-            part.name = call.name;
-            part.arguments = call.arguments;
-            pending.set(call.id, part);
-            emit({ type: "tool_call", id: call.id, name: call.name, arguments: call.arguments });
-            break;
+            case "tool_call_delta": {
+              const part = pending.get(ids.get(ev.id) ?? ev.id);
+              if (part) {
+                part.arguments += ev.argsDelta;
+                emit({ type: "tool_writing", id: part.id, name: part.name, args: part.arguments });
+              }
+              break;
+            }
+            case "reasoning_details":
+              roundDetails = ev.details;
+              break;
+            case "tool_protocol":
+              if (!textProtocol) {
+                textProtocol = true;
+                emit({ type: "tool_protocol", protocol: "text" });
+              }
+              break;
+            case "meta":
+              emit({ type: "meta", provider: ev.provider, model: ev.model });
+              break;
+            case "tool_call": {
+              closeThinking();
+              const call: LoopCall = {
+                id: idFor(ev.id),
+                name: ev.name,
+                arguments: ev.arguments ?? "",
+              };
+              if (ev.extra_content !== undefined) signatures.set(call.id, ev.extra_content);
+              roundCalls.push(call);
+              toolCalls.push(call);
+              // Adopt the part that was announced, or make one for a provider
+              // that never streamed the call.
+              let part = pending.get(call.id);
+              if (!part) {
+                part = { type: "tool", id: call.id, name: call.name, arguments: "", status: "writing" };
+                parts.push(part);
+              }
+              part.name = call.name;
+              part.arguments = call.arguments;
+              pending.set(call.id, part);
+              emit({ type: "tool_call", id: call.id, name: call.name, arguments: call.arguments });
+              break;
+            }
+            case "image": {
+              // Re-validated on the client, not only in the router that emitted
+              // it: the URL ends up in an `<img src>` and a download `<a href>`,
+              // and a `javascript:` href executes.
+              const safe = normalizeImageUrl(ev.url, ev.mime);
+              if (!safe) break;
+              if (!images.some((i) => i.url === safe.url)) {
+                const img = { url: safe.url, mime: safe.mime || ev.mime };
+                images.push(img);
+                parts.push({ type: "image", ...img });
+                emit({ type: "image", ...img });
+              }
+              break;
+            }
+            case "usage":
+              emit({
+                type: "usage",
+                promptTokens: ev.promptTokens,
+                completionTokens: ev.completionTokens,
+                imageTokens: ev.imageTokens,
+              });
+              break;
+            case "capability":
+              // Latched, so a resumed or subsequent round does not re-send the
+              // tools this route has already refused.
+              if (ev.capability === "tools" && !toolsRejected) {
+                toolsRejected = true;
+                emit({ type: "capability", capability: "tools", supported: false });
+              }
+              break;
+            case "error":
+              failure = { message: ev.message, code: ev.code };
+              break;
+            case "done":
+              finishReason = ev.finishReason;
+              break;
+            default:
+              break;
           }
-          case "image": {
-            // Re-validated on the client, not only in the router that emitted
-            // it: the URL ends up in an `<img src>` and a download `<a href>`,
-            // and a `javascript:` href executes.
-            const safe = normalizeImageUrl(ev.url, ev.mime);
-            if (!safe) break;
-            if (!images.some((i) => i.url === safe.url)) {
-              const img = { url: safe.url, mime: safe.mime || ev.mime };
-              images.push(img);
-              parts.push({ type: "image", ...img });
-              emit({ type: "image", ...img });
-            }
-            break;
-          }
-          case "usage":
-            emit({
-              type: "usage",
-              promptTokens: ev.promptTokens,
-              completionTokens: ev.completionTokens,
-              imageTokens: ev.imageTokens,
-            });
-            break;
-          case "capability":
-            // Latched, so a resumed or subsequent round does not re-send the
-            // tools this route has already refused.
-            if (ev.capability === "tools" && !toolsRejected) {
-              toolsRejected = true;
-              emit({ type: "capability", capability: "tools", supported: false });
-            }
-            break;
-          case "error":
-            errored = true;
-            emit({ type: "error", message: ev.message, code: ev.code });
-            break;
-          case "done":
-            finishReason = ev.finishReason;
-            break;
-          default:
-            break;
         }
+      } catch (e) {
+        if (deps.signal?.aborted || (e as Error)?.name === "AbortError") throw e;
+        thrown = e;
+        failure = describeFailure(e);
       }
 
       content = merged();
       closeThinking();
+
+      // A provider that went quiet after sending whole calls has said enough to
+      // carry on. One that stopped partway through plain text can be asked for
+      // the rest. Anything else it had started has to be redone.
+      if (!failure && finishReason === "stalled" && deps.recover) {
+        if (roundCalls.length > 0 && pending.size === roundCalls.length && roundCalls.every((c) => isJsonObject(c.arguments))) {
+          finishReason = "tool_calls";
+        } else if (merged().trim() && pending.size === 0 && resumes < maxContinuations) {
+          finishReason = "length";
+        } else {
+          failure = { message: "The model stopped responding.", code: "stalled" };
+        }
+      }
+
+      if (failure) {
+        failures++;
+        const next = deps.recover ? await deps.recover(failure, failures) : "give_up";
+        if (next !== "give_up") {
+          throwIfAborted(deps.signal);
+          if (next === "new_model") convo.forEach((m, i) => (convo[i] = withoutSignatures(m)));
+          rewind();
+          continue;
+        }
+        if (thrown) throw thrown;
+        if (failure.code !== "stalled") {
+          errored = true;
+          emit({ type: "error", message: failure.message, code: failure.code });
+        }
+      } else {
+        failures = 0;
+      }
 
       // The provider went quiet past the idle timeout. Not resumable here, but
       // it must not pass for a finished answer.
@@ -461,13 +687,44 @@ export async function runAgentLoop(
 
     // A call that was announced but never completed was never a call.
     for (const [id, part] of pending) {
-      if (part.status === "writing" && !roundCalls.some((c) => c.id === id)) {
-        const at = parts.indexOf(part);
-        if (at >= 0) parts.splice(at, 1);
-      }
+      if (part.status === "writing" && !roundCalls.some((c) => c.id === id)) drop(part);
     }
 
-    if (errored || roundCalls.length === 0) break;
+    if (errored) break;
+
+    if (roundCalls.length === 0) {
+      const mayContinue = !stoppedBy && !truncated && !stalled;
+      const kind = classifyReply({ content, reasoning: roundReasoning, images: images.length - imagesBefore });
+      const silent = kind === "empty" || kind === "reasoning_only";
+      /** Keep the reply in the record and send the model back to work. */
+      const sendBack = (note: string) => {
+        convo.push({ role: "assistant", content }, { role: "user", content: note });
+        content = "";
+        emit({ type: "text_reset" });
+      };
+
+      if (mayContinue && nudgesLeft > 0 && (silent || (kind === "announced" && offerThisRound))) {
+        nudgesLeft--;
+        emit({ type: "nudge", kind });
+        // An empty reply is not worth keeping, and an empty assistant message
+        // is refused by some providers, so the reminder goes with one request.
+        if (silent) aside = NUDGE[kind];
+        else sendBack(NUDGE[kind as "announced"]);
+        continue;
+      }
+      if (silent) empty = true;
+
+      if (mayContinue && offerThisRound && !silent && finishBlocks < MAX_FINISH_BLOCKS) {
+        const reason = deps.beforeFinish?.({ content, toolCalls });
+        if (reason) {
+          finishBlocks++;
+          emit({ type: "nudge", kind: "unfinished" });
+          sendBack(reason);
+          continue;
+        }
+      }
+      break;
+    }
 
     if (!offerThisRound) {
       // The model asked for a tool on a round where none were offered. Nothing
@@ -475,10 +732,35 @@ export async function runAgentLoop(
       hitRoundCap = true;
       for (const c of roundCalls) {
         const part = pending.get(c.id);
-        const at = part ? parts.indexOf(part) : -1;
-        if (at >= 0) parts.splice(at, 1);
+        if (part) drop(part);
       }
       break;
+    }
+
+    // The output limit cut the reply off mid-call. The last call's arguments
+    // are half a JSON object; earlier ones in the same reply are complete.
+    const cutOff = finishReason === "length";
+    /** Calls that will not run, with the answer the model gets instead. */
+    const refused = new Map<string, string>();
+    const corrections = new Map<string, string>();
+    const offeredNames = deps.toolDefs.map((d) => d.function.name);
+    for (const c of roundCalls) {
+      if (cutOff && !isJsonObject(c.arguments)) refused.set(c.id, TRUNCATED_CALL_NOTE);
+      const target = resolveToolName(c.name, offeredNames) ?? c.name;
+      const fixed = repairCall(c.name, c.arguments, deps.toolDefs, {
+        readOnly: !cutOff && !!deps.isConcurrencySafe?.(target, "{}"),
+      });
+      if (fixed.error && !refused.has(c.id)) refused.set(c.id, fixed.error);
+      if (fixed.notes.length) corrections.set(c.id, repairNote(fixed.notes));
+      // Written back even when the call will not run: a provider that checks
+      // the transcript refuses the whole request over one malformed argument.
+      c.name = fixed.name;
+      c.arguments = fixed.arguments;
+      const part = pending.get(c.id);
+      if (part) {
+        part.name = c.name;
+        part.arguments = c.arguments;
+      }
     }
 
     // Echo the model's own request before the results, or providers reject the
@@ -489,19 +771,21 @@ export async function runAgentLoop(
       tool_calls: roundCalls.map((c) => ({
         id: c.id,
         type: "function" as const,
-        function: { name: c.name, arguments: c.arguments ?? "" },
+        function: { name: c.name, arguments: c.arguments || "{}" },
+        ...(signatures.has(c.id) ? { extra_content: signatures.get(c.id) } : {}),
       })),
+      ...(roundReasoning ? { reasoning_content: roundReasoning } : {}),
+      ...(roundDetails.length ? { reasoning_details: roundDetails } : {}),
     });
-
-    // The output limit cut the reply off mid-call. The last call's arguments
-    // are half a JSON object; earlier ones in the same reply are complete.
-    const cutOff = finishReason === "length";
 
     const runOne = async (call: LoopCall): Promise<AgentToolResult> => {
       throwIfAborted(deps.signal);
       const part = pending.get(call.id);
-      if (cutOff && !isJsonObject(call.arguments)) {
-        const result: AgentToolResult = { content: TRUNCATED_CALL_NOTE, isError: true };
+      const why = refused.get(call.id) ?? guard?.before(call);
+      if (why) {
+        const note = refused.has(call.id) ? guard?.after(call, { content: why, isError: true }, false) : null;
+        const result: AgentToolResult = { content: note ? `${why}\n\n${note}` : why, isError: true };
+        call.result = result.content;
         if (part) {
           part.status = "error";
           part.result = result.content;
@@ -512,8 +796,11 @@ export async function runAgentLoop(
       if (part) part.status = "running";
       emit({ type: "tool_start", id: call.id, name: call.name, arguments: call.arguments });
       const started = Date.now();
-      const result = await deps.runTool(call.name, call.arguments ?? "", call.id);
+      const ran = await deps.runTool(call.name, call.arguments ?? "", call.id);
       const ms = Date.now() - started;
+      const note = guard?.after(call, ran, deps.didChange?.(call.name, call.arguments, ran) ?? false);
+      const extra = (corrections.get(call.id) ?? "") + (note ? `\n\n${note}` : "");
+      const result = extra ? { ...ran, content: ran.content + extra } : ran;
       call.result = result.content;
       if (part) {
         part.status = result.isError ? "error" : "done";
@@ -563,6 +850,12 @@ export async function runAgentLoop(
     else chargedRounds++;
     emit({ type: "round_end", round, calls: roundCalls.map((c) => ({ ...c })) });
 
+    const stuck = guard?.verdict();
+    if (stuck && !stoppedBy) {
+      stoppedBy = stuck;
+      stopReason = "loop";
+    }
+
     // Only now, with every result in place, may anything else join.
     const steering = deps.drainSteering?.() ?? [];
     if (steering.length) {
@@ -590,6 +883,7 @@ export async function runAgentLoop(
     continuations,
     truncated,
     stalled,
+    empty,
     toolsRejected,
     images,
     parts: parts.filter((p) => p.type !== "text" || p.text.length > 0),

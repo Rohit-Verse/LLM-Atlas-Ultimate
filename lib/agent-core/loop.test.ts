@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ToolDef } from "@/lib/router";
 import {
+  MAX_FINISH_BLOCKS,
   MAX_FREE_ROUNDS,
   runAgentLoop,
   TRUNCATED_CALL_NOTE,
@@ -17,6 +18,7 @@ const DEFS: ToolDef[] = [
   { type: "function", function: { name: "read", parameters: {} } },
   { type: "function", function: { name: "write", parameters: {} } },
 ];
+const NOTE: ToolDef = { type: "function", function: { name: "note", parameters: {} } };
 const START: LoopMessage[] = [
   { role: "system", content: "sys" },
   { role: "user", content: "go" },
@@ -265,12 +267,13 @@ describe("a call cut off by the output limit", () => {
     expect(ran).toEqual(["c1"]);
   });
 
-  it("does not second-guess arguments on a reply that finished normally", async () => {
+  it("explains arguments that are not JSON, and sends back a transcript every provider accepts", async () => {
     const s = scripted([[call("c1", "write", "not json")], [{ type: "delta", text: "ok" }]]);
     const runTool = vi.fn(async () => ok("r"));
     await runAgentLoop(START, deps({ stream: s.stream, runTool }));
-    // The tool's own validation owns this case, and can explain it better.
-    expect(runTool).toHaveBeenCalledTimes(1);
+    expect(runTool).not.toHaveBeenCalled();
+    expect(s.seen[1].at(-1)?.content).toMatch(/not valid JSON/);
+    expect(s.seen[1].at(-2)?.tool_calls?.[0].function.arguments).toBe("{}");
   });
 });
 
@@ -321,7 +324,7 @@ describe("free rounds", () => {
     ]);
     const r = await runAgentLoop(
       START,
-      deps({ stream: s.stream, maxRounds: 1, isFreeCall: (name) => name === "note" }),
+      deps({ stream: s.stream, toolDefs: [...DEFS, NOTE], maxRounds: 1, isFreeCall: (name) => name === "note" }),
     );
     expect(r.hitRoundCap).toBe(false);
     expect(r.content).toBe("done");
@@ -333,9 +336,262 @@ describe("free rounds", () => {
     const runTool = vi.fn(async () => ok("saved"));
     const r = await runAgentLoop(
       START,
-      deps({ stream: s.stream, runTool, maxRounds: 1, isFreeCall: () => true }),
+      deps({ stream: s.stream, runTool, toolDefs: [NOTE], loopGuard: false, maxRounds: 1, isFreeCall: () => true }),
     );
     expect(r.hitRoundCap).toBe(true);
     expect(runTool).toHaveBeenCalledTimes(MAX_FREE_ROUNDS);
+  });
+});
+
+describe("putting a call right", () => {
+  const EDIT: ToolDef = {
+    type: "function",
+    function: {
+      name: "edit_file",
+      parameters: {
+        type: "object",
+        properties: { path: { type: "string" }, old_string: { type: "string" }, new_string: { type: "string" } },
+        required: ["path", "old_string", "new_string"],
+      },
+    },
+  };
+
+  it("runs another product's spelling of a tool, and tells the model the right one", async () => {
+    const s = scripted([
+      [call("c1", "Edit", '{"file_path":"a.ts","old_str":"1","new_str":"2"}')],
+      [{ type: "delta", text: "ok" }],
+    ]);
+    const runTool = vi.fn(async (_n: string, _a: string) => ok("Edited"));
+    const r = await runAgentLoop(START, deps({ stream: s.stream, runTool, toolDefs: [EDIT] }));
+    expect(runTool).toHaveBeenCalledWith("edit_file", '{"path":"a.ts","old_string":"1","new_string":"2"}', "c1");
+    expect(s.seen[1].at(-1)?.content).toMatch(/^Edited\n\n\(Atlas corrected this call: .*"path", not "file_path"/);
+    // The record holds the call that ran, so the model sees the right form.
+    expect(s.seen[1].at(-2)?.tool_calls?.[0].function.name).toBe("edit_file");
+    expect(r.parts[0]).toMatchObject({ type: "tool", name: "edit_file", status: "done" });
+  });
+
+  it("answers a tool that does not exist instead of ending the turn", async () => {
+    const s = scripted([[call("c1", "teleport", "{}")], [{ type: "delta", text: "ok" }]]);
+    const runTool = vi.fn(async () => ok("r"));
+    const r = await runAgentLoop(START, deps({ stream: s.stream, runTool }));
+    expect(runTool).not.toHaveBeenCalled();
+    expect(r.toolCalls[0].result).toContain('no tool called "teleport"');
+    expect(r.content).toBe("ok");
+  });
+
+  it("keeps results apart when a host reuses its call ids every request", async () => {
+    const s = scripted([[call("call_0", "read")], [call("call_0", "read")], [{ type: "delta", text: "ok" }]]);
+    const r = await runAgentLoop(START, deps({ stream: s.stream }));
+    const ids = r.toolCalls.map((c) => c.id);
+    expect(new Set(ids).size).toBe(2);
+    expect(s.seen[2].filter((m) => m.role === "tool").map((m) => m.tool_call_id)).toEqual(ids);
+  });
+});
+
+describe("recovering from a failed request", () => {
+  const failing = (failures: number, error: WireEvent[] | Error) => {
+    const s = scripted([[call("c1", "read")], [{ type: "delta", text: "done" }]]);
+    let n = 0;
+    const stream = (m: LoopMessage[]) => {
+      // The first request works, so there is a finished round to lose.
+      if (n++ > 0 && failures-- > 0) {
+        return (async function* () {
+          if (error instanceof Error) throw error;
+          yield* error;
+        })();
+      }
+      return s.stream(m);
+    };
+    return { stream, seen: s.seen };
+  };
+
+  it("makes the request again and keeps the rounds already done", async () => {
+    const f = failing(2, [
+      { type: "reasoning", text: "half a thought" },
+      { type: "delta", text: "half an ans" },
+      { type: "error", message: "overloaded", code: "overloaded" },
+    ]);
+    const recover = vi.fn(async () => "retry" as const);
+    const events: AgentEvent[] = [];
+    const runTool = vi.fn(async () => ok("r"));
+    const r = await runAgentLoop(START, deps({ stream: f.stream, runTool, recover }), (e) => events.push(e));
+    expect(recover.mock.calls.map((c) => (c as unknown[])[1])).toEqual([1, 2]);
+    expect(runTool).toHaveBeenCalledTimes(1);
+    expect(r).toMatchObject({ content: "done", errored: false, reasoning: "" });
+    expect(r.parts.map((p) => p.type)).toEqual(["tool", "text"]);
+    expect(events.filter((e) => e.type === "text_rewind")).toHaveLength(2);
+    expect(events.some((e) => e.type === "error")).toBe(false);
+  });
+
+  it("recovers from a dropped connection too", async () => {
+    const f = failing(1, new TypeError("network error"));
+    const recover = vi.fn(async () => "retry" as const);
+    const r = await runAgentLoop(START, deps({ stream: f.stream, recover }));
+    expect(recover).toHaveBeenCalledWith(expect.objectContaining({ network: true }), 1);
+    expect(r.content).toBe("done");
+  });
+
+  it("reports the error once the host gives up", async () => {
+    const f = failing(9, [{ type: "error", message: "no", code: "provider_error" }]);
+    const r = await runAgentLoop(START, deps({ stream: f.stream, recover: async (_f, n) => (n < 3 ? "retry" : "give_up") }));
+    expect(r.errored).toBe(true);
+  });
+
+  it("drops a call the failed request had announced", async () => {
+    const s = scripted([
+      [
+        { type: "tool_call_start", id: "x", index: 0, name: "write" },
+        { type: "tool_call_delta", id: "x", argsDelta: '{"a' },
+        { type: "error", message: "cut", code: "provider_error" },
+      ],
+      [{ type: "delta", text: "fine" }],
+    ]);
+    const r = await runAgentLoop(START, deps({ stream: s.stream, recover: async () => "retry" }));
+    expect(r.toolCalls).toEqual([]);
+    expect(r.parts).toEqual([{ type: "text", text: "fine" }]);
+  });
+
+  it("asks a model that went quiet mid-answer for the rest", async () => {
+    const s = scripted([
+      [{ type: "delta", text: "The answer is " }, { type: "done", finishReason: "stalled" }],
+      [{ type: "delta", text: "42." }],
+    ]);
+    const recover = vi.fn(async () => "retry" as const);
+    const r = await runAgentLoop(START, deps({ stream: s.stream, recover }));
+    expect(r).toMatchObject({ content: "The answer is 42.", stalled: false, continuations: 1 });
+    expect(recover).not.toHaveBeenCalled();
+  });
+
+  it("uses whole calls that arrived before the provider went quiet", async () => {
+    const s = scripted([
+      [call("c1", "read", '{"p":1}'), { type: "done", finishReason: "stalled" }],
+      [{ type: "delta", text: "ok" }],
+    ]);
+    const recover = vi.fn(async () => "retry" as const);
+    const runTool = vi.fn(async () => ok("r"));
+    const r = await runAgentLoop(START, deps({ stream: s.stream, recover, runTool }));
+    expect(runTool).toHaveBeenCalledTimes(1);
+    expect(recover).not.toHaveBeenCalled();
+    expect(r.stalled).toBe(false);
+  });
+});
+
+describe("a turn that ends before the work does", () => {
+  it("asks again after an empty reply, without keeping the empty reply", async () => {
+    const s = scripted([[call("c1", "read")], [], [{ type: "delta", text: "It works." }]]);
+    const events: AgentEvent[] = [];
+    const r = await runAgentLoop(START, deps({ stream: s.stream, maxNudges: 2 }), (e) => events.push(e));
+    expect(r).toMatchObject({ content: "It works.", empty: false });
+    expect(events).toContainEqual({ type: "nudge", kind: "empty" });
+    expect(s.seen[2].at(-1)).toMatchObject({ role: "user", content: expect.stringContaining("was empty") });
+    expect(r.transcript.map((m) => m.role)).toEqual(["assistant", "tool"]);
+  });
+
+  it("reports an empty turn when asking again does not help", async () => {
+    const s = scripted([[{ type: "reasoning", text: "hmm" }]]);
+    const r = await runAgentLoop(START, deps({ stream: s.stream, maxNudges: 2 }));
+    expect(s.seen).toHaveLength(3);
+    expect(r).toMatchObject({ content: "", empty: true });
+  });
+
+  it("holds the model to a step it announced", async () => {
+    const s = scripted([
+      [{ type: "delta", text: "I'll now fix the bug." }],
+      [call("c1", "write")],
+      [{ type: "delta", text: "Fixed." }],
+    ]);
+    const r = await runAgentLoop(START, deps({ stream: s.stream, maxNudges: 1 }));
+    expect(r.toolCalls).toHaveLength(1);
+    expect(r.content).toBe("Fixed.");
+    // What it said is kept as preamble, in the order it happened.
+    expect(r.parts.map((p) => p.type)).toEqual(["text", "tool", "text"]);
+  });
+
+  it("takes every reply as final unless asked to nudge", async () => {
+    const s = scripted([[{ type: "delta", text: "Let me look at that." }]]);
+    const r = await runAgentLoop(START, deps({ stream: s.stream }));
+    expect(s.seen).toHaveLength(1);
+    expect(r.content).toBe("Let me look at that.");
+  });
+
+  it("lets the host refuse a finish, a bounded number of times", async () => {
+    const s = scripted([[{ type: "delta", text: "All done." }]]);
+    const beforeFinish = vi.fn(() => "Two checklist items are still open.");
+    const r = await runAgentLoop(START, deps({ stream: s.stream, beforeFinish }));
+    expect(beforeFinish).toHaveBeenCalledTimes(MAX_FINISH_BLOCKS);
+    expect(s.seen[1].at(-1)?.content).toBe("Two checklist items are still open.");
+    expect(r.content).toBe("All done.");
+  });
+});
+
+describe("going in circles", () => {
+  it("warns, refuses, then ends the run with a last chance to answer", async () => {
+    const rounds: WireEvent[][] = Array.from({ length: 8 }, (_, i) => [call(`c${i}`, "read", '{"p":1}')]);
+    const s = scripted([...rounds, [{ type: "delta", text: "I am stuck." }]]);
+    const runTool = vi.fn(async () => ok("same"));
+    const r = await runAgentLoop(START, deps({ stream: s.stream, runTool, maxRounds: 40 }));
+    expect(runTool).toHaveBeenCalledTimes(5);
+    expect(r.toolCalls[2].result).toContain("returned the same result 3 times");
+    expect(r.toolCalls[5].result).toContain("Not run");
+    expect(r).toMatchObject({ stopReason: "loop", content: "I am stuck." });
+  });
+
+  it("does not mind a repeated check while files are changing", async () => {
+    const rounds: WireEvent[][] = Array.from({ length: 6 }, (_, i) => [
+      call(`w${i}`, "write", `{"n":${i}}`),
+      call(`t${i}`, "read", '{"p":1}'),
+    ]);
+    const s = scripted([...rounds, [{ type: "delta", text: "ok" }]]);
+    const r = await runAgentLoop(START, deps({ stream: s.stream, maxRounds: 40, didChange: (n) => n === "write" }));
+    expect(r.stopReason).toBeUndefined();
+    expect(r.toolCalls.every((c) => c.result === "r")).toBe(true);
+  });
+});
+
+describe("long runs", () => {
+  it("replaces older rounds with a summary, and keeps the latest ones whole", async () => {
+    const rounds: WireEvent[][] = Array.from({ length: 9 }, (_, i) => [call(`c${i}`, "read", `{"p":${i}}`)]);
+    const s = scripted([...rounds, [{ type: "delta", text: "ok" }]]);
+    const compact = vi.fn(async (_m: LoopMessage[]) => "Read files 0 to 3. Next: the tests.");
+    const events: AgentEvent[] = [];
+    const r = await runAgentLoop(
+      START,
+      deps({ stream: s.stream, maxRounds: 40, runTool: async () => ok("x".repeat(1_000)), compact, compactAtChars: 8_000 }),
+      (e) => events.push(e),
+    );
+    expect(compact).toHaveBeenCalled();
+    const request = s.seen.find((m) => m.some((x) => x.content === "Read files 0 to 3. Next: the tests."))!;
+    expect(request.slice(0, 4).map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+    // Nothing is left answering a call that was summarised away.
+    const asked = new Set(request.flatMap((m) => m.tool_calls?.map((c) => c.id) ?? []));
+    expect(request.filter((m) => m.role === "tool").every((m) => asked.has(m.tool_call_id!))).toBe(true);
+    expect(events.some((e) => e.type === "compacted" && e.after < e.before)).toBe(true);
+    expect(r.content).toBe("ok");
+    expect(r.toolCalls).toHaveLength(9);
+  });
+
+  it("sends a round's thinking back with the calls it led to", async () => {
+    const s = scripted([[{ type: "reasoning", text: "plan: read" }, call("c1", "read")], [{ type: "delta", text: "ok" }]]);
+    await runAgentLoop(START, deps({ stream: s.stream }));
+    expect(s.seen[1].at(-2)).toMatchObject({ role: "assistant", reasoning_content: "plan: read" });
+  });
+
+  it("returns signatures to the model that made them, and to no other", async () => {
+    const rounds: WireEvent[][] = [
+      [
+        { type: "reasoning_details", details: [{ type: "reasoning.encrypted", data: "x" }] },
+        { ...call("c1", "read"), extra_content: { google: { thought_signature: "s" } } } as WireEvent,
+      ],
+      [{ type: "error", message: "gone", code: "route_dead" }],
+      [{ type: "delta", text: "ok" }],
+    ];
+    const s = scripted(rounds);
+    await runAgentLoop(START, deps({ stream: s.stream, recover: async () => "new_model" }));
+    const signed = s.seen[1].at(-2)!;
+    expect(signed.reasoning_details).toHaveLength(1);
+    expect(signed.tool_calls?.[0].extra_content).toEqual({ google: { thought_signature: "s" } });
+    const other = s.seen[2].at(-2)!;
+    expect(other.reasoning_details).toBeUndefined();
+    expect(other.tool_calls?.[0]).not.toHaveProperty("extra_content");
   });
 });

@@ -47,9 +47,12 @@ export const maxDuration = 300;
  *
  * Same mitigation-not-authentication caveat as `lib/compare/rate-limit.ts`:
  * `callerKey` reads a spoofable header and the bucket is per-instance.
+ *
+ * Sized for an agent, which makes one request per step: a quick model on a
+ * fifty-step task reached the previous limit of 40 partway through and failed.
  */
 const chatLimiter = new RateLimiter({
-  capacity: Number(process.env.ATLAS_CHAT_BURST ?? 40) || 40,
+  capacity: Number(process.env.ATLAS_CHAT_BURST ?? 150) || 150,
   windowMs: 5 * 60 * 1000,
 });
 
@@ -191,6 +194,8 @@ export async function POST(req: NextRequest) {
             send({ type: "tool_call_delta", id: ev.id, argsDelta: ev.argsDelta });
           else if (ev.type === "tool_call")
             send({ type: "tool_call", ...ev.call });
+          else if (ev.type === "reasoning_details")
+            send({ type: "reasoning_details", details: ev.details });
           else if (ev.type === "tool_protocol")
             send({ type: "tool_protocol", protocol: ev.protocol });
           else if (ev.type === "usage") send({ type: "usage", ...ev.usage });

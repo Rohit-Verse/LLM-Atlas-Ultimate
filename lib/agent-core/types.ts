@@ -54,6 +54,15 @@ export type AgentEvent =
   | { type: "text"; delta: string; content: string }
   /** The round's text was preamble to a tool call; the answer starts over. */
   | { type: "text_reset" }
+  /**
+   * The request failed and is being made again. What it had streamed is void:
+   * the round's text goes back to `content`, and calls it announced are gone.
+   */
+  | { type: "text_rewind"; content: string }
+  /** The model ended its turn with work left, and was told so. See `replies.ts`. */
+  | { type: "nudge"; kind: "empty" | "reasoning_only" | "announced" | "unfinished" }
+  /** Older rounds were replaced by a summary, to stay inside the model's window. */
+  | { type: "compacted"; before: number; after: number }
   | { type: "thinking"; delta: string }
   | { type: "image"; url: string; mime?: string }
   | { type: "tool_writing"; id: string; name: string; args: string }

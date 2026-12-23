@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { parseIntactJson, parseLooseJson, repairToolArguments } from "./loose-json";
 import {
   createTextToolParser,
-  parseLooseJson,
   renderToolPrompt,
-  repairToolArguments,
   toTextTranscript,
   type TextMessage,
   type TextToolDef,
@@ -20,15 +19,14 @@ const TOOLS: TextToolDef[] = [
   },
   { type: "function", function: { name: "web_search" } },
 ];
-const NAMES = TOOLS.map((t) => t.function.name);
 
 let n = 0;
 const ids = () => `id${++n}`;
-const parser = (leadingJson = false) => createTextToolParser({ toolNames: NAMES, leadingJson, newId: ids });
+const parser = (tools = TOOLS) => createTextToolParser({ tools, newId: ids });
 
 /** Feed a reply one character at a time — the worst case for tag detection. */
-function drip(text: string, leadingJson = false) {
-  const p = parser(leadingJson);
+function drip(text: string, tools = TOOLS) {
+  const p = parser(tools);
   let out = "";
   const calls = [];
   for (const ch of text) {
@@ -230,40 +228,42 @@ describe("createTextToolParser", () => {
     expect(drip(src)).toEqual({ text: src, calls: [] });
   });
 
-  describe("leadingJson", () => {
+  describe("a reply that is nothing but JSON", () => {
     it("accepts a reply that is only a call object", () => {
-      const r = drip('{"name":"read_file","arguments":{"path":"a"}}', true);
+      const r = drip('{"name":"read_file","arguments":{"path":"a"}}');
       expect(r.text).toBe("");
       expect(r.calls).toHaveLength(1);
     });
 
     it("accepts a fenced call and an array of calls", () => {
-      const fenced = drip('```json\n{"name":"web_search","arguments":{"q":"x"}}\n```', true);
+      const fenced = drip('```json\n{"name":"web_search","arguments":{"q":"x"}}\n```');
       expect(fenced.calls.map((c) => c.name)).toEqual(["web_search"]);
-      const many = drip('[{"name":"read_file","arguments":{"path":"a"}},{"name":"read_file","arguments":{"path":"b"}}]', true);
+      const many = drip('[{"name":"read_file","arguments":{"path":"a"}},{"name":"read_file","arguments":{"path":"b"}}]');
       expect(many.calls).toHaveLength(2);
     });
 
     it("gives back JSON that is an answer, not a call", () => {
       const src = '{"total": 3, "items": ["a"]}';
-      expect(drip(src, true)).toEqual({ text: src, calls: [] });
+      expect(drip(src)).toEqual({ text: src, calls: [] });
     });
 
     it("does not delay an ordinary answer", () => {
-      const p = parser(true);
+      const p = parser();
       expect(p.push("Sure").text).toBe("Sure");
     });
 
-    it("is off by default, so bare JSON is never swallowed in native mode", () => {
-      const src = '{"name":"read_file","arguments":{"path":"a"}}';
-      expect(drip(src)).toEqual({ text: src, calls: [] });
+    it("streams JSON that cannot be a call as soon as its first key shows it", () => {
+      const p = parser();
+      expect(p.push('{"na').text).toBe("");
+      expect(p.push('me": "Ada", "role": ').text).toBe('{"name": "Ada", "role": ');
+      expect(parser().push('{"total": 3').text).toBe('{"total": 3');
     });
   });
 });
 
 // Observed live from a Nemotron route on 2026-11-13, verbatim in shape.
 describe("the <function=…><parameter=…> dialect", () => {
-  const p = () => createTextToolParser({ toolNames: ["atlas_catalog", "read_file"], newId: ids });
+  const p = () => createTextToolParser({ tools: [{ type: "function", function: { name: "atlas_catalog" } }, TOOLS[0]], newId: ids });
   const all = (text: string) => {
     const x = p();
     const a = x.push(text);
@@ -308,5 +308,125 @@ describe("the <function=…><parameter=…> dialect", () => {
   it("still refuses a function nobody offered", () => {
     const src = "<function=rm_rf><parameter=path>/</parameter></function>";
     expect(all(src)).toEqual({ text: src, calls: [] });
+  });
+});
+
+describe("text arguments", () => {
+  const WRITE: TextToolDef = {
+    type: "function",
+    function: {
+      name: "write_file",
+      parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" }, n: { type: "number" } } },
+    },
+  };
+  const read = (s: string, extra: Partial<Parameters<typeof createTextToolParser>[0]> = {}) => {
+    const p = createTextToolParser({ tools: [WRITE], newId: ids, ...extra });
+    const a = p.push(s);
+    const b = p.flush();
+    return { text: a.text + b.text, calls: [...a.calls, ...b.calls], opening: a.opening };
+  };
+  const args = (r: { calls: { arguments: string }[] }) => JSON.parse(r.calls[0].arguments);
+
+  it("keeps a file's own indentation, and does not read JSON files as objects", () => {
+    const r = read(
+      '<tool_call>\n<function=write_file>\n<parameter=path>\npackage.json\n</parameter>\n<parameter=content>\n  {"a": 1,\n   "b": 2}\n</parameter>\n<parameter=n>\n5\n</parameter>\n</function>\n</tool_call>',
+    );
+    expect(args(r)).toEqual({ path: "package.json", content: '  {"a": 1,\n   "b": 2}', n: 5 });
+  });
+
+  it("repairs raw newlines in JSON instead of showing the markup", () => {
+    const r = read('<tool_call>{"name":"write_file","arguments":{"path":"a","content":"x\ny"}}</tool_call>');
+    expect(args(r).content).toBe("x\ny");
+  });
+
+  it("passes on what it cannot read, so the model is told rather than the turn ending", () => {
+    const r = read('<tool_call>{"name":"write_file","arguments":{"path":"a","content":"<a class="b">"}}</tool_call>');
+    expect(r.text).toBe("");
+    expect(r.calls[0].name).toBe("write_file");
+    expect(() => JSON.parse(r.calls[0].arguments)).toThrow();
+  });
+
+  it("never completes a file the reply was cut off inside", () => {
+    for (const cut of [
+      '<tool_call>{"name":"write_file","arguments":{"path":"a","content":"half',
+      "<tool_call><function=write_file><parameter=path>a</parameter><parameter=content>half",
+      '<minimax:tool_call><invoke name="write_file"><parameter name="path">a</parameter><parameter name="content">half',
+    ]) {
+      const r = read(cut);
+      expect(r.calls).toHaveLength(1);
+      expect(() => JSON.parse(r.calls[0].arguments)).toThrow();
+    }
+  });
+
+  it("adds a closing bracket the model forgot, once its text was complete", () => {
+    const r = read('<tool_call>{"name":"write_file","arguments":{"path":"a","content":"x"}</tool_call>');
+    expect(args(r)).toEqual({ path: "a", content: "x" });
+  });
+
+  it("names the tool as soon as its block opens", () => {
+    const p = createTextToolParser({ tools: [WRITE], newId: ids });
+    expect(p.push('<tool_call>{"name": "write_').opening).toBeUndefined();
+    expect(p.push('file", "arguments": {"path"').opening).toBe("write_file");
+    expect(p.push(': "a"').opening).toBeUndefined();
+  });
+
+  it("lets a caller resolve names, or take any name in the protocol it asked for", () => {
+    const src = '<tool_call>{"name":"Write","arguments":{"path":"a"}}</tool_call>';
+    expect(read(src).text).toBe(src);
+    expect(read(src, { resolveName: (n) => (n === "Write" ? "write_file" : null) }).calls[0].name).toBe("Write");
+    expect(read(src, { anyName: true }).calls[0].name).toBe("Write");
+  });
+});
+
+// What each family writes when its host has no parser for it.
+describe("native formats that reach us as text", () => {
+  const cases: [string, string][] = [
+    ["GLM", "<tool_call>read_file\n<arg_key>path</arg_key>\n<arg_value>a.ts</arg_value>\n</tool_call>"],
+    ["MiniMax", '<minimax:tool_call>\n<invoke name="read_file">\n<parameter name="path">a.ts</parameter>\n</invoke>\n</minimax:tool_call>'],
+    ["Claude", '<function_calls>\n<invoke name="read_file">\n<parameter name="path">a.ts</parameter>\n</invoke>\n</function_calls>'],
+    ["a bare invoke", '<invoke name="read_file"><parameter name="path">a.ts</parameter></invoke>'],
+    [
+      "DeepSeek V3.2",
+      '<｜DSML｜function_calls>\n<｜DSML｜invoke name="read_file">\n<｜DSML｜parameter name="path" string="true">a.ts</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>',
+    ],
+    [
+      "DeepSeek V3",
+      "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>read_file\n```json\n{\"path\":\"a.ts\"}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+    ],
+    [
+      "DeepSeek V3.1",
+      '<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>read_file<｜tool▁sep｜>{"path":"a.ts"}<｜tool▁call▁end｜><｜tool▁calls▁end｜>',
+    ],
+    [
+      "Kimi",
+      '<|tool_calls_section_begin|><|tool_call_begin|>functions.read_file:0<|tool_call_argument_begin|>{"path":"a.ts"}<|tool_call_end|><|tool_calls_section_end|>',
+    ],
+    ["Mistral", '[TOOL_CALLS][{"name": "read_file", "arguments": {"path": "a.ts"}}]'],
+    ["newer Mistral", '[TOOL_CALLS]read_file[ARGS]{"path": "a.ts"}'],
+    ["Llama", '<|python_tag|>{"name": "read_file", "parameters": {"path": "a.ts"}}<|eom_id|>'],
+  ];
+  it.each(cases)("%s", (_family, src) => {
+    const r = drip(`On it. ${src}`);
+    expect(r.text.trim()).toBe("On it.");
+    expect(r.calls.map((c) => [c.name, JSON.parse(c.arguments)])).toEqual([["read_file", { path: "a.ts" }]]);
+  });
+
+  it("reads several calls from one block", () => {
+    const one = (p: string) => `<invoke name="read_file"><parameter name="path">${p}</parameter></invoke>`;
+    const r = drip(`<function_calls>${one("a")}${one("b")}</function_calls>`);
+    expect(r.calls.map((c) => c.arguments)).toEqual(['{"path":"a"}', '{"path":"b"}']);
+  });
+
+  it("leaves an explanation of the format alone", () => {
+    const src = 'Write <function_calls><invoke name="your_tool"></invoke></function_calls> to call a tool.';
+    expect(drip(src)).toEqual({ text: src, calls: [] });
+  });
+});
+
+describe("parseIntactJson", () => {
+  it("adds brackets only after complete text, and nothing at all to an unfinished value", () => {
+    expect(parseIntactJson('{"a":{"b":"c"}')).toEqual({ a: { b: "c" } });
+    expect(parseIntactJson('{"a":"b')).toBeUndefined();
+    expect(parseIntactJson('{"a":{"b":"c"}', false)).toBeUndefined();
   });
 });

@@ -18,10 +18,14 @@ import {
 } from "./protocol";
 import { rejectsTools } from "@/lib/chat/tool-support";
 import { AUTO_FREE_MODEL_ID, agentGradeFreeModels } from "@/lib/catalog/agent-tier";
+import { resolveToolName } from "@/lib/agent-core/call-repair";
+import { adaptRequest, quirksFor, rememberQuirks, type RouteQuirks } from "./adapt";
+import { createThinkSplitter, mergeReasoningDetails, replayReasoning } from "./reasoning";
 import {
   createTextToolParser,
   newToolCallId,
   toTextTranscript,
+  type ParsedChunk,
 } from "@/lib/agent-core/protocol/text-tools";
 import { dropExhausted, recordSpend as recordLaneSpend } from "@/lib/quota";
 
@@ -40,6 +44,10 @@ export interface ChatMessage {
   tool_call_id?: string;
   /** Optional name (tool messages / named function results). */
   name?: string;
+  /** What the model thought before this message. Sent only where it is wanted; see `./reasoning`. */
+  reasoning_content?: string;
+  /** The same as signed blocks, for hosts that check them. Only valid for the model that wrote them. */
+  reasoning_details?: unknown[];
 }
 
 /** An OpenAI-compatible tool (function) definition offered to the model. */
@@ -57,6 +65,8 @@ export interface ToolCallRequest {
   id: string;
   type: "function";
   function: { name: string; arguments: string };
+  /** Google's signature for the call, returned with it. */
+  extra_content?: unknown;
 }
 
 /** A normalized tool call surfaced from the stream. */
@@ -65,6 +75,8 @@ export interface ToolCall {
   name: string;
   /** Raw JSON argument string (may be empty until fully streamed). */
   arguments: string;
+  /** Provider data that must come back with the call. */
+  extra_content?: unknown;
 }
 
 /** Token accounting normalized across providers. */
@@ -103,6 +115,8 @@ export type RouterEvent =
   /** A fragment of a started call's argument JSON. */
   | { type: "tool_call_delta"; id: string; argsDelta: string }
   | { type: "tool_call"; call: ToolCall }
+  /** The turn's reasoning as signed blocks, once, before `done`. To be sent back unchanged. */
+  | { type: "reasoning_details"; details: unknown[] }
   | { type: "usage"; usage: Usage }
   | { type: "done"; finishReason?: string }
   /** The provider that actually served the request — may differ from the
@@ -557,23 +571,9 @@ const UNSUPPORTED_PARAMS: Partial<Record<ProviderId, readonly string[]>> = {
 };
 
 /**
- * Whether a 422/400 is the provider objecting to `stream_options` specifically.
- *
- * Not every OpenAI-compatible endpoint accepts it. NVIDIA NIM is inconsistent
- * *per model*: `openai/gpt-oss-120b` is fine, while `google/gemma-2-2b-it`
- * answers `422 body -> stream_options Extra inputs are not permitted`. Since it
- * only carries token accounting, retrying without it turns a hard failure into a
- * working model that reports no usage.
- */
-function rejectsStreamOptions(status: number, body: string): boolean {
-  return (status === 422 || status === 400) && /stream_options/i.test(body);
-}
-
-/**
  * `rejectsTools` — whether a 400/422 is the provider objecting to `tools` — is
- * the exact counterpart of `rejectsStreamOptions` above, with the same remedy:
- * re-queue the route with the offending field removed rather than burning it. It
- * lives in `lib/chat/tool-support.ts` because the client needs the same verdict
+ * the counterpart of `adaptRequest` in `./adapt`, with the same remedy: re-queue
+ * the route with the offending field removed rather than burning it. It lives in `lib/chat/tool-support.ts` because the client needs the same verdict
  * to decide whether to keep offering tools, and one matcher cannot drift from
  * itself. That module is where it is tested against real provider bodies.
  */
@@ -582,19 +582,22 @@ function rejectsStreamOptions(status: number, body: string): boolean {
 function buildBody(
   route: ModelRoute,
   p: StreamParams,
-  omitStreamOptions = false,
+  quirks: RouteQuirks,
   omitTools = false,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: route.model,
-    messages: p.messages,
+    messages: replayReasoning(p.messages, route.provider, quirks.reasoning),
     temperature: p.temperature ?? 0.7,
     stream: true,
-    ...(omitStreamOptions ? {} : { stream_options: { include_usage: true } }),
+    // Only carries token accounting. NVIDIA NIM takes it for some models and
+    // answers 422 for others, which is what `quirks` is for.
+    stream_options: { include_usage: true },
   };
   if (p.topP !== undefined) body.top_p = p.topP;
   if (p.topK !== undefined) body.top_k = p.topK;
-  if (p.maxTokens) body.max_tokens = p.maxTokens;
+  const maxTokens = quirks.maxTokens ?? p.maxTokens;
+  if (maxTokens) body[quirks.completionTokens ? "max_completion_tokens" : "max_tokens"] = maxTokens;
   if (p.stop && p.stop.length) body.stop = p.stop;
   if (p.seed !== undefined) body.seed = p.seed;
   if (p.frequencyPenalty !== undefined) body.frequency_penalty = p.frequencyPenalty;
@@ -606,6 +609,7 @@ function buildBody(
     if (p.toolChoice) body.tool_choice = p.toolChoice;
   }
   for (const key of UNSUPPORTED_PARAMS[route.provider] ?? []) delete body[key];
+  for (const key of quirks.omit) delete body[key];
   return body;
 }
 
@@ -948,7 +952,8 @@ export async function* streamChatEvents(
   }
   interface QueueItem {
     cand: ResolvedRoute;
-    omitStreamOptions: boolean;
+    /** What this route is known, or has just turned out, not to accept. */
+    quirks: RouteQuirks;
     omitTools: boolean;
     /** Send tools through the prompt. Implies `omitTools`. */
     textTools?: boolean;
@@ -974,12 +979,12 @@ export async function* streamChatEvents(
   let billedCompletion = 0;
 
   // A work queue rather than a plain loop, so one candidate can be re-queued with
-  // a reduced body (see `rejectsStreamOptions`) without duplicating the attempt
+  // a reduced body (see `./adapt`) without duplicating the attempt
   // machinery or letting a compatibility quirk consume a whole route.
   const startInText = !!params.tools?.length && params.toolProtocol === "text";
   const queue: QueueItem[] = candidates.map((cand) => ({
     cand,
-    omitStreamOptions: false,
+    quirks: quirksFor(cand.route),
     omitTools: startInText,
     textTools: startInText,
   }));
@@ -993,7 +998,7 @@ export async function* streamChatEvents(
    * to look elsewhere, so nothing is parked.
    */
   const attemptOne = async (item: QueueItem, patient: boolean): Promise<Outcome> => {
-    const { cand, omitStreamOptions, omitTools } = item;
+    const { cand, quirks, omitTools } = item;
     const textTools = !!item.textTools;
     // In text mode the transcript itself has to change: a route that will not
     // take `tools` will not take `tool_calls` or `role: "tool"` messages either.
@@ -1018,16 +1023,18 @@ export async function* streamChatEvents(
     params.signal?.addEventListener("abort", onCallerAbort, { once: true });
     const release = () => params.signal?.removeEventListener("abort", onCallerAbort);
 
+    const body =
+      cand.runtime.protocol === "anthropic"
+        ? buildAnthropicBody(cand.route, { ...attemptParams, maxTokens: quirks.maxTokens ?? params.maxTokens }, omitTools)
+        : buildBody(cand.route, attemptParams, quirks, omitTools);
+    if (cand.runtime.protocol === "anthropic") for (const key of quirks.omit) delete body[key];
+
     // Settled into a value rather than left to reject, so `raceDeadline` can
     // report "still waiting" without also having to catch.
     const fetching = fetch(endpointFor(cand.runtime.protocol, cand.runtime.baseUrl), {
       method: "POST",
       headers: cand.runtime.headers,
-      body: JSON.stringify(
-        cand.runtime.protocol === "anthropic"
-          ? buildAnthropicBody(cand.route, attemptParams, omitTools)
-          : buildBody(cand.route, attemptParams, omitStreamOptions, omitTools),
-      ),
+      body: JSON.stringify(body),
       signal: ac.signal,
     }).then(
       (res) => ({ res }) as const,
@@ -1054,6 +1061,7 @@ export async function* streamChatEvents(
         record({ status: res.status, detail: "empty stream" });
         return { kind: "failed" };
       }
+      rememberQuirks(cand.route, quirks);
       return {
         kind: "committed",
         value: {
@@ -1086,23 +1094,23 @@ export async function* streamChatEvents(
       if (!res.ok || !res.body) {
         const text = await res.text().catch(() => "");
         release();
-        // Retry this same route once without `stream_options` before giving up on
-        // it — the model works, the provider just will not accept that one field.
-        if (!omitStreamOptions && rejectsStreamOptions(res.status, text)) {
-          return { kind: "requeue", item: { cand, omitStreamOptions: true, omitTools, textTools } };
-        }
-        // Same remedy for `tools`. Without it, a route that rejects tool calling
-        // is spent rather than downgraded — and since most NIM-only models have
-        // exactly one route, the queue empties and the whole turn fails with
-        // `all_routes_failed` instead of answering. The retry costs one round trip
-        // on a request that streamed nothing and is not billed.
+        // Retry this same route without `tools` before giving up on it. Without
+        // this, a route that rejects tool calling is spent rather than
+        // downgraded — and since most NIM-only models have exactly one route, the
+        // queue empties and the whole turn fails with `all_routes_failed` instead
+        // of answering. The retry costs one round trip on a request that streamed
+        // nothing and is not billed.
         if (!omitTools && params.tools?.length && rejectsTools(res.status, text)) {
           // In `auto` the tools are kept and moved into the prompt instead.
           return {
             kind: "requeue",
-            item: { cand, omitStreamOptions, omitTools: true, textTools: params.toolProtocol === "auto" },
+            item: { cand, quirks, omitTools: true, textTools: params.toolProtocol === "auto" },
           };
         }
+        // Same remedy for any other single field. Each retry gives up something
+        // it had, so this cannot go on for long.
+        const adapted = adaptRequest(res.status, text, body, quirks);
+        if (adapted) return { kind: "requeue", item: { ...item, quirks: adapted } };
         record({ status: res.status, detail: scrubSecrets(text).slice(0, 200) });
         return { kind: "failed" };
       }
@@ -1272,9 +1280,11 @@ export async function* streamChatEvents(
       name: string;
       args: string;
       started: boolean;
-      /** Complete on arrival (parsed out of text), so nothing more will stream. */
+      /** Parsed out of text, so its arguments arrive all at once at the end. */
       whole?: boolean;
+      extra?: unknown;
     }
+    const offeredNames = (params.tools ?? []).map((t) => t.function.name);
     const slots: ToolSlot[] = [];
     const slotByIndex = new Map<number, ToolSlot>();
     /** Anything the caller could actually show or act on. */
@@ -1312,37 +1322,75 @@ export async function* streamChatEvents(
     const textParser =
       params.tools?.length && !c.toolsDropped
         ? createTextToolParser({
-            toolNames: params.tools.map((t) => t.function.name),
-            leadingJson: c.textTools,
+            tools: params.tools,
+            resolveName: (n) => resolveToolName(n, offeredNames),
+            anyName: c.textTools,
           })
         : null;
     let textCalls = 0;
+    /** Announced from the opening of a block in the text, before its arguments are known. */
+    let opened: ToolSlot | null = null;
+    const discardOpened = () => {
+      if (opened) slots.splice(slots.indexOf(opened), 1);
+      opened = null;
+    };
 
-    const takeParsed = function* (chunk: {
-      text: string;
-      calls: { id: string; name: string; arguments: string }[];
-    }): Generator<RouterEvent> {
+    const takeParsed = function* (chunk: ParsedChunk): Generator<RouterEvent> {
       if (chunk.text) {
         answered = true;
         yield { type: "token", text: chunk.text };
       }
       for (const call of chunk.calls) {
-        const slot = openSlot("");
-        slot.id = call.id;
+        // The block announced earlier is always the first to complete.
+        const announced = opened as ToolSlot | null;
+        const slot = announced?.name === call.name ? announced : openSlot("");
+        if (slot === announced) opened = null;
         slot.name = call.name;
         slot.args = call.arguments;
         slot.whole = true;
         textCalls++;
         yield* startSlot(slot);
       }
+      // It turned out to be text after all.
+      if (chunk.text || chunk.calls.length) discardOpened();
+      if (chunk.opening) {
+        const slot = openSlot("");
+        slot.name = chunk.opening;
+        slot.whole = true;
+        opened = slot;
+        yield* startSlot(slot);
+      }
     };
 
+    const thinking = createThinkSplitter();
+    const takeContent = function* (part: { text: string; reasoning: string }): Generator<RouterEvent> {
+      if (part.reasoning) {
+        answered = true;
+        yield { type: "reasoning", text: part.reasoning };
+      }
+      if (!part.text) return;
+      if (textParser) {
+        yield* takeParsed(textParser.push(part.text));
+      } else {
+        answered = true;
+        yield { type: "token", text: part.text };
+      }
+    };
+
+    const reasoningDetails: Record<string, unknown>[] = [];
+
     const flushTools = function* (): Generator<RouterEvent> {
+      yield* takeContent(thinking.flush());
       if (textParser) yield* takeParsed(textParser.flush());
+      discardOpened();
+      if (reasoningDetails.length) yield { type: "reasoning_details", details: reasoningDetails };
       for (const t of slots) {
         if (t.name || t.args) {
           answered = true;
-          yield { type: "tool_call", call: { id: t.id, name: t.name, arguments: t.args } };
+          yield {
+            type: "tool_call",
+            call: { id: t.id, name: t.name, arguments: t.args, ...(t.extra !== undefined ? { extra_content: t.extra } : {}) },
+          };
         }
       }
       // A turn that ended by calling tools should say so, whichever way the
@@ -1431,14 +1479,8 @@ export async function* streamChatEvents(
             // a token would put "[object Object]" in the transcript.
             const content: unknown = delta.content;
             const reasoning: string | undefined = delta.reasoning_content ?? delta.reasoning;
-            if (typeof content === "string" && content) {
-              if (textParser) {
-                yield* takeParsed(textParser.push(content));
-              } else {
-                answered = true;
-                yield { type: "token", text: content };
-              }
-            }
+            if (typeof content === "string" && content) yield* takeContent(thinking.push(content));
+            if (Array.isArray(delta.reasoning_details)) mergeReasoningDetails(reasoningDetails, delta.reasoning_details);
             if (reasoning) {
               answered = true;
               yield { type: "reasoning", text: reasoning };
@@ -1481,6 +1523,7 @@ export async function* streamChatEvents(
                   if (!slot.started) slot.id = tc.id;
                 }
                 if (tc.function?.name && !slot.name) slot.name = tc.function.name;
+                if (tc.extra_content !== undefined) slot.extra = tc.extra_content;
                 const fragment: string = tc.function?.arguments ?? "";
                 if (fragment) slot.args += fragment;
                 if (!slot.started) yield* startSlot(slot);

@@ -14,6 +14,8 @@
  * Pure: no fetch, no catalog, no React. Applied by `lib/router/index.ts`.
  */
 
+import { isPlainObject, parseIntactJson, repairEscapes, repairToolArguments, tryJson } from "./loose-json";
+
 /** Structural twin of the router's `ToolDef`, kept local so this stays dependency-free. */
 export interface TextToolDef {
   type: "function";
@@ -32,7 +34,11 @@ export interface TextMessage {
 export interface ParsedToolCall {
   id: string;
   name: string;
-  /** Always a valid JSON object string. */
+  /**
+   * A JSON object, except when the model's could not be read without guessing:
+   * then it is the text as written, for the caller to refuse and explain. A
+   * file cut off halfway must never look like a complete call.
+   */
   arguments: string;
 }
 
@@ -40,6 +46,8 @@ export interface ParsedChunk {
   /** Text safe to show now. */
   text: string;
   calls: ParsedToolCall[];
+  /** A block has opened that calls this tool. Said once, before the call itself. */
+  opening?: string;
 }
 
 const OPEN = "<tool_call>";
@@ -75,8 +83,18 @@ export function renderToolPrompt(tools: readonly TextToolDef[]): string {
     '{"name": "<tool name>", "arguments": {<arguments as JSON>}}',
     CLOSE,
     "",
+    "When an argument is long or has several lines, such as a file's contents or code, use this form instead. Write the text exactly as it should be, with no escaping:",
+    "",
+    OPEN,
+    `${FN_OPEN}<tool name>>`,
+    "<parameter=<name>>",
+    "the text, as it is",
+    "</parameter>",
+    FN_CLOSE,
+    CLOSE,
+    "",
     "Rules:",
-    "- The block must contain one JSON object with `name` and `arguments`, and nothing else.",
+    "- A block holds one call and nothing else.",
     "- You may write several blocks in a row to call several tools.",
     "- After your tool calls, stop writing. The results come back to you in <tool_response> blocks.",
     "- Never write a <tool_response> block yourself, and never invent a result.",
@@ -98,6 +116,20 @@ function textOf(content: unknown): string {
       .join("");
   }
   return String(content);
+}
+
+/**
+ * A past call as the model is asked to write it: parameter tags when an argument
+ * has several lines, JSON otherwise. Its own history is the strongest example
+ * it gets of which form to use.
+ */
+function renderCall(name: string, args: Record<string, unknown>): string {
+  const long = Object.values(args).some((v) => typeof v === "string" && v.includes("\n"));
+  if (!long) return `${OPEN}\n${JSON.stringify({ name, arguments: args })}\n${CLOSE}`;
+  const params = Object.entries(args).map(
+    ([k, v]) => `<parameter=${k}>\n${typeof v === "string" ? v : JSON.stringify(v)}\n</parameter>`,
+  );
+  return [OPEN, `${FN_OPEN}${name}>`, ...params, FN_CLOSE, CLOSE].join("\n");
 }
 
 /**
@@ -128,8 +160,7 @@ export function toTextTranscript<M extends TextMessage>(
     if (m.role === "assistant" && m.tool_calls?.length) {
       const blocks = m.tool_calls.map((c) => {
         names.set(c.id, c.function.name);
-        const args = safeArgs(c.function.arguments);
-        return `${OPEN}\n${JSON.stringify({ name: c.function.name, arguments: JSON.parse(args) })}\n${CLOSE}`;
+        return renderCall(c.function.name, JSON.parse(repairToolArguments(c.function.arguments).arguments));
       });
       const text = textOf(m.content);
       const { tool_calls: _calls, ...rest } = m;
@@ -156,181 +187,229 @@ export function toTextTranscript<M extends TextMessage>(
   return out;
 }
 
-// ── Argument repair ─────────────────────────────────────────────────────────
+// ── Reading calls back out ──────────────────────────────────────────────────
 
-/** The first balanced `{…}` in `s`, respecting strings. Unbalanced input returns to the end. */
-function firstObject(s: string): string | null {
-  const start = s.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0;
-  let inStr = false;
-  let esc = false;
-  for (let i = start; i < s.length; i++) {
-    const ch = s[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (ch === "\\") esc = true;
-      else if (ch === '"') inStr = false;
-      continue;
-    }
-    if (ch === '"') inStr = true;
-    else if (ch === "{" || ch === "[") depth++;
-    else if (ch === "}" || ch === "]") {
-      depth--;
-      if (depth === 0) return s.slice(start, i + 1);
-    }
-  }
-  return s.slice(start);
+/** A call as found, before its name and arguments are checked. */
+interface FoundCall {
+  name: string;
+  /** An object, or the text itself when it could not be read as one. */
+  arguments: unknown;
 }
 
-/** Close whatever a truncated JSON value left open. */
-function closeOpen(s: string): string {
-  const stack: string[] = [];
-  let inStr = false;
-  let esc = false;
-  for (const ch of s) {
-    if (inStr) {
-      if (esc) esc = false;
-      else if (ch === "\\") esc = true;
-      else if (ch === '"') inStr = false;
-      continue;
-    }
-    if (ch === '"') inStr = true;
-    else if (ch === "{") stack.push("}");
-    else if (ch === "[") stack.push("]");
-    else if (ch === "}" || ch === "]") stack.pop();
-  }
-  let out = s;
-  if (inStr) out += '"';
-  out = out.replace(/[,:]\s*$/, (m) => (m.trim() === ":" ? ": null" : ""));
-  while (stack.length) out += stack.pop();
-  return out;
+/** What a tool's schema says one of its parameters is. */
+type ParamType = (tool: string, param: string) => string | undefined;
+
+interface ReadContext {
+  /** The block was closed. When false the reply ended inside it. */
+  finished: boolean;
+  paramType: ParamType;
 }
 
 /**
- * Parse JSON a model wrote, tolerating the mistakes open models actually make:
- * a code fence around it, prose before or after, trailing commas, and a value
- * cut off before its closing brackets.
+ * One way of writing calls into an answer.
+ *
+ * The first is what `renderToolPrompt` asks for. The rest are the native
+ * formats of open model families, which reach us as plain text whenever the
+ * host serving the model has no parser for it. A turn that ends in raw markup
+ * is one of the commonest ways an open model "does nothing".
  */
-export function parseLooseJson(raw: string): unknown | undefined {
-  const attempt = (s: string): unknown | undefined => {
-    try {
-      return JSON.parse(s);
-    } catch {
-      return undefined;
-    }
-  };
-  const trimmed = raw.trim().replace(/^```(?:json|JSON)?\s*/, "").replace(/```\s*$/, "").trim();
-  const direct = attempt(trimmed);
-  if (direct !== undefined) return direct;
-  const obj = trimmed.startsWith("[") ? trimmed : firstObject(trimmed);
-  if (!obj) return undefined;
-  const noTrailing = obj.replace(/,\s*([}\]])/g, "$1");
-  return attempt(obj) ?? attempt(noTrailing) ?? attempt(closeOpen(noTrailing));
+interface Envelope {
+  open: string;
+  close: readonly string[];
+  /** Part of the body that the opening tag swallowed. */
+  lead?: string;
+  read(body: string, ctx: ReadContext): FoundCall[] | null;
 }
 
-/** Tool arguments as a JSON object string, repaired where possible; `{}` when hopeless. */
-export function repairToolArguments(raw: string | undefined): { arguments: string; repaired: boolean; ok: boolean } {
-  const s = (raw ?? "").trim();
-  if (!s) return { arguments: "{}", repaired: false, ok: true };
-  try {
-    const v = JSON.parse(s);
-    if (v && typeof v === "object" && !Array.isArray(v)) return { arguments: s, repaired: false, ok: true };
-    // A string holding JSON: some models double-encode.
-    if (typeof v === "string") {
-      const inner = parseLooseJson(v);
-      if (inner && typeof inner === "object" && !Array.isArray(inner)) {
-        return { arguments: JSON.stringify(inner), repaired: true, ok: true };
-      }
+/**
+ * Parameter tags: `<parameter=key>`, `<parameter name="key">` or
+ * `<arg_key>key</arg_key><arg_value>`. The value is taken as it was written
+ * when the schema says it is text, because it is often code: trimming it would
+ * lose the indentation an edit has to match, and reading `{"a":1}` as an object
+ * would rewrite a JSON file. Null when a value was cut off.
+ */
+function readParameters(inner: string, tool: string, ctx: ReadContext): Record<string, unknown> | null {
+  const out: Record<string, unknown> = {};
+  const re =
+    /<parameter(?:=|\s+name=)["']?([^"'>\s]+)["']?[^>]*>([\s\S]*?)(<\/parameter>|(?=<parameter[=\s])|$)|<arg_key>\s*([\s\S]*?)\s*<\/arg_key>\s*<arg_value>([\s\S]*?)(<\/arg_value>|(?=<arg_key>)|$)/g;
+  for (let m = re.exec(inner); m; m = re.exec(inner)) {
+    const key = m[1] ?? m[4];
+    const raw = m[2] ?? m[5] ?? "";
+    // The reply ended inside this value.
+    if (!(m[3] ?? m[6]) && re.lastIndex >= inner.length && !ctx.finished) return null;
+    const type = ctx.paramType(tool, key);
+    const text = raw.includes("\n") ? raw.replace(/^[ \t]*\r?\n/, "").replace(/\r?\n[ \t]*$/, "") : raw.trim();
+    let value: unknown = text;
+    if (type !== "string" && /^\s*(-?\d|true\s*$|false\s*$|null\s*$|[{["])/.test(text)) {
+      value = tryJson(text.trim()) ?? text;
     }
-    return { arguments: "{}", repaired: true, ok: false };
-  } catch {
-    const v = parseLooseJson(s);
-    if (v && typeof v === "object" && !Array.isArray(v)) {
-      return { arguments: JSON.stringify(v), repaired: true, ok: true };
-    }
-    return { arguments: "{}", repaired: true, ok: false };
+    out[key] = value;
+    if (m[0] === "") re.lastIndex++;
   }
+  return out;
 }
 
-function safeArgs(raw: string | undefined): string {
-  return repairToolArguments(raw).arguments;
+const HAS_PARAMETERS = /<parameter[=\s]|<arg_key>/;
+
+/** Arguments after a name: JSON, parameter tags, or nothing. */
+function readArguments(inner: string, tool: string, ctx: ReadContext): unknown {
+  const body = inner.trim();
+  if (!body) return ctx.finished ? {} : body;
+  if (HAS_PARAMETERS.test(body)) return readParameters(inner, tool, ctx) ?? inner;
+  return parseIntactJson(body, ctx.finished) ?? body;
 }
 
-// ── Reading calls back out ──────────────────────────────────────────────────
+/** `NAME>…`: what follows `<function=`. */
+function readFunction(body: string, ctx: ReadContext): FoundCall | null {
+  const gt = body.indexOf(">");
+  const name = (gt >= 0 ? body.slice(0, gt) : body).trim().replace(/^["']|["']$/g, "");
+  if (!name || /\s/.test(name)) return null;
+  return { name, arguments: readArguments(gt >= 0 ? body.slice(gt + 1) : "", name, ctx) };
+}
 
-function toCalls(value: unknown, offered: ReadonlySet<string>, newId: () => string): ParsedToolCall[] | null {
+/** Split `body` at each `open`, each piece ending at `close` where there is one. */
+function pieces(body: string, open: string, close: string): { text: string; closed: boolean }[] {
+  return body
+    .split(open)
+    .slice(1)
+    .map((p) => {
+      const end = p.indexOf(close);
+      return { text: end >= 0 ? p.slice(0, end) : p, closed: end >= 0 };
+    });
+}
+
+/** The OpenAI shape, or a near relative of it. */
+function readJsonCalls(value: unknown): FoundCall[] | null {
   const list = Array.isArray(value) ? value : [value];
-  const calls: ParsedToolCall[] = [];
+  const calls: FoundCall[] = [];
   for (const item of list) {
-    if (!item || typeof item !== "object") return null;
-    const o = item as Record<string, unknown>;
+    if (!isPlainObject(item)) return null;
+    if (Array.isArray(item.tool_calls)) {
+      const nested = readJsonCalls(item.tool_calls);
+      if (!nested) return null;
+      calls.push(...nested);
+      continue;
+    }
     // Some models nest the OpenAI shape: {"function": {"name", "arguments"}}.
-    const fn = (o.function && typeof o.function === "object" ? o.function : o) as Record<string, unknown>;
-    const name = typeof fn.name === "string" ? fn.name : typeof o.tool === "string" ? o.tool : "";
-    if (!name || !offered.has(name)) return null;
-    const rawArgs = fn.arguments ?? fn.parameters ?? fn.args ?? o.arguments ?? o.parameters ?? {};
-    const args = typeof rawArgs === "string" ? repairToolArguments(rawArgs).arguments : JSON.stringify(rawArgs ?? {});
-    const parsed = parseLooseJson(args);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    calls.push({ id: newId(), name, arguments: JSON.stringify(parsed) });
+    const fn = isPlainObject(item.function) ? item.function : item;
+    const name = [fn.name, item.tool, item.tool_name, item.function].find((n) => typeof n === "string") as
+      | string
+      | undefined;
+    if (!name) return null;
+    calls.push({
+      name,
+      arguments: fn.arguments ?? fn.parameters ?? fn.args ?? fn.input ?? item.arguments ?? item.parameters ?? {},
+    });
   }
   return calls.length ? calls : null;
 }
 
-/**
- * `<parameter=key>value</parameter>` pairs, the argument dialect several open
- * model families (Qwen, Nemotron) fall back to. Values are JSON when they parse
- * as JSON — so `20` is a number and `{"a":1}` an object — and strings otherwise.
- */
-function parseParameterTags(inner: string): Record<string, unknown> | null {
-  const args: Record<string, unknown> = {};
-  let found = false;
-  const re = /<parameter=([^>\s]+)\s*>([\s\S]*?)(?:<\/parameter>|(?=<parameter=)|$)/g;
-  for (let m = re.exec(inner); m; m = re.exec(inner)) {
-    found = true;
-    const raw = m[2].trim();
-    let value: unknown = raw;
-    if (/^(-?\d|true$|false$|null$|[{["])/.test(raw)) {
-      try {
-        value = JSON.parse(raw);
-      } catch {
-        value = raw;
-      }
-    }
-    args[m[1]] = value;
-  }
-  return found ? args : null;
-}
-
-/** A `NAME>…` function body: its arguments are JSON, parameter tags, or nothing. */
-function functionBodyToCall(body: string): { name: string; arguments: unknown } | null {
-  const gt = body.indexOf(">");
-  const name = (gt >= 0 ? body.slice(0, gt) : body).trim();
+/** The name in a JSON call that could not be parsed, so its error can name it. */
+function brokenJsonCall(body: string): FoundCall[] | null {
+  const name = /"(?:name|tool|tool_name)"\s*:\s*"([^"\\]{1,80})"/.exec(body);
   if (!name) return null;
-  const inner = gt >= 0 ? body.slice(gt + 1).trim() : "";
-  if (!inner) return { name, arguments: {} };
-  const params = parseParameterTags(inner);
-  if (params) return { name, arguments: params };
-  return { name, arguments: inner };
+  const args = /"(?:arguments|parameters|args|input)"\s*:\s*/.exec(body);
+  return [{ name: name[1], arguments: args ? body.slice(args.index + args[0].length) : body }];
 }
 
-/** The contents of a `<tool_call>` block: a JSON call, or a nested `<function=…>`. */
-function parseCallBody(body: string): unknown {
-  const at = body.indexOf(FN_OPEN);
-  if (at >= 0 && !body.slice(0, at).includes("{")) {
-    const calls: unknown[] = [];
-    for (const piece of body.slice(at).split(FN_OPEN)) {
-      if (!piece.trim()) continue;
-      const end = piece.indexOf(FN_CLOSE);
-      const call = functionBodyToCall(end >= 0 ? piece.slice(0, end) : piece);
-      if (!call) return undefined;
-      calls.push(call);
-    }
-    return calls.length === 1 ? calls[0] : calls.length ? calls : undefined;
-  }
-  return parseLooseJson(body);
+function readFunctions(body: string, ctx: ReadContext): FoundCall[] | null {
+  const found = pieces(body, FN_OPEN, FN_CLOSE).map((p) =>
+    readFunction(p.text, { ...ctx, finished: ctx.finished || p.closed }),
+  );
+  return found.length && found.every(Boolean) ? (found as FoundCall[]) : null;
 }
+
+/** `<invoke name="x">…</invoke>`, the format of MiniMax, DeepSeek 3.2+ and Claude. */
+function readInvokes(body: string, ctx: ReadContext): FoundCall[] | null {
+  const found: FoundCall[] = [];
+  for (const p of pieces(body.replaceAll("｜DSML｜", ""), "<invoke", "</invoke>")) {
+    const head = /^\s+name=["']?([^"'>\s]+)["']?[^>]*>/.exec(p.text);
+    if (!head) return null;
+    found.push({
+      name: head[1],
+      arguments: readArguments(p.text.slice(head[0].length), head[1], { ...ctx, finished: ctx.finished || p.closed }),
+    });
+  }
+  return found.length ? found : null;
+}
+
+/** The contents of a `<tool_call>` block, whichever family wrote it. */
+function readToolCall(body: string, ctx: ReadContext): FoundCall[] | null {
+  const brace = body.search(/[{[]/);
+  const fn = body.indexOf(FN_OPEN);
+  if (fn >= 0 && (brace < 0 || fn < brace)) return readFunctions(body, ctx);
+  if (/^\s*<invoke\b/.test(body)) return readInvokes(body, ctx);
+  // GLM: the name on its own, then key and value tags.
+  const glm = /^\s*([\w.-]+)\s*(?=<arg_key>|$)/.exec(body);
+  if (glm && (ctx.finished || body.includes("<arg_key>"))) {
+    return [{ name: glm[1], arguments: readArguments(body.slice(glm[0].length), glm[1], ctx) }];
+  }
+  const v = parseIntactJson(body, ctx.finished);
+  return v === undefined ? brokenJsonCall(body) : readJsonCalls(v);
+}
+
+const ENVELOPES: readonly Envelope[] = [
+  // Hermes, and what `renderToolPrompt` teaches. Qwen and GLM share the tag.
+  { open: OPEN, close: [CLOSE], read: readToolCall },
+  { open: FN_OPEN, close: [FN_CLOSE], lead: FN_OPEN, read: readFunctions },
+  ...["<minimax:tool_call>", "<function_calls>", "<｜DSML｜function_calls>", "<｜DSML｜tool_calls>"].map((open) => ({
+    open,
+    close: [open.replace("<", "</")],
+    read: readInvokes,
+  })),
+  { open: "<invoke name=", close: ["</invoke>"], lead: "<invoke name=", read: readInvokes },
+  {
+    // Kimi: functions.NAME:INDEX, then JSON.
+    open: "<|tool_calls_section_begin|>",
+    close: ["<|tool_calls_section_end|>"],
+    read: (body, ctx) => {
+      const found = pieces(body, "<|tool_call_begin|>", "<|tool_call_end|>").map((p) => {
+        const [id, args = ""] = p.text.split("<|tool_call_argument_begin|>");
+        const name = id.trim().replace(/^functions\./, "").replace(/:\d+$/, "");
+        return { name, arguments: readArguments(args, name, { ...ctx, finished: ctx.finished || p.closed }) };
+      });
+      return found.length ? found : null;
+    },
+  },
+  {
+    // DeepSeek V3 and R1: function<sep>NAME, then JSON in a fence. V3.1: NAME<sep>JSON.
+    open: "<｜tool▁calls▁begin｜>",
+    close: ["<｜tool▁calls▁end｜>"],
+    read: (body, ctx) => {
+      const found = pieces(body, "<｜tool▁call▁begin｜>", "<｜tool▁call▁end｜>").map((p) => {
+        const [kind, rest = ""] = p.text.split("<｜tool▁sep｜>");
+        const named = kind.trim() !== "function";
+        const line = rest.indexOf("\n");
+        const name = named ? kind.trim() : (line >= 0 ? rest.slice(0, line) : rest).trim();
+        const args = named ? rest : line >= 0 ? rest.slice(line) : "";
+        return { name, arguments: readArguments(args, name, { ...ctx, finished: ctx.finished || p.closed }) };
+      });
+      return found.length ? found : null;
+    },
+  },
+  {
+    // Mistral: a JSON array, or NAME[ARGS]JSON. It has no closing tag.
+    open: "[TOOL_CALLS]",
+    close: [],
+    read: (body) => {
+      const named = /^\s*([\w.-]+)\s*(?:\[CALL_ID\][^[]*)?\[ARGS\]/.exec(body);
+      if (named) return [{ name: named[1], arguments: parseIntactJson(body.slice(named[0].length), false) ?? body.slice(named[0].length) }];
+      const v = parseIntactJson(body, false);
+      return v === undefined ? brokenJsonCall(body) : readJsonCalls(v);
+    },
+  },
+  {
+    // Llama.
+    open: "<|python_tag|>",
+    close: ["<|eom_id|>", "<|eot_id|>"],
+    read: (body) => {
+      const v = parseIntactJson(body, false);
+      return v === undefined ? brokenJsonCall(body) : readJsonCalls(v);
+    },
+  },
+];
+
+const OPENS = ENVELOPES.map((e) => e.open);
 
 /** Longest suffix of `s` that is a proper prefix of one of `tags`. */
 function heldSuffix(s: string, tags: readonly string[]): number {
@@ -348,35 +427,97 @@ function heldSuffix(s: string, tags: readonly string[]): number {
 }
 
 export interface TextToolParserOptions {
-  /** Names the caller actually offered. A block naming anything else stays text. */
-  toolNames: readonly string[];
+  /** The tools the caller actually offered. */
+  tools: readonly TextToolDef[];
   /**
-   * Also accept a reply that is nothing but a JSON call object (optionally
-   * fenced). Only safe when the model was told to use the text protocol, because
-   * it means holding the whole reply back until it ends.
+   * The offered name a written one stands for, or null. Lets a call spelled
+   * another product's way through to where it can be put right.
    */
-  leadingJson?: boolean;
+  resolveName?: (name: string) => string | null;
+  /**
+   * Accept a name nobody offered, so the caller can answer it. Right when the
+   * model was told to use this protocol; otherwise a block naming an unknown
+   * tool stays text, as it may be an answer *about* tool calls.
+   */
+  anyName?: boolean;
   newId?: () => string;
 }
+
+/** Keys a JSON call can start with. Anything else is an answer, and is let through at once. */
+const CALL_KEYS = new Set(["name", "tool", "tool_name", "function", "type", "id", "arguments", "parameters", "args", "tool_calls"]);
 
 /**
  * Incremental parser: feed it the reply as it streams, get back the text that is
  * safe to show and any complete tool calls.
  *
  * Text is passed through immediately except for the few characters that might be
- * the start of an envelope, so a normal answer streams exactly as it did.
+ * the start of an envelope, so a normal answer streams exactly as it did. A
+ * reply that starts with JSON is held only for as long as it still reads like a
+ * call.
  */
 export function createTextToolParser(opts: TextToolParserOptions) {
-  const offered = new Set(opts.toolNames);
+  const names = opts.tools.map((t) => t.function.name);
+  const resolve = opts.resolveName ?? ((n: string) => (names.includes(n) ? n : null));
   const newId = opts.newId ?? newToolCallId;
-  type Mode = "start" | "text" | "call" | "fn" | "lead";
-  let mode: Mode = opts.leadingJson ? "start" : "text";
+  const paramType: ParamType = (tool, param) => {
+    const real = resolve(tool);
+    const props = opts.tools.find((t) => t.function.name === real)?.function.parameters?.properties as
+      | Record<string, { type?: unknown }>
+      | undefined;
+    const type = props?.[param]?.type;
+    return typeof type === "string" ? type : undefined;
+  };
+
+  let mode: "start" | "text" | "lead" | Envelope = "start";
   let buf = "";
   let sawCall = false;
-  const TAGS = [OPEN, FN_OPEN];
+  let announced = false;
+
+  /** Check what was found. Null when any of it is not a call. */
+  const accept = (found: FoundCall[] | null): ParsedToolCall[] | null => {
+    if (!found) return null;
+    const calls: ParsedToolCall[] = [];
+    for (const f of found) {
+      const name = resolve(f.name) ? f.name : opts.anyName && /^[\w.:/-]{1,80}$/.test(f.name) ? f.name : null;
+      if (!name) return null;
+      let args = f.arguments;
+      if (typeof args === "string") {
+        const v = tryJson(args) ?? tryJson(repairEscapes(args));
+        // Encoded twice.
+        const inner = typeof v === "string" ? parseIntactJson(v) : v;
+        args = isPlainObject(inner) ? inner : args;
+      }
+      if (args == null) args = {};
+      if (typeof args !== "string" && !isPlainObject(args)) return null;
+      calls.push({ id: newId(), name, arguments: typeof args === "string" ? args : JSON.stringify(args) });
+    }
+    return calls;
+  };
+
+  /** Whether a reply that opened with `{` can still turn out to be a call. */
+  const mayBeCall = (s: string): boolean => {
+    const key = /^(?:```(?:json)?\s*)?\[?\s*\{\s*"([^"]*)("?)/.exec(s);
+    if (!key) return true;
+    if (key[2] ? !CALL_KEYS.has(key[1]) : ![...CALL_KEYS].some((k) => k.startsWith(key[1]))) return false;
+    const name = /^(?:```(?:json)?\s*)?\[?\s*\{\s*"(?:name|tool|tool_name)"\s*:\s*"([^"]*)"/.exec(s);
+    return !name || !!resolve(name[1]) || !!opts.anyName;
+  };
+
+  /** The tool an open block is calling, as soon as its name can be read. */
+  const openingName = (body: string): string | null => {
+    const m =
+      /"(?:name|tool|tool_name)"\s*:\s*"([^"\\]{1,80})"/.exec(body) ??
+      /<function=["']?([\w.:-]+)["']?>/.exec(body) ??
+      /<(?:｜DSML｜)?invoke\s+name=["']([^"']+)["']/.exec(body) ??
+      /^\s*(?:functions\.)?([\w.-]+)(?::\d+)?\s*(?:<arg_key>|<\|tool_call_argument_begin\|>|\[ARGS\]|<｜tool▁sep｜>\s*\{)/.exec(
+        body.replace(/^\s*(?:<\|tool_call_begin\|>|<｜tool▁call▁begin｜>)/, ""),
+      );
+    return m && (resolve(m[1]) || opts.anyName) ? m[1] : null;
+  };
 
   const step = (final: boolean): ParsedChunk => {
     let text = "";
+    let opening: string | undefined;
     const calls: ParsedToolCall[] = [];
     const emitText = (s: string) => {
       // Whitespace between and after calls is layout, not an answer.
@@ -405,8 +546,13 @@ export function createTextToolParser(opts: TextToolParserOptions) {
       }
 
       if (mode === "lead") {
+        if (!mayBeCall(buf.trimStart())) {
+          mode = "text";
+          continue;
+        }
         if (!final) break;
-        const parsed = toCalls(parseLooseJson(buf), offered, newId);
+        const v = parseIntactJson(buf);
+        const parsed = accept(v === undefined ? brokenJsonCall(buf) : readJsonCalls(v));
         if (parsed) emitCalls(parsed);
         else text += buf;
         buf = "";
@@ -414,59 +560,64 @@ export function createTextToolParser(opts: TextToolParserOptions) {
       }
 
       if (mode === "text") {
-        const iCall = buf.indexOf(OPEN);
-        const iFn = buf.indexOf(FN_OPEN);
-        const hits = [iCall, iFn].filter((i) => i >= 0);
-        if (hits.length === 0) {
-          const hold = final ? 0 : heldSuffix(buf, TAGS);
+        let at = -1;
+        let hit: Envelope | null = null;
+        for (const e of ENVELOPES) {
+          const i = buf.indexOf(e.open);
+          if (i >= 0 && (at < 0 || i < at)) {
+            at = i;
+            hit = e;
+          }
+        }
+        if (!hit) {
+          const hold = final ? 0 : heldSuffix(buf, OPENS);
           emitText(buf.slice(0, buf.length - hold));
           buf = buf.slice(buf.length - hold);
           break;
         }
-        const at = Math.min(...hits);
         emitText(buf.slice(0, at));
-        if (at === iCall) {
-          buf = buf.slice(at + OPEN.length);
-          mode = "call";
-        } else {
-          buf = buf.slice(at + FN_OPEN.length);
-          mode = "fn";
+        buf = buf.slice(at + hit.open.length);
+        mode = hit;
+        announced = false;
+        continue;
+      }
+
+      const env: Envelope = mode;
+      let end = -1;
+      let closer = "";
+      for (const c of env.close) {
+        const i = buf.indexOf(c);
+        if (i >= 0 && (end < 0 || i < end)) {
+          end = i;
+          closer = c;
         }
-        continue;
       }
-
-      if (mode === "call") {
-        const end = buf.indexOf(CLOSE);
-        // A model that forgets the closing tag usually opens the next call or
-        // simply stops; both end the block.
-        const next = buf.indexOf(OPEN);
-        const cut = end >= 0 ? end : next >= 0 ? next : final ? buf.length : -1;
-        if (cut < 0) break;
-        const body = buf.slice(0, cut);
-        const consumed = end >= 0 ? cut + CLOSE.length : cut;
-        const parsed = toCalls(parseCallBody(body), offered, newId);
-        if (parsed) emitCalls(parsed);
-        else text += `${OPEN}${body}${end >= 0 ? CLOSE : ""}`;
-        buf = buf.slice(consumed);
-        mode = "text";
-        if (final && !buf) break;
-        continue;
+      // A model that forgets the closing tag usually opens the next call or
+      // simply stops; both end the block.
+      const next = buf.indexOf(env.open);
+      const cut = end >= 0 && (next < 0 || end < next) ? end : next >= 0 ? next : final ? buf.length : -1;
+      if (cut < 0) {
+        if (!announced) {
+          const name = openingName((env.lead ?? "") + buf);
+          if (name) {
+            announced = true;
+            opening = name;
+          }
+        }
+        break;
       }
-
-      // mode === "fn":  NAME>{json}</function>
-      const end = buf.indexOf(FN_CLOSE);
-      const cut = end >= 0 ? end : final ? buf.length : -1;
-      if (cut < 0) break;
       const body = buf.slice(0, cut);
-      const fnCall = functionBodyToCall(body);
-      const parsed = fnCall ? toCalls(fnCall, offered, newId) : null;
+      const closed = cut === end;
+      // Cut off by the end of the reply: whatever it held may be half of it.
+      const finished = closed || cut === next;
+      const parsed = accept(env.read((env.lead ?? "") + body, { finished, paramType }));
       if (parsed) emitCalls(parsed);
-      else text += `${FN_OPEN}${body}${end >= 0 ? FN_CLOSE : ""}`;
-      buf = buf.slice(end >= 0 ? cut + FN_CLOSE.length : cut);
+      else text += `${env.open}${body}${closed ? closer : ""}`;
+      buf = buf.slice(closed ? cut + closer.length : cut);
       mode = "text";
       if (final && !buf) break;
     }
-    return { text, calls };
+    return { text, calls, ...(opening ? { opening } : {}) };
   };
 
   return {

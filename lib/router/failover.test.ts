@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeModel, makeSnapshot } from "@/lib/catalog/__fixtures__/snapshots";
 import { installSnapshot, resetSnapshot } from "@/lib/catalog/snapshot";
 import { resetLedgerMemory } from "@/lib/quota";
+import { forgetQuirks } from "./adapt";
 import {
   CONNECT_TIMEOUT_MS,
   FIRST_CHUNK_TIMEOUT_MS,
@@ -172,6 +173,7 @@ beforeEach(() => {
   // spend from earlier tests accumulates and a later one can be refused
   // for quota it never used — OpenRouter's free tier is only 20 rpm.
   resetLedgerMemory();
+  forgetQuirks();
   resetSnapshot();
   installSnapshot(makeSnapshot([twoRoute, meteredOnly]));
   process.env.NVIDIA_API_KEY = "nvapi-test";

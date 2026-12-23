@@ -3,6 +3,7 @@ import { makeModel, makeSnapshot } from "@/lib/catalog/__fixtures__/snapshots";
 import { installSnapshot, resetSnapshot } from "@/lib/catalog/snapshot";
 import { resetLedgerMemory } from "@/lib/quota";
 import { AGENT_GRADE_FREE, AUTO_FREE_MODEL_ID } from "@/lib/catalog/agent-tier";
+import { forgetQuirks } from "./adapt";
 import { streamChatEvents, type RouterEvent, type StreamParams } from "./index";
 
 // How tool calls come off the wire: identified, streamed, and — when a route
@@ -71,6 +72,7 @@ const calls = (events: RouterEvent[]) =>
 
 beforeEach(() => {
   resetLedgerMemory();
+  forgetQuirks();
   resetSnapshot();
   installSnapshot(makeSnapshot([model]));
   process.env.NVIDIA_API_KEY = "nvapi-test";
@@ -288,5 +290,80 @@ describe("auto-free", () => {
     await expect(run({ modelId: AUTO_FREE_MODEL_ID })).rejects.toMatchObject({
       code: "no_provider_configured",
     });
+  });
+});
+
+describe("a route with its own ideas about the request", () => {
+  const refuse = (message: string, status = 400) => new Response(JSON.stringify({ error: { message } }), { status });
+  const answer = () => sse([text("ok")]);
+
+  it("retries without the field it named, and leaves the field out from then on", async () => {
+    respond(refuse("Unsupported value: 'temperature' does not support 0.7 with this model."), answer(), answer());
+    await run();
+    expect(bodies[0].temperature).toBeDefined();
+    expect(bodies[1].temperature).toBeUndefined();
+    await run();
+    expect(bodies).toHaveLength(3);
+    expect(bodies[2].temperature).toBeUndefined();
+    // Nothing else was given up along the way.
+    expect(bodies[2].tools).toHaveLength(2);
+  });
+
+  it("fits the output limit to what is left of the window, for this request only", async () => {
+    const tooLong = "max_tokens is too large: 32000. This model's maximum context length is 32768 tokens and your request has 8000 input tokens";
+    respond(refuse(tooLong), answer(), answer());
+    await run({ maxTokens: 32_000 });
+    expect(bodies[1].max_tokens).toBe(32_768 - 8_000 - 64);
+    await run({ maxTokens: 32_000 });
+    expect(bodies[2].max_tokens).toBe(32_000);
+  });
+
+  it("sends the model's thinking back with its calls", async () => {
+    respond(answer());
+    await run({
+      messages: [
+        { role: "user", content: "hi" },
+        {
+          role: "assistant",
+          content: "",
+          reasoning_content: "plan",
+          tool_calls: [{ id: "c", type: "function", function: { name: "grep", arguments: "{}" } }],
+        },
+        { role: "tool", tool_call_id: "c", content: "r" },
+      ],
+    });
+    expect(bodies[0].messages[1].reasoning_content).toBe("plan");
+  });
+});
+
+describe("what a host leaves in the text", () => {
+  it("moves a think block to the reasoning stream", async () => {
+    respond(sse([text("<thi"), text("nk>hm</think>\n\nFo"), text("ur.")]));
+    const events = await run();
+    expect(events.flatMap((e) => (e.type === "reasoning" ? [e.text] : [])).join("")).toBe("hm");
+    expect(events.flatMap((e) => (e.type === "token" ? [e.text] : [])).join("")).toBe("Four.");
+  });
+
+  it("announces a call written as text while its arguments are still coming", async () => {
+    respond(sse([text('<tool_call>{"name":"read_file","arg'), text('uments":{"path":"a"}}</tool_call>')]));
+    const events = await run();
+    expect(events.map((e) => e.type)).toEqual(["tool_call_start", "tool_call", "done"]);
+    expect(calls(events)).toEqual([{ id: (events[0] as { id: string }).id, name: "read_file", arguments: '{"path":"a"}' }]);
+  });
+
+  it("passes signed reasoning and call signatures on, to be returned", async () => {
+    respond(
+      sse([
+        { choices: [{ delta: { reasoning_details: [{ type: "reasoning.text", index: 0, text: "a" }] } }] },
+        { choices: [{ delta: { reasoning_details: [{ type: "reasoning.text", index: 0, text: "b", signature: "s" }] } }] },
+        toolDelta({ index: 0, id: "c1", function: { name: "grep", arguments: "{}" }, extra_content: { google: { thought_signature: "t" } } }),
+      ]),
+    );
+    const events = await run();
+    expect(events.find((e) => e.type === "reasoning_details")).toEqual({
+      type: "reasoning_details",
+      details: [{ type: "reasoning.text", index: 0, text: "ab", signature: "s" }],
+    });
+    expect(calls(events)[0].extra_content).toEqual({ google: { thought_signature: "t" } });
   });
 });
