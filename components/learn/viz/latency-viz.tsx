@@ -54,8 +54,8 @@ export function LatencyViz() {
 
   const segments = [
     { label: "Overhead", ms: p.overhead, color: "var(--muted-foreground)" },
-    { label: "Prefill", ms: prefillMs, color: "var(--elev-0)" },
-    { label: "Decode", ms: decodeMs, color: "var(--elev-1)" },
+    { label: "Prefill", ms: prefillMs, color: "var(--chart-2)" },
+    { label: "Decode", ms: decodeMs, color: "var(--chart-1)" },
   ];
 
   return (
@@ -121,7 +121,7 @@ export function LatencyViz() {
             title={`${s.label}: ${fmtMs(s.ms)}`}
           >
             {s.ms / total > 0.14 && (
-              <span className="px-1 text-center font-mono text-2xs font-medium tnum">
+              <span className="px-1 text-center text-xs font-medium tnum">
                 {fmtMs(s.ms)}
               </span>
             )}
@@ -129,7 +129,7 @@ export function LatencyViz() {
         ))}
       </div>
 
-      <div className="mt-1.5 flex items-center gap-3 text-2xs text-muted-foreground">
+      <div className="mt-1.5 flex items-center gap-3 text-xs text-muted-foreground">
         {segments.map((s) => (
           <span key={s.label} className="inline-flex items-center gap-1">
             <span
@@ -139,7 +139,7 @@ export function LatencyViz() {
             {s.label}
           </span>
         ))}
-        <span className="ml-auto font-mono tnum">total {fmtMs(total)}</span>
+        <span className="ml-auto tnum">total {fmtMs(total)}</span>
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -158,10 +158,10 @@ export function LatencyViz() {
 
       <p
         className={cn(
-          "mt-2.5 rounded-lg border px-2.5 py-1.5 text-2xs leading-relaxed",
+          "mt-2.5 rounded-lg border px-2.5 py-1.5 text-xs leading-relaxed",
           mode === "buffer"
-            ? "border-amber/35 bg-amber/[0.07] text-amber"
-            : "border-border bg-surface-2/40 text-muted-foreground",
+            ? "border-border bg-chart-2/[0.07] text-chart-2"
+            : "border-border bg-surface-2 text-muted-foreground",
         )}
       >
         {mode === "buffer" ? (

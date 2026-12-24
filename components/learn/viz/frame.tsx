@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Sparkles } from "lucide-react";
+import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 
 /**
@@ -31,17 +31,14 @@ export function VizFrame({
   return (
     <figure
       className={cn(
-        "overflow-hidden rounded-2xl border border-border bg-surface/60 shadow-glow",
+        "overflow-hidden rounded-xl border border-border bg-surface",
         className,
       )}
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-action/10 px-3.5 py-2.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
-          <Sparkles className="size-3.5 text-action" aria-hidden />
-          {label}
-        </span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-3.5">
+        <span className="text-body font-semibold">{label}</span>
         {hint && (
-          <span className="hidden text-2xs text-muted-foreground sm:inline">
+          <span className="hidden text-sm text-muted-foreground sm:inline">
             {hint}
           </span>
         )}
@@ -51,9 +48,9 @@ export function VizFrame({
           </div>
         )}
       </div>
-      <div className={cn("p-3.5 sm:p-4", bodyClassName)}>{children}</div>
+      <div className={cn("p-4", bodyClassName)}>{children}</div>
       {footer && (
-        <div className="border-t border-border bg-surface-2/40 px-3.5 py-2 text-2xs text-muted-foreground">
+        <div className="border-t border-border px-4 py-2.5 text-sm text-muted-foreground">
           {footer}
         </div>
       )}
@@ -85,15 +82,15 @@ export function VizSlider({
   return (
     <div className="min-w-[9rem] flex-1">
       <div className="mb-1 flex items-baseline justify-between gap-2">
-        <label htmlFor={id} className="text-2xs font-medium text-muted-foreground">
+        <label htmlFor={id} className="text-sm text-soft">
           {label}
         </label>
         <span
           className={cn(
-            "font-mono text-2xs tnum",
-            accent === "ridge" && "text-action",
-            accent === "shelf" && "text-accent",
-            accent === "upland" && "text-amber",
+            "text-sm font-medium tnum",
+            accent === "ridge" && "text-chart-1",
+            accent === "shelf" && "text-chart-3",
+            accent === "upland" && "text-chart-2",
           )}
         >
           {format ? format(value) : value}
@@ -107,7 +104,7 @@ export function VizSlider({
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-surface-3 accent-[rgb(var(--elev-1))]"
+        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-surface-3 accent-[rgb(var(--action))]"
       />
     </div>
   );
@@ -125,30 +122,7 @@ export function VizToggle<T extends string>({
   onChange: (v: T) => void;
   ariaLabel: string;
 }) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label={ariaLabel}
-      className="inline-flex rounded-lg border border-border bg-surface-2/70 p-0.5"
-    >
-      {options.map((o) => (
-        <button
-          key={o.value}
-          role="radio"
-          aria-checked={value === o.value}
-          onClick={() => onChange(o.value)}
-          className={cn(
-            "rounded-md px-2 py-1 text-2xs font-medium transition-colors",
-            value === o.value
-              ? "bg-surface text-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
+  return <Segmented label={ariaLabel} value={value} onChange={onChange} options={options} />;
 }
 
 /** Compact metric readout used along the bottom of several widgets. */
@@ -162,16 +136,16 @@ export function VizStat({
   accent?: "ridge" | "shelf" | "upland" | "success" | "danger";
 }) {
   return (
-    <div className="rounded-lg border border-border bg-surface-2/50 px-2.5 py-1.5">
-      <p className="text-2xs uppercase tracking-wider text-muted-foreground">
+    <div className="border-t border-border pt-2">
+      <p className="text-xs text-muted-foreground">
         {label}
       </p>
       <p
         className={cn(
-          "font-mono text-sm font-semibold tnum",
-          accent === "ridge" && "text-action",
-          accent === "shelf" && "text-accent",
-          accent === "upland" && "text-amber",
+          "text-sm font-semibold tnum",
+          accent === "ridge" && "text-chart-1",
+          accent === "shelf" && "text-chart-3",
+          accent === "upland" && "text-chart-2",
           accent === "success" && "text-success",
           accent === "danger" && "text-danger",
         )}

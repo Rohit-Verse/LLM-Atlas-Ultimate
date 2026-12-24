@@ -83,8 +83,8 @@ export function ScalingViz() {
       y: H - PAD.b - ((m.quality - minY) / spanY) * (H - PAD.t - PAD.b),
       onFrontier: flags[i],
     }));
-    // `snapshot` is the dependency that matters: the selectors read the
-    // installed catalog, so a catalog swap must recompute the scatter.
+    // The selectors read the installed catalog, so a new one must be drawn again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter, snapshot]);
 
   const frontier = React.useMemo(
@@ -147,7 +147,7 @@ export function ScalingViz() {
         <polyline
           points={frontier.map((p) => `${p.x},${p.y}`).join(" ")}
           fill="none"
-          stroke="rgb(var(--elev-1))"
+          stroke="rgb(var(--chart-1))"
           strokeWidth={1.5}
           strokeOpacity={0.6}
           strokeDasharray="5 3"
@@ -163,7 +163,7 @@ export function ScalingViz() {
               r={isActive ? 6 : p.onFrontier ? 4.5 : 3}
               fill={
                 p.onFrontier
-                  ? "rgb(var(--elev-1))"
+                  ? "rgb(var(--chart-1))"
                   : "rgb(var(--muted-foreground))"
               }
               fillOpacity={p.onFrontier ? 0.95 : 0.35}
@@ -182,7 +182,7 @@ export function ScalingViz() {
         })}
 
         <text x={PAD.l} y={H - 10} fontSize={9} fill="rgb(var(--muted-foreground))">
-          cheaper →
+          cheaper
         </text>
         <text
           x={W - PAD.r}
@@ -200,29 +200,29 @@ export function ScalingViz() {
           fill="rgb(var(--muted-foreground))"
           transform={`rotate(-90 12 ${PAD.t + 8})`}
         >
-          quality →
+          better
         </text>
       </svg>
 
       {active && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-surface-2/50 px-2.5 py-2">
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-surface-2 px-2.5 py-2">
           <span className="text-xs font-semibold">{active.model.name}</span>
           <span
             className={cn(
-              "rounded-full border px-1.5 py-0.5 text-2xs",
+              "rounded-full border px-1.5 py-0.5 text-xs",
               active.onFrontier
-                ? "border-action/40 bg-action/10 text-action"
+                ? "border-chart-1/40 bg-surface-2 text-chart-1"
                 : "border-border text-muted-foreground",
             )}
           >
             {active.onFrontier ? "on the frontier" : "dominated"}
           </span>
-          <span className="font-mono text-2xs text-muted-foreground">
-            quality {active.quality.toFixed(0)} · ${active.price.toFixed(2)}/M
+          <span className="font-mono text-xs text-muted-foreground">
+            quality {active.quality.toFixed(0)}, ${active.price.toFixed(2)}/M
           </span>
           <Link
             href={`/models?model=${active.model.id}`}
-            className="ml-auto inline-flex items-center gap-0.5 text-2xs text-action hover:underline"
+            className="ml-auto inline-flex items-center gap-0.5 text-xs text-chart-1 hover:underline"
           >
             Leaderboard <ArrowUpRight className="size-3" />
           </Link>

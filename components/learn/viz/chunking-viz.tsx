@@ -144,7 +144,7 @@ export function ChunkingViz() {
       }
       footer="Scores are term overlap between the query and each chunk — the same signal a lexical index uses. The delivery query is the one to watch: at a small chunk size with a hard cut, the sentence that answers it gets sliced in two."
     >
-      <p className="mb-3 rounded-lg border border-border bg-surface-2/50 px-2.5 py-1.5 font-mono text-xs">
+      <p className="mb-3 rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-xs">
         <span className="text-muted-foreground">query:</span> {q.text}
       </p>
 
@@ -171,25 +171,25 @@ export function ChunkingViz() {
       </div>
 
       {/* The document, with chunk boundaries drawn in. */}
-      <div className="rounded-xl border border-border bg-surface-2/30 p-3">
-        <p className="mb-1.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="rounded-xl border border-border bg-surface-2 p-3">
+        <p className="mb-1.5 text-xs font-semibold text-muted-foreground">
           {chunks.length} chunks
         </p>
-        <p className="font-mono text-2xs leading-[1.9]">
+        <p className="font-mono text-xs leading-[1.9]">
           {chunks.map((c, i) => (
             <span
               key={c.index}
               className={cn(
                 "rounded px-0.5 py-px",
                 i % 2 === 0
-                  ? "bg-action/[0.13] text-foreground"
-                  : "bg-accent/[0.15] text-foreground",
+                  ? "bg-chart-1/[0.13] text-foreground"
+                  : "bg-chart-3/[0.15] text-foreground",
               )}
-              title={`Chunk ${c.index + 1} · ${c.text.length} chars`}
+              title={`Chunk ${c.index + 1}, ${c.text.length} chars`}
             >
               {c.text}
               {i < chunks.length - 1 && (
-                <span className="mx-0.5 font-bold text-amber" aria-hidden>
+                <span className="mx-0.5 font-semibold text-chart-2" aria-hidden>
                   ⎸
                 </span>
               )}
@@ -257,19 +257,19 @@ export function ChunkingViz() {
             className={cn(
               "rounded-lg border px-2.5 py-1.5",
               i === 0
-                ? "border-action/40 bg-action/[0.06]"
-                : "border-border bg-surface-2/40",
+                ? "border-chart-1/40 bg-chart-1/[0.06]"
+                : "border-border bg-surface-2",
             )}
           >
             <div className="flex items-baseline gap-2">
-              <span className="font-mono text-2xs text-action">
+              <span className="font-mono text-xs text-chart-1">
                 chunk {row.chunk.index + 1}
               </span>
-              <span className="ml-auto shrink-0 font-mono text-2xs tnum text-amber">
+              <span className="ml-auto shrink-0 text-xs tnum text-chart-2">
                 {row.score.toFixed(2)}
               </span>
             </div>
-            <p className="mt-0.5 line-clamp-2 text-2xs leading-snug text-foreground/80">
+            <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-soft">
               {row.chunk.text}
             </p>
           </li>

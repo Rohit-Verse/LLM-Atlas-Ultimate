@@ -4,12 +4,6 @@ import { reportAccessError } from "@/lib/billing/access-notice";
 import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  ClipboardCheck,
-  Lightbulb,
-  Loader2,
-  Send,
-  RotateCcw,
-  TriangleAlert,
   ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -58,7 +52,7 @@ export function ExerciseBlock({ block }: { block: ExerciseBlock }) {
 
   async function submit() {
     if (!activeModelId) {
-      setError("Choose a grader model first — the picker is beside the Submit button.");
+      setError("Choose a model to mark it first, beside the button.");
       return;
     }
     abortRef.current?.abort();
@@ -67,7 +61,7 @@ export function ExerciseBlock({ block }: { block: ExerciseBlock }) {
 
     setGrading(true);
     setError(null);
-    announce("Submitting for grading.");
+    announce("Being marked");
 
     try {
       const res = await fetch("/api/v1/learn/grade", {
@@ -91,7 +85,7 @@ export function ExerciseBlock({ block }: { block: ExerciseBlock }) {
         setError(
           data?.message ??
             data?.error ??
-            `Grading failed (${res.status}). Try again.`,
+            `It could not be marked just now. Your text is still here.`,
         );
         return;
       }
@@ -110,40 +104,35 @@ export function ExerciseBlock({ block }: { block: ExerciseBlock }) {
   }
 
   return (
-    <div className="not-prose overflow-hidden rounded-2xl border border-amber/30 bg-surface/60 shadow-glow">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-amber/[0.07] px-3.5 py-2.5">
-        <span className="grid size-5 place-items-center rounded bg-amber/20 text-amber">
-          <ClipboardCheck className="size-3" />
-        </span>
-        <span className="text-xs font-semibold">Graded practical</span>
+    <div className="not-prose overflow-hidden rounded-xl border border-border bg-surface">
+      <div className="flex flex-wrap items-center gap-2 px-4 pt-3.5 text-sm text-muted-foreground">
+        <span>Exercise</span>
         {record && (
           <span
             className={cn(
-              "ml-auto inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-2xs font-semibold",
+              "ml-auto tnum font-medium",
               isPassing(record.percent)
-                ? "border-success/40 bg-success/10 text-success"
-                : "border-danger/40 bg-danger/10 text-danger",
+                ? "text-success"
+                : "text-danger",
             )}
           >
-            Best: {record.letter} · {record.percent.toFixed(0)}%
+            Best so far {record.letter}, {record.percent.toFixed(0)}%
           </span>
         )}
       </div>
 
-      <div className="p-3.5 sm:p-4">
-        <h4 className="font-display text-base font-semibold tracking-tight">
-          {block.title}
-        </h4>
-        <RichText className="mt-1.5 text-sm leading-relaxed text-foreground/85">
+      <div className="p-4 pt-1.5">
+        <h3 className="text-lg font-semibold">{block.title}</h3>
+        <RichText className="mt-1 text-body text-soft">
           {block.brief}
         </RichText>
 
         {/* Rubric — visible before submission, by design. */}
-        <div className="mt-3 rounded-xl border border-border bg-surface-2/40">
+        <div className="mt-3">
           <button
             onClick={() => setShowRubric((v) => !v)}
             aria-expanded={showRubric}
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-2xs font-semibold uppercase tracking-wider text-muted-foreground"
+            className="flex w-full items-center min-h-9 gap-1.5 text-left text-sm font-medium"
           >
             <ChevronDown
               className={cn(
@@ -151,18 +140,18 @@ export function ExerciseBlock({ block }: { block: ExerciseBlock }) {
                 !showRubric && "-rotate-90",
               )}
             />
-            Rubric · {block.rubric.length} criteria
+            How it is marked
           </button>
           {showRubric && (
-            <ul className="space-y-1.5 px-3 pb-3">
+            <ul className="space-y-1.5 pb-2 pl-5">
               {block.rubric.map((c) => (
-                <li key={c.id} className="flex gap-2 text-xs">
-                  <span className="mt-0.5 w-9 shrink-0 rounded bg-surface-3 px-1 text-center font-mono text-2xs text-muted-foreground">
+                <li key={c.id} className="flex gap-3 text-sm">
+                  <span className="tnum w-9 shrink-0 text-right text-muted-foreground">
                     {Math.round((c.weight / totalWeight) * 100)}%
                   </span>
                   <span>
                     <span className="font-medium">{c.label}</span>
-                    <span className="text-muted-foreground"> — {c.descriptor}</span>
+                    <span className="text-muted-foreground">: {c.descriptor}</span>
                   </span>
                 </li>
               ))}
@@ -179,8 +168,8 @@ export function ExerciseBlock({ block }: { block: ExerciseBlock }) {
           onChange={(e) => setText(e.target.value)}
           rows={12}
           spellCheck
-          placeholder="Write your answer here…"
-          className="mt-3 w-full resize-y rounded-xl border border-border bg-surface-2/50 p-3 font-mono text-sm leading-relaxed outline-none transition-colors focus:border-amber/50"
+          placeholder="Write your answer here"
+          className="mt-3 w-full resize-y rounded-xl border border-border-strong bg-background p-3 text-body leading-relaxed outline-none transition-colors focus-visible:border-action"
         />
 
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -192,11 +181,11 @@ export function ExerciseBlock({ block }: { block: ExerciseBlock }) {
           >
             {grading ? (
               <>
-                <Loader2 className="size-3.5 animate-spin" /> Grading…
+                Marking
               </>
             ) : (
               <>
-                <Send className="size-3.5" /> {record ? "Resubmit" : "Submit for grading"}
+                {record ? "Mark it again" : "Have it marked"}
               </>
             )}
           </Button>
@@ -206,15 +195,15 @@ export function ExerciseBlock({ block }: { block: ExerciseBlock }) {
               size="sm"
               onClick={() => setShowHint((v) => !v)}
             >
-              <Lightbulb className="size-3.5" /> {showHint ? "Hide hint" : "Hint"}
+              {showHint ? "Hide hint" : "Hint"}
             </Button>
           )}
           {block.starter && text !== block.starter && (
             <Button variant="ghost" size="sm" onClick={() => setText(block.starter!)}>
-              <RotateCcw className="size-3.5" /> Reset
+              Start again
             </Button>
           )}
-          <span className="ml-auto font-mono text-2xs tnum text-muted-foreground">
+          <span className="ml-auto text-xs tnum text-muted-foreground">
             {wordCount} words
           </span>
           {/* The grader is a model, so which model it is belongs next to the
@@ -226,17 +215,17 @@ export function ExerciseBlock({ block }: { block: ExerciseBlock }) {
             disabled={grading}
             align="end"
             className="h-8 max-w-[11rem] text-xs"
-            placeholder="Grader model"
+            placeholder="Model that marks"
           />
         </div>
 
         <AnimatePresence initial={false}>
           {showHint && block.hint && (
             <motion.p
-              initial={{ opacity: 0, height: 0 }}
+              initial={{ height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
-              className="mt-2 overflow-hidden rounded-xl border border-amber/30 bg-amber/5 px-3 py-2 text-xs text-foreground/85"
+              className="mt-2 overflow-hidden text-sm text-soft"
             >
               {block.hint}
             </motion.p>
@@ -244,8 +233,7 @@ export function ExerciseBlock({ block }: { block: ExerciseBlock }) {
         </AnimatePresence>
 
         {error && (
-          <p className="mt-2 flex items-start gap-1.5 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
-            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+          <p role="alert" className="mt-2 text-sm text-danger">
             {error}
           </p>
         )}
@@ -268,51 +256,51 @@ function GradeCard({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 8 }}
+      initial={false}
       animate={{ opacity: 1, y: 0 }}
-      className="mt-4 overflow-hidden rounded-2xl border border-border bg-surface-2/40"
+      className="mt-4 border-t border-border"
     >
-      <div className="flex items-center gap-4 border-b border-border px-4 py-3">
+      <div className="flex items-center gap-4 py-3">
         <div
           className={cn(
-            "grid size-14 shrink-0 place-items-center rounded-2xl border-2 font-display text-2xl font-bold",
+            "shrink-0 font-display text-headline",
             passed
-              ? "border-success/50 bg-success/10 text-success"
-              : "border-danger/50 bg-danger/10 text-danger",
+              ? "text-success"
+              : "text-danger",
           )}
         >
           {result.letter}
         </div>
         <div className="min-w-0">
-          <p className="font-mono text-sm font-semibold tnum">
+          <p className="text-sm font-semibold tnum">
             {result.percent.toFixed(1)}%
-            <span className="ml-2 text-2xs font-normal text-muted-foreground">
-              {result.gradePoints.toFixed(1)} grade points
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              {result.gradePoints.toFixed(1)} of 4
             </span>
           </p>
-          <p className="mt-0.5 text-xs leading-relaxed text-foreground/85">
+          <p className="mt-0.5 text-sm text-soft">
             {result.feedback}
           </p>
         </div>
       </div>
 
-      <ul className="space-y-2 px-4 py-3">
+      <ul className="space-y-3 py-3">
         {result.criteria.map((c) => (
           <li key={c.id}>
-            <div className="mb-1 flex items-baseline justify-between gap-2 text-xs">
+            <div className="mb-1 flex items-baseline justify-between gap-2 text-sm">
               <span className="font-medium">{labelOf(c.id)}</span>
-              <span className="shrink-0 font-mono text-2xs tnum text-muted-foreground">
-                {c.score} / {MAX_CRITERION_SCORE}
+              <span className="shrink-0 text-xs tnum text-muted-foreground">
+                {c.score} of {MAX_CRITERION_SCORE}
               </span>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
+            <div className="h-1 overflow-hidden rounded-full bg-surface-3">
               <motion.div
                 className={cn(
                   "h-full rounded-full",
                   c.score >= 3
                     ? "bg-success"
                     : c.score >= 2
-                      ? "bg-amber"
+                      ? "bg-chart-2"
                       : "bg-danger",
                 )}
                 initial={{ width: 0 }}
@@ -321,7 +309,7 @@ function GradeCard({
               />
             </div>
             {c.comment && (
-              <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">
+              <p className="mt-1 text-sm text-muted-foreground">
                 {c.comment}
               </p>
             )}
@@ -330,27 +318,27 @@ function GradeCard({
       </ul>
 
       {(result.strengths.length > 0 || result.improvements.length > 0) && (
-        <div className="grid grid-cols-1 gap-3 border-t border-border px-4 py-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 border-t border-border py-3 sm:grid-cols-2">
           {result.strengths.length > 0 && (
             <div>
-              <p className="mb-1 text-2xs font-semibold uppercase tracking-wider text-success">
-                Strengths
+              <p className="mb-1 text-sm font-semibold">
+                What worked
               </p>
-              <ul className="space-y-0.5 text-xs text-foreground/85">
+              <ul className="list-disc space-y-0.5 pl-5 text-sm text-soft">
                 {result.strengths.map((s, i) => (
-                  <li key={i}>· {s}</li>
+                  <li key={i}>{s}</li>
                 ))}
               </ul>
             </div>
           )}
           {result.improvements.length > 0 && (
             <div>
-              <p className="mb-1 text-2xs font-semibold uppercase tracking-wider text-amber">
-                Improve next
+              <p className="mb-1 text-sm font-semibold">
+                Next time
               </p>
-              <ul className="space-y-0.5 text-xs text-foreground/85">
+              <ul className="list-disc space-y-0.5 pl-5 text-sm text-soft">
                 {result.improvements.map((s, i) => (
-                  <li key={i}>· {s}</li>
+                  <li key={i}>{s}</li>
                 ))}
               </ul>
             </div>
@@ -358,9 +346,8 @@ function GradeCard({
         </div>
       )}
 
-      <p className="border-t border-border px-4 py-2 text-2xs text-muted-foreground">
-        Assessed by {result.gradedBy ?? "your selected model"} against the rubric
-        above. Resubmitting keeps your best grade.
+      <p className="border-t border-border pt-2.5 text-xs text-muted-foreground">
+        Marked by {result.gradedBy ?? "the model you chose"} against the points above. Your best mark is kept.
       </p>
     </motion.div>
   );

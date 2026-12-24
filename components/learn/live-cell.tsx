@@ -4,10 +4,9 @@ import { isAccessCode } from "@/lib/billing/access-notice";
 import * as React from "react";
 import { AppLink as Link } from "@/components/nav/app-link";
 import dynamic from "next/dynamic";
-import { Play, Square, RotateCcw, ArrowUpRight, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ProviderBanner } from "@/components/provider-banner";
 import { ModelPicker } from "@/components/catalog/model-picker";
+import { usePanels } from "@/lib/store/panels-store";
 import { useUIStore } from "@/lib/store/ui-store";
 import { useKeysStore } from "@/lib/store/keys-store";
 import { useProviders } from "@/lib/hooks/use-providers";
@@ -23,7 +22,7 @@ const Markdown = dynamic(
   () => import("@/components/markdown").then((m) => m.Markdown),
   {
     loading: () => (
-      <span className="text-muted-foreground">rendering…</span>
+      <span className="text-muted-foreground"></span>
     ),
   },
 );
@@ -75,7 +74,7 @@ export function LiveCell({
 
   async function run() {
     if (!activeModelId) {
-      setErr("Choose a model first — the picker is in this cell's header.");
+      setErr("Choose a model first, above.");
       setStatus("error");
       return;
     }
@@ -127,12 +126,9 @@ export function LiveCell({
   const dirty = text !== prompt;
 
   return (
-    <div className="not-prose overflow-hidden rounded-2xl border border-accent/30 bg-surface/60 shadow-glow">
-      <div className="flex items-center gap-2 border-b border-border bg-accent/[0.07] px-3.5 py-2.5">
-        <span className="grid size-5 place-items-center rounded bg-action text-action-foreground">
-          <Terminal className="size-3" />
-        </span>
-        <span className="text-xs font-semibold">Run this live</span>
+    <div className="not-prose overflow-hidden rounded-xl border border-border bg-surface">
+      <div className="flex items-center gap-2 px-4 pt-3">
+        <span className="text-body font-semibold">Try it on a real model</span>
         {/* Inline rather than "select a model in the top bar": the cell used to
             name the model and refuse to run without one, while the only control
             that could fix it was in a different region of the page. It writes to
@@ -147,11 +143,14 @@ export function LiveCell({
         />
       </div>
 
-      <div className="p-3.5">
+      <div className="p-4 pt-2">
         {!providers.loading && !providers.any && (
-          <div className="mb-3">
-            <ProviderBanner />
-          </div>
+          <p className="mb-3 text-sm text-soft">
+            This needs a model.{" "}
+            <button type="button" className="underline underline-offset-4 hover:text-foreground" onClick={() => usePanels.getState().openSettings("keys")}>
+              Add a key
+            </button>
+          </p>
         )}
 
         <label htmlFor={`live-${prompt.slice(0, 12)}`} className="sr-only">
@@ -162,53 +161,53 @@ export function LiveCell({
           value={text}
           onChange={(e) => setText(e.target.value)}
           rows={3}
-          className="w-full resize-y rounded-lg border border-border bg-surface-2/50 p-2.5 text-sm leading-relaxed outline-none transition-colors focus:border-action/50"
+          className="w-full resize-y rounded-lg border border-border-strong bg-background p-3 text-body outline-none transition-colors focus-visible:border-action"
         />
 
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {status === "run" ? (
             <Button
-              variant="danger"
+              variant="secondary"
               size="sm"
               onClick={() => {
                 abortRef.current?.abort();
                 setStatus("idle");
               }}
             >
-              <Square className="size-3.5" /> Stop
+              Stop
             </Button>
           ) : (
             <Button variant="primary" size="sm" onClick={run}>
-              <Play className="size-3.5" /> Run
+              Run
             </Button>
           )}
           {dirty && (
             <Button variant="ghost" size="sm" onClick={() => setText(prompt)}>
-              <RotateCcw className="size-3.5" /> Reset prompt
+              Put it back
             </Button>
           )}
           <Link
             href={`/playground?prompt=${encodeURIComponent(text)}`}
-            className="ml-auto inline-flex items-center gap-0.5 text-2xs text-muted-foreground hover:text-action"
+            className="ml-auto text-sm text-muted-foreground hover:text-foreground"
           >
-            Open in Playground <ArrowUpRight className="size-3" />
+            Open in Playground
           </Link>
         </div>
 
-        <p className="mt-1.5 text-2xs text-muted-foreground">{note}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{note}</p>
 
         {(out || status === "run" || err) && (
-          <div className="mt-3 rounded-lg border border-border bg-[rgb(var(--surface-2))] p-3 text-sm">
+          <div className="mt-3 border-t border-border pt-3 text-body">
             {err ? (
               <p className="text-danger">{err}</p>
             ) : out ? (
-              <div className="prose prose-sm max-w-none dark:prose-invert prose-p:text-foreground/90">
+              <div className="prose max-w-none text-body dark:prose-invert prose-p:text-soft">
                 <Markdown>{out}</Markdown>
               </div>
             ) : (
               <p className="flex items-center gap-2 text-muted-foreground">
-                <span className="size-1.5 animate-pulse-dot rounded-full bg-action" />
-                thinking…
+                <span className="size-1.5 rounded-full bg-foreground" />
+                Thinking
               </p>
             )}
           </div>

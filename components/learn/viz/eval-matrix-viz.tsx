@@ -75,14 +75,14 @@ const CELL_META: Record<
   fn: {
     label: "False negative",
     sub: "blocked, but good",
-    tint: "text-amber",
-    ring: "border-amber/40 bg-amber/[0.08]",
+    tint: "text-chart-2",
+    ring: "border-chart-2/40 bg-chart-2/[0.08]",
   },
   tn: {
     label: "True negative",
     sub: "blocked, and bad",
     tint: "text-muted-foreground",
-    ring: "border-border bg-surface-2/40",
+    ring: "border-border bg-surface-2",
   },
 };
 
@@ -163,14 +163,14 @@ export function EvalMatrixViz() {
               >
                 <p
                   className={cn(
-                    "font-display text-2xl font-bold tnum",
+                    "text-2xl font-semibold tnum",
                     meta.tint,
                   )}
                 >
                   {counts[cell]}
                 </p>
-                <p className="text-2xs font-semibold">{meta.label}</p>
-                <p className="text-2xs text-muted-foreground">{meta.sub}</p>
+                <p className="text-xs font-semibold">{meta.label}</p>
+                <p className="text-xs text-muted-foreground">{meta.sub}</p>
               </div>
             );
           })}
@@ -188,12 +188,12 @@ export function EvalMatrixViz() {
                 )}
               >
                 <span className="min-w-0 flex-1 truncate">{r.prompt}</span>
-                <span className="shrink-0 font-mono text-2xs tnum text-muted-foreground">
+                <span className="shrink-0 text-xs tnum text-muted-foreground">
                   {r.score.toFixed(2)}
                 </span>
                 <span
                   className={cn(
-                    "w-7 shrink-0 text-right font-mono text-2xs font-bold uppercase",
+                    "w-7 shrink-0 text-right font-mono text-xs font-semibold",
                     meta.tint,
                   )}
                 >
@@ -212,7 +212,7 @@ export function EvalMatrixViz() {
         <VizStat label="Accuracy" value={pct(accuracy)} />
       </div>
 
-      <p className="mt-2.5 rounded-lg border border-border bg-surface-2/40 px-2.5 py-1.5 text-2xs leading-relaxed text-muted-foreground">
+      <p className="mt-2.5 rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground">
         {precision !== null && recall !== null && precision > recall
           ? "Tuned for precision: what ships is mostly right, and some good answers are being blocked. The setting for a legal or medical surface."
           : precision !== null && recall !== null && recall > precision

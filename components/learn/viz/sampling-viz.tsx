@@ -114,9 +114,9 @@ export function SamplingViz() {
     >
       <p className="mb-3 font-mono text-xs text-muted-foreground">
         {PROMPT}
-        <span className="ml-1 inline-block animate-caret-blink text-action">▍</span>
+        <span className="ml-1 inline-block animate-caret-blink text-chart-1">▍</span>
         {sampled && (
-          <span className="ml-1 rounded bg-action/15 px-1 text-action">
+          <span className="ml-1 rounded bg-chart-1/15 px-1 text-chart-1">
             {sampled.trim()}
           </span>
         )}
@@ -161,11 +161,11 @@ export function SamplingViz() {
             >
               {row.token.trim()}
             </span>
-            <div className="h-4 flex-1 overflow-hidden rounded bg-surface-3/60">
+            <div className="h-4 flex-1 overflow-hidden rounded bg-surface-3">
               <motion.div
                 className={cn(
                   "h-full rounded",
-                  row.kept ? "bg-action" : "bg-surface-3",
+                  row.kept ? "bg-chart-1" : "bg-surface-3",
                 )}
                 animate={{ width: `${Math.max(row.prob * 100, 0.4)}%` }}
                 transition={{ type: "spring", stiffness: 300, damping: 32 }}
@@ -173,8 +173,8 @@ export function SamplingViz() {
             </div>
             <span
               className={cn(
-                "w-14 shrink-0 text-right font-mono text-2xs tnum",
-                row.kept ? "text-action" : "text-muted-foreground/50",
+                "w-14 shrink-0 text-right text-xs tnum",
+                row.kept ? "text-chart-1" : "text-muted-foreground/50",
               )}
             >
               {(row.prob * 100).toFixed(1)}%

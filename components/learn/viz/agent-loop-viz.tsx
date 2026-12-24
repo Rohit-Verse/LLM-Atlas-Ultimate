@@ -148,14 +148,14 @@ export function AgentLoopViz() {
                     isActive
                       ? current.tone === "fail"
                         ? "rgb(var(--danger) / 0.22)"
-                        : "rgb(var(--elev-1) / 0.22)"
+                        : "rgb(var(--chart-1) / 0.22)"
                       : "rgb(var(--surface-3))"
                   }
                   stroke={
                     isActive
                       ? current.tone === "fail"
                         ? "rgb(var(--danger))"
-                        : "rgb(var(--elev-1))"
+                        : "rgb(var(--chart-1))"
                       : "rgb(var(--border))"
                   }
                   strokeWidth={isActive ? 2 : 1}
@@ -208,19 +208,19 @@ export function AgentLoopViz() {
                 ? "border-danger/40 bg-danger/5"
                 : current.tone === "ok"
                   ? "border-success/40 bg-success/5"
-                  : "border-border bg-surface-2/50",
+                  : "border-border bg-surface-2",
             )}
           >
-            <p className="mb-1 text-2xs uppercase tracking-wider text-muted-foreground">
+            <p className="mb-1 text-xs text-muted-foreground">
               {current.node}
             </p>
             <p className="font-mono text-xs leading-relaxed">{current.text}</p>
           </div>
 
           <div>
-            <div className="mb-1 flex items-baseline justify-between text-2xs text-muted-foreground">
+            <div className="mb-1 flex items-baseline justify-between text-xs text-muted-foreground">
               <span>Context used</span>
-              <span className="font-mono tnum">
+              <span className="tnum">
                 {(current.context / 1000).toFixed(1)}K / 32K
               </span>
             </div>
@@ -228,7 +228,7 @@ export function AgentLoopViz() {
               <motion.div
                 className={cn(
                   "h-full rounded-full",
-                  contextPct > 75 ? "bg-amber" : "bg-action",
+                  contextPct > 75 ? "bg-chart-2" : "bg-chart-1",
                 )}
                 animate={{ width: `${contextPct}%` }}
                 transition={{ type: "spring", stiffness: 220, damping: 30 }}

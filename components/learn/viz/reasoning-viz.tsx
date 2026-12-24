@@ -129,22 +129,22 @@ export function ReasoningViz() {
       }
       footer="Traces are authored so the comparison is stable; token counts are estimated from the text at ~4 characters per token and priced at $1.20/M output. Reasoning is not free and not magic — it is output tokens spent turning a one-shot guess into a checkable derivation."
     >
-      <p className="mb-3 rounded-xl border border-border bg-surface-2/50 px-3 py-2 text-xs leading-relaxed">
+      <p className="mb-3 rounded-xl border border-border bg-surface-2 px-3 py-2 text-xs leading-relaxed">
         {p.question}
       </p>
 
       <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
         {/* Direct answer */}
         <div className="rounded-xl border border-danger/30 bg-danger/[0.04] p-3">
-          <p className="mb-1.5 flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-danger">
+          <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-danger">
             <CircleX className="size-3.5" /> Answer straight away
           </p>
           <p className="text-sm leading-relaxed">{p.direct.answer}</p>
-          <p className="mt-2 border-t border-danger/20 pt-2 text-2xs leading-relaxed text-muted-foreground">
+          <p className="mt-2 border-t border-danger/20 pt-2 text-xs leading-relaxed text-muted-foreground">
             {p.direct.why}
           </p>
-          <p className="mt-2 font-mono text-2xs tnum text-muted-foreground">
-            {directTokens} output tokens · {cost(directTokens)}
+          <p className="mt-2 text-xs tnum text-muted-foreground">
+            {directTokens} output tokens, {cost(directTokens)}
           </p>
         </div>
 
@@ -154,12 +154,12 @@ export function ReasoningViz() {
             "rounded-xl border p-3 transition-colors",
             finished
               ? "border-success/35 bg-success/[0.05]"
-              : "border-border bg-surface-2/40",
+              : "border-border bg-surface-2",
           )}
         >
           <p
             className={cn(
-              "mb-1.5 flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider",
+              "mb-1.5 flex items-center gap-1.5 text-xs font-semibold",
               finished ? "text-success" : "text-muted-foreground",
             )}
           >
@@ -171,20 +171,20 @@ export function ReasoningViz() {
               {revealedSteps.map((s, i) => (
                 <motion.li
                   key={i}
-                  initial={{ opacity: 0, x: -6 }}
+                  initial={false}
                   animate={{ opacity: 1, x: 0 }}
                   transition={{ duration: 0.2 }}
                   className="flex gap-2 text-xs leading-relaxed"
                 >
-                  <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-action/40 font-mono text-2xs font-bold text-action">
+                  <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-chart-1/40 font-mono text-xs font-semibold text-chart-1">
                     {i + 1}
                   </span>
-                  <span className="text-foreground/85">{s}</span>
+                  <span className="text-soft">{s}</span>
                 </motion.li>
               ))}
             </AnimatePresence>
             {!finished && (
-              <li className="pl-6 text-2xs text-muted-foreground">
+              <li className="pl-6 text-xs text-muted-foreground">
                 {shown === 0
                   ? `${p.steps.length} steps hidden — reveal them one at a time.`
                   : `${p.steps.length - shown} step${p.steps.length - shown === 1 ? "" : "s"} to go.`}
@@ -194,7 +194,7 @@ export function ReasoningViz() {
 
           {finished && (
             <motion.p
-              initial={{ opacity: 0, y: 4 }}
+              initial={false}
               animate={{ opacity: 1, y: 0 }}
               className="mt-2.5 rounded-lg border border-success/30 bg-success/10 px-2.5 py-1.5 text-sm font-medium leading-relaxed"
             >
@@ -202,8 +202,8 @@ export function ReasoningViz() {
             </motion.p>
           )}
 
-          <p className="mt-2 font-mono text-2xs tnum text-muted-foreground">
-            {shownTokens} output tokens · {cost(shownTokens)}
+          <p className="mt-2 text-xs tnum text-muted-foreground">
+            {shownTokens} output tokens, {cost(shownTokens)}
           </p>
         </div>
       </div>
@@ -222,7 +222,7 @@ export function ReasoningViz() {
         />
       </div>
 
-      <p className="mt-2.5 rounded-lg border border-border bg-surface-2/40 px-2.5 py-1.5 text-2xs leading-relaxed text-muted-foreground">
+      <p className="mt-2.5 rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground">
         {(reasonedTokens / Math.max(1, directTokens)).toFixed(1)}× the output tokens
         for an answer that is actually derivable. That is a good trade on a billing
         calculation and a terrible one on &ldquo;what&rsquo;s the capital of

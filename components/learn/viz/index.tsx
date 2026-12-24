@@ -19,7 +19,7 @@ import type { VizKey } from "@/lib/learn/types";
 function VizSkeleton() {
   return (
     <div
-      className="h-64 w-full animate-pulse rounded-2xl border border-border bg-surface-2/40"
+      className="h-64 w-full animate-pulse rounded-xl border border-border bg-surface-2"
       aria-hidden
     />
   );
@@ -93,7 +93,7 @@ export function LessonViz({ viz, caption }: { viz: VizKey; caption?: string }) {
     <div className="not-prose">
       <Component />
       {caption && (
-        <p className="mt-1.5 px-1 text-2xs leading-relaxed text-muted-foreground">
+        <p className="mt-1.5 px-1 text-xs leading-relaxed text-muted-foreground">
           {caption}
         </p>
       )}

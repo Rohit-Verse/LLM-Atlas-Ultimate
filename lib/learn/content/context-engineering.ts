@@ -10,7 +10,7 @@ import type { Track } from "../types";
  */
 export const CONTEXT_ENGINEERING: Track = {
   id: "context-engineering",
-  title: "Context Engineering",
+  title: "Context",
   blurb:
     "Context rot, compaction, memory tiers, and deciding what earns a place in the window.",
   level: "advanced",

@@ -166,18 +166,18 @@ export function RagViz() {
       }
       footer="Scores are authored to demonstrate each stage's job. Watch C3 on the identifier query — dense retrieval ranks it fourth, lexical rescues it."
     >
-      <p className="mb-3 rounded-lg border border-border bg-surface-2/50 px-2.5 py-1.5 font-mono text-xs">
+      <p className="mb-3 rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-xs">
         <span className="text-muted-foreground">query:</span> {q.text}
       </p>
 
-      <ol className="mb-3 flex items-center gap-1 text-2xs">
+      <ol className="mb-3 flex items-center gap-1 text-xs">
         {STAGES.map((s, i) => (
           <React.Fragment key={s.key}>
             <li
               className={cn(
                 "rounded-full border px-2 py-0.5 transition-colors",
                 i === stage
-                  ? "border-action/50 bg-action/10 font-semibold text-action"
+                  ? "border-chart-1/50 bg-surface-2 font-semibold text-chart-1"
                   : i < stage
                     ? "border-border bg-surface-2 text-muted-foreground"
                     : "border-border text-muted-foreground/50",
@@ -208,7 +208,7 @@ export function RagViz() {
               <motion.li
                 key={row.chunk.id}
                 layout
-                initial={{ opacity: 0, y: 6 }}
+                initial={false}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.97 }}
                 transition={{ duration: 0.22 }}
@@ -216,23 +216,23 @@ export function RagViz() {
                   "rounded-lg border px-2.5 py-2",
                   stage === 3
                     ? "border-success/40 bg-success/5"
-                    : "border-border bg-surface-2/40",
+                    : "border-border bg-surface-2",
                 )}
               >
                 <div className="flex items-baseline gap-2">
-                  <span className="font-mono text-2xs text-action">
+                  <span className="font-mono text-xs text-chart-1">
                     [{row.chunk.id}]
                   </span>
-                  <span className="truncate text-2xs text-muted-foreground">
+                  <span className="truncate text-xs text-muted-foreground">
                     {row.chunk.source}
                   </span>
                   {score !== null && (
-                    <span className="ml-auto shrink-0 font-mono text-2xs tnum text-amber">
+                    <span className="ml-auto shrink-0 text-xs tnum text-chart-2">
                       {score.toFixed(2)}
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 text-xs leading-snug text-foreground/85">
+                <p className="mt-0.5 text-xs leading-snug text-soft">
                   {row.chunk.text}
                 </p>
               </motion.li>
@@ -243,12 +243,12 @@ export function RagViz() {
 
       {stage === 3 && (
         <motion.p
-          initial={{ opacity: 0 }}
+          initial={false}
           animate={{ opacity: 1 }}
-          className="mt-3 rounded-lg border border-action/30 bg-action/10 px-2.5 py-2 text-xs"
+          className="mt-3 rounded-lg border border-border bg-surface-2 px-2.5 py-2 text-xs"
         >
           The prompt now carries {reranked.length} chunks —{" "}
-          <span className="font-mono text-action">
+          <span className="font-mono text-chart-1">
             {reranked.map((r) => r.chunk.id).join(", ")}
           </span>{" "}
           — instead of all {CHUNKS.length}. Fewer tokens, less noise, and every

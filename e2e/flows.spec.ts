@@ -33,8 +33,9 @@ test("models: the map answers to the keyboard, and a model has its own page", as
 test("learn: search finds a lesson and opens it", async ({ page, pageErrors }) => {
   await page.goto("/learn");
   await page.getByLabel("Search lessons").fill("token");
-  await page.getByRole("button", { name: /What is a token\?/ }).first().click();
-  await expect(page.getByText(/token/i).first()).toBeVisible();
+  await page.getByRole("link", { name: /What is a token\?/ }).first().click();
+  await expect(page).toHaveURL(/\/learn\/what-is-a-token/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("What is a token?");
   expectNoErrors(pageErrors);
 });
 

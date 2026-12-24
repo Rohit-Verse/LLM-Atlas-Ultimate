@@ -1,0 +1,86 @@
+"use client";
+
+import * as React from "react";
+import { useWidth } from "@/lib/hooks/use-width";
+import { climb, standing } from "@/lib/learn/climb";
+import { cn } from "@/lib/utils";
+
+export interface ClimbPart {
+  id: string;
+  title: string;
+  done: number;
+  total: number;
+}
+
+/** The course as a climb. Each part is a button; the line is as far as one has come. */
+export function CourseClimb({ parts, value, onChange }: { parts: ClimbPart[]; value: string; onChange: (id: string) => void }) {
+  const box = React.useRef<HTMLDivElement>(null);
+  const width = useWidth(box);
+  const small = width < 600;
+  const height = small ? 210 : 262;
+
+  const { stops, y, path } = React.useMemo(() => climb(parts.length, width || 1100, height), [parts.length, width, height]);
+  const at = standing(parts);
+  const low = Math.floor(at);
+  const me = stops[low].x + (at - low) * ((stops[low + 1]?.x ?? stops[low].x) - stops[low].x);
+  const step = stops[1].x - stops[0].x;
+
+  return (
+    <div ref={box} role="group" aria-label="Parts of the course" className="relative overflow-hidden rounded-2xl border border-border bg-surface" style={{ height }}>
+      {width > 0 && (
+        <>
+          <svg viewBox={`0 0 ${width} ${height}`} aria-hidden className="block size-full text-muted-foreground">
+            <path d={`${path()}L${width} ${height}L0 ${height}Z`} className="fill-surface-2" />
+            {Array.from({ length: 9 }, (_, k) => (
+              <path key={k} d={path(k + 1)} fill="none" stroke="currentColor" opacity={0.366 - k * 0.034} />
+            ))}
+            <path d={path()} fill="none" stroke="currentColor" strokeWidth={1.5} />
+            <path d={path(0, 0, me)} fill="none" strokeWidth={3} strokeLinecap="round" className="stroke-chart-1" />
+          </svg>
+          {parts.map((p, i) => {
+            const on = p.id === value;
+            const all = p.done === p.total;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={on}
+                aria-label={`${p.title}, ${p.done} of ${p.total} done`}
+                onClick={() => onChange(p.id)}
+                className="group absolute inset-y-0 focus-visible:outline-none"
+                style={{ left: stops[i].x - step / 2, width: step }}
+              >
+                <span
+                  className={cn(
+                    "absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 transition-[width,height] group-focus-visible:ring-2 group-focus-visible:ring-ring/60",
+                    on ? "size-[1.125rem] border-foreground" : cn("size-3.5 group-hover:size-4", p.done ? "border-chart-1" : "border-muted-foreground"),
+                    all ? "bg-chart-1" : "bg-surface",
+                  )}
+                  style={{ top: stops[i].y }}
+                />
+              </button>
+            );
+          })}
+          {parts.map((p, i) => {
+            const on = p.id === value;
+            if (small && !on) return null;
+            return (
+              <span
+                key={p.id}
+                aria-hidden
+                className={cn("pointer-events-none absolute -translate-x-1/2 whitespace-nowrap text-xs", on ? "font-semibold" : "text-soft")}
+                style={{ left: Math.max(44, Math.min(width - 48, stops[i].x)), top: stops[i].y - 32 }}
+              >
+                {p.title}
+              </span>
+            );
+          })}
+          <span aria-hidden className="pointer-events-none absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-action ring-2 ring-surface" style={{ left: me, top: y(me) }} />
+          <span aria-hidden className="pointer-events-none absolute -translate-x-1/2 whitespace-nowrap rounded bg-surface-2 px-1 text-xs" style={{ left: Math.max(46, Math.min(width - 46, me)), top: y(me) + 12 }}>
+            You are here
+          </span>
+        </>
+      )}
+    </div>
+  );
+}

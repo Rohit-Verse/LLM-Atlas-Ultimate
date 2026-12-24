@@ -1,12 +1,18 @@
 import type { Metadata } from "next";
-import { LearnClient } from "@/components/learn/learn-client";
+import { CoursePage } from "@/components/learn/course-page";
+import { Root } from "@/components/page/root";
+import { TRACKS } from "@/lib/learn/curriculum";
+import { outline } from "@/lib/learn/outline";
 
 export const metadata: Metadata = {
-  title: "Atlas Learn",
-  description:
-    "A beginner-to-expert AI/LLM course with live, model-connected lessons, auto-graded exercises, and a shareable certificate.",
+  title: "Learn",
+  description: "How language models work and how to build with them: short lessons with things to try, exercises that are marked, and a certificate.",
 };
 
-export default async function LearnPage() {
-  return <LearnClient />;
+export default function LearnPage() {
+  return (
+    <Root>
+      <CoursePage parts={outline(TRACKS)} />
+    </Root>
+  );
 }

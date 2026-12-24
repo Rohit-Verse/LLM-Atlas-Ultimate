@@ -10,7 +10,7 @@ import type { Track } from "../types";
  */
 export const TOOLS: Track = {
   id: "tools",
-  title: "Tool Use & Function Calling",
+  title: "Tools",
   blurb:
     "Schemas, the tool loop, error design, MCP, and the safety envelope around it all.",
   level: "intermediate",

@@ -62,22 +62,22 @@ export function CostFrontierViz() {
           { label: "With routing + caching", value: routed, tone: "ridge" as const },
         ].map((row) => (
           <div key={row.label}>
-            <div className="mb-1 flex items-baseline justify-between text-2xs">
+            <div className="mb-1 flex items-baseline justify-between text-xs">
               <span className="text-muted-foreground">{row.label}</span>
               <span
                 className={cn(
-                  "font-mono tnum",
-                  row.tone === "ridge" ? "text-action" : "text-muted-foreground",
+                  "tnum",
+                  row.tone === "ridge" ? "text-chart-1" : "text-muted-foreground",
                 )}
               >
                 {formatUSD(row.value)}/mo
               </span>
             </div>
-            <div className="h-5 overflow-hidden rounded bg-surface-3/60">
+            <div className="h-5 overflow-hidden rounded bg-surface-3">
               <motion.div
                 className={cn(
                   "h-full rounded",
-                  row.tone === "ridge" ? "bg-action" : "bg-surface-3",
+                  row.tone === "ridge" ? "bg-chart-1" : "bg-surface-3",
                 )}
                 animate={{ width: `${(row.value / barMax) * 100}%` }}
                 transition={{ type: "spring", stiffness: 240, damping: 30 }}

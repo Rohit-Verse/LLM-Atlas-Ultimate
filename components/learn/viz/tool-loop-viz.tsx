@@ -189,14 +189,14 @@ export function ToolLoopViz() {
       }
       footer="The validator is real — presence and type are checked against the schema on the left. The model's call is authored per defect, because this is a diagram of a known failure mode rather than a live model run."
     >
-      <ol className="mb-3 flex flex-wrap items-center gap-1 text-2xs">
+      <ol className="mb-3 flex flex-wrap items-center gap-1 text-xs">
         {STAGES.map((s, i) => (
           <React.Fragment key={s.key}>
             <li
               className={cn(
                 "rounded-full border px-2 py-0.5 transition-colors",
                 i === stage
-                  ? "border-action/50 bg-action/10 font-semibold text-action"
+                  ? "border-chart-1/50 bg-surface-2 font-semibold text-chart-1"
                   : i < stage
                     ? "border-border bg-surface-2 text-muted-foreground"
                     : "border-border text-muted-foreground/50",
@@ -228,31 +228,31 @@ export function ToolLoopViz() {
                 "mb-1.5 text-xs",
                 defect === "vague"
                   ? "text-danger"
-                  : "text-foreground/85",
+                  : "text-soft",
               )}
             >
-              <span className="font-mono text-action">get_order_status</span> —{" "}
+              <span className="font-mono text-chart-1">get_order_status</span> —{" "}
               {schema.description}
             </p>
             <ul className="space-y-1">
               {schema.params.map((p) => (
-                <li key={p.name} className="flex flex-wrap items-baseline gap-1.5 text-2xs">
+                <li key={p.name} className="flex flex-wrap items-baseline gap-1.5 text-xs">
                   <span className="font-mono font-semibold">{p.name}</span>
                   <span
                     className={cn(
                       "font-mono",
                       defect === "loosetype" && p.name === "order_id"
                         ? "text-danger"
-                        : "text-accent",
+                        : "text-chart-3",
                     )}
                   >
                     {p.type}
                   </span>
                   <span
                     className={cn(
-                      "rounded px-1 text-2xs font-semibold uppercase",
+                      "rounded px-1 text-xs font-semibold",
                       p.required
-                        ? "bg-amber/20 text-amber"
+                        ? "bg-chart-2/20 text-chart-2"
                         : "bg-surface-3 text-muted-foreground",
                     )}
                   >
@@ -267,7 +267,7 @@ export function ToolLoopViz() {
 
         {stage >= 2 && (
           <Panel title="model → tool call">
-            <pre className="overflow-x-auto font-mono text-2xs leading-relaxed text-foreground/90">
+            <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-soft">
               <code>{`get_order_status(${JSON.stringify(call, null, 2)})`}</code>
             </pre>
           </Panel>
@@ -279,7 +279,7 @@ export function ToolLoopViz() {
               <p className="flex items-center gap-1.5 text-xs text-success">
                 <CircleCheck className="size-3.5" /> Schema-valid.
                 {wrongEntity && (
-                  <span className="text-amber">
+                  <span className="text-chart-2">
                     {" "}
                     But look at the value.
                   </span>
@@ -307,7 +307,7 @@ export function ToolLoopViz() {
         <AnimatePresence initial={false}>
           {stage >= 4 && (
             <motion.div
-              initial={{ opacity: 0, y: 6 }}
+              initial={false}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.22 }}
             >
@@ -318,13 +318,13 @@ export function ToolLoopViz() {
                 {ok ? (
                   <p className="text-xs leading-relaxed">
                     Tool returns{" "}
-                    <span className="font-mono text-action">
+                    <span className="font-mono text-chart-1">
                       {`{ status: "in_transit", eta: "2026-08-01" }`}
                     </span>
                     . The model has a fact it did not have, and answers from it.
                   </p>
                 ) : wrongEntity ? (
-                  <p className="text-xs leading-relaxed text-amber">
+                  <p className="text-xs leading-relaxed text-chart-2">
                     The call was schema-valid, so nothing errored — but{" "}
                     <span className="font-mono">CUST-55021</span> is a customer id,
                     not an order number. The API returns an empty result, the model
@@ -333,7 +333,7 @@ export function ToolLoopViz() {
                     validator can catch it.
                   </p>
                 ) : (
-                  <p className="text-xs leading-relaxed text-foreground/85">
+                  <p className="text-xs leading-relaxed text-soft">
                     The error text is fed back as the tool result. A well-designed
                     error names the parameter and what was expected, because that
                     string is the only instruction the model gets before its next
@@ -365,11 +365,11 @@ function Panel({
         "rounded-xl border px-3 py-2",
         tone === "good" && "border-success/35 bg-success/[0.05]",
         tone === "bad" && "border-danger/35 bg-danger/[0.05]",
-        tone === "warn" && "border-amber/35 bg-amber/[0.05]",
-        tone === "neutral" && "border-border bg-surface-2/40",
+        tone === "warn" && "border-border bg-chart-2/[0.05]",
+        tone === "neutral" && "border-border bg-surface-2",
       )}
     >
-      <p className="mb-1 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
+      <p className="mb-1 font-mono text-xs text-muted-foreground">
         {title}
       </p>
       {children}

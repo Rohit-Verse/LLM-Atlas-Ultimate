@@ -37,14 +37,14 @@ interface Head {
 const HEADS: Head[] = [
   {
     id: "prev",
-    label: "Head 2 · previous token",
+    label: "Head 2, previous token",
     description:
       "The simplest learned pattern: attend to the token immediately before. Heads like this appear in every trained model and carry local word order.",
     score: (i, j) => (j === i - 1 ? 4 : j === i ? 1 : 0.15),
   },
   {
     id: "coref",
-    label: "Head 7 · coreference",
+    label: "Head 7, coreference",
     description:
       "Pronouns look back at what they refer to. Hover 'it' — the mass concentrates on 'mat', which is what makes the sentence interpretable.",
     score: (i, j) => {
@@ -58,7 +58,7 @@ const HEADS: Head[] = [
   },
   {
     id: "subject",
-    label: "Head 4 · subject–verb",
+    label: "Head 4, subject–verb",
     description:
       "Verbs attend back to their subject across intervening words. This is how agreement survives long clauses.",
     score: (i, j) => {
@@ -100,7 +100,7 @@ export function AttentionViz() {
           ariaLabel="Attention head"
           value={headId}
           onChange={setHeadId}
-          options={HEADS.map((h) => ({ value: h.id, label: h.label.split(" · ")[0] }))}
+          options={HEADS.map((h) => ({ value: h.id, label: h.label.split(", ")[0] }))}
         />
       }
       footer="Rows are query tokens, columns are keys. Each row sums to 1, and the upper triangle is empty because a token cannot attend to the future."
@@ -108,18 +108,18 @@ export function AttentionViz() {
       <p className="mb-3 text-xs text-muted-foreground">{head.description}</p>
 
       {/* Sentence view — the same weights, read as highlight intensity. */}
-      <div className="mb-4 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-2/50 p-2.5">
+      <div className="mb-4 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-2 p-2.5">
         {TOKENS.map((t, j) => (
           <span
             key={j}
             className={cn(
               "rounded px-1.5 py-0.5 text-sm transition-colors",
-              j === query && "ring-1 ring-action",
+              j === query && "ring-1 ring-chart-1",
             )}
             style={{
               background:
                 j <= query
-                  ? `rgb(var(--elev-1) / ${(active[j] * 0.85).toFixed(3)})`
+                  ? `rgb(var(--chart-1) / ${(active[j] * 0.85).toFixed(3)})`
                   : "transparent",
               color: j > query ? "rgb(var(--muted-foreground) / 0.4)" : undefined,
             }}
@@ -141,7 +141,7 @@ export function AttentionViz() {
                 <th
                   key={j}
                   scope="col"
-                  className="h-14 w-7 align-bottom text-2xs font-normal text-muted-foreground"
+                  className="h-14 w-7 align-bottom text-xs font-normal text-muted-foreground"
                 >
                   <span className="inline-block origin-bottom-left translate-x-2 -rotate-45 whitespace-nowrap">
                     {t}
@@ -162,8 +162,8 @@ export function AttentionViz() {
                   scope="row"
                   tabIndex={0}
                   className={cn(
-                    "w-16 pr-1.5 text-right text-2xs font-normal outline-none",
-                    i === query ? "font-semibold text-action" : "text-muted-foreground",
+                    "w-16 pr-1.5 text-right text-xs font-normal outline-none",
+                    i === query ? "font-semibold text-chart-1" : "text-muted-foreground",
                   )}
                 >
                   {t}
@@ -178,12 +178,12 @@ export function AttentionViz() {
                       className={cn(
                         "size-7 rounded-sm",
                         masked && "bg-surface-3/25",
-                        i === query && !masked && "ring-1 ring-action/40",
+                        i === query && !masked && "ring-1 ring-chart-1/40",
                       )}
                       style={
                         masked
                           ? undefined
-                          : { background: `rgb(var(--elev-1) / ${(0.06 + w * 0.9).toFixed(3)})` }
+                          : { background: `rgb(var(--chart-1) / ${(0.06 + w * 0.9).toFixed(3)})` }
                       }
                     />
                   );
@@ -195,10 +195,10 @@ export function AttentionViz() {
       </div>
 
       <p className="mt-3 text-xs">
-        <span className="font-mono text-action">{TOKENS[query]}</span> attends most
+        <span className="font-mono text-chart-1">{TOKENS[query]}</span> attends most
         strongly to{" "}
-        <span className="font-mono text-action">{TOKENS[strongest]}</span>{" "}
-        <span className="font-mono text-2xs text-muted-foreground">
+        <span className="font-mono text-chart-1">{TOKENS[strongest]}</span>{" "}
+        <span className="font-mono text-xs text-muted-foreground">
           ({(active[strongest] * 100).toFixed(0)}%)
         </span>
       </p>

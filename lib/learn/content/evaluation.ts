@@ -10,7 +10,7 @@ import type { Track } from "../types";
  */
 export const EVALUATION: Track = {
   id: "evaluation",
-  title: "Evaluation & Safety",
+  title: "Evaluation",
   blurb:
     "Eval sets that catch regressions, judging what can't be asserted, and red-teaming.",
   level: "advanced",

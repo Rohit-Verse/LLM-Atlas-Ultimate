@@ -177,7 +177,7 @@ export function TokenizerViz() {
         onChange={(e) => setText(e.target.value)}
         rows={2}
         spellCheck={false}
-        className="w-full resize-none rounded-lg border border-border bg-surface-2/50 p-2.5 font-mono text-sm outline-none transition-colors focus:border-action/50"
+        className="w-full resize-none rounded-lg border border-border bg-surface-2 p-2.5 font-mono text-sm outline-none transition-colors focus:border-chart-1/50"
       />
 
       <div
@@ -198,8 +198,8 @@ export function TokenizerViz() {
               // Alternating tint makes boundaries readable at a glance —
               // adjacent tokens are never the same colour.
               i % 2 === 0
-                ? "border-action/30 bg-action/10 text-action"
-                : "border-accent/30 bg-accent/10 text-accent",
+                ? "border-border bg-surface-2 text-chart-1"
+                : "border-border bg-surface-2 text-chart-3",
               !p.head && "opacity-70",
             )}
           >
@@ -218,10 +218,10 @@ export function TokenizerViz() {
           accent={tokens > words * 1.6 ? "upland" : undefined}
         />
       </div>
-      <p className="mt-2 text-2xs text-muted-foreground">
+      <p className="mt-2 text-xs text-muted-foreground">
         At $0.30 per million input tokens, sending this {tokens ? "" : "text "}
         1,000 times costs{" "}
-        <span className="font-mono text-amber">${costPer1k.toFixed(4)}</span>.
+        <span className="font-mono text-chart-2">${costPer1k.toFixed(4)}</span>.
       </p>
     </VizFrame>
   );

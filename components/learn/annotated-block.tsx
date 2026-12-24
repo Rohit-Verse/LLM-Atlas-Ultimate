@@ -91,21 +91,21 @@ export function AnnotatedBlock({
   );
 
   return (
-    <div className="not-prose overflow-hidden rounded-2xl border border-action/25 bg-surface/50 shadow-glow">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-action/10 px-3.5 py-2.5">
-        <MousePointerClick className="size-3.5 text-action" aria-hidden />
-        <span className="text-xs font-semibold">Pick it apart</span>
+    <div className="not-prose overflow-hidden rounded-xl border border-border bg-surface">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface-2 px-3.5 py-2.5">
+        <MousePointerClick className="size-3.5 text-muted-foreground" aria-hidden />
+        <span className="text-xs font-semibold">Select a part to see what it does</span>
         {lang && (
-          <span className="font-mono text-2xs uppercase tracking-wider text-muted-foreground">
+          <span className="font-mono text-xs text-muted-foreground">
             {lang}
           </span>
         )}
-        <span className="ml-auto text-2xs text-muted-foreground">
-          {notes.length} annotation{notes.length === 1 ? "" : "s"}
+        <span className="ml-auto text-xs text-muted-foreground">
+          {notes.length} parts
         </span>
       </div>
 
-      <pre className="overflow-x-auto whitespace-pre-wrap break-words p-3.5 font-mono text-xs leading-[1.7] text-foreground/85">
+      <pre className="overflow-x-auto whitespace-pre-wrap break-words p-3.5 font-mono text-xs leading-[1.7] text-soft">
         <code>
           {segments.map((seg, i) =>
             seg.kind === "text" ? (
@@ -121,8 +121,8 @@ export function AnnotatedBlock({
                 className={cn(
                   "-mx-0.5 rounded px-0.5 text-left underline decoration-dotted decoration-1 underline-offset-4 transition-colors",
                   active === seg.index
-                    ? "bg-action/25 text-foreground decoration-action"
-                    : "bg-action/10 decoration-action/50 hover:bg-action/20",
+                    ? "bg-surface-3 text-foreground decoration-action"
+                    : "bg-surface-2 decoration-action/50 hover:bg-surface-3",
                 )}
               >
                 {seg.text}
@@ -136,17 +136,17 @@ export function AnnotatedBlock({
         {active !== null && notes[active] && (
           <motion.div
             key={active}
-            initial={{ opacity: 0, height: 0 }}
+            initial={{ height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
             transition={{ duration: 0.2 }}
-            className="overflow-hidden border-t border-action/25 bg-action/[0.06]"
+            className="overflow-hidden border-t border-border bg-surface-3"
           >
             <div className="px-3.5 py-3">
-              <p className="mb-1 text-2xs font-semibold uppercase tracking-wider text-action">
+              <p className="mb-1 text-xs font-semibold text-muted-foreground">
                 {notes[active].label}
               </p>
-              <RichText className="text-xs leading-relaxed text-foreground/85">
+              <RichText className="text-xs leading-relaxed text-soft">
                 {notes[active].text}
               </RichText>
             </div>
@@ -154,16 +154,16 @@ export function AnnotatedBlock({
         )}
       </AnimatePresence>
 
-      <ul className="flex flex-wrap gap-1.5 border-t border-border bg-surface-2/30 px-3.5 py-2">
+      <ul className="flex flex-wrap gap-1.5 border-t border-border bg-surface-2 px-3.5 py-2">
         {notes.map((n, i) => (
           <li key={n.label}>
             <button
               onClick={() => setActive((cur) => (cur === i ? null : i))}
               disabled={!found.has(i)}
               className={cn(
-                "rounded-full border px-2 py-0.5 text-2xs transition-colors",
+                "rounded-full border px-2 py-0.5 text-xs transition-colors",
                 active === i
-                  ? "border-action/50 bg-action/15 font-semibold text-action"
+                  ? "border-foreground bg-surface-3 font-semibold text-muted-foreground"
                   : "border-border text-muted-foreground hover:border-border-strong hover:text-foreground",
                 !found.has(i) && "opacity-40",
               )}

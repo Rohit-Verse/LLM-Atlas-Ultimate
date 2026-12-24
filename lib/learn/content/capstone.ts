@@ -14,7 +14,7 @@ import type { Track } from "../types";
  */
 export const CAPSTONE: Track = {
   id: "capstone",
-  title: "Capstone",
+  title: "Final project",
   blurb:
     "Critique a flawed design, then design, defend and ship a complete LLM system.",
   level: "expert",

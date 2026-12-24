@@ -152,14 +152,14 @@ export function MemoryTiersViz() {
       </div>
 
       <div className="mb-3 flex items-center gap-2">
-        <span className="font-mono text-2xs tnum text-muted-foreground">
+        <span className="text-xs tnum text-muted-foreground">
           turn {at}/{TURNS.length}
         </span>
         <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-3">
           <motion.div
             className={cn(
               "h-full rounded-full",
-              over ? "bg-danger" : "bg-action",
+              over ? "bg-danger" : "bg-chart-1",
             )}
             animate={{ width: `${Math.min(100, (state.workingTokens / budget) * 100)}%` }}
             transition={{ type: "spring", stiffness: 200, damping: 26 }}
@@ -167,7 +167,7 @@ export function MemoryTiersViz() {
         </div>
         <span
           className={cn(
-            "font-mono text-2xs tnum",
+            "text-xs tnum",
             over ? "text-danger" : "text-muted-foreground",
           )}
         >
@@ -180,7 +180,7 @@ export function MemoryTiersViz() {
           icon={MessageSquare}
           title="Working"
           sub="verbatim, in the window"
-          tint="var(--elev-1)"
+          tint="var(--chart-1)"
           tokens={state.workingTokens}
         >
           <AnimatePresence initial={false} mode="popLayout">
@@ -188,26 +188,26 @@ export function MemoryTiersViz() {
               <motion.li
                 key={`${t.text}-${i}`}
                 layout
-                initial={{ opacity: 0, y: 4 }}
+                initial={false}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.96 }}
                 transition={{ duration: 0.2 }}
-                className="rounded-lg border border-border bg-surface-2/50 px-2 py-1.5"
+                className="rounded-lg border border-border bg-surface-2 px-2 py-1.5"
               >
                 <p className="flex items-baseline gap-1.5">
                   <span
                     className={cn(
-                      "font-mono text-2xs uppercase",
-                      t.role === "user" ? "text-action" : "text-accent",
+                      "font-mono text-xs",
+                      t.role === "user" ? "text-chart-1" : "text-chart-3",
                     )}
                   >
                     {t.role}
                   </span>
-                  <span className="ml-auto shrink-0 font-mono text-2xs tnum text-muted-foreground">
+                  <span className="ml-auto shrink-0 text-xs tnum text-muted-foreground">
                     {fmt(t.tokens)}
                   </span>
                 </p>
-                <p className="text-2xs leading-snug text-foreground/85">
+                <p className="text-xs leading-snug text-soft">
                   {t.text}
                 </p>
               </motion.li>
@@ -223,19 +223,19 @@ export function MemoryTiersViz() {
           tokens={state.episodicTokens}
         >
           {state.episodes.length === 0 ? (
-            <li className="rounded-lg border border-dashed border-border px-2 py-2 text-2xs text-muted-foreground">
+            <li className="rounded-lg border border-dashed border-border px-2 py-2 text-xs text-muted-foreground">
               Nothing compacted yet. Lower the budget or advance the session.
             </li>
           ) : (
             state.episodes.map((e, i) => (
               <motion.li
                 key={i}
-                initial={{ opacity: 0, y: 4 }}
+                initial={false}
                 animate={{ opacity: 1, y: 0 }}
-                className="rounded-lg border border-amber/30 bg-amber/[0.06] px-2 py-1.5"
+                className="rounded-lg border border-border bg-chart-2/[0.06] px-2 py-1.5"
               >
-                <p className="text-2xs font-medium">{e.label}</p>
-                <p className="font-mono text-2xs tnum text-muted-foreground">
+                <p className="text-xs font-medium">{e.label}</p>
+                <p className="text-xs tnum text-muted-foreground">
                   {fmt(e.fromTokens)} → {fmt(e.tokens)} tokens
                 </p>
               </motion.li>
@@ -247,20 +247,20 @@ export function MemoryTiersViz() {
           icon={Brain}
           title="Semantic"
           sub="durable facts"
-          tint="var(--elev-0)"
+          tint="var(--chart-2)"
           tokens={state.semanticTokens}
         >
           {state.semantic.length === 0 ? (
-            <li className="rounded-lg border border-dashed border-border px-2 py-2 text-2xs text-muted-foreground">
+            <li className="rounded-lg border border-dashed border-border px-2 py-2 text-xs text-muted-foreground">
               Facts are lifted here when their turn is compacted.
             </li>
           ) : (
             state.semantic.map((f) => (
               <motion.li
                 key={f}
-                initial={{ opacity: 0, scale: 0.95 }}
+                initial={false}
                 animate={{ opacity: 1, scale: 1 }}
-                className="rounded-lg border border-accent/30 bg-accent/[0.07] px-2 py-1.5 text-2xs leading-snug"
+                className="rounded-lg border border-border bg-chart-3/[0.07] px-2 py-1.5 text-xs leading-snug"
               >
                 {f}
               </motion.li>
@@ -306,18 +306,18 @@ function Tier({
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-border bg-surface/50">
+    <div className="rounded-xl border border-border bg-surface">
       <div
         className="flex items-center gap-1.5 rounded-t-xl border-b border-border px-2.5 py-1.5"
         style={{ background: `rgb(${tint} / 0.08)` }}
       >
         <Icon className="size-3.5" />
-        <span className="text-2xs font-semibold">{title}</span>
-        <span className="ml-auto font-mono text-2xs tnum text-muted-foreground">
+        <span className="text-xs font-semibold">{title}</span>
+        <span className="ml-auto text-xs tnum text-muted-foreground">
           {tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}K` : tokens}
         </span>
       </div>
-      <p className="px-2.5 pt-1.5 text-2xs text-muted-foreground">{sub}</p>
+      <p className="px-2.5 pt-1.5 text-xs text-muted-foreground">{sub}</p>
       <ul className="max-h-56 space-y-1 overflow-y-auto p-2">{children}</ul>
     </div>
   );

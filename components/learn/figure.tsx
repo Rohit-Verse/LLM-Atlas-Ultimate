@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { motion, useReducedMotion } from "framer-motion";
 import type { Accent, FigureSpec, FlowEdge, FlowNode } from "@/lib/learn/types";
 import { cn } from "@/lib/utils";
 
@@ -15,9 +14,9 @@ import { cn } from "@/lib/utils";
  */
 
 const ACCENT_VAR: Record<Accent, string> = {
-  ridge: "var(--elev-4)",
-  shelf: "var(--elev-1)",
-  upland: "var(--elev-3)",
+  ridge: "var(--chart-4)",
+  shelf: "var(--chart-1)",
+  upland: "var(--chart-3)",
 };
 
 export function Figure({
@@ -28,7 +27,7 @@ export function Figure({
   caption?: string;
 }) {
   return (
-    <figure className="not-prose overflow-hidden rounded-2xl border border-border bg-surface/50 shadow-glow">
+    <figure className="not-prose overflow-hidden rounded-xl border border-border bg-surface">
       <div className="overflow-x-auto p-4 sm:p-5">
         {figure.kind === "flow" && <FlowFigure spec={figure} />}
         {figure.kind === "stack" && <StackFigure spec={figure} />}
@@ -37,7 +36,7 @@ export function Figure({
         {figure.kind === "bars" && <BarsFigure spec={figure} />}
       </div>
       {caption && (
-        <figcaption className="border-t border-border bg-surface-2/40 px-4 py-2 text-2xs leading-relaxed text-muted-foreground">
+        <figcaption className="border-t border-border bg-surface-2 px-4 py-2 text-xs leading-relaxed text-muted-foreground">
           {caption}
         </figcaption>
       )}
@@ -69,7 +68,6 @@ function FlowFigure({ spec }: { spec: Extract<FigureSpec, { kind: "flow" }> }) {
   const wrapRef = React.useRef<HTMLDivElement>(null);
   const nodeRefs = React.useRef(new Map<string, HTMLElement>());
   const [anchors, setAnchors] = React.useState<Record<string, Anchor>>({});
-  const reduced = useReducedMotion();
 
   const columns = React.useMemo(() => {
     const max = nodes.reduce((n, x) => Math.max(n, x.column), 0);
@@ -122,8 +120,6 @@ function FlowFigure({ spec }: { spec: Extract<FigureSpec, { kind: "flow" }> }) {
               edge={e}
               from={anchors[e.from]}
               to={anchors[e.to]}
-              index={i}
-              animate={!reduced}
             />
           ))}
       </svg>
@@ -137,7 +133,7 @@ function FlowFigure({ spec }: { spec: Extract<FigureSpec, { kind: "flow" }> }) {
             {columns.map((_, i) => (
               <p
                 key={`lane-${i}`}
-                className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground"
+                className="text-xs font-semibold text-muted-foreground"
               >
                 {lanes[i] ?? ""}
               </p>
@@ -151,7 +147,6 @@ function FlowFigure({ spec }: { spec: Extract<FigureSpec, { kind: "flow" }> }) {
               <FlowBox
                 key={node.id}
                 node={node}
-                animate={!reduced}
                 ref={(el) => {
                   if (el) nodeRefs.current.set(node.id, el);
                   else nodeRefs.current.delete(node.id);
@@ -167,34 +162,30 @@ function FlowFigure({ spec }: { spec: Extract<FigureSpec, { kind: "flow" }> }) {
 
 const FlowBox = React.forwardRef<
   HTMLDivElement,
-  { node: FlowNode; animate: boolean }
->(function FlowBox({ node, animate }, ref) {
+  { node: FlowNode }
+>(function FlowBox({ node }, ref) {
   const tint = node.accent ? ACCENT_VAR[node.accent] : "var(--border-strong)";
   return (
-    <motion.div
+    <div
       ref={ref}
-      initial={animate ? { opacity: 0, y: 6 } : false}
-      whileInView={animate ? { opacity: 1, y: 0 } : undefined}
-      viewport={{ once: true, margin: "-40px" }}
-      transition={{ duration: 0.3 }}
       className={cn(
         "relative rounded-xl border bg-surface px-3 py-2 text-center",
-        node.shape === "decision" && "rounded-2xl border-dashed",
+        node.shape === "decision" && "rounded-xl border-dashed",
       )}
       style={{
         borderColor: `rgb(${tint} / ${node.accent ? 0.5 : 1})`,
         background: node.accent
-          ? `linear-gradient(160deg, rgb(${tint} / 0.12), rgb(var(--surface)))`
+          ? `rgb(${tint} / 0.12)`
           : undefined,
       }}
     >
       <p className="text-xs font-semibold leading-snug">{node.label}</p>
       {node.note && (
-        <p className="mt-0.5 text-2xs leading-snug text-muted-foreground">
+        <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
           {node.note}
         </p>
       )}
-    </motion.div>
+    </div>
   );
 });
 
@@ -202,18 +193,14 @@ function FlowPath({
   edge,
   from,
   to,
-  index,
-  animate,
 }: {
   edge: FlowEdge;
   from?: Anchor;
   to?: Anchor;
-  index: number;
-  animate: boolean;
 }) {
   if (!from || !to) return null;
 
-  const stroke = edge.back ? "rgb(var(--amber) / 0.7)" : "rgb(var(--elev-1) / 0.6)";
+  const stroke = edge.back ? "rgb(var(--chart-2) / 0.7)" : "rgb(var(--chart-1) / 0.6)";
   let d: string;
   let labelAt: { x: number; y: number };
 
@@ -233,24 +220,20 @@ function FlowPath({
 
   return (
     <g>
-      <motion.path
+      <path
         d={d}
         fill="none"
         stroke={stroke}
         strokeWidth={1.5}
         strokeDasharray={edge.back ? "4 3" : undefined}
         markerEnd={`url(#${edge.back ? "fig-arrow-back" : "fig-arrow"})`}
-        initial={animate ? { pathLength: 0, opacity: 0 } : false}
-        whileInView={animate ? { pathLength: 1, opacity: 1 } : undefined}
-        viewport={{ once: true }}
-        transition={{ duration: 0.5, delay: 0.1 + index * 0.06 }}
       />
       {edge.label && (
         <text
           x={labelAt.x}
           y={labelAt.y}
           textAnchor="middle"
-          className="fill-[rgb(var(--muted-foreground))] text-2xs"
+          className="fill-[rgb(var(--muted-foreground))] text-xs"
         >
           {edge.label}
         </text>
@@ -265,7 +248,7 @@ function FlowPath({
           markerHeight="5"
           orient="auto-start-reverse"
         >
-          <path d="M 0 1 L 7 4 L 0 7 z" fill="rgb(var(--elev-1) / 0.7)" />
+          <path d="M 0 1 L 7 4 L 0 7 z" fill="rgb(var(--chart-1) / 0.7)" />
         </marker>
         <marker
           id="fig-arrow-back"
@@ -276,7 +259,7 @@ function FlowPath({
           markerHeight="5"
           orient="auto-start-reverse"
         >
-          <path d="M 0 1 L 7 4 L 0 7 z" fill="rgb(var(--amber) / 0.8)" />
+          <path d="M 0 1 L 7 4 L 0 7 z" fill="rgb(var(--chart-2) / 0.8)" />
         </marker>
       </defs>
     </g>
@@ -292,26 +275,21 @@ function StackFigure({
 }: {
   spec: Extract<FigureSpec, { kind: "stack" }>;
 }) {
-  const reduced = useReducedMotion();
   return (
     <ol className="space-y-1.5">
       {spec.layers.map((layer, i) => {
-        const tint = layer.accent ? ACCENT_VAR[layer.accent] : "var(--elev-1)";
+        const tint = layer.accent ? ACCENT_VAR[layer.accent] : "var(--chart-1)";
         return (
-          <motion.li
+          <li
             key={layer.label}
-            initial={reduced ? false : { opacity: 0, x: -8 }}
-            whileInView={reduced ? undefined : { opacity: 1, x: 0 }}
-            viewport={{ once: true, margin: "-40px" }}
-            transition={{ duration: 0.3, delay: i * 0.05 }}
             className="flex items-center gap-3 rounded-xl border px-3.5 py-2.5"
             style={{
               borderColor: `rgb(${tint} / 0.35)`,
-              background: `linear-gradient(100deg, rgb(${tint} / 0.12), rgb(${tint} / 0.03))`,
+              background: `rgb(${tint} / 0.08)`,
             }}
           >
             <span
-              className="grid size-6 shrink-0 place-items-center rounded-md font-mono text-2xs font-bold"
+              className="grid size-6 shrink-0 place-items-center rounded-md font-mono text-xs font-semibold"
               style={{
                 background: `rgb(${tint} / 0.2)`,
                 color: `rgb(${tint})`,
@@ -322,12 +300,12 @@ function StackFigure({
             <span className="min-w-0">
               <span className="block text-xs font-semibold">{layer.label}</span>
               {layer.note && (
-                <span className="block text-2xs leading-snug text-muted-foreground">
+                <span className="block text-xs leading-snug text-muted-foreground">
                   {layer.note}
                 </span>
               )}
             </span>
-          </motion.li>
+          </li>
         );
       })}
     </ol>
@@ -343,21 +321,20 @@ function QuadrantFigure({
 }: {
   spec: Extract<FigureSpec, { kind: "quadrant" }>;
 }) {
-  const reduced = useReducedMotion();
   return (
     <div className="mx-auto max-w-lg">
-      <p className="mb-1 text-center text-2xs font-medium text-muted-foreground">
+      <p className="mb-1 text-center text-xs font-medium text-muted-foreground">
         {spec.yAxis[1]}
       </p>
       <div className="flex items-stretch gap-2">
         <p
-          className="shrink-0 self-center text-2xs text-muted-foreground"
+          className="shrink-0 self-center text-xs text-muted-foreground"
           style={{ writingMode: "vertical-rl", transform: "rotate(180deg)" }}
         >
           {spec.xAxis[0]}
         </p>
 
-        <div className="relative aspect-[4/3] flex-1 rounded-xl border border-border bg-surface-2/30">
+        <div className="relative aspect-[4/3] flex-1 rounded-xl border border-border bg-surface-2">
           {/* Quadrant dividers */}
           <span
             aria-hidden
@@ -368,15 +345,11 @@ function QuadrantFigure({
             className="absolute inset-x-0 top-1/2 h-px bg-border"
           />
 
-          {spec.points.map((p, i) => {
-            const tint = p.accent ? ACCENT_VAR[p.accent] : "var(--elev-1)";
+          {spec.points.map((p) => {
+            const tint = p.accent ? ACCENT_VAR[p.accent] : "var(--chart-1)";
             return (
-              <motion.span
+              <span
                 key={p.label}
-                initial={reduced ? false : { opacity: 0, scale: 0.6 }}
-                whileInView={reduced ? undefined : { opacity: 1, scale: 1 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.3, delay: i * 0.07 }}
                 className="absolute flex -translate-x-1/2 translate-y-[-50%] flex-col items-center gap-1"
                 style={{
                   left: `${Math.min(96, Math.max(4, p.x * 100))}%`,
@@ -391,22 +364,22 @@ function QuadrantFigure({
                     boxShadow: `0 0 0 4px rgb(${tint} / 0.18)`,
                   }}
                 />
-                <span className="whitespace-nowrap rounded border border-border bg-surface px-1.5 py-px text-2xs font-medium">
+                <span className="whitespace-nowrap rounded border border-border bg-surface px-1.5 py-px text-xs font-medium">
                   {p.label}
                 </span>
-              </motion.span>
+              </span>
             );
           })}
         </div>
 
         <p
-          className="shrink-0 self-center text-2xs text-muted-foreground"
+          className="shrink-0 self-center text-xs text-muted-foreground"
           style={{ writingMode: "vertical-rl" }}
         >
           {spec.xAxis[1]}
         </p>
       </div>
-      <p className="mt-1 text-center text-2xs font-medium text-muted-foreground">
+      <p className="mt-1 text-center text-xs font-medium text-muted-foreground">
         {spec.yAxis[0]}
       </p>
     </div>
@@ -422,31 +395,26 @@ function TimelineFigure({
 }: {
   spec: Extract<FigureSpec, { kind: "timeline" }>;
 }) {
-  const reduced = useReducedMotion();
   return (
     <ol className="relative flex min-w-[30rem] items-start">
       <span
         aria-hidden
-        className="absolute left-0 right-0 top-[0.4rem] h-px bg-gradient-to-r from-action/50 via-accent/50 to-transparent"
+        className="absolute left-0 right-0 top-[0.4rem] h-px bg-border"
       />
-      {spec.items.map((item, i) => (
-        <motion.li
+      {spec.items.map((item) => (
+        <li
           key={`${item.at}-${item.label}`}
-          initial={reduced ? false : { opacity: 0, y: 8 }}
-          whileInView={reduced ? undefined : { opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.3, delay: i * 0.08 }}
           className="relative flex-1 pr-3"
         >
-          <span className="relative z-10 block size-3 rounded-full border-2 border-action bg-background" />
-          <p className="mt-2 font-mono text-2xs tnum text-action">{item.at}</p>
+          <span className="relative z-10 block size-3 rounded-full border-2 border-chart-1 bg-background" />
+          <p className="mt-2 text-xs tnum text-chart-1">{item.at}</p>
           <p className="text-xs font-semibold leading-snug">{item.label}</p>
           {item.note && (
-            <p className="mt-0.5 text-2xs leading-snug text-muted-foreground">
+            <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
               {item.note}
             </p>
           )}
-        </motion.li>
+        </li>
       ))}
     </ol>
   );
@@ -457,43 +425,36 @@ function TimelineFigure({
 // ---------------------------------------------------------------------------
 
 function BarsFigure({ spec }: { spec: Extract<FigureSpec, { kind: "bars" }> }) {
-  const reduced = useReducedMotion();
   const max = Math.max(...spec.items.map((i) => i.value), 1);
 
   return (
     <ul className="space-y-2.5">
-      {spec.items.map((item, i) => {
-        const tint = item.accent ? ACCENT_VAR[item.accent] : "var(--elev-1)";
+      {spec.items.map((item) => {
+        const tint = item.accent ? ACCENT_VAR[item.accent] : "var(--chart-1)";
         return (
           <li key={item.label}>
             <div className="mb-1 flex items-baseline justify-between gap-3">
               <span className="text-xs font-medium">{item.label}</span>
               <span
-                className="shrink-0 font-mono text-xs font-semibold tnum"
+                className="shrink-0 text-xs font-semibold tnum"
                 style={{ color: `rgb(${tint})` }}
               >
                 {item.value.toLocaleString()}
                 {spec.unit && (
-                  <span className="ml-0.5 text-2xs font-normal text-muted-foreground">
+                  <span className="ml-0.5 text-xs font-normal text-muted-foreground">
                     {spec.unit}
                   </span>
                 )}
               </span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-surface-3">
-              <motion.div
+              <div
                 className="h-full rounded-full"
-                style={{
-                  background: `linear-gradient(90deg, rgb(${tint} / 0.6), rgb(${tint}))`,
-                }}
-                initial={reduced ? false : { width: 0 }}
-                whileInView={{ width: `${(item.value / max) * 100}%` }}
-                viewport={{ once: true, margin: "-40px" }}
-                transition={{ duration: 0.6, delay: i * 0.06, ease: "easeOut" }}
+                style={{ width: `${(item.value / max) * 100}%`, background: `rgb(${tint})` }}
               />
             </div>
             {item.note && (
-              <p className="mt-1 text-2xs leading-snug text-muted-foreground">
+              <p className="mt-1 text-xs leading-snug text-muted-foreground">
                 {item.note}
               </p>
             )}

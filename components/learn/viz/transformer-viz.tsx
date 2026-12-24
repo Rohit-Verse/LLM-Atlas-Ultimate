@@ -96,15 +96,15 @@ export function TransformerViz() {
                   className={cn(
                     "flex w-full items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
                     isActive
-                      ? "border-action/45 bg-action/10"
-                      : "border-border bg-surface-2/40 hover:border-border-strong",
+                      ? "border-chart-1/45 bg-surface-2"
+                      : "border-border bg-surface-2 hover:border-border-strong",
                   )}
                 >
                   <span
                     className={cn(
-                      "grid size-5 shrink-0 place-items-center rounded font-mono text-2xs",
+                      "grid size-5 shrink-0 place-items-center rounded font-mono text-xs",
                       isActive
-                        ? "bg-action text-action-foreground"
+                        ? "bg-chart-1 text-background"
                         : "bg-surface-3 text-muted-foreground",
                     )}
                   >
@@ -114,7 +114,7 @@ export function TransformerViz() {
                     {s.label}
                   </span>
                   {repeated && (
-                    <span className="shrink-0 rounded bg-surface-3 px-1 text-2xs text-muted-foreground">
+                    <span className="shrink-0 rounded bg-surface-3 px-1 text-xs text-muted-foreground">
                       ×N
                     </span>
                   )}
@@ -201,14 +201,14 @@ export function TransformerViz() {
             </text>
           </svg>
 
-          <div className="rounded-lg border border-border bg-surface-2/50 p-3">
-            <p className="text-xs font-semibold text-action">{stage.label}</p>
-            <p className="mt-1 text-xs leading-relaxed text-foreground/85">
+          <div className="rounded-lg border border-border bg-surface-2 p-3">
+            <p className="text-xs font-semibold text-chart-1">{stage.label}</p>
+            <p className="mt-1 text-xs leading-relaxed text-soft">
               {stage.detail}
             </p>
-            <p className="mt-2 border-t border-border pt-2 text-2xs text-muted-foreground">
+            <p className="mt-2 border-t border-border pt-2 text-xs text-muted-foreground">
               After this stage the representation carries:{" "}
-              <span className="text-foreground/80">{stage.knows}</span>
+              <span className="text-soft">{stage.knows}</span>
             </p>
           </div>
         </div>

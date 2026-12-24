@@ -309,16 +309,17 @@ export function courseCoverage(tracks: Track[], state: ProgressState): Coverage 
 export function trackMastery(track: Track, state: ProgressState): number {
   const coverage = trackCoverage(track, state).percent / 100;
 
+  // A part without questions or exercises is known as far as it has been read.
   const quizIds = blockIds(track, "quiz");
   const quizScore = quizIds.length
     ? quizIds.filter((id) => state.quizzes[id]?.correct).length / quizIds.length
-    : 1;
+    : coverage;
 
   const exerciseIds = blockIds(track, "exercise");
   const exerciseScore = exerciseIds.length
     ? exerciseIds.reduce((n, id) => n + (state.exercises[id]?.percent ?? 0) / 100, 0) /
       exerciseIds.length
-    : 1;
+    : coverage;
 
   return Math.round((coverage * 0.6 + quizScore * 0.2 + exerciseScore * 0.2) * 100);
 }
@@ -433,19 +434,19 @@ export function certificateStatus(
       id: "lessons",
       label: "Complete every lesson",
       met: coverage.complete,
-      detail: `${coverage.done} / ${coverage.total}`,
+      detail: `${coverage.done} of ${coverage.total}`,
     },
     {
       id: "practicals",
-      label: "Pass every graded practical",
+      label: "Pass every exercise",
       met: exerciseIds.length > 0 && passed.length === exerciseIds.length,
-      detail: `${passed.length} / ${exerciseIds.length}`,
+      detail: `${passed.length} of ${exerciseIds.length}`,
     },
     {
       id: "gpa",
-      label: `Hold a ${CERT_MIN_GPA.toFixed(1)} grade-point average`,
+      label: `An average mark of ${CERT_MIN_GPA.toFixed(0)} of 4 or better`,
       met: graded.length > 0 && currentGpa >= CERT_MIN_GPA,
-      detail: `${currentGpa.toFixed(2)} GPA`,
+      detail: `${currentGpa.toFixed(2)} now`,
     },
   ];
 
@@ -483,15 +484,15 @@ export interface AchievementContext {
 export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: "first-steps",
-    label: "First Contact",
+    label: "First lesson",
     description: "Finish your first lesson.",
     icon: "Sparkles",
     earned: (c) => c.coverage.done >= 1,
   },
   {
     id: "quiz-streak",
-    label: "Perfect Recall",
-    description: "Answer five quizzes correctly on the first attempt.",
+    label: "Good memory",
+    description: "Answer five questions right the first time.",
     icon: "Brain",
     earned: (c) =>
       Object.values(c.state.quizzes).filter((q) => q.correct && q.attempts <= 1)
@@ -499,44 +500,44 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
   {
     id: "first-grade",
-    label: "Under Review",
-    description: "Submit a practical for grading.",
+    label: "First exercise",
+    description: "Have an exercise marked.",
     icon: "ClipboardCheck",
     earned: (c) => Object.keys(c.state.exercises).length >= 1,
   },
   {
     id: "honour-roll",
-    label: "Honour Roll",
-    description: "Earn an A on a graded practical.",
+    label: "Top mark",
+    description: "Get an A for an exercise.",
     icon: "Medal",
     earned: (c) =>
       Object.values(c.state.exercises).some((e) => e.percent >= 93),
   },
   {
     id: "week-streak",
-    label: "Seven Days",
+    label: "Seven days",
     description: "Practise seven days in a row.",
     icon: "Flame",
     earned: (c) => c.state.longestStreak >= 7,
   },
   {
     id: "track-clear",
-    label: "Track Cleared",
-    description: "Complete every lesson in a track.",
+    label: "One part finished",
+    description: "Finish every lesson of a part.",
     icon: "Route",
     earned: (c) => c.tracks.some((t) => trackCoverage(t, c.state).complete),
   },
   {
     id: "halfway",
-    label: "Halfway There",
-    description: "Reach 50% course completion.",
+    label: "Halfway",
+    description: "Finish half of the lessons.",
     icon: "Compass",
     earned: (c) => c.coverage.percent >= 50,
   },
   {
     id: "graduate",
-    label: "Atlas Certified",
-    description: "Complete the course and earn the certificate.",
+    label: "Certificate",
+    description: "Finish the course and meet every condition.",
     icon: "GraduationCap",
     earned: (c) => c.coverage.complete && c.gpa >= CERT_MIN_GPA,
   },

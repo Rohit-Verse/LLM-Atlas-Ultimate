@@ -10,7 +10,7 @@ import type { Track } from "../types";
  */
 export const RETRIEVAL: Track = {
   id: "retrieval",
-  title: "Retrieval & Memory",
+  title: "Retrieval",
   blurb:
     "Chunking, vector search, hybrid retrieval, re-ranking, and measuring the pipeline.",
   level: "intermediate",

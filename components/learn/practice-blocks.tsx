@@ -5,9 +5,6 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
   CircleCheck,
-  CircleHelp,
-  Eye,
-  ListOrdered,
   RotateCcw,
   X,
 } from "lucide-react";
@@ -88,25 +85,22 @@ export function PredictBlock({ block }: { block: PredictSpec }) {
   }
 
   return (
-    <div className="not-prose overflow-hidden rounded-2xl border border-accent/30 bg-surface/60">
-      <div className="flex items-center gap-2 border-b border-border bg-accent/[0.07] px-3.5 py-2.5">
-        <span className="grid size-5 place-items-center rounded bg-accent/20 text-accent">
-          <CircleHelp className="size-3" />
-        </span>
-        <span className="text-xs font-semibold">Predict first</span>
+    <div className="not-prose overflow-hidden rounded-xl border border-border bg-surface">
+      <div className="flex items-center gap-2 px-4 pt-3.5 text-muted-foreground">
+        <span className="text-sm">What do you think happens?</span>
         {record?.attempts ? (
-          <span className="ml-auto inline-flex items-center gap-1 text-2xs text-muted-foreground">
-            <Check className="size-3 text-success" /> attempted
+          <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <Check className="size-3 text-success" /> tried
           </span>
         ) : (
-          <span className="ml-auto text-2xs text-muted-foreground">
-            no wrong answers
+          <span className="ml-auto text-xs text-muted-foreground">
+            Guess before you look
           </span>
         )}
       </div>
 
-      <div className="p-3.5">
-        <RichText className="text-sm font-medium leading-relaxed">
+      <div className="p-4 pt-1.5">
+        <RichText className="text-body font-semibold">
           {block.question}
         </RichText>
 
@@ -120,21 +114,21 @@ export function PredictBlock({ block }: { block: PredictSpec }) {
                   disabled={revealed}
                   onClick={() => setChoice(i)}
                   className={cn(
-                    "flex w-full items-start gap-2.5 rounded-xl border px-3 py-2 text-left text-sm transition-colors",
+                    "flex w-full items-start gap-2.5 rounded-[0.625rem] border px-3.5 py-2 text-left text-body transition-colors",
                     choice === i
-                      ? "border-accent/50 bg-accent/10"
-                      : "border-border bg-surface-2/40 hover:border-border-strong",
+                      ? "border-foreground bg-surface-2"
+                      : "border-border-strong hover:bg-surface-2",
                     revealed && "opacity-70",
                   )}
                 >
                   <span
                     className={cn(
                       "mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border",
-                      choice === i ? "border-accent" : "border-border-strong",
+                      choice === i ? "border-foreground" : "border-border-strong",
                     )}
                   >
                     {choice === i && (
-                      <span className="size-1.5 rounded-full bg-accent" />
+                      <span className="size-1.5 rounded-full bg-foreground" />
                     )}
                   </span>
                   <span className="leading-snug">{opt}</span>
@@ -153,8 +147,8 @@ export function PredictBlock({ block }: { block: PredictSpec }) {
               onChange={(e) => setGuess(e.target.value)}
               disabled={revealed}
               rows={3}
-              placeholder="Write what you think will happen, then reveal…"
-              className="mt-3 w-full resize-y rounded-xl border border-border bg-surface-2/50 p-2.5 text-sm leading-relaxed outline-none transition-colors focus:border-accent/50 disabled:opacity-70"
+              placeholder="Write what you think will happen"
+              className="mt-3 w-full resize-y rounded-xl border border-border bg-surface-2 p-2.5 text-sm leading-relaxed outline-none transition-colors focus-visible:border-action disabled:opacity-70"
             />
           </>
         )}
@@ -167,28 +161,27 @@ export function PredictBlock({ block }: { block: PredictSpec }) {
             disabled={!committed}
             onClick={reveal}
           >
-            <Eye className="size-3.5" />
-            {committed ? "Reveal the answer" : "Commit to an answer first"}
+            {committed ? "Show what happens" : "Choose first"}
           </Button>
         )}
 
         <AnimatePresence initial={false}>
           {revealed && (
             <motion.div
-              initial={{ opacity: 0, height: 0 }}
+              initial={{ height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               transition={{ duration: 0.25 }}
               className="mt-3 overflow-hidden"
             >
-              <div className="rounded-xl border border-accent/30 bg-action/10 p-3">
-                <p className="mb-1 text-2xs font-semibold uppercase tracking-wider text-accent">
+              <div className="border-t border-border pt-3">
+                <p className="mb-1 text-sm font-semibold">
                   What actually happens
                 </p>
-                <RichText className="text-sm leading-relaxed text-foreground/90">
+                <RichText className="text-body text-soft">
                   {block.reveal}
                 </RichText>
               </div>
-              <RichText className="mt-2 px-1 text-xs leading-relaxed text-muted-foreground">
+              <RichText className="mt-2 text-sm text-muted-foreground">
                 {block.explain}
               </RichText>
               <Button
@@ -201,7 +194,7 @@ export function PredictBlock({ block }: { block: PredictSpec }) {
                   setGuess("");
                 }}
               >
-                <RotateCcw className="size-3.5" /> Try again
+                Try again
               </Button>
             </motion.div>
           )}
@@ -256,20 +249,17 @@ export function SortBlock({ block }: { block: SortSpec }) {
   }
 
   return (
-    <div className="not-prose overflow-hidden rounded-2xl border border-action/30 bg-surface/60">
-      <div className="flex items-center gap-2 border-b border-border bg-action/[0.07] px-3.5 py-2.5">
-        <span className="grid size-5 place-items-center rounded bg-action/20 text-action">
-          <ListOrdered className="size-3" />
-        </span>
-        <span className="text-xs font-semibold">Put it in order</span>
+    <div className="not-prose overflow-hidden rounded-xl border border-border bg-surface">
+      <div className="flex items-center gap-2 px-4 pt-3.5 text-muted-foreground">
+        <span className="text-sm">Put it in order</span>
         {record?.correct && (
-          <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/10 px-2 py-0.5 text-2xs text-success">
-            <Check className="size-3" /> solved
+          <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/10 px-2 py-0.5 text-xs text-success">
+            <Check className="size-3" /> in order
           </span>
         )}
       </div>
 
-      <div className="p-3.5">
+      <div className="p-4 pt-1.5">
         <p className="text-sm font-medium leading-relaxed">{block.title}</p>
 
         {/* The answer being built. */}
@@ -286,10 +276,10 @@ export function SortBlock({ block }: { block: SortSpec }) {
                   "flex items-center gap-2.5 rounded-xl border px-3 py-2",
                   right && "border-success/45 bg-success/[0.07]",
                   wrong && "border-danger/45 bg-danger/[0.07]",
-                  !checked && "border-action/35 bg-action/[0.05]",
+                  !checked && "border-border bg-surface-3",
                 )}
               >
-                <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-3 font-mono text-2xs font-bold">
+                <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-3 font-mono text-xs font-semibold">
                   {i + 1}
                 </span>
                 <span className="min-w-0 flex-1 text-sm leading-snug">
@@ -317,8 +307,8 @@ export function SortBlock({ block }: { block: SortSpec }) {
           })}
 
           {!complete && (
-            <li className="rounded-xl border border-dashed border-border px-3 py-2 text-2xs text-muted-foreground">
-              Position {placed.length + 1} — pick the next stage below
+            <li className="rounded-xl border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+              Choose what comes at {placed.length + 1}
             </li>
           )}
         </ol>
@@ -330,7 +320,7 @@ export function SortBlock({ block }: { block: SortSpec }) {
               <li key={item.id}>
                 <button
                   onClick={() => setPlaced((p) => [...p, item.id])}
-                  className="rounded-lg border border-border bg-surface-2/60 px-2.5 py-1.5 text-left text-xs transition-colors hover:border-action/50 hover:bg-action/[0.07]"
+                  className="rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-left text-xs transition-colors hover:border-foreground hover:bg-surface-3"
                 >
                   {item.text}
                 </button>
@@ -372,12 +362,12 @@ export function SortBlock({ block }: { block: SortSpec }) {
         <AnimatePresence initial={false}>
           {checked && (
             <motion.div
-              initial={{ opacity: 0, height: 0 }}
+              initial={{ height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
               className="overflow-hidden"
             >
-              <RichText className="mt-2 rounded-xl border border-border bg-surface-2/40 px-3 py-2 text-xs leading-relaxed text-foreground/85">
+              <RichText className="mt-2 rounded-xl border border-border bg-surface-2 px-3 py-2 text-xs leading-relaxed text-soft">
                 {block.explain}
               </RichText>
             </motion.div>
