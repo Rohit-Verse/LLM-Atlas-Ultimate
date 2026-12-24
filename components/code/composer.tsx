@@ -200,7 +200,7 @@ export function CodeComposer({
             require={{ tools: true }}
             disabled={running}
             align="end"
-            className="max-w-[8.5rem] sm:max-w-[13rem]"
+            className="max-w-[8.5rem] sm:max-w-[min(13rem,30cqw)]"
           />
         }
       />

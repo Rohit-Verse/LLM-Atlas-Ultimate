@@ -223,7 +223,8 @@ export function ComposerBox(p: ComposerBoxProps) {
             p.onFiles(files);
           }}
         />
-        <div className="flex items-center gap-1 px-2 pb-2 pt-1">
+        {/* What stands in it can go by its width: beside a pane it is as narrow as on a phone. */}
+        <div className="flex items-center gap-1 px-2 pb-2 pt-1 [container-type:inline-size]">
           <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">{p.left}</div>
           <div className="flex shrink-0 items-center gap-1">
             {p.right}
