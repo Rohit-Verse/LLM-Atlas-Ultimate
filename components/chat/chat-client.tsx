@@ -80,7 +80,7 @@ import { announce, useAtlasEvent } from "@/lib/atlas-events";
 import type { BrowserPage } from "@/lib/browser/address";
 import { getModelById } from "@/lib/catalog";
 import { resolveModelId } from "@/lib/catalog/resolve";
-import { formatArtifactErrors } from "@/lib/chat/artifact-bridge";
+import { askToFix } from "@/lib/chat/artifact-bridge";
 import { describeGiveUp } from "@/lib/chat/artifact-repair";
 import { admitFiles, parseAttachment, rejectionAttachment } from "@/lib/chat/attachments";
 import { applyFold, keepRecentFor, planCompaction } from "@/lib/chat/compact";
@@ -197,7 +197,6 @@ export function ChatClient({ children }: { /** The page of the address, which dr
     pendingProjectId: nextProject,
     clearPendingProject: () => setNextProject(null),
     connectors: ext.connectors,
-    skillCount: ext.skills.length,
     openFile: work.open ?? undefined,
     refreshFiles: work.refresh,
     refreshProduced: work.refreshProduced,
@@ -302,10 +301,10 @@ export function ChatClient({ children }: { /** The page of the address, which dr
   };
 
   /** As if the person had typed it. */
-  const say = React.useCallback((t: string) => {
+  const say = React.useCallback((t: string, files: Attachment[] = []) => {
     const { turns, runKey } = latest.current;
-    if (turns.busy() || turns.settling || !navigator.onLine) enqueue(runKey, t);
-    else void turns.send(t, []);
+    if (turns.busy() || turns.settling || !navigator.onLine) enqueue(runKey, t, files);
+    else void turns.send(t, files);
   }, []);
   const fill = React.useCallback(
     (t: string) => {
@@ -470,7 +469,13 @@ export function ChatClient({ children }: { /** The page of the address, which dr
     if (made && !before.made && before.id === activeId && latest.current.turns.busy()) showWork();
   }, [made, activeId, showWork]);
 
-  const fix = React.useCallback((errors: string[]) => say(formatArtifactErrors(errors)), [say]);
+  const fix = React.useCallback(
+    (items: string[], what: string, broken?: boolean) => {
+      const { text, report } = askToFix(items, what, broken);
+      say(text, [report]);
+    },
+    [say],
+  );
   const busy = streaming || turns.settling || !!checking;
   const { files: kept, reads, open: openFile, picked, version, maker, look, keep, restore } = work;
   const preview = React.useMemo(
@@ -577,9 +582,9 @@ export function ChatClient({ children }: { /** The page of the address, which dr
                   {
                     label: "Try again",
                     onClick: () => {
-                      const errors = turns.repair!.surviving;
+                      const { surviving, path } = turns.repair!;
                       turns.setRepair(null);
-                      fix(errors);
+                      fix(surviving, path);
                     },
                   },
                 ]

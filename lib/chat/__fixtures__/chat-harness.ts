@@ -90,7 +90,6 @@ export function openChat(id = "c1") {
         incognito: false,
         project: null,
         connectors: [],
-        skillCount: 0,
         openFile: over.openFile,
         toolSupport: { negatives: {}, viaText: {} },
         now: 0,

@@ -78,7 +78,6 @@ export interface TurnContext {
   pendingProjectId: string | null;
   clearPendingProject: () => void;
   connectors: Connector[];
-  skillCount: number;
   /** The file of this chat that is on screen, by name. */
   openFile?: string;
   /** One of its files changed. */
@@ -269,7 +268,6 @@ export function useChatTurns(ctx: TurnContext) {
         incognito: c.incognito,
         project: c.project,
         connectors: c.connectors,
-        skillCount: c.skillCount,
         openFile: c.openFile,
         toolSupport: c.toolSupport,
         now: Date.now(),

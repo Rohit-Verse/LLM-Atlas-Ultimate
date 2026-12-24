@@ -128,7 +128,7 @@ describe("the Preview pane", () => {
     rerender(pane({ files: [page] }));
     fireEvent.click(await screen.findByRole("button", { name: "Make it" }));
     expect(frame()).toBeTruthy();
-    expect(on.onFix).toHaveBeenCalledWith([expect.stringContaining("styles.css")]);
+    expect(on.onFix).toHaveBeenCalledWith([expect.stringContaining("styles.css")], "Tips", false);
   });
 
   it("keeps what was typed when another file is looked at", async () => {

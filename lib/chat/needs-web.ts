@@ -10,3 +10,16 @@ const LOOK = /\b(search|google|look (it |this |that |them )?up|on the web|online
 const LINK = /\bhttps?:\/\/\S+/i;
 
 export const needsWeb = (text: string): boolean => NOW.test(text) || LOOK.test(text) || LINK.test(text);
+
+const TELLS =
+  /\b(pages?|(web ?)?sites?|reports?|articles?|decks?|presentations?|slides?|quiz(zes)?|briefs?|posts?|essays?|infographics?|posters?|guides?|explainers?|cards?|overviews?|summar(y|ies)|documents?|lessons?|games?|apps?)\s+(about|on|explaining|comparing|covering)\s+(?!(me|us|my|our|it|this|that|these|those|the (page|site|screen|web)|mobiles?|phones?|github|netlify|vercel)\b)/i;
+const KNOWN = /\b(explain(s|ing)?|histor(y|ical)|timeline of|guide to|comparisons?|compar(e|es|ing)|facts?|statistics|real(-world)? (data|numbers|figures|prices)|research|market|biograph(y|ies)|who (is|was|were))\b/i;
+
+/**
+ * Whether something that is to be made has to be true, and not only good.
+ *
+ * A page about volcanoes is worth nothing if its facts are wrong; a counter or
+ * a landing page for a bakery has none. With a search at hand all the same, a
+ * small model looked up how a button adds one.
+ */
+export const restsOnFacts = (text: string): boolean => needsWeb(text) || TELLS.test(text) || KNOWN.test(text);

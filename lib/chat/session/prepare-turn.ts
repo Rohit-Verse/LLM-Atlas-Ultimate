@@ -14,6 +14,7 @@
 import { VOICE_PROMPT } from "@/lib/voice/speech-plan";
 import { thinkingTokens } from "@/lib/agent-core/thinking";
 import { getModelById } from "@/lib/catalog";
+import { intrinsicAccess } from "@/lib/catalog/availability";
 import { applyFold, hasFoldedContext, type FoldSummary } from "@/lib/chat/compact";
 import { aboutModels, detectBuildIntent, isBuild, leavesOpen, takesSteps, wantsPython, type AgenticMode } from "@/lib/chat/agentic";
 import { BuildBudget, limitsFor, maxMsFor } from "@/lib/chat/build-budget";
@@ -21,6 +22,7 @@ import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecRuntime } from "@/lib/chat/exec/runtime";
 import { asksAboutMemory, extractMemory, recallMemories, type MemoryItem } from "@/lib/chat/memory";
 import { memoryNotes, type MemoryFile } from "@/lib/chat/memory-fs";
+import { restsOnFacts } from "@/lib/chat/needs-web";
 import type { resolveProjectContext } from "@/lib/chat/rag";
 import { toRouterMessages, type RouterMsg } from "@/lib/chat/request";
 import { toolProtocolFor, toolSupportFor } from "@/lib/chat/tool-support";
@@ -33,7 +35,7 @@ import type { WorkspaceSnapshot } from "@/lib/chat/workspace/types";
 import { connectorToolDefs, connectorsIndexBlock, type BridgeConnector } from "@/lib/mcp/bridge";
 import { isMcpToolName } from "@/lib/mcp/protocol";
 import type { Skill } from "@/lib/skills/parse";
-import { skillsIndexBlock } from "@/lib/skills/disclosure";
+import { skillsFor, skillsIndexBlock } from "@/lib/skills/disclosure";
 import { SourceBook } from "@/lib/agent-core/sources";
 import { recallSources } from "@/lib/chat/earlier-sources";
 import { buildSystemPrompt, type ReasoningEffort, type StyleId } from "@/lib/store/settings-store";
@@ -96,7 +98,6 @@ export interface PrepareTurnInput {
   incognito: boolean;
   project: ProjectSnapshot | null;
   connectors: BridgeConnector[];
-  skillCount: number;
   /** The file on screen, by name. */
   openFile?: string;
   toolSupport: { negatives: Record<string, number>; viaText: Record<string, number> };
@@ -221,10 +222,7 @@ export async function prepareTurn(
   // themselves along the way is offered to them for keeping after the answer.
   const memoryTool = settings.memory && (notes?.whole === false || (asksAboutMemory(query) && (!justSaved || /\bforget\b/i.test(query))));
   // Skills: names and descriptions only; the `skill` tool fetches a body.
-  const skillsIndex = settings.skills
-    ? (await optional(async () => skillsIndexBlock(await ports.listEnabledSkills()))) ||
-      undefined
-    : undefined;
+  const skills = (settings.skills && (await optional(async () => skillsFor(await ports.listEnabledSkills(), query)))) || [];
 
   // What the chat has made, whatever this turn turns out to be: a question about
   // a page is answered from the page.
@@ -264,7 +262,7 @@ export async function prepareTurn(
     memorySummary: settings.memory ? input.memorySummary : undefined,
     justSaved: justSaved ?? undefined,
     memoryDirectory: notes?.text || undefined,
-    skillsIndex,
+    skillsIndex: skillsIndexBlock(skills) || undefined,
     connectorsIndex: connectorsIndexBlock(input.connectors) || undefined,
     incognito: input.incognito,
     buildMode,
@@ -280,11 +278,15 @@ export async function prepareTurn(
     ...(lastUser?.attachments?.map((a) => a.name) ?? []),
     ...input.path.flatMap((m) => m.producedFiles?.map((f) => f.path) ?? []),
   ];
+  const model = getModelById(modelId);
+  const aboutAi = aboutModels(...input.path.slice(-5).map((m) => m.content));
+  // Whoever pays for a model gets one that can tell when there is something to look up.
+  const looksUp = !buildMode || aboutAi || restsOnFacts(query) || (!!model && intrinsicAccess(model) !== "free");
   const toolAvailability: ToolAvailability = {
-    webSearch: settings.webSearch,
+    webSearch: settings.webSearch && looksUp,
     hasProject: !!input.project,
     memory: memoryTool,
-    hasSkills: settings.skills && input.skillCount > 0,
+    hasSkills: skills.length > 0,
     github: settings.github,
     hasFiles: !!stores,
     buildMode,
@@ -293,7 +295,7 @@ export async function prepareTurn(
     // Three parallel model runs is the most expensive thing one call can do, so
     // it is offered only where a dollar ceiling and its meter are already shown.
     subagents: buildMode && (ports.subagentsAllowed?.() ?? true),
-    atlasTools: settings.atlasTools && (!buildMode || aboutModels(...input.path.slice(-5).map((m) => m.content))),
+    atlasTools: settings.atlasTools && (!buildMode || aboutAi),
     plan: input.planFirst,
   };
 
@@ -318,7 +320,7 @@ export async function prepareTurn(
   // carries tools through the prompt for a route that refuses them natively.
   const toolProtocol = toolProtocolFor(
     toolSupportFor(
-      getModelById(modelId),
+      model,
       input.toolSupport.negatives,
       input.now,
       input.toolSupport.viaText,
@@ -345,7 +347,7 @@ export async function prepareTurn(
   // The clock follows the model: a 550B model can need nine minutes for one
   // long answer.
   const budget = new BuildBudget(
-    limitsFor(buildMode, { maxMs: maxMsFor(getModelById(modelId), limitsFor(buildMode)) }),
+    limitsFor(buildMode, { maxMs: maxMsFor(model, limitsFor(buildMode)) }),
   );
 
   const effort = settings.reasoningEffort === "off" ? undefined : settings.reasoningEffort;

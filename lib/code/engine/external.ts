@@ -19,7 +19,7 @@ import { connectorsIndexBlock, connectorToolDefs, runMcpTool } from "@/lib/mcp/b
 import { callConnectorTool } from "@/lib/mcp/client";
 import type { PendingApproval } from "@/lib/mcp/approval";
 import { listEnabledConnectors, type Connector } from "@/lib/mcp/registry";
-import { skillsIndexBlock } from "@/lib/skills/disclosure";
+import { skillsFor, skillsIndexBlock } from "@/lib/skills/disclosure";
 import { getSkill, listEnabledSkills } from "@/lib/skills/registry";
 import type { ToolDef } from "@/lib/router";
 
@@ -33,13 +33,15 @@ export interface ExternalTools {
 const WANTED = new Set(["web_search", "web_fetch", "skill"]);
 
 export async function loadExternalTools(opts: {
+  /** What was asked for. Decides which of the built-in skills are worth naming. */
+  about: string;
   web: boolean;
   search: (query: string, count: number) => Promise<WebAnswer>;
   signal: AbortSignal;
   requestApproval: (pending: PendingApproval) => Promise<boolean>;
 }): Promise<ExternalTools> {
   const [skills, connectors] = await Promise.all([
-    listEnabledSkills().catch(() => []),
+    listEnabledSkills().then((all) => skillsFor(all, opts.about)).catch(() => []),
     listEnabledConnectors().catch(() => [] as Connector[]),
   ]);
   const usable = connectors.filter((c) => c.enabled && c.tools.length > 0);
@@ -85,6 +87,6 @@ export async function loadExternalTools(opts: {
         name === "web_search" && r.sources ? `${r.sources.length} results` : name.startsWith("mcp__") ? name.split("__").pop() : undefined;
       return { content: r.content, isError: r.isError, sources: r.sources, display };
     },
-    promptBlocks: [skills.length ? skillsIndexBlock(skills) : "", usable.length ? connectorsIndexBlock(usable) : ""],
+    promptBlocks: [skillsIndexBlock(skills), usable.length ? connectorsIndexBlock(usable) : ""],
   };
 }

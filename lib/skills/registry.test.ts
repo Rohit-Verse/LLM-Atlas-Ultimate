@@ -12,9 +12,9 @@ import {
   saveSkillMd,
   setSkillEnabled,
 } from "./registry";
-import { BUILTIN_SKILL_SOURCES } from "./builtin";
+import { BUILTIN_SKILL_SOURCES, BUILTIN_WHEN } from "./builtin";
 import { isParseError, parseSkillMd } from "./parse";
-import { skillsIndexBlock, renderSkill, disclosureRatio } from "./disclosure";
+import { skillsFor, skillsIndexBlock, renderSkill, disclosureRatio } from "./disclosure";
 import { SKILLS, openChatDb, putMany } from "@/lib/chat/idb";
 import { resetIncognito, setIncognito } from "@/lib/chat/incognito";
 
@@ -217,6 +217,28 @@ describe("progressive disclosure", () => {
 
   it("returns 0 rather than NaN for an empty set", () => {
     expect(disclosureRatio([])).toBe(0);
+  });
+});
+
+describe("skillsFor", () => {
+  const named = (text: string, skills = builtinSkills()) => skillsFor(skills, text).map((s) => s.id);
+
+  it("says for each of the built-in ones when it is worth a line", () => {
+    expect(Object.keys(BUILTIN_WHEN).sort()).toEqual(builtinSkills().map((s) => s.id).sort());
+  });
+
+  it.each([
+    ["Research the market for electric bikes", ["web-research-brief"]],
+    ["Can you find the bug in this?", ["code-review"]],
+    ["Draw a bar chart of these numbers", ["data-visualisation"]],
+    ['Use the "Code review" skill: is this fine?', ["code-review"]],
+    ["Build a landing page for a bakery", []],
+    ["Why is the sky blue?", []],
+  ])("%s", (text, ids) => expect(named(text)).toEqual(ids));
+
+  it("always names the person's own, and never one that is switched off", () => {
+    const own = { ...builtinSkills()[0], id: "mine", source: "user" as const };
+    expect(named("Why is the sky blue?", [own, { ...own, id: "off", enabled: false }])).toEqual(["mine"]);
   });
 });
 

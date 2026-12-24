@@ -1,3 +1,4 @@
+import { BUILTIN_WHEN } from "./builtin";
 import type { Skill } from "./parse";
 
 /**
@@ -17,7 +18,19 @@ import type { Skill } from "./parse";
  * could not tell the user which skill it followed.
  */
 
-/** The always-in-context index: names and descriptions, never bodies. */
+/**
+ * The skills worth naming for this message.
+ *
+ * What somebody wrote or installed is there to be used, and only the model can
+ * tell when, so it is named every time. What comes with Atlas is named when the
+ * message is about what it is for, or asks for it by name.
+ */
+export function skillsFor(skills: readonly Skill[], text: string): Skill[] {
+  const asked = text.toLowerCase();
+  return skills.filter((s) => s.enabled && (s.source !== "builtin" || (BUILTIN_WHEN[s.id]?.test(text) ?? true) || asked.includes(s.name.toLowerCase())));
+}
+
+/** The index in the prompt: names and descriptions, never bodies. */
 export function skillsIndexBlock(skills: Skill[]): string {
   const enabled = skills.filter((s) => s.enabled);
   if (enabled.length === 0) return "";

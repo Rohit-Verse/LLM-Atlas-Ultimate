@@ -10,18 +10,31 @@
 // artifact — so the feature is exercised without shipping a content library
 // nobody asked for.
 
+/**
+ * What a message is about when one of these is worth mentioning, by its id.
+ *
+ * Nobody installed these, so they have to earn their line in the prompt. Named
+ * on every turn, "Code review" was loaded to put a button on a page.
+ */
+export const BUILTIN_WHEN: Readonly<Record<string, RegExp>> = {
+  "web-research-brief": /\b(research|briefs?|brief me|market|competitors?|industry|trends?|state of the art|landscape)\b/i,
+  "code-review": /\b(review|audit|critique|code smells?|pull requests?|diffs?|(find|spot|any|check for) (the )?(bugs?|errors?|mistakes?|defects?|flaws?|vulnerabilit(y|ies)))\b/i,
+  "data-visualisation": /\b(charts?|graphs?|plot(s|ted|ting)?|dashboards?|visuali[sz]\w*|histograms?|heat ?maps?)\b/i,
+};
+
 export const BUILTIN_SKILL_SOURCES: string[] = [
   `---
 name: Web research brief
 description: Use when the user asks for current information, market or competitor research, or anything that depends on recent events. Produces a short cited brief rather than an essay.
-allowed-tools: [web_search]
-version: 1.0
+allowed-tools: [web_search, web_fetch]
+version: 1.1
 ---
 
 Produce a brief, not an essay.
 
 1. Search before writing. Run two or three distinct queries rather than one broad
-   one — a single query returns one framing of the topic.
+   one — a single query returns one framing of the topic. Open the page that says
+   most: a result's excerpt is not the whole of it.
 2. Open with the answer in one or two sentences. The reader should be able to stop
    there.
 3. Then give the supporting detail as short bullets, each carrying its citation

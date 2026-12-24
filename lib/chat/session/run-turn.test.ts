@@ -45,7 +45,6 @@ async function preparedTurn(over: Partial<PrepareTurnInput> = {}) {
       incognito: false,
       project: null,
       connectors: [],
-      skillCount: 0,
       toolSupport: { negatives: {}, viaText: {} },
       now: 0,
       ...over,

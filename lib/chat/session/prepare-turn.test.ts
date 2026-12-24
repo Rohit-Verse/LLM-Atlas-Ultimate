@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+import { byokModels } from "@/lib/catalog";
 import type { ChatMessage } from "@/lib/chat/types";
 import { EMPTY_SNAPSHOT, type WorkspaceTask } from "@/lib/chat/workspace/types";
+import type { Skill } from "@/lib/skills/parse";
+import { builtinSkills } from "@/lib/skills/registry";
 import { prepareTurn, type PrepareTurnInput, type PrepareTurnPorts, type TurnFlag } from "./prepare-turn";
 
 const MODEL = "nemotron-3-ultra-550b";
+const PAID = byokModels()[0].id;
 
 function msg(id: string, role: ChatMessage["role"], content: string, extra: Partial<ChatMessage> = {}): ChatMessage {
   return { id, role, content, createdAt: 0, ...extra } as ChatMessage;
@@ -34,7 +38,6 @@ function input(over: Partial<PrepareTurnInput> = {}): PrepareTurnInput {
     incognito: false,
     project: null,
     connectors: [],
-    skillCount: 0,
     toolSupport: { negatives: {}, viaText: {} },
     now: 1_000_000,
     ...over,
@@ -304,6 +307,26 @@ describe("prepareTurn", () => {
     const task = (status: WorkspaceTask["status"]): WorkspaceTask => ({ id: "t1", conversationId: "c1", title: "Add the menu", status, order: 0 });
     expect(await build("Build the rest of the landing page", [task("pending")])).toBe(true);
     expect(await build("Build the rest of the landing page", [task("done")])).toBe(false);
+  });
+
+  it("looks things up and names a skill only where that helps", async () => {
+    const settings = { ...input().settings, webSearch: true, skills: true };
+    const mine: Skill = { ...builtinSkills()[0], id: "house-style", name: "House style", description: "Use for every text.", source: "user" };
+    const turn = async (content: string, over: Partial<PrepareTurnInput> = {}, skills = builtinSkills()) => {
+      const t = await prepareTurn(input({ settings, path: [msg("u1", "user", content)], ...over }), ports({ listEnabledSkills: async () => skills }));
+      return { system: t.system, names: t.offeredDefs.map((d) => d.function.name) };
+    };
+    const counter = await turn("Make a web page with a number and a button that adds 1 to it.");
+    expect(counter.names.filter((n) => /web|skill/.test(n))).toEqual([]);
+    expect(counter.system).not.toContain("Code review");
+    // A page that has to be true, a question, and a model somebody pays for.
+    expect((await turn("Build a page about volcanoes")).names).toEqual(expect.arrayContaining(["web_search", "web_fetch"]));
+    expect((await turn("Why is the sky blue?")).names).toContain("web_search");
+    expect((await turn("Build a landing page for a bakery", { modelId: PAID })).names).toContain("web_search");
+    // A skill that fits, one that is asked for, and the person's own at any time.
+    expect((await turn("Review this function for me")).system).toContain("code-review");
+    expect((await turn('Use the "Data visualisation" skill: sales by month')).names).toContain("skill");
+    expect((await turn("Build a landing page for a bakery", {}, [...builtinSkills(), mine])).system).toMatch(/house-style(?![\s\S]*code-review)/);
   });
 
   it("lets a free model think for as long as the work or the person asks for", async () => {

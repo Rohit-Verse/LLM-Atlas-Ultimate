@@ -79,7 +79,7 @@ export interface PreviewPaneProps {
   onKeep: (path: string, code: string) => void;
   /** Ask Atlas something, as if it was typed. */
   onAsk: (text: string) => void;
-  onFix: (errors: string[]) => void;
+  onFix: (items: string[], what: string, broken: boolean) => void;
   /** What went wrong in the newest version. */
   onErrors: (errors: string[]) => void;
   /** All of it into a new chat. */
@@ -322,7 +322,7 @@ function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, o
           You are looking at version {shown.number}.
         </Line>
       )}
-      {trouble && newest && <Trouble key={trouble.items[0]} {...trouble} onFix={() => onFix(trouble.items)} />}
+      {trouble && newest && <Trouble key={trouble.items[0]} {...trouble} onFix={() => onFix(trouble.items, shown.title || path, trouble.broken)} />}
 
       <div
         ref={body}

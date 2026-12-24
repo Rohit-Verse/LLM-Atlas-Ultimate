@@ -1357,6 +1357,7 @@ export const useCodeStore = create<CodeState>()(
             }
 
             const external = await loadExternalTools({
+              about: goal,
               web: true,
               search: searchFromHere,
               signal,
