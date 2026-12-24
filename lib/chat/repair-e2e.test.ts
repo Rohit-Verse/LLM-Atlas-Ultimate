@@ -61,7 +61,7 @@ async function mend(entry: string, frame: (doc: string) => Promise<DocRun>, trie
     },
     repairTurn: (instruction) =>
       runRepairTurn(
-        { asstId: thread.at(-1)?.id ?? "r1", modelId: MODEL, convId: "c1", entry, instruction, path: thread, foldSummary: null, system: "sys", signal: new AbortController().signal, turnActions: false },
+        { asstId: thread.at(-1)?.id ?? "r1", modelId: MODEL, convId: "c1", entry, instruction, path: thread, foldSummary: null, system: "sys", signal: new AbortController().signal },
         { post, onFilesChanged, costOf: () => 0.02, patchMessage: (_id, p) => void patched.push(p) },
       ),
   });

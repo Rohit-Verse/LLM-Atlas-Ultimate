@@ -147,7 +147,7 @@ const PROSE = cn(
   "prose-headings:font-semibold",
   "prose-p:text-foreground/90 prose-li:text-foreground/90",
   "prose-a:text-action prose-a:no-underline hover:prose-a:underline",
-  "prose-strong:text-foreground prose-code:text-action",
+  "prose-strong:text-foreground prose-code:text-foreground",
   "prose-code:before:content-none prose-code:after:content-none",
   "prose-pre:bg-transparent prose-pre:p-0",
 );
@@ -293,7 +293,7 @@ const MarkdownBody = React.memo(function MarkdownBody({
             );
           return (
             <code
-              className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 text-[0.85em] text-action"
+              className="rounded-md bg-surface-2 px-1.5 py-0.5 text-[0.88em] text-foreground"
               {...props}
             >
               {children}

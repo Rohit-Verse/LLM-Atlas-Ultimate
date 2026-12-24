@@ -13,7 +13,7 @@
  */
 
 import { attachmentsToPromptText } from "./attachments";
-import { budgetActions, type ActionsBudget } from "./turn-actions";
+import { replyAsTold } from "./told";
 import type { Attachment, ChatMessage, WebSource } from "./types";
 
 export interface RouterMsg {
@@ -35,12 +35,6 @@ export interface RequestOptions {
   searchSources?: WebSource[];
   /** The number each has in the turn. In their own order without it. */
   cite?: (source: WebSource) => number;
-  /**
-   * Append a one-line record of what each recent turn did.
-   *
-   * Off by default so the wire is unchanged until the flag is on.
-   */
-  actions?: ActionsBudget | false;
 }
 
 export function searchContextBlock(sources: WebSource[], cite?: (source: WebSource) => number): string {
@@ -110,27 +104,10 @@ export function toRouterMessages(msgs: ChatMessage[], opts: RequestOptions): Rou
     out.push({ role: "system", content: searchContextBlock(opts.searchSources, opts.cite) });
   }
 
-  const actions =
-    opts.actions === false || opts.actions === undefined
-      ? new Map<string, string>()
-      : budgetActions(
-          msgs
-            .filter((m) => m.role === "assistant" && m.toolCalls?.length)
-            .map((m) => ({ id: m.id, calls: m.toolCalls ?? [] })),
-          opts.actions,
-        );
-
   const sendable = opts.vision ? imagesToSend(msgs) : new Set<string>();
 
   msgs.forEach((m) => {
-    if (m.role === "assistant") {
-      const line = actions.get(m.id);
-      out.push({
-        role: "assistant",
-        content: line ? (m.content ? `${m.content}\n\n${line}` : line) : m.content,
-      });
-      return;
-    }
+    if (m.role === "assistant") return void out.push({ role: "assistant", content: replyAsTold(m) });
 
     const textual = m.attachments ? attachmentsToPromptText(m.attachments, opts.python) : "";
     const images = (m.attachments ?? []).filter((a) => a.kind === "image" && a.dataUrl);

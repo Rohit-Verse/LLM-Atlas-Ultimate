@@ -40,6 +40,16 @@ export function resolveSpecifier(fromPath: string, spec: string, files: FileMap)
   return null;
 }
 
+const LEADS_TO = /<a\b[^>]*?\bhref\s*=\s*["']([^"'?#]+\.html?)(?:[?#][^"']*)?["'][^>]*>/gi;
+const IS_HERE = /\baria-current\s*=\s*["']?(?:page|true)|\bclass\s*=\s*["'][^"']*\b(?:active|current|selected)\b/i;
+
+/** The pages of its own that a page has links to, and which of the links it marks as the current one. */
+export const pagesFrom = (path: string, html: string): { path: string; here: boolean }[] =>
+  [...html.matchAll(LEADS_TO)].flatMap(([tag, ref]) => {
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(ref)) return [];
+    return [{ path: resolveRelative(ref.startsWith("/") ? "" : path, ref), here: IS_HERE.test(tag) }];
+  });
+
 const LINKED = /<(?:link|script)\b[^>]*?\b(?:href|src)\s*=\s*["']([^"'?#]+)["']/gi;
 
 /** The scripts and stylesheets of its own that a page loads, as paths. */

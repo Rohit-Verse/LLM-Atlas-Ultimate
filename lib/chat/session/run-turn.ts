@@ -27,13 +27,14 @@ import { settleParts, snapshotParts } from "@/lib/chat/parts";
 import { classifyCall, classifyRound } from "@/lib/chat/progress";
 import { claimsChange, saysDone, startsWriting } from "@/lib/agent-core/replies";
 import { THINKING } from "@/lib/agent-core/thinking";
-import { blockKey } from "@/lib/chat/artifact-extract";
+import { blockKey, filesIn } from "@/lib/chat/artifact-extract";
+import { BY_PERSON } from "@/lib/chat/told";
 import { shownFiles, textFiles, toolFiles } from "@/lib/chat/made-files";
 import { toRelativePath } from "@/lib/chat/workspace/fs";
 import { keepWritten } from "@/lib/chat/workspace/sync";
 import { allDone, tickWritten, todosFrom } from "@/lib/chat/workspace/tasks";
 import type { WorkspaceTask } from "@/lib/chat/workspace/types";
-import { runAgentLoop, WRITE_NOW, type LoopMessage } from "@/lib/agent-core/loop";
+import { type WireEvent, runAgentLoop, WRITE_NOW, type LoopMessage } from "@/lib/agent-core/loop";
 import { snapshotEvents } from "@/lib/agent-core/snapshots";
 import { followSwaps, modelName } from "@/lib/agent-core/swap";
 import { TOOL_DOWNGRADE_NOTE } from "@/lib/chat/tool-support";
@@ -45,7 +46,7 @@ import { SSEHttpError } from "@/lib/sse-client";
 import { isMcpToolName } from "@/lib/mcp/protocol";
 import { isBookkeepingTool, isConcurrencySafeTool, isUpkeepTool } from "@/lib/tools/spec";
 import { createBuildFinishCheck, WRITE_FILES } from "./finish";
-import type { PlanGate } from "./plan-first";
+import { WRITE_PLAN, type PlanGate } from "./plan-first";
 import type { PreparedTurn } from "./prepare-turn";
 import type { TurnFailure } from "./retry";
 import type { RunClock, RunMeters } from "./run-store";
@@ -115,6 +116,8 @@ export interface TurnResult {
   failure?: TurnFailure;
   /** Anything reached the screen: text, or a tool that ran. */
   produced: boolean;
+  /** It was to show a plan first, and nobody has said yes to one. */
+  unapproved: boolean;
 }
 
 /**
@@ -263,6 +266,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     return next;
   };
   const keepNow = async (): Promise<string[]> => {
+    if (o.plan?.planning) return [];
     const files = conversationId ? textFiles(liveParts).filter((f) => f.complete !== false) : [];
     const shown = conversationId && hasFiles ? shownFiles(liveParts) : [];
     if (!files.length && !shown.length) return [];
@@ -334,9 +338,10 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           const toolDefs = some?.length ? some : undefined;
           // Asked to write what it was about to write, it has thought about it already.
           const again = messages.at(-1)?.content === WRITE_FILES;
-          yield* post({
+          const planning = o.plan?.planning ? o.turn.planning : undefined;
+          const events = post({
             modelId: model.modelId,
-            messages,
+            messages: planning ? messages.map((m, i) => (i === 0 && m.role === "system" ? { ...m, content: planning } : m)) : messages,
             ...(again && thinking.thinkingTokens ? { ...thinking, thinkingTokens: THINKING.aside } : thinking),
             // Chat used to send no budget at all, so every turn ran at
             // whatever the route defaulted to — under half a landing page on
@@ -346,6 +351,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
             // Learned about the model the turn started on, not any other.
             ...(toolDefs && toolProtocol && model.modelId === modelId ? { toolProtocol } : {}),
           });
+          yield* planning ? upToAFile(events) : events;
         },
         // The first silence of a build that has no file yet is mostly one being written where nobody sees it.
         recover: (failed, attempt, begun) => (buildMode && !hasFiles && failed.code === "stalled" && attempt === 1 ? Promise.resolve("write") : model.recover(failed, attempt, begun)),
@@ -432,7 +438,9 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // Files and answers are both written in the reply. And nothing here
         // changes on its own, so asking the same thing a third time is no use,
         // except of a connector, which may be waiting for something.
-        answersInWords: buildMode ? WRITE_FILES : WRITE_NOW,
+        get answersInWords() {
+          return o.plan?.planning ? WRITE_PLAN : buildMode ? WRITE_FILES : WRITE_NOW;
+        },
         shouldWrite: ({ content, calls }) => {
           if (!buildMode || hasFiles || o.plan?.planning || !calls.every((c) => c.name === "skill" || isConcurrencySafeTool(c.name))) return false;
           if (((looks > 0 || !calls.length) && startsWriting(content)) || looks >= MOST_LOOKS) {
@@ -611,7 +619,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
   } catch (e) {
     clearFlush();
     if ((e as Error).name === "AbortError") {
-      if (acc) sink.patch({ content: acc, reasoning: reasoning || undefined });
+      sink.patch({ ...(acc ? { content: acc, reasoning: reasoning || undefined } : {}), stopReason: BY_PERSON });
     } else {
       const msg = e instanceof SSEHttpError ? e.message : (e as Error).message;
       errored = true;
@@ -647,5 +655,16 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
 
   const toolsRun = (parts: readonly MessagePart[]) => parts.filter((p) => p.type === "tool").length;
   const produced = acc.trim().length > cut.trim().length || toolsRun(liveParts) > toolsRun(before?.parts ?? []);
-  return { tools, failure: errored ? failure : undefined, produced };
+  return { tools, failure: errored ? failure : undefined, produced, unapproved: !!o.plan?.planning };
+}
+
+/** Passes an answer on, and ends it where it begins to write a file. */
+async function* upToAFile(events: AsyncIterable<WireEvent>): AsyncGenerator<WireEvent> {
+  let said = "";
+  for await (const ev of events) {
+    yield ev;
+    if (ev.type !== "delta") continue;
+    said += ev.text;
+    if (filesIn(said).length) return void (yield { type: "done", finishReason: "stop" });
+  }
 }

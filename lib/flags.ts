@@ -17,12 +17,6 @@ export const FLAG_DEFS = {
     description: "Promote a chat (context, attachments, artifacts) into an Atlas Code task.",
     defaultOn: false,
   },
-  turnActions: {
-    label: "Carry tool history",
-    description:
-      "Append a one-line record of what each recent turn did to its assistant message, so the model can see across turns what it already built. Bounded to 2000 characters per request.",
-    defaultOn: false,
-  },
   atlasDock: {
     label: "Ask Atlas anywhere",
     description:

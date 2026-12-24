@@ -1,9 +1,9 @@
 /**
  * A conversation's title, written by a model after the first exchange.
  *
- * Until now a title was the first 60 characters of the first message, which
- * names most conversations "Can you help me with…". One short completion after
- * the first reply does better, and runs after the turn so it never delays it.
+ * Until then it is the beginning of the first message, which names most
+ * conversations "Can you help me with…". One short completion does better, on
+ * the side, as soon as the answer shows what it is about.
  */
 import type { WireEvent } from "@/lib/agent-core/loop";
 import { THINKING } from "@/lib/agent-core/thinking";
@@ -23,7 +23,8 @@ export function titleMessages(user: string, answer: string) {
       role: "user" as const,
       content:
         `First message:\n${user.slice(0, 1_500)}\n\n` +
-        `Reply (start):\n${answer.slice(0, 800)}\n\nTitle:`,
+        (answer.trim() ? `Reply (start):\n${answer.trim().slice(0, 800)}\n\n` : "") +
+        "Title:",
     },
   ];
 }

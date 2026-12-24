@@ -1,7 +1,7 @@
 import type { Artifact, ArtifactType } from "./artifact-sandbox";
 import { documentTitle } from "./document";
 import { defaultPath, fileKind } from "./file-kinds";
-import { linkedFrom } from "./page-files";
+import { linkedFrom, pagesFrom } from "./page-files";
 
 /**
  * Finding the files a reply holds.
@@ -144,7 +144,17 @@ function parseHead(word: string, rest: string): { lang: string } & Pick<RawBlock
   return near ? { lang: near.split(".").pop()!.toLowerCase(), ...info, near } : { lang, ...info };
 }
 
-const COMMENTED = /^\s*(?:\/\/|\/\*+|#(?!!)|<!--|--)\s*(?:(?:file(?:name)?|path)\s*:\s*)?([\w./-]+)\s*(?:\*\/|-->)?\s*$/i;
+const COMMENT = /^\s*(?:\/\/|\/\*+|#(?!!)|<!--|--)/;
+/** What a comment is drawn with, before and after its words. */
+const DRAWING = /^[\s/*#<!=~+|-]+|[\s/*#>=~+|-]+$/g;
+const NAMED = /^(?:(?:file(?:name)?|path)\s*:\s*)?([\w./-]+)(?:\s*(?:[–—:(]|-+\s).{0,140})?$/i;
+
+/** The name in the comment a file begins with: alone, before what it is for, or under a line of signs. */
+function nameInside(code: readonly string[]): string | undefined {
+  if (!COMMENT.test(code[0] ?? "")) return undefined;
+  const words = code.slice(0, 3).map((l) => l.replace(DRAWING, "").trim());
+  return sourceName(NAMED.exec(words.find(Boolean) ?? "")?.[1]);
+}
 const ALONE = /^(?:(?:file(?:name)?|path)\s*:?\s*)?([\w./-]+)\s*(?:\([^)]{0,80}\))?\s*:?(?:\s*[–—-]\s.{0,100})?$/i;
 const TOLD = /\b(?:save|saved|put|paste|create|called|named)\b[^.]{0,60}?\s([\w./-]+)\s*:?$/i;
 
@@ -206,7 +216,7 @@ export function scanFences(content: string): RawBlock[] {
     if (!info.path && !info.near) {
       let k = i - 1;
       while (k > after && !lines[k].trim()) k--;
-      const near = [sourceName(COMMENTED.exec(body[0] ?? "")?.[1]), k > after ? nameAbove(lines[k]) : undefined].find((p) => p && fits(p, lang));
+      const near = [nameInside(body), k > after ? nameAbove(lines[k]) : undefined].find((p) => p && fits(p, lang));
       if (near) info.near = near;
     }
     out.push({
@@ -299,9 +309,50 @@ function kindSaid(b: RawBlock): { kind: ArtifactType; lang: string } {
   return { kind: "html", lang: "html" };
 }
 
-function nameOf(b: RawBlock, taken: ReadonlySet<string>): string {
+const HOME = "index.html";
+const words = (s: string) => s.toLowerCase().match(/[a-z\d]{2,}/g) ?? [];
+/** "book" and "booking", "price" and "prices". */
+const alike = (a: string, b: string) => a === b || (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a)));
+/** How much some words are about a page: only about it, among other things, or not. */
+function isAbout(said: string, page: string[], only: number): number {
+  const has = words(said);
+  if (!page.length || !page.every((w) => has.some((h) => alike(h, w)))) return 0;
+  return has.length <= page.length + 1 ? only : 1;
+}
+
+/**
+ * Which page of a site this is, when nobody said so.
+ *
+ * "Spoke & Chain, Prices" beside a menu with prices.html in it is that page.
+ * Called index.html like every page without a name, it took the place of the
+ * home page. What its title and heading are about counts most, then the link it
+ * marks as the current one: a menu is often copied with the mark of the first.
+ */
+function pageIs(code: string, known: ReadonlySet<string>, taken: ReadonlySet<string>): string | undefined {
+  const links = pagesFrom("", code);
+  const parts = (/<title[^>]*>([^<]*)/i.exec(code)?.[1] ?? "").replace(/&\w+;/g, " ").split(/\s[–—|:·-]\s|[|–—]/);
+  const heading = (/<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(code)?.[1] ?? "").replace(/<[^>]*>|&\w+;/g, " ");
+  let best: { path: string; sure: number } | undefined;
+  for (const path of new Set([HOME, ...known, ...links.map((l) => l.path)])) {
+    const own = words(path.split("/").pop()!.replace(/\.\w+$/, ""));
+    const home = path === HOME;
+    const sure =
+      (home ? 1 : 0) +
+      (links.some((l) => l.path === path && l.here) ? 2 : 0) +
+      Math.max(...parts.map((p) => isAbout(p, home ? ["home"] : own, 3))) +
+      isAbout(heading, home ? ["home"] : own, 2);
+    if (sure > (best?.sure ?? 0)) best = { path, sure };
+  }
+  // Written twice, it is the same page. That takes more than a word in common.
+  return best && best.path !== HOME && best.sure >= (taken.has(best.path) ? 3 : 2) ? best.path : undefined;
+}
+
+function nameOf(b: RawBlock, taken: ReadonlySet<string>, pages: ReadonlySet<string>): string {
   const { kind, lang } = kindSaid(b);
-  const said = b.path ?? (b.near && (kind === "slides" || kind === "document" || fileKind(b.near).kind === kind) ? b.near : undefined);
+  const said =
+    b.path ??
+    (b.near && (kind === "slides" || kind === "document" || fileKind(b.near).kind === kind) ? b.near : undefined) ??
+    (kind === "html" ? pageIs(b.code, pages, taken) : undefined);
   if (!said) {
     const path = defaultPath(kind, lang);
     // Two pages in one reply are two pages.
@@ -326,11 +377,14 @@ function find(content: string): Found {
   const blocks = scanFences(content).filter((b) => b.lang !== "diff" && b.lang !== "patch" && (b.path || !DRAWN.has(b.lang)));
   const files = new Map<RawBlock, ArtifactMatch>();
   const taken = new Set<string>();
+  /** The pages that those written so far lead to. Never those of a later one: a name once given stays. */
+  const pages = new Set<string>();
   const take = (b: RawBlock, path: string) => {
     files.set(b, toFile(b, path));
     taken.add(path);
+    if (files.get(b)!.type === "html") for (const l of pagesFrom(path, b.code)) pages.add(l.path);
   };
-  for (const b of blocks) if (b.path || looksWhole(b)) take(b, nameOf(b, taken));
+  for (const b of blocks) if (b.path || looksWhole(b)) take(b, nameOf(b, taken, pages));
   const sure = files.size;
 
   const wanted = () => [...files.values()].filter((f) => f.type === "html").flatMap((f) => linkedFrom(f.path, f.code)).filter((p) => !taken.has(p));

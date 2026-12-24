@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
+import type { ChatMessage } from "./types";
 import {
+  askedFor,
   aboutModels,
   BUILD_THRESHOLD,
   detectBuildIntent,
@@ -179,5 +181,33 @@ describe("isBuild", () => {
   it("does what the person set, and goes by the message when it is left to Atlas", () => {
     expect([isBuild("off", build), isBuild("always", chat)]).toEqual([false, true]);
     expect([isBuild("auto", build), isBuild("auto", chat)]).toEqual([true, false]);
+  });
+});
+
+describe("askedFor", () => {
+  const SITE = "Build a website for a bike repair shop with three pages";
+  const thread = (...said: (string | Partial<ChatMessage>)[]) =>
+    said.map((s, i) => ({ id: `m${i}`, role: i % 2 ? "assistant" : "user", content: "", createdAt: i, ...(typeof s === "string" ? { content: s } : s) }) as ChatMessage);
+  const stopped = { stopReason: "person" };
+
+  it.each([
+    ["after Stop, a wish is still about what was stopped", thread(SITE, stopped, "Use blue instead"), `${SITE}\n\nUse blue instead`],
+    ["through several that were stopped", thread(SITE, stopped, "Add our opening hours", stopped, "Continue with the plan."), `${SITE}\n\nAdd our opening hours\n\nContinue with the plan.`],
+    ["what was asked back belongs to the request", thread(SITE, "Happy to! Which colours do you like?", "Green and white"), `${SITE}\n\nGreen and white`],
+    ["so does a yes to what was proposed", thread(SITE, "I would make three pages, with one style for all.", "Yes, go ahead"), `${SITE}\n\nYes, go ahead`],
+    ["and another try after nothing came back", thread(SITE, { error: true, content: "Nobody is answering." }, "try again"), `${SITE}\n\ntry again`],
+  ])("%s", (_, path, all) => {
+    expect(askedFor(path)).toBe(all);
+    expect(detectBuildIntent({ text: all }).verdict).toBe("build");
+  });
+
+  it.each([
+    ["a question", thread(SITE, stopped, "What would it cost to host?")],
+    ["thanks", thread(SITE, "Here it is. Do you like it?", "Thanks, that is great")],
+    ["another subject", thread(SITE, "Here is your site.", "A limerick about tea")],
+    ["another wish after an error", thread(SITE, { error: true, content: "Nobody is answering." }, "A limerick about tea")],
+    ["the first message", thread("Use blue")],
+  ])("%s stands alone", (_, path) => {
+    expect(askedFor(path)).toBe(path.at(-1)!.content);
   });
 });

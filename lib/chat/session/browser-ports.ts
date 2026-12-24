@@ -12,11 +12,9 @@ import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import { adoptFiles } from "@/lib/chat/workspace/sync";
 import { listEnabledSkills } from "@/lib/skills/registry";
 import { featureAllowed } from "@/lib/store/entitlements-store";
-import { isEnabled } from "@/lib/store/flags-store";
 import type { PrepareTurnPorts } from "./prepare-turn";
 
 export const browserTurnPorts: PrepareTurnPorts = {
-  flag: (name) => isEnabled(name),
   subagentsAllowed: () => featureAllowed("chatSubagents"),
   adoptFiles,
   workspaceSnapshot,

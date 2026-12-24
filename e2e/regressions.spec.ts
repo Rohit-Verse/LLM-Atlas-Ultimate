@@ -1,4 +1,4 @@
-import { test, expect, expectNoErrors, mockChatStream } from "./fixtures";
+import { test, expect, expectNoErrors } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 /**
@@ -119,22 +119,6 @@ test("the What's new menu links to real pages", async ({ page }) => {
   await page.getByRole("button", { name: "What's new" }).click();
   await expect(page.getByRole("menuitem", { name: /Atlas News/ })).toHaveAttribute("href", "/news");
   await expect(page.getByText(/price drop detected/i)).toHaveCount(0);
-});
-
-// "Just answer" in the one-time auto-build consent dialog set the mode to off,
-// but the turn resolver read the stale "auto" and ran the message as a build
-// (20 tool rounds, $2 ceiling) anyway.
-test("declining auto-build answers as plain chat", async ({ page, pageErrors }) => {
-  await mockChatStream(page, "Here is a plain answer without a build.");
-  await page.goto("/chat");
-  await page
-    .getByPlaceholder(/Message Atlas/)
-    .fill("Build a single-page expense tracker with a chart, then write the README");
-  await page.getByRole("button", { name: "Send message" }).click();
-  await page.getByRole("button", { name: "Just answer" }).click();
-  await expect(page.getByText("Here is a plain answer without a build.")).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText(/Build mode for this turn/)).toHaveCount(0);
-  expectNoErrors(pageErrors);
 });
 
 // Landing counters server-rendered "0" until scrolled into view.

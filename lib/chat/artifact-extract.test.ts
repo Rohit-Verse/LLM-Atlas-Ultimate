@@ -94,6 +94,49 @@ describe("what counts as a file", () => {
     expect(filesIn('```html path="pricing.html"\n<p>x</p>\n```')[0].title).toBe("pricing.html");
   });
 
+  it("has its name also where the comment on top says what it is for", () => {
+    const js = `${lines(20, "go(")}`;
+    for (const first of ["/* style.css — shared styles */", "// style.css: shared styles", "/* ===== style.css ===== */", "/**\n * style.css\n * Shared styles\n */", "/* style.css (shared) */"]) {
+      expect(filesIn(fence("css", `${first}\n${lines(20)}`)).map((f) => f.path), first).toEqual(["style.css"]);
+    }
+    expect(filesIn(fence("js", `// script.js — shared logic + booking summary\n${js}`))[0].path).toBe("script.js");
+    // Words that only mention a file are not its name.
+    expect(filesIn(fence("js", `// see app.js for the rest\n${js}`))).toEqual([]);
+  });
+
+  describe("a page of a site that does not say which", () => {
+    const menu = (here = "") => ["index", "prices", "booking"].map((p) => `<a href="${p}.html"${p === here ? ' class="active"' : ""}>${p}</a>`).join("\n");
+    const site = (title: string, h1: string, here = "") => fence("html", `<!DOCTYPE html>\n<html>\n<head>\n<title>${title}</title>\n</head>\n<body>\n<nav>\n${menu(here)}\n</nav>\n<h1>${h1}</h1>\n${lines(8, "<p>")}\n</body>\n</html>`);
+    const paths = (...blocks: string[]) => filesIn(blocks.join("\n\n")).map((f) => f.path);
+
+    it("is the one its title and heading are about", () => {
+      const all = [site("Spoke &amp; Chain — Bike repair, prices and booking", "Back on the road"), site("Spoke &amp; Chain — Prices", "Prices"), site("Spoke &amp; Chain — Booking", "Book a repair")];
+      expect(paths(...all)).toEqual(["index.html", "prices.html", "booking.html"]);
+      // Written later on its own, it does not take the place of the home page.
+      expect(paths(all[1])).toEqual(["prices.html"]);
+      expect(paths(all[1], all[2], all[2])).toEqual(["prices.html", "booking.html", "booking.html"]);
+    });
+
+    it("is the one its menu marks, unless the mark was copied along", () => {
+      expect(paths(site("Spoke & Chain", "What it costs", "prices"))).toEqual(["prices.html"]);
+      expect(paths(site("Spoke & Chain | Prices", "Our prices", "index"))).toEqual(["prices.html"]);
+    });
+
+    it("is the home page when nothing speaks for another", () => {
+      expect(paths(site("Spoke & Chain", "Welcome"))).toEqual(["index.html"]);
+      expect(paths(site("Spoke & Chain", "Welcome"), site("Spoke & Chain", "Hello"))).toEqual(["index.html", "index-2.html"]);
+      expect(paths(site("Home | Spoke & Chain", "We repair", "index"))).toEqual(["index.html"]);
+    });
+
+    it("keeps its name while more is written", () => {
+      const first = site("Spoke & Chain", "Prices");
+      const all = `${first}\n\n${site("Spoke & Chain — Booking", "Booking")}`;
+      const names = new Set<string>();
+      for (let n = first.length; n <= all.length; n += 40) names.add(filesIn(all.slice(0, n))[0].path);
+      expect([...names]).toEqual(["prices.html"]);
+    });
+  });
+
   it("is looked for once", () => {
     const src = fence("html", PAGE);
     expect(filesIn(src)).toBe(filesIn(src));

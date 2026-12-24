@@ -16,7 +16,7 @@ import { thinkingTokens } from "@/lib/agent-core/thinking";
 import { getModelById } from "@/lib/catalog";
 import { intrinsicAccess } from "@/lib/catalog/availability";
 import { applyFold, hasFoldedContext, type FoldSummary } from "@/lib/chat/compact";
-import { aboutModels, detectBuildIntent, isBuild, leavesOpen, takesSteps, wantsPython, type AgenticMode } from "@/lib/chat/agentic";
+import { aboutModels, askedFor, detectBuildIntent, isBuild, leavesOpen, takesSteps, wantsPython, type AgenticMode } from "@/lib/chat/agentic";
 import { BuildBudget, limitsFor, maxMsFor } from "@/lib/chat/build-budget";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecRuntime } from "@/lib/chat/exec/runtime";
@@ -29,7 +29,6 @@ import type { resolveProjectContext } from "@/lib/chat/rag";
 import { toRouterMessages, type RequestOptions, type RouterMsg } from "@/lib/chat/request";
 import { toolProtocolFor, toolSupportFor } from "@/lib/chat/tool-support";
 import { toolDefsFor, type ToolAvailability } from "@/lib/chat/tools";
-import { ACTIONS_BUDGET } from "@/lib/chat/turn-actions";
 import type { ChatMessage, WebSource } from "@/lib/chat/types";
 import { buildWorkspaceContext, openFileContext, withoutOldCode } from "@/lib/chat/workspace/context";
 import type { BuildStores } from "@/lib/chat/workspace/fs";
@@ -41,10 +40,10 @@ import type { Skill } from "@/lib/skills/parse";
 import { skillsFor, skillsIndexBlock } from "@/lib/skills/disclosure";
 import { SourceBook } from "@/lib/agent-core/sources";
 import { recallSources } from "@/lib/chat/earlier-sources";
-import { buildSystemPrompt, type ReasoningEffort, type StyleId } from "@/lib/store/settings-store";
+import { buildSystemPrompt, type ReasoningEffort, type StyleId, type SystemContext } from "@/lib/store/settings-store";
 import { toolIndexBlock } from "@/lib/tools/spec";
 import type { ToolDef } from "@/lib/router";
-import { PLAN_FIRST_NOTE } from "./plan-first";
+import { helpsPlanning, PLAN_FIRST_NOTE, PLAN_TOOL } from "./plan-first";
 
 /** The settings a turn reads. The settings store satisfies this as it is. */
 export interface TurnSettings {
@@ -69,7 +68,6 @@ export interface ProjectSnapshot {
 }
 
 /** Feature flags this module reads, by name. */
-export type TurnFlag = "turnActions";
 
 export interface PrepareTurnInput {
   /** The assistant node being filled. Excluded from the history it is answering. */
@@ -111,7 +109,6 @@ export interface PrepareTurnInput {
 
 /** The async stores a turn reads. Injected so tests can stand them in. */
 export interface PrepareTurnPorts {
-  flag: (name: TurnFlag) => boolean;
   /** Whether the user's plan includes parallel sub-agents. Absent: it does. */
   subagentsAllowed?: () => boolean;
   /** Puts what is only in the history of the files among them; see `workspace/sync.ts`. */
@@ -145,6 +142,8 @@ export interface PreparedTurn {
   /** The chat's files, when the turn may change them. */
   stores: BuildStores | null;
   system: string;
+  /** Its instructions instead, for as long as the person has not said yes to a plan. */
+  planning?: string;
   routerMessages: RouterMsg[];
   toolAvailability: ToolAvailability;
   /** Every tool on offer, connectors included. Empty when none are. */
@@ -161,14 +160,9 @@ export interface PreparedTurn {
 export function buildRequest(
   msgs: ChatMessage[],
   modelId: string,
-  opts: Pick<RequestOptions, "system" | "searchSources" | "cite" | "python"> & { turnActions: boolean },
+  opts: Pick<RequestOptions, "system" | "searchSources" | "cite" | "python">,
 ): RouterMsg[] {
-  const { turnActions, ...rest } = opts;
-  return toRouterMessages(msgs, {
-    ...rest,
-    vision: !!getModelById(modelId)?.modalities.includes("vision"),
-    actions: turnActions ? ACTIONS_BUDGET : false,
-  });
+  return toRouterMessages(msgs, { ...opts, vision: !!getModelById(modelId)?.modalities.includes("vision") });
 }
 
 /** Additive context: a failure to read it never blocks the turn. */
@@ -201,6 +195,8 @@ export async function prepareTurn(
   const recalled = recallSources(history, cited);
   history = recalled.history;
   const query = lastUser?.content ?? "";
+  /** With the request it goes on with, if that one never came to its end. */
+  const asked = askedFor(input.path.filter((m) => m.id !== input.asstId));
 
   const memories = settings.memory
     ? recallMemories(input.memItems, query, 4).map((m) => m.content)
@@ -229,7 +225,7 @@ export async function prepareTurn(
   // themselves along the way is offered to them for keeping after the answer.
   const memoryTool = settings.memory && (notes?.whole === false || (asksAboutMemory(query) && (!justSaved || /\bforget\b/i.test(query))));
   // Skills: names and descriptions only; the `skill` tool fetches a body.
-  const skills = (settings.skills && (await optional(async () => skillsFor(await ports.listEnabledSkills(), query)))) || [];
+  const skills = (settings.skills && (await optional(async () => skillsFor(await ports.listEnabledSkills(), asked)))) || [];
 
   // What the chat has made, whatever this turn turns out to be: a question about
   // a page is answered from the page.
@@ -251,7 +247,7 @@ export async function prepareTurn(
   // Decided here rather than at the composer, so regenerate and edit-branch
   // inherit the verdict of the send they came from.
   const intent = detectBuildIntent({
-    text: query,
+    text: asked,
     attachments: lastUser?.attachments?.map((a) => ({ kind: a.kind, name: a.name })),
     workspaceFileCount: files.files.length,
   });
@@ -260,7 +256,7 @@ export async function prepareTurn(
   // For a page or two, and in front of a question, a small model kept the list
   // instead of doing the work.
   const steps =
-    !!input.planFirst || (buildMode && (settings.agenticMode === "always" || takesSteps(query) || files.tasks.some((t) => t.status !== "done")));
+    !!input.planFirst || (buildMode && (settings.agenticMode === "always" || takesSteps(asked) || files.tasks.some((t) => t.status !== "done")));
   const stores =
     (buildMode || hasFiles) && conversationId
       ? ((await optional(() => ports.bindWorkspace(conversationId))) ?? null)
@@ -271,10 +267,10 @@ export async function prepareTurn(
   const closed = !!lastUser?.attachments?.some((a) => !a.failed && (a.kind === "file" || a.more));
   const atHand = filesAtHand(input.path);
   const names = [...files.files.map((f) => f.path), ...(lastUser?.attachments?.map((a) => a.name) ?? []), ...atHand.filter((f) => !f.attached).map((f) => f.path)];
-  const forPython = closed || wantsPython(query, names);
+  const forPython = closed || wantsPython(asked, names);
   const python = settings.codeExecution && !!conversationId && (!buildMode || forPython);
 
-  const base = buildSystemPrompt({
+  const context: SystemContext = {
     style: settings.style,
     aboutYou: settings.aboutYou,
     responseGuidance: settings.responseGuidance,
@@ -293,12 +289,12 @@ export async function prepareTurn(
     workspaceContext: buildWorkspaceContext(files, input.openFile, python ? atHand : []) || undefined,
     openFile: openFileContext(files.files, input.openFile, history) || undefined,
     hasFoldedContext: foldedContext,
-  });
+  };
 
   const model = getModelById(modelId);
   const aboutAi = aboutModels(...input.path.slice(-5).map((m) => m.content));
   // Whoever pays for a model gets one that can tell when there is something to look up.
-  const looksUp = !buildMode || aboutAi || restsOnFacts(query) || (!!model && intrinsicAccess(model) !== "free");
+  const looksUp = !buildMode || aboutAi || restsOnFacts(asked) || (!!model && intrinsicAccess(model) !== "free");
   const toolAvailability: ToolAvailability = {
     webSearch: settings.webSearch && looksUp,
     hasProject: !!input.project,
@@ -329,7 +325,7 @@ export async function prepareTurn(
     toolDefsFor(toolAvailability).length > 0 || connectorToolDefs(input.connectors).length > 0;
   if (usesTools) {
     // To make something it has to decide, not ask, unless nobody said what.
-    toolAvailability.askUser = !buildMode || !!input.planFirst || leavesOpen(query);
+    toolAvailability.askUser = !buildMode || !!input.planFirst || leavesOpen(asked);
     toolAvailability.todos = steps;
   }
   const offeredDefs = [...toolDefsFor(toolAvailability), ...connectorToolDefs(input.connectors)];
@@ -344,17 +340,22 @@ export async function prepareTurn(
     ),
   );
   // Connector names are left out: `connectorsIndex` already names them.
-  const toolIndex = offeredDefs.length
-    ? toolIndexBlock(offeredDefs.map((d) => d.function.name).filter((n) => !isMcpToolName(n) && (hasFiles || n !== "workspace")))
-    : "";
+  const indexOf = (helps: (name: string) => boolean) =>
+    toolIndexBlock(offeredDefs.map((d) => d.function.name).filter((n) => !isMcpToolName(n) && (hasFiles || n !== "workspace") && helps(n)));
   // Riders go on the system prompt, not into the thread: they are machinery.
-  const system = [base, toolIndex, recalled.block, input.planFirst ? PLAN_FIRST_NOTE : "", input.voice ? VOICE_PROMPT : ""]
-    .filter(Boolean)
-    .join("\n\n");
+  const instructions = (...blocks: string[]) => blocks.filter(Boolean).join("\n\n");
+  const system = instructions(buildSystemPrompt(context), indexOf((n) => n !== PLAN_TOOL), recalled.block, input.voice ? VOICE_PROMPT : "");
+  const planning = input.planFirst
+    ? instructions(
+        buildSystemPrompt({ ...context, planning: true, buildMode: false, steps: false, files: false }),
+        indexOf(helpsPlanning),
+        recalled.block,
+        PLAN_FIRST_NOTE,
+      )
+    : undefined;
   const routerMessages = buildRequest(history, modelId, {
     system,
     searchSources: searched,
-    turnActions: ports.flag("turnActions"),
     cite: (s) => cited.number(s),
     python: !!exec,
   });
@@ -379,6 +380,7 @@ export async function prepareTurn(
     left: input.left,
     stores,
     system,
+    planning,
     routerMessages,
     toolAvailability,
     offeredDefs,

@@ -84,6 +84,13 @@ describe("a reply", () => {
     expect(act.carryOn).toHaveBeenCalledWith("r1");
   });
 
+  it("can be carried on after it was stopped by hand", () => {
+    show({ content: "The first half", stopReason: "person" });
+    expect(screen.getByText("You stopped this reply.")).toBeTruthy();
+    press("Carry on");
+    expect(act.carryOn).toHaveBeenCalledWith("r1");
+  });
+
   it("offers a higher limit only where a limit stopped it", () => {
     const { unmount } = show({ content: "Half", stoppedBy: "Stopped at $1.00.", stopReason: "cost" });
     press("Carry on");

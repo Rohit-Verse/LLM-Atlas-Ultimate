@@ -4,9 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WireEvent } from "@/lib/agent-core/loop";
 import type { ChatMessage } from "@/lib/chat/types";
 
-type Body = { messages: { role: string; content: unknown }[] };
+type Body = { messages: { role: string; content: unknown }[]; tools?: { function: { name: string } }[] };
 /** What the model says to this. Set by each test. */
-let model: (last: string, signal: AbortSignal) => AsyncIterable<WireEvent> | WireEvent[];
+let model: (last: string, signal: AbortSignal, body: Body) => AsyncIterable<WireEvent> | WireEvent[];
 const { tryOut } = vi.hoisted(() => ({ tryOut: vi.fn() }));
 vi.mock("@/lib/sse-client", async (original) => ({
   ...(await original<object>()),
@@ -14,7 +14,7 @@ vi.mock("@/lib/sse-client", async (original) => ({
     const said = String(body.messages.at(-1)?.content);
     if (String(body.messages[0].content).startsWith("You name conversations")) yield { type: "delta", text: "A good title" };
     else if (body.messages.length === 2 && /remember/i.test(String(body.messages[0].content)) && !/You are/.test(String(body.messages[0].content))) yield { type: "delta", text: "[]" };
-    else yield* model(said, signal);
+    else yield* model(said, signal, body);
     yield { type: "done", finishReason: "stop" };
   },
 }));
@@ -88,6 +88,12 @@ function first(said: string) {
   leave = watchChat(id);
   return { id, over };
 }
+/** An answer that never ends, unless somebody presses Stop. */
+const endless = async function* (signal: AbortSignal): AsyncIterable<WireEvent> {
+  yield text("Some words");
+  await new Promise((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+};
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const idle = (chat: string) => vi.waitFor(() => expect(isOccupied(chat)).toBe(false), 4_000);
 /** What is saved of a chat, one under the other. */
 const saved = async (chat: string): Promise<ChatMessage[]> => activePath(treeFromList(await store().loadMessages(chat)));
@@ -285,11 +291,6 @@ describe("two chats at once", () => {
 
 describe("stopping", () => {
   /** Says something, and then nothing until it is stopped. */
-  const endless = async function* (signal: AbortSignal): AsyncIterable<WireEvent> {
-    yield text("Some words");
-    await new Promise((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
-  };
-
   it("keeps what was written, tries nothing out, and holds what waits", async () => {
     await look(null);
     model = (_, signal) => endless(signal);
@@ -301,6 +302,25 @@ describe("stopping", () => {
     expect(await lines(id)).toEqual(["u: Build a web page", "a: Some words"]);
     expect(tryOut).not.toHaveBeenCalled();
     expect(useQueueStore.getState().lines[id]).toMatchObject({ held: true, items: [{ text: "And then this" }] });
+  });
+
+  it("is said to the model with the next message, which goes on with the same thing", async () => {
+    await look(null);
+    model = (_, signal) => endless(signal);
+    const { id, over } = first("Build a web page that counts");
+    await vi.waitFor(() => expect(store().messages.at(-1)?.content).toBe("Some words"));
+    stop(id);
+    await over;
+    expect(store().messages.at(-1)).toMatchObject({ stopReason: "person", streamState: undefined });
+    let body: Body | undefined;
+    model = (_, _signal, b) => {
+      body ??= b;
+      return [text(page("let n = 0"))];
+    };
+    await send(id, "Use blue for it", []);
+    expect(body!.messages.slice(1).map((m) => m.content)).toEqual(["Build a web page that counts", "Some words\n\n(The person stopped this reply here.)", "Use blue for it"]);
+    expect(body!.messages[0].content).toContain("This turn makes something");
+    expect((await filesNow(id))["index.html"]).toContain("let n = 0");
   });
 
   it("happens when a message that waits is wanted now", async () => {
@@ -316,6 +336,30 @@ describe("stopping", () => {
   });
 });
 
+describe("a new chat", () => {
+  it("has its name as soon as the answer shows what it is about", async () => {
+    await look(null);
+    const { until, go } = gate();
+    model = async function* () {
+      yield text("The moon pulls at the sea. ".repeat(20));
+      await until;
+    };
+    const { over } = first("Please help me with something I have been wondering about");
+    await vi.waitFor(() => expect(store().conversations[0].title).toBe("A good title"));
+    go();
+    await over;
+  });
+
+  it("is not named after an answer that failed", async () => {
+    await look(null);
+    model = () => [{ type: "error", message: "It broke." }];
+    const { over } = first("Hello");
+    await over;
+    await wait(5);
+    expect(store().conversations[0].title).toBe("Hello");
+  });
+});
+
 describe("a second go", () => {
   it("answers beside the first answer, and does not name the chat again", async () => {
     await look(null);
@@ -327,6 +371,20 @@ describe("a second go", () => {
     await regenerate(id, store().messages.at(-1)!.id);
     expect(store().messages.map((m) => m.content)).toEqual(["Hello", "Another"]);
     expect((await store().loadMessages(id)).map((m) => m.content).sort()).toEqual(["Another", "Answer to Hello", "Hello"]);
+    expect(store().conversations[0].title).toBe("My name for it");
+  });
+
+  it("keeps the name somebody gave while the answer was written, also when it is carried on", async () => {
+    await look(null);
+    model = (_, signal) => endless(signal);
+    const { id, over } = first("Hello");
+    await vi.waitFor(() => expect(store().messages.at(-1)?.content).toBe("Some words"));
+    await store().rename(id, "My name for it");
+    stop(id);
+    await over;
+    model = () => [text(" and more, ".repeat(40))];
+    await carryOn(id, store().messages.at(-1)!.id);
+    await wait(5);
     expect(store().conversations[0].title).toBe("My name for it");
   });
 
@@ -361,6 +419,69 @@ describe("a second go", () => {
     go();
     await idle(id);
     expect(await lines(id)).toEqual(["u: Hello", "a: Answer to Hello", "u: One more thing", "a: Answer to One more thing"]);
+  });
+});
+
+describe("plan first", () => {
+  const PLAN = `Goal: a page that counts, which also works on a phone.
+
+1. Write index.html with a number, a button that adds one and a button that starts again.
+2. Remember the number between visits.
+3. Try both buttons, and reload the page once.
+
+At the end there is one page to open, and I will have pressed every button in it.`;
+
+  it("makes nothing before the yes, whatever the model begins with, and all of it after", async () => {
+    useSettingsStore.setState({ planMode: true });
+    const asked: { system: string; last: string; tools: string[] }[] = [];
+    const rest = vi.fn();
+    model = async function* (last, _signal, body) {
+      asked.push({ system: String(body.messages[0].content), last, tools: (body.tools ?? []).map((t) => t.function.name) });
+      if (asked.length === 1) {
+        yield text("On it.\n\n");
+        yield text(page("count()").slice(0, 60));
+        // Nobody is listening any more.
+        rest();
+        yield text(page("count()").slice(60));
+      } else if (asked.length === 2) yield text(PLAN);
+      else yield text(`${page("let n = 0")}The page is ready.`);
+    };
+    await look(null);
+    const { id, over } = first("Build a web page that counts");
+    await vi.waitFor(() => expect(useAsksStore.getState().waiting[id]).toHaveLength(1));
+
+    expect(asked[0].system).toContain("write no file and no code");
+    expect(asked[0].system).not.toContain("path=");
+    expect(asked[0].tools).toContain("exit_plan_mode");
+    expect(asked[0].tools).not.toContain("todo_write");
+    expect(rest).not.toHaveBeenCalled();
+    expect(asked[1].last).toContain("Write the plan now");
+    expect(asked[1].tools).toEqual([]);
+    expect(await filesNow(id)).toEqual({});
+    expect(JSON.stringify(store().messages.at(-1))).not.toContain("On it.");
+
+    const open = useAsksStore.getState().waiting[id][0];
+    expect(open).toMatchObject({ kind: "plan", plan: PLAN });
+    if (open.kind === "plan") answerAsk(id, open, { approved: true });
+    await over;
+    expect(asked[2].system).toContain("path=");
+    expect(asked[2].system).not.toContain("write no file and no code");
+    expect(asked[2].tools).not.toContain("exit_plan_mode");
+    expect((await filesNow(id))["index.html"]).toContain("let n = 0");
+    expect(store().messages.at(-1)?.plan).toBe(PLAN);
+    // As in Code, the yes ends plan mode.
+    expect(useSettingsStore.getState().planMode).toBe(false);
+  });
+
+  it("keeps nothing of a model that will not write a plan", async () => {
+    useSettingsStore.setState({ planMode: true });
+    model = () => [text(page("count()"))];
+    await look(null);
+    const { id, over } = first("Build a web page that counts");
+    await over;
+    expect(await filesNow(id)).toEqual({});
+    expect(tryOut).not.toHaveBeenCalled();
+    expect(useAsksStore.getState().waiting).toEqual({});
   });
 });
 

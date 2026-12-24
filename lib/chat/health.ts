@@ -27,12 +27,9 @@ const ATTACHMENT_WRAPPER_CHARS = '<attachment name="" type="">\n\n</attachment>'
  *
  *  - `reasoning` is **not** counted, and never is: an assistant turn's thinking
  *    stays in the transcript and does not go back to the model.
- *  - `toolCalls` are not counted *here* either, but they are no longer free.
- *    With `turnActions` on, `lib/chat/request.ts` appends a bounded one-line
- *    record of each recent turn's actions — capped at 2000 characters across
- *    the whole request, which is inside this estimate's noise. The in-turn tool
- *    transcript, which is not bounded by anything that small, arrives through
- *    `HealthInput.toolTranscriptChars` instead.
+ *  - `toolCalls` are not counted here either: those of earlier turns are not
+ *    sent, and the tool transcript of the running one arrives through
+ *    `HealthInput.toolTranscriptChars`.
  *  - Attachment text **is** counted, and was not before. It is inlined into the
  *    user turn, so a 200KB PDF is 200KB of context that the meter could not see.
  *

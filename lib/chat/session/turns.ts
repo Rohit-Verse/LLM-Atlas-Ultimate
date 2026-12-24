@@ -29,7 +29,7 @@ import { filesInText, toolFiles } from "@/lib/chat/made-files";
 import { extractMemory, type MemoryItem } from "@/lib/chat/memory";
 import { needsWeb } from "@/lib/chat/needs-web";
 import { paidUsd } from "@/lib/chat/paid";
-import { partsOf } from "@/lib/chat/parts";
+import { partsOf, writtenText } from "@/lib/chat/parts";
 import { dequeue, enqueue, holdQueue, moveQueue, releaseQueue, useQueueStore } from "@/lib/chat/queue";
 import { resumeInstruction, shouldAutoResume } from "@/lib/chat/resume";
 import { shouldOfferTools, toolSupportFor } from "@/lib/chat/tool-support";
@@ -46,9 +46,8 @@ import { localPlanner } from "@/lib/research/planner";
 import { runResearch } from "@/lib/research/run";
 import type { WebAnswer } from "@/lib/research/search";
 import { postSSE } from "@/lib/sse-client";
-import { useChatStore } from "@/lib/store/chat-store";
+import { titleFrom, useChatStore } from "@/lib/store/chat-store";
 import { featureAllowed } from "@/lib/store/entitlements-store";
-import { isEnabled } from "@/lib/store/flags-store";
 import { buildSystemPrompt, useSettingsStore } from "@/lib/store/settings-store";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
 import { afterTurn } from "./after-turn";
@@ -59,7 +58,8 @@ import { createPlanGate } from "./plan-first";
 import { prepareTurn, type PreparedTurn, type ProjectSnapshot } from "./prepare-turn";
 import { runRepairTurn } from "./repair-turn";
 import { EMPTY_RUN_METERS, isRunning, NO_CONVERSATION, stopRun, useChatRunStore } from "./run-store";
-import { runChatTurn } from "./run-turn";
+import { runChatTurn, type TurnSink } from "./run-turn";
+import { generateTitle } from "./title";
 import { makeChatToolRunner, type ChatPost } from "./tool-runner";
 import { createTurnSink } from "./turn-sink";
 
@@ -467,7 +467,6 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
   const resumeCount = opts.carryOn?.count ?? 0;
   // The yes to a plan ends plan mode, so one that is carried on in it has none yet.
   const planFirst = live().planMode && !opts.followUp && !opts.voice;
-  const titleAtStart = store().conversations.find((x) => x.id === chat)?.title;
   /** Its screen reads its files when it is opened; until then nobody asks for them. */
   const refreshFiles = () => {
     if (seen(chat)) contextOf(chat).refreshFiles();
@@ -514,7 +513,15 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
   if (left.size) refreshFiles();
 
   runs().write(chat, asstId, run, { ...EMPTY_RUN_METERS, maxRounds: budget.limits.maxRounds, maxUsd: budget.limits.maxUsd });
-  const sink = createTurnSink(chat, asstId);
+  const reply = createTurnSink(chat, asstId);
+  const name = naming(chat, modelId, turn, aside(c));
+  const sink: TurnSink = {
+    ...reply,
+    patch: (partial) => {
+      reply.patch(partial);
+      name(reply.current());
+    },
+  };
   const post = postWith(c, signal, opts.except);
   const env = await getRouteEnv().catch(() => null);
   const fallbackModels = (id: string) => fallbackModelsFor(id, env).filter((m) => m !== opts.except);
@@ -528,8 +535,11 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
     ? createPlanGate({
         ask: (text) => put(chat, { kind: "plan", plan: text }, signal),
         connectorReads: (name) => resolveTool(c.connectors, name)?.tool.annotations?.readOnlyHint === true,
-        // As in Code: the yes ends plan mode, and the next message is an ordinary one.
-        onApproved: () => live().set({ planMode: false }),
+        onApproved: (text) => {
+          // As in Code: the yes ends plan mode, and the next message is an ordinary one.
+          live().set({ planMode: false });
+          sink.patch({ plan: text });
+        },
       })
     : undefined;
   const { runTool } = makeChatToolRunner({
@@ -566,6 +576,7 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
   });
 
   let failed = false;
+  let unapproved = false;
   try {
     const result = await runChatTurn({
       asstId,
@@ -599,14 +610,44 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
       },
     });
     failed = !!result.failure;
+    unapproved = result.unapproved;
     if (failed) holdQueue(chat);
   } finally {
     runs().setSide(chat, { settling: true });
     runs().end(chat, run);
   }
+  name(reply.current(), true);
   // It may have used up part of the free allowance.
   refreshQuota();
-  await settle(chat, run, { asstId, modelId, turn, failed, titleAtStart, verify, resumeCount, refreshFiles });
+  await settle(chat, run, { asstId, modelId, turn, failed, unapproved, verify, resumeCount, refreshFiles });
+}
+
+/** A request of its own, so Stop on the next turn cannot cut it. */
+const aside = (c: TurnContext) => postWith(c, AbortSignal.timeout(45_000));
+
+/** By then an answer has said what it is about. */
+const TELLING = 300;
+
+/**
+ * Give a new chat its name: as soon as the answer shows what it is about, or
+ * when it has ended. A build takes minutes, and all that time it stood in the
+ * list, and in the notice that it was ready, as the first words of the question.
+ * A name it was given is never replaced.
+ */
+function naming(chat: string, modelId: string, turn: PreparedTurn, post: ChatPost) {
+  const asked = turn.lastUser?.content ?? "";
+  const unnamed = () => store().conversations.find((x) => x.id === chat)?.title === titleFrom(asked);
+  let done = turn.history.length !== 1;
+  return (reply: ChatMessage | undefined, over = false) => {
+    if (done || !reply || reply.error) return;
+    const said = writtenText(reply);
+    if (over ? !said.trim() : said.length < TELLING && !partsOf(reply).some((p) => p.type === "tool" && p.status !== "writing")) return;
+    done = true;
+    if (!unnamed()) return;
+    void generateTitle(post, modelId, asked, said).then((title) => {
+      if (title && unnamed()) void store().rename(chat, title);
+    });
+  };
 }
 
 // ── After the answer ─────────────────────────────────────────────────────────
@@ -616,44 +657,32 @@ interface Ended {
   modelId: string;
   turn: PreparedTurn;
   failed: boolean;
-  titleAtStart: string | undefined;
+  /** Nobody said yes to a plan, so nothing in it counts as made. */
+  unapproved: boolean;
   verify: boolean;
   resumeCount: number;
   refreshFiles: () => void;
 }
 
-/** Keep what it made, name the chat, then try out what was built and mend it. */
-async function settle(chat: string, run: AbortController, { asstId, modelId, turn, failed, titleAtStart, verify, resumeCount, refreshFiles }: Ended): Promise<void> {
+/** Keep what it made, then try out what was built and mend it. */
+async function settle(chat: string, run: AbortController, { asstId, modelId, turn, failed, unapproved, verify, resumeCount, refreshFiles }: Ended): Promise<void> {
   const c = contextOf(chat);
   const tree = store().treeOf(chat);
   // Deleted meanwhile.
   if (!tree) return;
   const reply = tree.nodes[asstId];
   const finalText = reply?.content ?? "";
-  const count = (role: ChatMessage["role"]) => Object.values(tree.nodes).filter((n) => n.role === role).length;
   const conv = store().conversations.find((x) => x.id === chat);
   const userText = turn.lastUser?.content ?? "";
-  // Its own request, so Stop on the next turn cannot cut the title.
-  const aside = () => postWith(c, AbortSignal.timeout(45_000));
-  const changed = await afterTurn(
-    {
-      convId: chat,
-      asstId,
-      modelId,
-      finalText,
-      files: reply && !reply.error ? filesInText(reply) : undefined,
-      toolWrote: reply && toolFiles(partsOf(reply)),
-      left: turn.left,
-      errored: failed || !!reply?.error,
-      title: turn.history.length === 1 && count("user") === 1 && count("assistant") === 1 ? { user: userText, titleAtStart } : null,
-      index: live().memory && conv ? { conversation: { id: conv.id, title: conv.title, updatedAt: conv.updatedAt }, thread: activePath(tree) } : null,
-    },
-    {
-      post: aside(),
-      currentTitle: (id) => store().conversations.find((x) => x.id === id)?.title,
-      rename: (id, title) => void store().rename(id, title),
-    },
-  );
+  const changed = await afterTurn({
+    convId: chat,
+    asstId,
+    finalText,
+    files: unapproved ? [] : reply && !reply.error ? filesInText(reply) : undefined,
+    toolWrote: reply && toolFiles(partsOf(reply)),
+    left: turn.left,
+    index: live().memory && conv ? { conversation: { id: conv.id, title: conv.title, updatedAt: conv.updatedAt }, thread: activePath(tree) } : null,
+  });
   // Also when none was kept: what was last seen of a write that failed is still on screen.
   refreshFiles();
 
@@ -663,7 +692,7 @@ async function settle(chat: string, run: AbortController, { asstId, modelId, tur
   if (live().memory && !c.incognito && !failed && !run.signal.aborted && finalText.trim() && !extractMemory(userText)) {
     const letGo = store().keep(chat);
     void proposeMemories(
-      aside(),
+      aside(c),
       modelId,
       userText,
       finalText,
@@ -740,7 +769,6 @@ async function tryAndMend(chat: string, run: AbortController, asstId: string, mo
             incognito: c.incognito,
           }),
           signal: run.signal,
-          turnActions: isEnabled("turnActions"),
         },
         {
           post: postWith(c, run.signal),

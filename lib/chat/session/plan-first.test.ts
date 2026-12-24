@@ -27,6 +27,8 @@ describe("plan first", () => {
       ["artifact", '{"command":"rewrite"}'],
       ["run_python", '{"code":"1"}'],
       ["memory", "not json"],
+      // Looks, but is a list of work nobody has said yes to.
+      ["todo_write", '{"todos":[]}'],
       ["mcp__gmail__send", '{"command":"list"}'],
     ]) {
       expect(gate.refuse(name, args), name).toContain("has not been approved");
@@ -68,6 +70,16 @@ describe("plan first", () => {
     expect(ask).toHaveBeenCalledWith(PLAN);
     // It is under way now; the closing text is not another plan.
     expect(await gate.beforeFinish(PLAN)).toBeNull();
+  });
+
+  it("does not take the thing itself for a plan", async () => {
+    const ask = vi.fn(async () => ({ approved: true }));
+    const gate = createPlanGate({ ask });
+    const file = '```html path="index.html"\n<!DOCTYPE html>\n<p>Hi</p>\n```';
+    expect(await gate.beforeFinish(`${PLAN}\n\n${file}`)).toEqual({ write: true });
+    expect(ask).not.toHaveBeenCalled();
+    await gate.propose(PLAN);
+    expect(await gate.beforeFinish(file)).toBeNull();
   });
 
   it("ends the turn when the plan is neither approved nor commented on", async () => {

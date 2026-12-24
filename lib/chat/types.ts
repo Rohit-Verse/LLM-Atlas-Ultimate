@@ -177,7 +177,10 @@ export interface ChatMessage {
    * they are what a resumed turn reads.
    */
   stoppedBy?: string;
+  /** `BY_PERSON` in `told.ts` when somebody pressed Stop: that needs no sentence. */
   stopReason?: string;
+  /** The plan the person said yes to in this turn. */
+  plan?: string;
   /** Round-cap resumptions already spent on this turn, for the auto allowance. */
   resumeCount?: number;
   /**

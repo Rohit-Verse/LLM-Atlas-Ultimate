@@ -4,7 +4,7 @@ import type { ChatMessage } from "@/lib/chat/types";
 import { EMPTY_SNAPSHOT, type WorkspaceTask } from "@/lib/chat/workspace/types";
 import type { Skill } from "@/lib/skills/parse";
 import { builtinSkills } from "@/lib/skills/registry";
-import { prepareTurn, type PrepareTurnInput, type PrepareTurnPorts, type TurnFlag } from "./prepare-turn";
+import { prepareTurn, type PrepareTurnInput, type PrepareTurnPorts } from "./prepare-turn";
 
 const MODEL = "nemotron-3-ultra-550b";
 const PAID = byokModels()[0].id;
@@ -44,9 +44,8 @@ function input(over: Partial<PrepareTurnInput> = {}): PrepareTurnInput {
   };
 }
 
-function ports(over: Partial<PrepareTurnPorts> = {}, flags: Partial<Record<TurnFlag, boolean>> = {}): PrepareTurnPorts {
+function ports(over: Partial<PrepareTurnPorts> = {}): PrepareTurnPorts {
   return {
-    flag: (name) => flags[name] ?? false,
     workspaceSnapshot: async () => EMPTY_SNAPSHOT,
     bindWorkspace: vi.fn(async () => ({ files: {}, ledger: {} }) as never),
     listMemoryFiles: async () => [],

@@ -18,6 +18,9 @@
  * can be argued with.
  */
 
+import { isUnfinished } from "./told";
+import type { ChatMessage } from "./types";
+
 export type AgenticMode = "off" | "auto" | "always";
 
 export interface BuildSignal {
@@ -107,6 +110,38 @@ export const WEIGHTS = {
   questionShaped: -0.4,
   terse: -0.2,
 } as const;
+
+/** "Go on", in whatever words. */
+const GO_ON =
+  /^(?:(?:ok(?:ay)?|yes|yep|yeah|sure|please|great|good|perfect|all? ?right|now|and|then)[,.!]* +)*(?:continue|carry on|go (?:on|ahead|for it)|keep going|proceed|start|begin|resume|finish(?: it)?|(?:try )?(?:it )?again|retry|(?:do|build|make|write) (?:it|that|so|them)|yes|yep|ok(?:ay)?|sure|next)\b[^?]{0,60}$/i;
+/** Another subject, whatever came before. */
+const ABOUT_ELSE = /^(?:please )?(?:tell|explain|show|give|find|search|look (?:up|for)|thanks?|thank you|never ?mind|forget|cancel|stop|hi|hello|hey)\b/i;
+/** The reply ends by asking something back. */
+const ASKS_BACK = /\?[\s*_"')]*$/;
+
+/**
+ * What a turn is asked for: the last message, and in front of it the request it
+ * goes on with. "Make it blue" after Stop is still about the site, "yes, go
+ * ahead" about what was proposed, and an answer to what was asked back about
+ * what it was asked for. Taken alone, none of them says that something is to be
+ * made, and the turn went without what it takes to make it.
+ */
+export function askedFor(path: readonly ChatMessage[]): string {
+  const at = path.findLastIndex((m) => m.role === "user");
+  let text = path[at]?.content ?? "";
+  const said = text.trim();
+  if ((QUESTION_SHAPED.test(said) || ABOUT_ELSE.test(said)) && !BUILD_INSTRUCTION.test(said)) return text;
+  let goesOn = GO_ON.test(said);
+  for (let i = at; i >= 2; i -= 2) {
+    const reply = path[i - 1];
+    const request = path[i - 2];
+    if (reply.role !== "assistant" || request.role !== "user") break;
+    if (!goesOn && (reply.error || !(isUnfinished(reply) || ASKS_BACK.test(reply.content)))) break;
+    text = `${request.content}\n\n${text}`;
+    goesOn = false;
+  }
+  return text;
+}
 
 export function detectBuildIntent(input: BuildIntentInput): BuildSignal {
   const text = input.text ?? "";

@@ -40,7 +40,6 @@ export interface RepairTurnInput {
   foldSummary: FoldSummary | null;
   system: string;
   signal: AbortSignal;
-  turnActions: boolean;
 }
 
 export interface RepairTurnPorts {
@@ -85,7 +84,7 @@ export async function runRepairTurn(i: RepairTurnInput, ports: RepairTurnPorts):
   let text = "";
   try {
     const outcome = await runAgentLoop(
-      [...buildRequest(history, modelId, { system, turnActions: i.turnActions }), { role: "user" as const, content: i.instruction }] as LoopMessage[],
+      [...buildRequest(history, modelId, { system }), { role: "user" as const, content: i.instruction }] as LoopMessage[],
       {
         stream: (msgs, toolDefs) =>
           ports.post({

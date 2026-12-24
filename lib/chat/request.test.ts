@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { requestChars, searchContextBlock, toRouterMessages, imagesToSend, IMAGE_RESEND } from "./request";
-import { ACTIONS_BUDGET } from "./turn-actions";
 import type { Attachment, ChatMessage, StoredToolCall } from "./types";
 
 let n = 0;
@@ -120,65 +119,10 @@ describe("toRouterMessages", () => {
   });
 });
 
-/**
- * Across turns the model could not see what it had previously done: assistant
- * turns went out as `{role, content}` and its only durable record of a build was
- * the 2400-character workspace block.
- */
-describe("toRouterMessages — turn actions", () => {
-  const withCalls = () => [
-    msg("user", "build it"),
-    msg("assistant", "Done.", {
-      toolCalls: [
-        call("workspace", { command: "create", path: "/workspace/index.html" }),
-        call("run_python", { code: "x" }),
-      ],
-    }),
-    msg("user", "add a footer"),
-  ];
-
-  it("is off unless asked for, so the wire is unchanged by default", () => {
-    const out = toRouterMessages(withCalls(), base);
-    expect(out.find((m) => m.role === "assistant")!.content).toBe("Done.");
-  });
-
-  it("appends what the turn did", () => {
-    const out = toRouterMessages(withCalls(), { ...base, actions: ACTIONS_BUDGET });
-    const assistant = out.find((m) => m.role === "assistant")!.content as string;
-    expect(assistant).toContain("Done.");
-    expect(assistant).toContain("Actions this turn");
-    expect(assistant).toContain("/workspace/index.html");
-    expect(assistant).toContain("Python");
-  });
-
-  it("leaves user turns alone", () => {
-    const out = toRouterMessages(withCalls(), { ...base, actions: ACTIONS_BUDGET });
-    for (const m of out.filter((m) => m.role === "user")) {
-      expect(String(m.content)).not.toContain("Actions this turn");
-    }
-  });
-
-  it("says nothing for a turn that called nothing", () => {
-    const out = toRouterMessages([msg("user", "hi"), msg("assistant", "hello")], {
-      ...base,
-      actions: ACTIONS_BUDGET,
-    });
-    expect(out.find((m) => m.role === "assistant")!.content).toBe("hello");
-  });
-
-  it("stays inside its total across many turns", () => {
-    const many: ChatMessage[] = [];
-    for (let i = 0; i < 30; i++) {
-      many.push(msg("user", `ask ${i}`));
-      many.push(
-        msg("assistant", `reply ${i}`, {
-          toolCalls: [call("workspace", { command: "create", path: `/workspace/f${i}.html` })],
-        }),
-      );
-    }
-    const plain = requestChars(toRouterMessages(many, base));
-    const withActions = requestChars(toRouterMessages(many, { ...base, actions: ACTIONS_BUDGET }));
-    expect(withActions - plain).toBeLessThanOrEqual(ACTIONS_BUDGET.total);
+describe("toRouterMessages, earlier replies", () => {
+  it("sends none of them empty, and says which were stopped", () => {
+    const out = toRouterMessages([msg("user", "build it"), msg("assistant", "", { stopReason: "person" }), msg("user", "go on")], base);
+    expect(out.map((m) => m.content)).toEqual([base.system, "build it", "(The person stopped this reply here.)", "go on"]);
   });
 });
 

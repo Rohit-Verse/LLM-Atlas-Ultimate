@@ -20,7 +20,8 @@ import { forgetPython } from "@/lib/chat/exec/runtime";
 import { isIncognito, markSaved, markTemporary } from "@/lib/chat/incognito";
 import { paidUsd } from "@/lib/chat/paid";
 
-function titleFrom(text: string): string {
+/** What a chat is called until it has a name: the beginning of its first message. */
+export function titleFrom(text: string): string {
   const t = text.trim().replace(/\s+/g, " ");
   return t.length > 48 ? `${t.slice(0, 48)}…` : t || "New chat";
 }

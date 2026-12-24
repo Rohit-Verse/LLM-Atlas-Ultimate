@@ -50,7 +50,6 @@ async function preparedTurn(over: Partial<PrepareTurnInput> = {}) {
       ...over,
     },
     {
-      flag: () => false,
       workspaceSnapshot: async () => EMPTY_SNAPSHOT,
       bindWorkspace: async () => ({}) as never,
       listMemoryFiles: async () => [],

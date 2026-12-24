@@ -121,7 +121,6 @@ export function openChat(id = "c1") {
         now: 0,
       },
       {
-        flag: () => false,
         adoptFiles,
         workspaceSnapshot,
         bindWorkspace,
@@ -199,10 +198,7 @@ export function openChat(id = "c1") {
         onComplete: () => {},
       },
     });
-    const changed = await afterTurn(
-      { convId: id, asstId, modelId: MODEL, finalText: reply.content, files: filesInText(reply), toolWrote: toolFiles(partsOf(reply)), left: turn.left, errored: !!reply.error, title: null, index: null },
-      { post, currentTitle: () => undefined, rename: () => {} },
-    );
+    const changed = await afterTurn({ convId: id, asstId, finalText: reply.content, files: filesInText(reply), toolWrote: toolFiles(partsOf(reply)), left: turn.left, index: null });
     thread = [...thread.slice(0, -1), reply];
     return { reply, turn, result, bodies, changed };
   }

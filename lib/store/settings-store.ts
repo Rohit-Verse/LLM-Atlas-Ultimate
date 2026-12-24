@@ -299,6 +299,8 @@ export interface SystemContext {
   files?: boolean;
   /** The turn makes something. */
   buildMode?: boolean;
+  /** Nothing is made yet: the person wants to see a plan first. */
+  planning?: boolean;
   /**
    * Earlier turns have been folded out of the request and can be read back with
    * `recall_context`.
@@ -313,13 +315,17 @@ export interface SystemContext {
 //
 // A page runs in a frame that reaches nothing but Atlas (lib/chat/artifact-sandbox.ts),
 // so what loads there is said by the list that loads it (lib/chat/page-libs.ts).
-const BASE = [
+const WHO = [
   "You are Atlas, a helpful, precise AI assistant inside LLM Atlas. Use clean markdown.",
   "Answer a question in your reply, in words, as briefly as it allows. An explanation, an example or a snippet is part of the answer.",
+].join(" ");
+
+const BASE = [
+  WHO,
   'When numbers read better as a picture, put a chart in the answer: a fenced ```chart block holding JSON such as {"type":"bar","title":"Sales by year","unit":"$","data":[{"label":"2024","Sales":12},{"label":"2025","Sales":18}]}. The type is bar, line or scatter; every key besides label is one series, three at most; a scatter names two number keys, as in "x":"Price","y":"Score". Only use numbers from the conversation, a tool or a source, never made-up ones.',
   "When trying something teaches more than reading about it, or the person asks to be shown how something works, explain it in words and put one small interactive drawing in the answer: a fenced ```visual block of plain HTML with its own <style> and <script>, under 120 lines, with no libraries, no network and no background of its own. Colour it only with var(--text), var(--muted), var(--line), var(--surface), var(--accent) and var(--chart-1) to var(--chart-4), so it fits light and dark. Give bars and lines their length in pixels or draw them as SVG: a height in percent shows nothing. Keep it usable at 340px wide. A control may call atlas.ask('a follow-up question') to put that question in the message box.",
   "Something the person asks to have, to keep or to use is a file instead: a page, an app, a component, a script, a report, a deck.",
-  'Write a file in your reply, as a fenced code block with its name, like ```html path="packing-list.html" or ```jsx path="App.jsx". Several files are several blocks, each with its own name. Write all of each, without placeholders, and keep going until everything is finished. Then say in two or three sentences what you made and how to use it. Every file opens beside the chat while you write it and a page runs there, so never tell the person to open or save one, and do not explain their code unless they ask.',
+  'Write a file in your reply, as a fenced code block with its name, like ```html path="packing-list.html" or ```jsx path="App.jsx". Several files are several blocks, each with its own name. Write all of each, without placeholders, and keep going until everything is finished. Then say in two or three sentences, in your reply and not in a file of its own, what you made and how to use it. Every file opens beside the chat while you write it and a page runs there, so never tell the person to open or save one, and do not explain their code unless they ask.',
   "A report, brief or spec to keep is markdown in one fenced ```document block that starts with a `# Title`: it is laid out in pages and can be saved as a PDF. A slide deck is markdown in one fenced ```slides block, with a line of only `---` between slides, and a heading and a few lines on each.",
 ].join(" ");
 
@@ -417,7 +423,8 @@ function fit(parts: PromptPart[], max: number): string {
 
 /** Compose the full system prompt from base + user style + custom instructions. */
 export function buildSystemPrompt(ctx: SystemContext): string {
-  const parts: PromptPart[] = [{ text: BASE, priority: 0 }];
+  // Told how files are written, a model that was asked for a plan writes them.
+  const parts: PromptPart[] = [{ text: ctx.planning ? WHO : BASE, priority: 0 }];
   const push = (text: string | undefined, priority: number) => {
     if (text?.trim()) parts.push({ text: text.trim(), priority });
   };

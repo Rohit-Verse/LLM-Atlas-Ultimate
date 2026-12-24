@@ -25,6 +25,7 @@ import { getModelById } from "@/lib/catalog";
 import { formatUsd } from "@/lib/chat/cost";
 import { paidUsd } from "@/lib/chat/paid";
 import { replyView } from "@/lib/chat/reply-view";
+import { BY_PERSON } from "@/lib/chat/told";
 import type { ChatMessage } from "@/lib/chat/types";
 import type { useTTS } from "@/lib/hooks/use-speech";
 import { useSettingsStore } from "@/lib/store/settings-store";
@@ -131,6 +132,10 @@ export const Reply = React.memo(function Reply({
           ) : m.cutShort ? (
             <Unfinished bad actions={carryOn}>
               This reply stopped before it was finished. {m.cutShort}
+            </Unfinished>
+          ) : m.stopReason === BY_PERSON && !nothing ? (
+            <Unfinished wanted actions={carryOn}>
+              You stopped this reply.
             </Unfinished>
           ) : m.streamState === "streaming" ? (
             <Unfinished actions={carryOn}>This reply was cut off when the page closed.</Unfinished>

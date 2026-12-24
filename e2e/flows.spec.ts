@@ -1,6 +1,6 @@
-import { test, expect, expectNoErrors, mockChatStream } from "./fixtures";
+import { test, expect, expectNoErrors } from "./fixtures";
 
-/** The core journeys a user takes, with model calls scripted. */
+/** The core journeys a user takes. Those of Chat are in chat.spec.ts. */
 
 test("leaderboard search narrows the model list", async ({ page, pageErrors }) => {
   await page.goto("/leaderboard");
@@ -20,17 +20,6 @@ test("learn: search finds a lesson and opens it", async ({ page, pageErrors }) =
   await page.getByLabel("Search lessons").fill("token");
   await page.getByRole("button", { name: /What is a token\?/ }).first().click();
   await expect(page.getByText(/token/i).first()).toBeVisible();
-  expectNoErrors(pageErrors);
-});
-
-test("chat: a message streams back an answer", async ({ page, pageErrors }) => {
-  await mockChatStream(page, "Hello from the scripted model. Tokens are pieces of text.");
-  await page.goto("/chat");
-  const box = page.getByPlaceholder(/Message Atlas/);
-  await box.fill("What is a token?");
-  await page.getByRole("button", { name: "Send message" }).click();
-  await expect(page.getByText("What is a token?").first()).toBeVisible();
-  await expect(page.getByText(/Tokens are pieces of text\./)).toBeVisible({ timeout: 20_000 });
   expectNoErrors(pageErrors);
 });
 
