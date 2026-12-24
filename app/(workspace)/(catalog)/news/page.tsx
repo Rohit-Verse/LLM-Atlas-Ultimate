@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { NewsClient } from "@/components/news/news-client";
+import { Root } from "@/components/page/root";
 import { getNewsSnapshot, toWireNews } from "@/lib/news/store";
 import { getCatalogSnapshot } from "@/lib/catalog/store";
 import { parseNewsSearchParams } from "@/lib/news/select";
@@ -15,9 +17,8 @@ import { parseNewsSearchParams } from "@/lib/news/select";
 const PAGE_ARTICLE_LIMIT = 60;
 
 export const metadata: Metadata = {
-  title: "Atlas News",
-  description:
-    "Verified AI news from first-party labs, arXiv, press and analysts. De-duplicated across publishers, provenance-scored, illustrated, and kept current without a single click.",
+  title: "News",
+  description: "What changed in AI: new models, prices, research and tools, each story checked against who published it.",
 };
 
 // The corpus is a runtime snapshot that changes hourly, so this page can never
@@ -51,12 +52,13 @@ export default async function NewsPage({
     searchParams,
   ]);
 
+  const { articleId, ...initial } = parseNewsSearchParams(params);
+  // How notifications and older links name a story.
+  if (articleId) redirect(`/news/${encodeURIComponent(articleId)}`);
+
   return (
-    <NewsClient
-      snapshot={toWireNews(news, { limit: PAGE_ARTICLE_LIMIT })}
-      totalArticles={news.articles.length}
-      catalogDiff={catalog.diff}
-      initial={parseNewsSearchParams(params)}
-    />
+    <Root>
+      <NewsClient snapshot={toWireNews(news, { limit: PAGE_ARTICLE_LIMIT })} totalArticles={news.articles.length} catalogDiff={catalog.diff} initial={initial} />
+    </Root>
   );
 }

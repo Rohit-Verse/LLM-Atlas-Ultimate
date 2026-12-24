@@ -1,20 +1,12 @@
 import type { Metadata } from "next";
-import { AppLink as Link } from "@/components/nav/app-link";
 import { notFound } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
-import { NewsDetailBody } from "@/components/news/news-detail-body";
+import { StoryPage } from "@/components/news/story-page";
+import { Root } from "@/components/page/root";
 import { newsImageSrc } from "@/lib/news/image";
 import { clusterSiblings, relatedArticles } from "@/lib/news/select";
 import { getNewsSnapshot } from "@/lib/news/store";
 
 export const dynamic = "force-dynamic";
-
-// A real, server-rendered route for one story.
-//
-// The drawer in `/news` is the in-session experience; this is what a *shared*
-// link resolves to. Having both means a URL someone pastes into Slack renders
-// the story with proper metadata and no JavaScript, while a reader browsing the
-// feed never loses their scroll position to a navigation.
 
 async function findArticle(id: string) {
   const snapshot = await getNewsSnapshot();
@@ -29,11 +21,11 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params;
   const { article } = await findArticle(id);
-  if (!article) return { title: "Story not found — Atlas News" };
+  if (!article) return { title: "Story not found" };
 
   return {
-    title: `${article.title} — Atlas News`,
-    description: article.summary || `${article.sourceName} · ${article.host}`,
+    title: article.title,
+    description: article.summary || article.sourceName,
     openGraph: {
       title: article.title,
       description: article.summary,
@@ -60,18 +52,8 @@ export default async function NewsArticlePage({ params }: { params: Promise<{ id
   const related = relatedArticles(article, snapshot.articles);
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:py-10">
-      <Link
-        href="/news"
-        className="mb-5 inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <ArrowLeft className="size-3.5" aria-hidden="true" />
-        All news
-      </Link>
-
-      <div className="rounded-2xl border border-border bg-surface p-6">
-        <NewsDetailBody article={article} siblings={siblings} related={related} />
-      </div>
-    </div>
+    <Root>
+      <StoryPage key={article.id} story={article} siblings={siblings} related={related} />
+    </Root>
   );
 }

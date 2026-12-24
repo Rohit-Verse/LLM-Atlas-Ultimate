@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  generativeArt,
   isAllowedImageUrl,
   isSafeImageUrl,
   isUsableImageResponse,
@@ -136,52 +135,6 @@ describe("newsImageSrc", () => {
     expect(new URL(src, "https://atlas.test").searchParams.get("u")).toBe(
       "https://cdn.example-lab.com/a.jpg?w=1&h=2",
     );
-  });
-});
-
-describe("generativeArt", () => {
-  it("is deterministic for a seed", () => {
-    expect(generativeArt("article-1")).toEqual(generativeArt("article-1"));
-  });
-
-  it("differs between seeds", () => {
-    const a = generativeArt("article-1");
-    const b = generativeArt("article-2");
-    expect(a).not.toEqual(b);
-  });
-
-  it("produces values inside their documented ranges", () => {
-    for (let i = 0; i < 200; i++) {
-      const art = generativeArt(`seed-${i}`);
-      expect(art.hue).toBeGreaterThanOrEqual(0);
-      expect(art.hue).toBeLessThan(360);
-      expect(art.hue2).toBeGreaterThanOrEqual(0);
-      expect(art.hue2).toBeLessThan(360);
-      expect(art.angle).toBeGreaterThanOrEqual(0);
-      expect(art.angle).toBeLessThanOrEqual(360);
-      expect(["rings", "grid", "waves", "shards"]).toContain(art.motif);
-
-      expect(art.blobs.length).toBe(2);
-      for (const blob of art.blobs) {
-        expect(blob.x).toBeGreaterThan(0);
-        expect(blob.x).toBeLessThan(1);
-        expect(blob.y).toBeGreaterThan(0);
-        expect(blob.y).toBeLessThan(1);
-        expect(blob.r).toBeGreaterThan(0);
-        expect(blob.r).toBeLessThan(1);
-      }
-    }
-  });
-
-  it("uses more than one motif across a realistic feed", () => {
-    const motifs = new Set(
-      Array.from({ length: 60 }, (_, i) => generativeArt(`article-${i}`).motif),
-    );
-    expect(motifs.size).toBeGreaterThan(1);
-  });
-
-  it("handles an empty seed without throwing", () => {
-    expect(() => generativeArt("")).not.toThrow();
   });
 });
 

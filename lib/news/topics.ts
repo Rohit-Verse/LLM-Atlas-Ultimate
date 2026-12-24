@@ -47,7 +47,7 @@ export const NEWS_TOPICS: readonly TopicDef[] = [
   },
   {
     id: "multimodal",
-    label: "Multimodal",
+    label: "Images and sound",
     blurb: "Vision, audio, video and speech across modalities.",
     accent: "shelf",
   },
@@ -65,13 +65,13 @@ export const NEWS_TOPICS: readonly TopicDef[] = [
   },
   {
     id: "infrastructure",
-    label: "Infrastructure",
+    label: "Running models",
     blurb: "Silicon, serving stacks, data centres and inference throughput.",
     accent: "upland",
   },
   {
     id: "pricing",
-    label: "Pricing",
+    label: "Prices",
     blurb: "Token prices, tiers, rate limits and cost changes.",
     accent: "upland",
   },
@@ -83,7 +83,7 @@ export const NEWS_TOPICS: readonly TopicDef[] = [
   },
   {
     id: "policy",
-    label: "Policy",
+    label: "Rules",
     blurb: "Regulation, litigation, standards and government action.",
     accent: "upland",
   },

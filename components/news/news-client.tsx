@@ -1,603 +1,290 @@
 "use client";
 
+import * as React from "react";
+import { ArrowUp, Search, WifiOff } from "lucide-react";
+import { AppLink } from "@/components/nav/app-link";
+import { Page } from "@/components/page/page";
+import { Empty } from "@/components/page/states";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Toggle } from "@/components/ui/segmented";
 import { useSurfaceContext } from "@/lib/agent/surface-context";
 import { newsSurface } from "@/lib/agent/surface-summaries";
-import * as React from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, ImageOff, X } from "lucide-react";
-import type { CatalogDiffEntry } from "@/lib/catalog/snapshot";
 import { announce } from "@/lib/atlas-events";
-import { useMounted } from "@/lib/hooks/use-media-query";
-import {
-  DEFAULT_FILTERS,
-  clusterSiblings,
-  hasActiveFilters,
-  relatedArticles,
-  selectArticles,
-  toNewsSearchParams,
-} from "@/lib/news/select";
-import { TOPIC_IDS } from "@/lib/news/topics";
-import type { NewsArticle, NewsFilterState, NewsSnapshot, NewsView } from "@/lib/news/types";
+import { getModelById } from "@/lib/catalog";
+import { modelHref } from "@/lib/catalog/links";
+import type { CatalogDiffEntry } from "@/lib/catalog/snapshot";
+import { pageScroller } from "@/lib/hooks/use-page-scroll";
+import { relativeTime } from "@/lib/news/format";
+import { DEFAULT_FILTERS, selectArticles, toNewsSearchParams } from "@/lib/news/select";
+import { TOPIC_IDS, topicLabel } from "@/lib/news/topics";
+import type { NewsFilterState, NewsSnapshot } from "@/lib/news/types";
 import { useNewsStore } from "@/lib/store/news-store";
-import { NewsDetailDrawer } from "./news-detail-drawer";
-import { NewsColdStart, NewsFilteredEmpty, NewsOffline } from "./news-empty";
-import { NewsFeed } from "./news-feed";
-import { NewsFilterBar } from "./news-filter-bar";
-import { NewsHero } from "./news-hero";
-import { NewsRail } from "./news-rail";
-import { NewsBrief } from "./news-brief";
-import { NewsNewStoriesRibbon } from "./news-live-status";
-import { NewsNotify } from "./news-notify";
+import { DailyNews } from "./daily";
+import { MoreFilters } from "./more-filters";
+import { Cards, Lead, Rows } from "./story-list";
 import { useNewsAutoSync } from "./use-news-auto-sync";
 
-// The /news orchestrator.
-//
-// Owns filter state, URL synchronisation, the keyboard model, the auto-sync
-// lifecycle and the screen-reader announcements. Everything below it is
-// presentational, which is why none of those components needs to know about the
-// router or the store.
+const MOST = 300;
+const FEW = 20;
+/** The first look for stories on a new server: how often, and for how long. */
+const LOOK_MS = 4_000;
+const LOOKS = 15;
 
-const VIEW_CYCLE: NewsView[] = ["magazine", "grid", "compact", "timeline"];
+/** What was on the page, for coming back from a story. The server sends only the top of the list. */
+let kept: { news: NewsSnapshot; rows: number } | null = null;
 
-/** Articles pulled in one client request. Matches the API route's `limit` ceiling. */
-const CORPUS_PAGE = 300;
+async function readAll(was: NewsSnapshot): Promise<NewsSnapshot | null> {
+  try {
+    const res = await fetch(`/api/v1/news?limit=${MOST}`, { cache: "no-store" });
+    const got = res.ok ? await res.json() : null;
+    return Array.isArray(got?.articles) ? { ...was, ...got } : null;
+  } catch {
+    return null;
+  }
+}
 
-/** Cold-start poll: how often to re-check, and for how long, before giving up. */
-const COLD_POLL_MS = 4_000;
-const COLD_POLL_ATTEMPTS = 15;
-
-export function NewsClient({
-  snapshot,
-  totalArticles,
-  catalogDiff,
-  initial,
-}: {
-  snapshot: NewsSnapshot;
-  /**
-   * Articles in the *server's* corpus. The `snapshot` prop carries only the
-   * highest-ranked slice of it (see `PAGE_ARTICLE_LIMIT`), so this is how the
-   * client knows a tail exists and is worth fetching.
-   */
-  totalArticles: number;
-  catalogDiff: readonly CatalogDiffEntry[];
-  initial: NewsFilterState;
-}) {
-  const mounted = useMounted();
-  const router = useRouter();
-  const searchParams = useSearchParams();
-
-  const [filters, setFilters] = React.useState<NewsFilterState>(initial);
-  const [live, setLive] = React.useState<NewsSnapshot>(snapshot);
-  const [dismissedWarning, setDismissedWarning] = React.useState(false);
-
-  const searchRef = React.useRef<HTMLInputElement>(null);
-  const feedRef = React.useRef<HTMLDivElement>(null);
-
-  // A fresh server render (navigation back to /news) must win over stale client
-  // state from the last visit.
-  React.useEffect(() => setLive(snapshot), [snapshot]);
-
-  /**
-   * Pull the current corpus from the API and adopt it.
-   *
-   * The single reconciliation path: the page prop is only ever the top slice,
-   * and on a cold start it is empty entirely. Returns the article count so a
-   * caller can report what changed.
-   */
-  const pullCorpus = React.useCallback(async (): Promise<number | null> => {
-    try {
-      const response = await fetch(`/api/v1/news?limit=${CORPUS_PAGE}`, { cache: "no-store" });
-      if (!response.ok) return null;
-      const fresh = await response.json();
-      if (!Array.isArray(fresh.articles)) return null;
-
-      setLive((prev) => ({
-        ...prev,
-        version: fresh.version ?? prev.version,
-        syncedAt: fresh.syncedAt ?? prev.syncedAt,
-        origin: fresh.origin ?? prev.origin,
-        articles: fresh.articles,
-        clusters: fresh.clusters ?? prev.clusters,
-        sources: fresh.sources ?? prev.sources,
-        stats: fresh.stats ?? prev.stats,
-        warnings: fresh.warnings ?? [],
-      }));
-      return fresh.articles.length as number;
-    } catch {
-      // Offline, or the route is down. The page keeps rendering what it has.
-      return null;
-    }
-  }, []);
-
-  /**
-   * The tail, fetched once the browser is idle rather than the moment we mount.
-   *
-   * The server sends the top 60 articles so the document stays small; the rest
-   * is another ~430 KB of JSON. Pulling it in a mount effect put
-   * `response.json()` and the full re-render it triggers directly behind
-   * hydration — measured on the production build, entering /news cost a 205 ms
-   * mount task followed by 58 ms and 76 ms tasks as the corpus landed and the
-   * feed re-selected and re-rendered against it.
-   *
-   * None of that is needed for the first screen: the feed only mounts 24 cards,
-   * and the reveal is what pages further in. Deferring to `requestIdleCallback`
-   * lets hydration and the first paint finish first, and the corpus still
-   * arrives long before anyone scrolls past what the server gave them. The
-   * timeout is the guarantee — an idle callback that never gets scheduled on a
-   * busy tab still fires within it.
-   */
+export function NewsClient({ snapshot, totalArticles, catalogDiff, initial }: { snapshot: NewsSnapshot; totalArticles: number; catalogDiff: readonly CatalogDiffEntry[]; initial: NewsFilterState }) {
+  const back = kept && kept.news.articles.length >= snapshot.articles.length ? kept : null;
+  const [news, setNews] = React.useState(back?.news ?? snapshot);
+  const [rows, setRows] = React.useState(back?.rows ?? FEW);
+  const [filters, setFilters] = React.useState(initial);
+  /** Newer than what is shown. Put there when it is asked for. */
+  const [newer, setNewer] = React.useState<NewsSnapshot | null>(null);
   React.useEffect(() => {
-    if (totalArticles <= snapshot.articles.length) return;
+    if (news.articles.length) kept = { news, rows };
+  }, [news, rows]);
 
-    const idle = typeof window !== "undefined" && "requestIdleCallback" in window;
-    if (!idle) {
-      // Safari has no requestIdleCallback. A macrotask is still enough to get
-      // this out of the commit that mounts the feed.
-      const timer = setTimeout(() => void pullCorpus(), 200);
-      return () => clearTimeout(timer);
-    }
+  const now = React.useRef(news);
+  now.current = news;
 
-    const handle = window.requestIdleCallback(() => void pullCorpus(), { timeout: 2_000 });
-    return () => window.cancelIdleCallback(handle);
-  }, [totalArticles, snapshot.articles.length, pullCorpus]);
-
-  /**
-   * Cold start.
-   *
-   * The first request to a fresh server sees an empty corpus, schedules the
-   * sweep behind the response, and renders "the first sync is still running".
-   * Without this the page would say that forever: the sweep finishes seconds
-   * later on the server, but nothing tells the already-rendered client. Polling
-   * stops the moment articles arrive, and gives up rather than hammering.
-   */
+  // The rest of the list, once the page is there.
   React.useEffect(() => {
-    if (live.articles.length > 0) return;
+    if (totalArticles <= now.current.articles.length) return;
+    const get = () => void readAll(now.current).then((n) => n && setNews(n));
+    const t = setTimeout(get, 300);
+    return () => clearTimeout(t);
+  }, [totalArticles]);
 
-    let cancelled = false;
-    let attempts = 0;
-
-    const tick = async () => {
-      if (cancelled) return;
-      attempts += 1;
-      const count = await pullCorpus();
-      if (cancelled) return;
-      if (count && count > 0) {
-        announce(`${count} stories loaded`);
-        return;
+  const empty = news.articles.length === 0;
+  const [gaveUp, setGaveUp] = React.useState(false);
+  React.useEffect(() => {
+    if (!empty) return;
+    let looks = 0;
+    const t = setInterval(() => {
+      if (++looks >= LOOKS) {
+        clearInterval(t);
+        setGaveUp(true);
       }
-      if (attempts < COLD_POLL_ATTEMPTS) timer = window.setTimeout(tick, COLD_POLL_MS);
-    };
+      void readAll(now.current).then((n) => n?.articles.length && setNews(n));
+    }, LOOK_MS);
+    return () => clearInterval(t);
+  }, [empty]);
 
-    let timer = window.setTimeout(tick, COLD_POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [live.articles.length, pullCorpus]);
+  const { offline } = useNewsAutoSync({
+    version: newer?.version ?? news.version,
+    enabled: !empty,
+    onNewer: () => void readAll(now.current).then((n) => n && setNewer(n)),
+  });
+  const fresh = React.useMemo(() => {
+    if (!newer) return 0;
+    const have = new Set(news.articles.map((a) => a.id));
+    return newer.articles.filter((a) => a.lead && !have.has(a.id)).length;
+  }, [newer, news]);
+  const showNewer = () => {
+    setNews(newer!);
+    setNewer(null);
+    pageScroller()?.scrollTo({ top: 0 });
+    announce(`${fresh} new stories shown`);
+  };
+
+  // ── What is shown ──────────────────────────────────────────────────────────
 
   const saved = useNewsStore((s) => s.saved);
   const read = useNewsStore((s) => s.read);
-  const toggleSaved = useNewsStore((s) => s.toggleSaved);
-  const markRead = useNewsStore((s) => s.markRead);
-  const markAllRead = useNewsStore((s) => s.markAllRead);
   const prune = useNewsStore((s) => s.prune);
-
+  React.useEffect(() => {
+    if (news.articles.length >= Math.min(totalArticles, MOST) && news.articles.length) prune(new Set(news.articles.map((a) => a.id)));
+  }, [news.articles, totalArticles, prune]);
   const savedIds = React.useMemo(() => new Set(saved), [saved]);
   const readIds = React.useMemo(() => new Set(read), [read]);
 
-  // Persisted ids accumulate across weeks while articles age out after two, so
-  // the store is healed once against the live corpus — the same pattern
-  // `<CatalogHeal>` applies to a stale `activeModelId`.
-  React.useEffect(() => {
-    if (!live.articles.length) return;
-    prune(new Set(live.articles.map((a) => a.id)));
-  }, [live.articles, prune]);
-
-  // --- URL synchronisation --------------------------------------------------
-
-  React.useEffect(() => {
-    const query = toNewsSearchParams(filters);
-    if (query === searchParams.toString()) return;
-    // `replace`, not `push`: a filter change is not a navigation. `scroll:
-    // false` stops the feed jumping to the top on every keystroke.
-    router.replace(query ? `/news?${query}` : "/news", { scroll: false });
-    // `searchParams` is intentionally excluded — reacting to our own write loops.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters, router]);
-
-  const patch = React.useCallback((next: Partial<NewsFilterState>) => {
-    setFilters((prev) => ({ ...prev, ...next }));
+  const set = React.useCallback((patch: Partial<NewsFilterState>) => {
+    setFilters((f) => ({ ...f, ...patch }));
+    setRows(FEW);
   }, []);
-
-  const clearFilters = React.useCallback(() => {
-    setFilters((prev) => ({ ...DEFAULT_FILTERS, sort: prev.sort, view: prev.view }));
-    announce("Filters cleared");
-  }, []);
-
-  // --- Selection ------------------------------------------------------------
-
-  const selection = React.useMemo(
-    () =>
-      selectArticles({
-        articles: live.articles,
-        clusters: live.clusters,
-        filters,
-        saved: savedIds,
-      }),
-    [live.articles, live.clusters, filters, savedIds],
-  );
-
-  const openArticle = React.useMemo(
-    () => live.articles.find((a) => a.id === filters.articleId) ?? null,
-    [live.articles, filters.articleId],
-  );
-
-  // An open story wins over the filters behind it: someone reading one article
-  // is asking about that article.
-  useSurfaceContext(
-    newsSurface({
-      matched: selection.articles.length,
-      total: selection.total,
-      topics: filters.topics,
-      query: filters.query,
-      verifiedOnly: filters.verifiedOnly,
-      savedOnly: filters.savedOnly,
-      openTitle: openArticle?.title,
-      openId: openArticle?.id,
-    }),
-  );
-
-  const siblings = React.useMemo(
-    () => (openArticle ? clusterSiblings(openArticle, live.clusters, live.articles) : []),
-    [openArticle, live.clusters, live.articles],
-  );
-
-  const related = React.useMemo(
-    () => (openArticle ? relatedArticles(openArticle, live.articles) : []),
-    [openArticle, live.articles],
-  );
-
-  const latest = React.useMemo(
-    () =>
-      [...live.articles]
-        .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
-        .slice(0, 12),
-    [live.articles],
-  );
-
-  // Announce the result of a filter change, so a screen-reader user learns the
-  // count without going hunting for it.
-  const previousCount = React.useRef(selection.articles.length);
+  const clear = () => set(DEFAULT_FILTERS);
   React.useEffect(() => {
-    if (!mounted || previousCount.current === selection.articles.length) return;
-    previousCount.current = selection.articles.length;
-    announce(`${selection.articles.length} stories`);
-  }, [selection.articles.length, mounted]);
+    const q = toNewsSearchParams(filters);
+    const to = q ? `/news?${q}` : "/news";
+    // The address only: the server has nothing to add to it.
+    if (window.location.pathname === "/news" && `${window.location.pathname}${window.location.search}` !== to) window.history.replaceState(null, "", to);
+  }, [filters]);
 
-  // --- Open / save ----------------------------------------------------------
+  const query = React.useDeferredValue(filters.query);
+  const found = React.useMemo(() => selectArticles({ articles: news.articles, clusters: news.clusters, filters: { ...filters, query }, saved: savedIds }), [news, filters, query, savedIds]);
+  const topics = TOPIC_IDS.filter((t) => found.topicCounts[t] || filters.topics.includes(t));
 
-  const handleOpen = React.useCallback(
-    (article: NewsArticle) => {
-      patch({ articleId: article.id });
-      markRead(article.id);
-    },
-    [patch, markRead],
-  );
+  const { lead, cards, rest } = React.useMemo(() => {
+    const all = found.articles;
+    const pictured = all.filter((a) => a.image?.url).slice(0, 4);
+    const [lead, ...cards] = pictured.length ? pictured : all;
+    const shown = pictured.length ? pictured : all.slice(0, 1);
+    return { lead, cards: pictured.length === 4 ? cards : [], rest: all.filter((a) => (pictured.length === 4 ? !shown.includes(a) : a !== lead)) };
+  }, [found]);
 
-  const handleClose = React.useCallback(() => patch({ articleId: undefined }), [patch]);
+  useSurfaceContext(newsSurface({ matched: found.articles.length, total: found.total, topics: filters.topics, query: filters.query, verifiedOnly: filters.verifiedOnly, savedOnly: filters.savedOnly }));
 
-  /**
-   * Read the saved set through a ref so this callback keeps one identity.
-   *
-   * `savedIds` is rebuilt (`new Set(saved)`) whenever anything is saved, so
-   * depending on it directly gave this a new identity on every save — which is
-   * a prop change on every mounted `<NewsCard>`, and the memo on the card would
-   * never hold. The announcement only needs the value at call time, which is
-   * exactly what a ref gives.
-   */
-  const savedIdsRef = React.useRef(savedIds);
-  savedIdsRef.current = savedIds;
+  // ── By keyboard ────────────────────────────────────────────────────────────
 
-  const handleToggleSave = React.useCallback(
-    (id: string) => {
-      const wasSaved = savedIdsRef.current.has(id);
-      toggleSaved(id);
-      announce(wasSaved ? "Removed from saved" : "Saved");
-    },
-    [toggleSaved],
-  );
-
-  // --- Staying current ------------------------------------------------------
-  //
-  // No button, no `r` shortcut, no state machine reporting the outcome of a
-  // press. The hook polls while the tab is visible, adopts a new corpus outright
-  // when the reader is at the top of the feed, and holds it as a count when they
-  // are not — because re-sorting a page someone is reading is the one thing a
-  // live feed must never do.
-  //
-  // The cold-start poll below owns the empty case on its own clock, so the two
-  // loops are mutually exclusive rather than both hammering the same endpoint.
-
-  const autoSync = useNewsAutoSync({
-    version: live.version,
-    articleCount: live.articles.length,
-    onAdopt: pullCorpus,
-    enabled: live.articles.length > 0,
-  });
-
-  // Announce arrivals rather than showing them silently: a reader on a screen
-  // reader gets no benefit from a ribbon they cannot see.
-  const previousVersion = React.useRef(live.version);
+  const search = React.useRef<HTMLInputElement>(null);
   React.useEffect(() => {
-    if (previousVersion.current === live.version) return;
-    previousVersion.current = live.version;
-    if (mounted) announce("Feed updated");
-  }, [live.version, mounted]);
-
-  // --- Keyboard -------------------------------------------------------------
-
-  React.useEffect(() => {
-    const isTypingTarget = (target: EventTarget | null): boolean => {
-      const el = target as HTMLElement | null;
-      if (!el) return false;
-      return (
-        el.tagName === "INPUT" ||
-        el.tagName === "TEXTAREA" ||
-        el.tagName === "SELECT" ||
-        el.isContentEditable
-      );
-    };
-
-    const cards = (): HTMLElement[] =>
-      Array.from(feedRef.current?.querySelectorAll<HTMLElement>("[data-news-card]") ?? []);
-
-    const move = (delta: number) => {
-      const list = cards();
-      if (!list.length) return;
-      const index = list.findIndex((el) => el === document.activeElement);
-      const next = list[Math.max(0, Math.min(list.length - 1, index + delta))] ?? list[0];
-      next.focus();
-      next.scrollIntoView({ block: "nearest" });
-    };
-
-    const focusedArticle = (): NewsArticle | undefined => {
-      const id = (document.activeElement as HTMLElement | null)?.dataset?.newsCard;
-      return id ? live.articles.find((a) => a.id === id) : undefined;
-    };
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const typing = isTypingTarget(event.target);
-
-      // `/` and `r` are global, matching the app-wide shortcut convention.
-      if (event.key === "/" && !typing) {
-        event.preventDefault();
-        searchRef.current?.focus();
-        return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        return search.current?.focus();
       }
-      if (typing) return;
-
-      // `g` works anywhere on the page; everything else needs feed focus, so it
-      // cannot steal keys from the rail or the drawer.
-      const inFeed = Boolean(
-        feedRef.current && document.activeElement && feedRef.current.contains(document.activeElement),
-      );
-      if (!inFeed && event.key !== "g") return;
-
-      switch (event.key) {
-        case "j":
-        case "ArrowDown":
-          event.preventDefault();
-          move(1);
-          break;
-        case "k":
-        case "ArrowUp":
-          event.preventDefault();
-          move(-1);
-          break;
-        case "o": {
-          const article = focusedArticle();
-          if (article) {
-            event.preventDefault();
-            handleOpen(article);
-          }
-          break;
-        }
-        case "Enter": {
-          if (!event.shiftKey) break;
-          const article = focusedArticle();
-          if (article) {
-            event.preventDefault();
-            window.open(article.url, "_blank", "noopener,noreferrer");
-          }
-          break;
-        }
-        case "s": {
-          const article = focusedArticle();
-          if (article) {
-            event.preventDefault();
-            handleToggleSave(article.id);
-          }
-          break;
-        }
-        case "v":
-          event.preventDefault();
-          patch({ verifiedOnly: !filters.verifiedOnly });
-          announce(filters.verifiedOnly ? "Showing all stories" : "Showing verified only");
-          break;
-        case "g": {
-          event.preventDefault();
-          const next = VIEW_CYCLE[(VIEW_CYCLE.indexOf(filters.view) + 1) % VIEW_CYCLE.length];
-          patch({ view: next });
-          announce(`${next} layout`);
-          break;
-        }
-        default: {
-          if (!/^[1-9]$/.test(event.key)) break;
-          const topic = TOPIC_IDS[Number(event.key) - 1];
-          if (!topic) break;
-          event.preventDefault();
-          patch({
-            topics: filters.topics.includes(topic)
-              ? filters.topics.filter((t) => t !== topic)
-              : [...filters.topics, topic],
-          });
-        }
+      const links = [...document.querySelectorAll<HTMLElement>("[data-page-scroll] [data-story]")];
+      const at = links.indexOf(document.activeElement as HTMLElement);
+      if (e.key === "j" || e.key === "k") {
+        e.preventDefault();
+        const to = links[at < 0 ? 0 : Math.max(0, Math.min(links.length - 1, at + (e.key === "j" ? 1 : -1)))];
+        to?.focus({ preventScroll: true });
+        to?.scrollIntoView({ block: "nearest" });
+      } else if (e.key === "s" && at >= 0) {
+        const id = links[at].dataset.story!;
+        announce(useNewsStore.getState().saved.includes(id) ? "Removed from saved" : "Saved");
+        useNewsStore.getState().toggleSaved(id);
       }
     };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [filters, live.articles, handleOpen, handleToggleSave, patch]);
-
-  // --- Render ---------------------------------------------------------------
-
-  const sourceName = React.useCallback(
-    (id: string) => live.sources.find((s) => s.id === id)?.name ?? id,
-    [live.sources],
-  );
-
-  const coldStart = live.articles.length === 0;
-  const everythingFailed = coldStart && live.warnings.some((w) => w.startsWith("All "));
+  const changes = catalogDiff.filter((c) => getModelById(c.modelId)).slice(0, 6);
 
   return (
-    <div className="mx-auto max-w-[1500px] px-4 py-8 sm:px-6 lg:py-10">
-      <NewsHero
-        snapshot={live}
-        latest={latest}
-        syncPhase={autoSync.phase}
-        mounted={mounted}
-        onOpen={handleOpen}
-        onShowSources={() =>
-          document.getElementById("news-feed")?.scrollIntoView({ behavior: "smooth" })
-        }
-      />
+    <Page
+      title="News"
+      heading="News"
+      about={
+        empty ? (
+          "What changed in AI."
+        ) : (
+          <>
+            What changed in AI, checked against {news.stats.sourcesOk || news.sources.length} sources.{" "}
+            <span suppressHydrationWarning>{offline ? "You are offline, so this is how it was " : "Updated "}{relativeTime(news.syncedAt)}.</span>
+          </>
+        )
+      }
+      bar={<DailyNews />}
+      tools={
+        !empty && (
+          <div className="relative w-full sm:w-60">
+            <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input ref={search} type="search" value={filters.query} onChange={(e) => set({ query: e.target.value })} aria-label="Find a story" placeholder="Find a story" className="pl-9" />
+          </div>
+        )
+      }
+    >
+      {empty ? (
+        gaveUp ? (
+          <Empty icon={WifiOff} title="No source could be reached" actions={<Button onClick={() => window.location.reload()}>Look again</Button>}>
+            Atlas reads the news from its sources directly. This server may have no way out to the internet.
+          </Empty>
+        ) : (
+          <div role="status" aria-label="Reading the sources for the first time">
+            <Waiting />
+            <p className="mt-6 text-sm text-muted-foreground">Reading the sources for the first time. This takes about a minute.</p>
+          </div>
+        )
+      ) : (
+        <>
+          <div className="no-scrollbar -mx-4 mb-5 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">
+            <Toggle on={!filters.topics.length} onClick={() => set({ topics: [] })}>
+              All
+            </Toggle>
+            {topics.map((t) => (
+              <Toggle key={t} on={filters.topics.includes(t)} onClick={() => set({ topics: filters.topics.includes(t) ? filters.topics.filter((x) => x !== t) : [...filters.topics, t] })}>
+                {topicLabel(t)}
+              </Toggle>
+            ))}
+            <MoreFilters filters={filters} set={set} sources={news.sources} counts={found.sourceCounts} onClear={clear} />
+          </div>
 
-      {!coldStart && (
-        <NewsFilterBar
-          filters={filters}
-          topicCounts={selection.topicCounts}
-          sourceCounts={selection.sourceCounts}
-          sources={live.sources}
-          showing={selection.articles.length}
-          total={selection.total}
-          savedCount={saved.length}
-          searchRef={searchRef}
-          onChange={patch}
-          onClear={clearFilters}
-        />
-      )}
-
-      {/* The image gate yielded rather than show an empty page. Stated plainly,
-          because the alternative is a reader wondering why the "With images"
-          switch appears to do nothing. Not dismissible and not styled as a
-          warning: nothing is wrong, the feed is just being honest about which
-          of its own preferences it set aside. */}
-      {selection.imageGateRelaxed && !coldStart && selection.articles.length > 0 && (
-        <p className="mt-4 flex items-center gap-2 rounded-xl border border-border bg-surface-2 px-3 py-2 text-xs text-muted-foreground">
-          <ImageOff className="size-3.5 shrink-0" aria-hidden="true" />
-          Nothing in this view has a publisher image, so stories without one are being shown.
-        </p>
-      )}
-
-      {/* Partial failure. Dismissible — a reader who has seen it once does not
-          need it every render — but never hidden by default. */}
-      {live.warnings.length > 0 && !dismissedWarning && !coldStart && (
-        <div className="mt-4 flex items-start gap-2 rounded-xl border border-amber/30 bg-amber/5 px-3 py-2 text-xs">
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber" aria-hidden="true" />
-          <p className="flex-1 text-muted-foreground">{live.warnings[0]}</p>
-          <button
-            type="button"
-            onClick={() => setDismissedWarning(true)}
-            className="shrink-0 text-muted-foreground hover:text-foreground"
-            aria-label="Dismiss warning"
-          >
-            <X className="size-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      )}
-
-      <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <div id="news-feed" ref={feedRef}>
-          {/* Stories that arrived while the reader was scrolled down, offered
-              rather than applied. Floats over the feed and takes no layout
-              space, so breaking news never shoves the page around. */}
-          <NewsNewStoriesRibbon count={autoSync.pending} onReveal={autoSync.reveal} />
-
-          {/* Today's brief: the same stories the daily notification carries,
-              chosen by the same function. Shown only in the default view — a
-              reader who has filtered down to one topic is asking a question the
-              edited brief does not answer, and the feed below does. */}
-          {!coldStart && !hasActiveFilters(filters) && (
-            <NewsBrief
-              articles={live.articles}
-              mounted={mounted}
-              onOpen={handleOpen}
-              className="mb-4"
-            />
+          {fresh > 0 && (
+            <div className="sticky top-2 z-10 mb-4 flex justify-center">
+              <Button size="sm" onClick={showNewer} className="rounded-full border-action bg-surface hover:bg-surface-2">
+                <ArrowUp /> Show {fresh} new {fresh === 1 ? "story" : "stories"}
+              </Button>
+            </div>
           )}
 
-          {everythingFailed ? (
-            <NewsOffline warnings={live.warnings} />
-          ) : coldStart ? (
-            <NewsColdStart />
-          ) : selection.articles.length === 0 ? (
-            <NewsFilteredEmpty
-              filters={filters}
-              sourceName={sourceName}
-              onClearTopic={(topic) => patch({ topics: filters.topics.filter((t) => t !== topic) })}
-              onClearSource={(id) => patch({ sources: filters.sources.filter((s) => s !== id) })}
-              onClearQuery={() => patch({ query: "" })}
-              onClearAll={clearFilters}
-            />
+          {!lead ? (
+            <Empty title={filters.savedOnly && !saved.length ? "Nothing saved yet" : "No story like that"} actions={<Button onClick={clear}>Clear the conditions</Button>}>
+              {filters.savedOnly && !saved.length ? "Open a story and press Save to find it here again." : "Take a condition away, or search for something else."}
+            </Empty>
           ) : (
-            <NewsFeed
-              articles={selection.articles}
-              clusters={live.clusters}
-              allArticles={live.articles}
-              view={filters.view}
-              query={filters.query}
-              savedIds={savedIds}
-              readIds={readIds}
-              mounted={mounted}
-              busy={autoSync.phase === "updating"}
-              onOpen={handleOpen}
-              onToggleSave={handleToggleSave}
-            />
+            <>
+              <Lead story={lead} />
+              {cards.length > 0 && <Cards stories={cards} />}
+              {rest.length > 0 && <Rows stories={rest.slice(0, rows)} read={readIds} />}
+              {rest.length > rows && (
+                <Button className="mt-4" onClick={() => setRows(rows + 40)}>
+                  Show more
+                </Button>
+              )}
+            </>
           )}
-        </div>
 
-        <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
-          {/* The opt-in. Renders nothing at all when the deployment has no VAPID
-              keys, when the browser cannot receive a push, or once dismissed. */}
-          <NewsNotify />
+          {changes.length > 0 && !toNewsSearchParams(filters) && (
+            <section className="mt-12">
+              <h2 className="mb-2 text-lg font-semibold">Changed in the list of models</h2>
+              <ul className="border-t border-border">
+                {changes.map((c) => (
+                  <li key={`${c.kind}${c.modelId}`} className="border-b border-border">
+                    <AppLink href={modelHref(c.modelId)} className="-mx-2.5 flex min-h-11 items-center gap-4 rounded-lg px-2.5 py-2 transition-colors hover:bg-surface-2">
+                      <span className="min-w-0 flex-1 truncate font-medium">{getModelById(c.modelId)!.name}</span>
+                      <span className="shrink-0 text-sm text-muted-foreground">{changed(c)}</span>
+                    </AppLink>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
+      )}
+    </Page>
+  );
+}
 
-          <NewsRail
-            catalogDiff={catalogDiff}
-            articles={live.articles}
-            sources={live.sources}
-            savedCount={saved.length}
-            readCount={read.length}
-            onFilterSource={(id) => patch({ sources: filters.sources.includes(id) ? [] : [id] })}
-            onShowSaved={() => patch({ savedOnly: !filters.savedOnly })}
-            onMarkAllRead={() => {
-              markAllRead(selection.articles.map((a) => a.id));
-              announce("All visible stories marked read");
-            }}
-          />
+function changed(c: CatalogDiffEntry): string {
+  if (c.kind === "new_model") return "New";
+  if (c.kind === "deprecation") return "No longer offered";
+  const prices = c.detail.match(/\$[\d.]+/g);
+  return prices?.length === 2 ? `${prices[0]} to ${prices[1]} per million tokens` : "New price";
+}
+
+/** The shape of the page, while there is nothing in it. */
+export function Waiting() {
+  return (
+    <div aria-hidden>
+      <div className="mb-8 grid items-center gap-6 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <Skeleton className="h-52 rounded-xl md:h-[18.75rem]" />
+        <div className="grid gap-3">
+          <Skeleton className="h-7" />
+          <Skeleton className="h-7 w-3/4" />
+          <Skeleton className="h-4" />
+          <Skeleton className="h-4 w-1/2" />
         </div>
       </div>
-
-      <NewsDetailDrawer
-        article={openArticle}
-        siblings={siblings}
-        related={related}
-        saved={openArticle ? savedIds.has(openArticle.id) : false}
-        mounted={mounted}
-        onClose={handleClose}
-        onToggleSave={handleToggleSave}
-        onOpenArticle={handleOpen}
-      />
+      <div className="grid gap-5 sm:grid-cols-3">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-36 rounded-xl" />
+        ))}
+      </div>
     </div>
   );
 }

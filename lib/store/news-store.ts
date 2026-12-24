@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { NewsSort, NewsView } from "@/lib/news/types";
+import type { NewsSort } from "@/lib/news/types";
 
 // Per-reader news state: what they saved, what they have opened, and how they
 // like the feed laid out.
@@ -22,7 +22,6 @@ interface NewsState {
   /** ISO instant of the reader's previous visit, for the "new since" marker. */
   lastVisitAt: string | null;
   sort: NewsSort;
-  view: NewsView;
 
   toggleSaved: (id: string) => void;
   isSaved: (id: string) => boolean;
@@ -30,7 +29,6 @@ interface NewsState {
   markAllRead: (ids: readonly string[]) => void;
   clearRead: () => void;
   setSort: (sort: NewsSort) => void;
-  setView: (view: NewsView) => void;
   /** Record this visit and return when the previous one was. */
   touchVisit: () => string | null;
   /** Drop ids that are no longer in the corpus. */
@@ -47,7 +45,6 @@ export const useNewsStore = create<NewsState>()(
       read: [],
       lastVisitAt: null,
       sort: "top",
-      view: "magazine",
 
       toggleSaved: (id) =>
         set((state) => ({
@@ -66,7 +63,6 @@ export const useNewsStore = create<NewsState>()(
 
       clearRead: () => set({ read: [] }),
       setSort: (sort) => set({ sort }),
-      setView: (view) => set({ view }),
 
       touchVisit: () => {
         const previous = get().lastVisitAt;
@@ -95,7 +91,6 @@ export const useNewsStore = create<NewsState>()(
         read: state.read,
         lastVisitAt: state.lastVisitAt,
         sort: state.sort,
-        view: state.view,
       }),
       // A malformed or older payload degrades to defaults rather than throwing
       // during hydration, which would take the whole page down over a stale
@@ -106,7 +101,6 @@ export const useNewsStore = create<NewsState>()(
           read: [] as string[],
           lastVisitAt: null as string | null,
           sort: "top" as NewsSort,
-          view: "magazine" as NewsView,
         };
         if (version === 0 || !persisted || typeof persisted !== "object") return fallback;
 
@@ -116,7 +110,6 @@ export const useNewsStore = create<NewsState>()(
           read: Array.isArray(state.read) ? state.read : fallback.read,
           lastVisitAt: typeof state.lastVisitAt === "string" ? state.lastVisitAt : null,
           sort: state.sort ?? fallback.sort,
-          view: state.view ?? fallback.view,
         };
       },
     },

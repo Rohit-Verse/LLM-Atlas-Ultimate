@@ -58,7 +58,7 @@ export function Heading({ children, about, tools }: { children: React.ReactNode;
         <h1 className="font-display text-headline text-balance">{children}</h1>
         {about && <p className="mt-1.5 max-w-[60ch] text-pretty text-body text-soft">{about}</p>}
       </div>
-      {tools && <div className="flex flex-wrap items-center gap-2">{tools}</div>}
+      {tools && <div className="flex flex-wrap items-center gap-2 max-sm:w-full">{tools}</div>}
     </div>
   );
 }

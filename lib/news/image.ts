@@ -1,4 +1,4 @@
-import { fnv1a } from "@/lib/catalog/sync/normalize";
+
 
 // The image allowlist and the generated fallback art.
 //
@@ -112,69 +112,6 @@ export function isAllowedImageUrl(raw: string, allowlist: ImageAllowlist): boole
     const h = allowed.toLowerCase();
     return host === h || host.endsWith(`.${h}`);
   });
-}
-
-// --- Generated fallback art -------------------------------------------------
-//
-// Roughly a third of feed items ship no usable image, and a grid with holes in
-// it looks broken rather than sparse. Rather than a generic placeholder repeated
-// forty times, each article gets its own deterministic figure derived from its
-// id — so the same story always looks the same, and a scrolled feed reads as
-// varied rather than as a rendering failure.
-
-export interface GenerativeArt {
-  /** Base hue in degrees. */
-  hue: number;
-  /** Second hue for the gradient, always a readable distance from the first. */
-  hue2: number;
-  /** Gradient angle in degrees. */
-  angle: number;
-  /** 0..1 positions for the two focal blobs. */
-  blobs: { x: number; y: number; r: number }[];
-  /** Which of the small set of overlay motifs to draw. */
-  motif: "rings" | "grid" | "waves" | "shards";
-  seed: string;
-}
-
-const MOTIFS: GenerativeArt["motif"][] = ["rings", "grid", "waves", "shards"];
-
-/**
- * Deterministic art parameters for a seed.
- *
- * Hues are constrained to the product's own cyan→violet→amber arc rather than
- * the full wheel: a feed of forty randomly-hued cards looks like a bug, and
- * these sit next to real photography.
- */
-export function generativeArt(seed: string): GenerativeArt {
-  const base = seed || "atlas";
-  // `fnv1a` is 32-bit, so one call yields only four bytes — enough for the hue
-  // and not much else. Four salted rounds give sixteen independent bytes, which
-  // is what the blob positions and the motif need. Reading past the end of a
-  // single hash silently returned zero, which made every card pick motif 0.
-  const hash = `${fnv1a(base)}${fnv1a(`${base}#1`)}${fnv1a(`${base}#2`)}${fnv1a(`${base}#3`)}`;
-
-  // Independent values from separate bytes, so two adjacent ids do not produce
-  // near-identical figures.
-  const at = (index: number) => parseInt(hash.slice(index * 2, index * 2 + 2) || "0", 16) / 255;
-
-  const arc = at(0);
-  // 185°..300° covers cyan through violet; the amber accent appears as the
-  // second hue on a minority of cards.
-  const hue = 185 + arc * 115;
-  const warm = at(1) > 0.78;
-  const hue2 = warm ? 35 + at(2) * 15 : hue + 30 + at(2) * 40;
-
-  return {
-    hue: Math.round(hue),
-    hue2: Math.round(hue2 % 360),
-    angle: Math.round(at(3) * 360),
-    blobs: [
-      { x: 0.15 + at(4) * 0.3, y: 0.2 + at(5) * 0.3, r: 0.3 + at(6) * 0.25 },
-      { x: 0.55 + at(7) * 0.3, y: 0.5 + at(8) * 0.35, r: 0.25 + at(9) * 0.3 },
-    ],
-    motif: MOTIFS[Math.floor(at(10) * MOTIFS.length) % MOTIFS.length],
-    seed: hash,
-  };
 }
 
 // --- Image quality gate -----------------------------------------------------

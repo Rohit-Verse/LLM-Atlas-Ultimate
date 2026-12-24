@@ -351,9 +351,6 @@ export interface SourceImageYield {
 /** Sort modes offered in the filter bar. */
 export type NewsSort = "top" | "latest" | "verified" | "corroborated";
 
-/** Feed layout modes. */
-export type NewsView = "magazine" | "grid" | "compact" | "timeline";
-
 /** The complete filter state, mirrored into the URL so a view is shareable. */
 export interface NewsFilterState {
   topics: NewsTopic[];
@@ -361,22 +358,9 @@ export interface NewsFilterState {
   sources: string[];
   verifiedOnly: boolean;
   savedOnly: boolean;
-  /**
-   * Hide stories that have no real publisher image.
-   *
-   * On by default, and the default is the point: with the OpenGraph pass in
-   * place the large majority of the corpus carries a genuine photograph, and a
-   * grid where every fourth tile is a generated gradient reads as a broken page
-   * rather than as a considered one. Treated as a display preference rather than
-   * a content filter — `hasActiveFilters` ignores it and "clear filters"
-   * preserves it, the same way `sort` and `view` are preserved.
-   *
-   * `selectArticles` relaxes it automatically rather than ever showing an empty
-   * feed; see `imageGateRelaxed`.
-   */
+  /** Hide stories without a picture from their publisher. */
   imagesOnly: boolean;
   sort: NewsSort;
-  view: NewsView;
   /** Article id whose deep dive is open, if any. */
   articleId?: string;
 }
