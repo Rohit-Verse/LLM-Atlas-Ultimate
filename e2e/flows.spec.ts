@@ -16,15 +16,14 @@ test("models: the search narrows the list", async ({ page, pageErrors }) => {
   expectNoErrors(pageErrors);
 });
 
-test("models: the map answers to the keyboard, and a model has its own page", async ({ page, pageErrors }) => {
+// The test server has the list Atlas comes with, which has no scores: there is
+// no map then, and no empty one either. The map itself: components/models/model-map.test.tsx.
+test("models: a model has its own page, also before anything is rated", async ({ page, pageErrors }) => {
   await page.goto("/models");
-  const map = page.getByRole("group", { name: /^Map of \d+ rated models/ });
-  await map.focus();
-  await page.keyboard.press("End");
-  await page.keyboard.press("Enter");
-  await page.getByRole("link", { name: "Open", exact: true }).click();
+  await expect(page.getByRole("group", { name: /^Map of/ })).toHaveCount(0);
+  await page.getByRole("list", { name: "Models" }).getByRole("link").nth(3).click();
   await expect(page).toHaveURL(/\/models\/.+/);
-  await expect(page.getByRole("complementary", { name: "Facts" })).toContainText("Score, number");
+  await expect(page.getByRole("complementary", { name: "Facts" })).toBeVisible();
   await page.getByRole("link", { name: "Models", exact: true }).last().click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Models");
   expectNoErrors(pageErrors);

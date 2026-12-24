@@ -60,7 +60,10 @@ export function ModelsClient({ access }: { access?: "free" | "byok" }) {
     const fresh: Kept = { view: "map", filters: ANY, sort: "intelligence", way: "down", compare: [] };
     return access ? { ...fresh, filters: { ...ANY, access } } : (kept ?? fresh);
   });
-  const { view, filters, sort, way, compare } = state;
+  const { filters, sort, way, compare } = state;
+  /** Atlas brings a list of its own, without scores, for the time before its first look at the catalogs. */
+  const rated = snapshot.stats.rated > 0;
+  const view = rated ? state.view : "list";
   const patch = React.useCallback((p: Partial<Kept>) => setState((s) => ({ ...s, ...p })), []);
   const set = React.useCallback((p: Partial<Filters>) => setState((s) => ({ ...s, filters: { ...s.filters, ...p } })), []);
   React.useEffect(() => {
@@ -132,7 +135,7 @@ export function ModelsClient({ access }: { access?: "free" | "byok" }) {
     <Page
       title="Models"
       heading="Models"
-      about={`${stats.models} models from ${stats.makers} makers, ${stats.rated} of them independently rated.${top ? ` ${top.name} leads.` : ""}`}
+      about={`${stats.models} models from ${stats.makers} makers${rated ? `, ${stats.rated} of them independently rated` : ""}.${top ? ` ${top.name} leads.` : ""}`}
       tools={
         <div className="relative w-full sm:w-52">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -141,7 +144,7 @@ export function ModelsClient({ access }: { access?: "free" | "byok" }) {
       }
     >
       <div className="mb-3.5 flex flex-wrap items-center gap-2">
-        <Segmented
+        {rated && <Segmented
           label="View"
           value={view}
           options={VIEWS}
@@ -150,7 +153,7 @@ export function ModelsClient({ access }: { access?: "free" | "byok" }) {
             patch(v === "time" ? { view: v, sort: "release", way: "down" } : { view: v, ...(view === "time" ? { sort: "intelligence", way: "down" } : {}) });
           }}
           className="mr-1.5 w-full sm:w-auto"
-        />
+        />}
         <Toggle on={filters.license === "open"} onClick={() => set({ license: filters.license === "open" ? "all" : "open" })}>
           Open weights
         </Toggle>
@@ -285,7 +288,7 @@ const Row = React.memo(function Row({ model: m, n, best, free, compared, onCompa
         <AppLink href={modelHref(m.id)} prefetch={false} className="truncate after:absolute after:inset-0 focus-visible:outline-none">
           {m.name}
         </AppLink>
-        <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{m.provider}</span>
+        <span className="hidden shrink-0 text-xs text-muted-foreground lg:inline">{m.provider}</span>
         {free && <span className="hidden shrink-0 text-xs text-accent sm:inline">free here</span>}
         {tag && <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{tag}</span>}
       </span>

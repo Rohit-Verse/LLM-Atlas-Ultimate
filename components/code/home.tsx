@@ -108,15 +108,15 @@ export function CodeHome() {
                     <button
                       type="button"
                       aria-label={`Project: ${project?.name ?? "New project"}`}
-                      className="inline-flex h-9 min-w-0 max-w-[11rem] items-center gap-1.5 rounded-full px-2.5 text-sm text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-surface-2 sm:max-w-[15rem]"
+                      className="inline-flex h-9 min-w-0 max-w-[11rem] shrink items-center gap-1.5 rounded-full px-2.5 text-sm text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-surface-2 sm:max-w-[15rem]"
                     >
                       {add.busy ? (
                         <Busy>{add.busy}</Busy>
                       ) : (
                         <>
                           {project ? <Folder className="size-4 shrink-0" aria-hidden /> : <FolderPlus className="size-4 shrink-0" aria-hidden />}
-                          <span className="truncate">{project?.name ?? "New project"}</span>
-                          <ChevronDown className="size-3.5 shrink-0" aria-hidden />
+                          <span className="truncate max-sm:sr-only">{project?.name ?? "New project"}</span>
+                          <ChevronDown className="size-3.5 shrink-0 max-sm:hidden" aria-hidden />
                         </>
                       )}
                     </button>

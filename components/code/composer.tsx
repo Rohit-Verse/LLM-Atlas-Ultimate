@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AtSign, Check, ChevronDown, FileText, Paperclip, Plus, Settings2, SlashSquare } from "lucide-react";
+import { AtSign, Check, ChevronDown, FileText, Hand, ListChecks, Paperclip, Pencil, Plus, Settings2, SlashSquare, Zap } from "lucide-react";
 import { ModelPicker } from "@/components/catalog/model-picker";
 import { usePromptOffers } from "@/components/conversation/prompt-offers";
 import { Chip, ComposerBox, type Completion } from "@/components/conversation/composer-box";
@@ -200,7 +200,7 @@ export function CodeComposer({
             require={{ tools: true }}
             disabled={running}
             align="end"
-            className="max-w-[7.5rem] sm:max-w-[13rem]"
+            className="max-w-[8.5rem] sm:max-w-[13rem]"
           />
         }
       />
@@ -208,11 +208,15 @@ export function CodeComposer({
   );
 }
 
+/** Where there is no room for the word, as on a phone. */
+const MODE_ICONS: Record<PermissionMode, typeof Hand> = { ask: Hand, acceptEdits: Pencil, plan: ListChecks, auto: Zap };
+
 /** How much it may do without asking. */
 function ModeMenu({ onComputer }: { onComputer?: boolean }) {
   const mode = useCodeStore((s) => s.mode);
   const setMode = useCodeStore((s) => s.setMode);
   const now = PERMISSION_MODES.find((m) => m.id === mode) ?? PERMISSION_MODES[1];
+  const Icon = MODE_ICONS[now.id as PermissionMode];
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -224,8 +228,9 @@ function ModeMenu({ onComputer }: { onComputer?: boolean }) {
             mode === "plan" && "text-action hover:text-action",
           )}
         >
-          {now.label}
-          <ChevronDown className="size-3.5" aria-hidden />
+          <Icon className="size-4 sm:hidden" aria-hidden />
+          <span className="max-sm:hidden">{now.label}</span>
+          <ChevronDown className="size-3.5 max-sm:hidden" aria-hidden />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="w-72">

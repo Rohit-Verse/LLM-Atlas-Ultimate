@@ -1,6 +1,6 @@
 /** What the Cost page shows: which models it starts with, and which would do for less. */
 
-import { modelScore, type CatalogModel } from "@/lib/catalog";
+import { blendedPrice, isSelectable, modelScore, type CatalogModel } from "@/lib/catalog";
 import { bestForPrice, onMap, ordered } from "@/lib/models/view";
 import { apiMonthlyCost, type Workload } from "./engine";
 
@@ -12,6 +12,8 @@ export const rounded = (n: number): number => Number(n.toPrecision(2));
 /** The best at each price, thinned out, and the strongest few. */
 export function startWith(models: readonly CatalogModel[], most = 12): CatalogModel[] {
   const line = bestForPrice(models);
+  // Before the first sync nothing is rated: the newest that have a price.
+  if (!line.length) return ordered(models.filter((m) => isSelectable(m) && blendedPrice(m) > 0), "release").slice(0, most);
   const strongest = ordered(onMap(models), "intelligence").slice(0, 4);
   const room = Math.max(1, most - strongest.length);
   const step = Math.max(1, line.length / room);

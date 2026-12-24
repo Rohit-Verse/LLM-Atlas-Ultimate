@@ -33,6 +33,12 @@ describe("the Cost page", () => {
     expect(first.every((m) => modelScore(m) !== undefined)).toBe(true);
   });
 
+  it("has something to show before anything is rated", () => {
+    const bare = models.map((m) => ({ ...m, benchmarks: [] }));
+    expect(startWith(bare)).toHaveLength(12);
+    expect(startWith([])).toEqual([]);
+  });
+
   it("names something close that costs clearly less", () => {
     const dearest = [...startWith(models)].sort((a, b) => monthly(b, w) - monthly(a, w))[0];
     const less = cheaperThan(dearest, models, w);
