@@ -80,7 +80,7 @@ const VoiceMode = dynamic(() => import("@/components/voice/voice-mode").then((m)
 
 /** What was pointed at in a page goes into the message, as something that can be taken out again. */
 function point(what: PointedAt) {
-  usePanels.getState().intoMessage?.({ attachment: textFile(what.label, what.text) });
+  usePanels.getState().intoMessage?.({ attachment: { ...textFile(what.label, what.text), name: what.label } });
   // A narrow window shows one thing at a time, and now that is the message.
   useWorkbench.getState().showPane(keyFor("chat", useChatStore.getState().activeId), "thread");
 }
@@ -256,7 +256,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
         }}
       />
     ),
-    [activeId, kept, reads, openFile, version, look, busy, restore, keep, say, fix, maker, show],
+    [activeId, kept, reads, openFile, picked, version, look, busy, restore, keep, say, fix, maker, show],
   );
 
   const texts = React.useMemo(() => kept.map((f) => ({ path: f.path, text: newestOf(f).code })), [kept]);

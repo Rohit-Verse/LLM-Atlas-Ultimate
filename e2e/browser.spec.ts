@@ -178,15 +178,16 @@ test("the Browser pane has tabs, a console and sizes, and what is pointed at goe
 
 test("on a phone, what is pointed at leads back to the message", async ({ page, pageErrors }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await scriptedModel(page, () => [text(`Here it is.\n\n\`\`\`html path="index.html"\n${HTML.replace('<script src="app.js"></script>', "<script>add.onclick = clear.onclick = () => list.append(1)</script>")}\n\`\`\`\n`)]);
+  await scriptedModel(page, () => [text(`Here it is.\n\n\`\`\`html path="index.html"\n${HTML.replace('<script src="app.js"></script>', "<script>add.onclick = clear.onclick = () => list.append(1)</script><svg width=80 height=80><g><circle cx=40 cy=40 r=30 /></g></svg>")}\n\`\`\`\n`)]);
   await page.goto("/chat");
   const box = page.getByRole("textbox", { name: "Message" });
   await box.fill("Build a web page with a shopping list");
   await page.getByRole("button", { name: /^Send/ }).click();
   await page.getByRole("button", { name: /Shopping list/ }).last().click({ timeout: 20_000 });
   await page.getByRole("button", { name: "Point at something" }).click();
-  await page.frameLocator('iframe[title="Shopping list"]').getByRole("heading", { name: "Shopping list" }).click();
+  // One line of a drawing means the drawing.
+  await page.frameLocator('iframe[title="Shopping list"]').locator("circle").click();
   await expect(box).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Remove heading/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove picture", exact: true })).toBeVisible();
   expectNoErrors(pageErrors);
 });

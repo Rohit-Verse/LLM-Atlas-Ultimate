@@ -558,13 +558,19 @@ function frameIt(e){
   tag.textContent=what(e);
   Object.assign(tag.style,{left:Math.max(4,Math.min(r.left,w.innerWidth-160))+'px',top:(r.top>26?r.top-24:Math.min(r.bottom+4,w.innerHeight-24))+'px'});
 }
-function what(e){var n=K.named(e),r=K.role(e)||(/^H[1-6]$/.test(e.tagName)?'heading':e.tagName==='IMG'?'picture':/^(P|SPAN|STRONG|EM|SMALL)$/.test(e.tagName)?'text':'')||'<'+e.tagName.toLowerCase()+'>';return r+(n?' '+K.quoted(n,40):'')}
-function hovers(ev){var e=ev.target;if(e&&e.nodeType===1&&!K.own(e))frameIt(e)}
+var CALLED={P:'text',SPAN:'text',STRONG:'text',EM:'text',SMALL:'text',B:'text',I:'text',LABEL:'text',IMG:'picture',PICTURE:'picture',svg:'picture',UL:'list',OL:'list',LI:'list item',TABLE:'table',TR:'row',TD:'cell',TH:'cell',NAV:'menu',FORM:'form',HEADER:'top of the page',FOOTER:'bottom of the page',BODY:'page',HTML:'page'};
+function what(e){var n=K.named(e),r=K.role(e)||(/^H[1-6]$/.test(e.tagName)?'heading':CALLED[e.tagName]||'part');return r+(n?' '+K.quoted(n,40):'')}
+/** A line of a drawing is not what is meant, but the drawing, or the button it stands on. */
+function whole(e){
+  var s=null;for(var n=e;n&&n.closest;n=n.parentElement){n=n.closest('svg');if(!n)break;s=n}
+  return s?s.closest('button,a[href]')||s:e;
+}
+function hovers(ev){var e=ev.target;if(e&&e.nodeType===1&&!K.own(e))frameIt(whole(e))}
 function stop(ev){ev.preventDefault();ev.stopImmediatePropagation()}
 function takes(ev){
   stop(ev);
   if(ev.type!=='click')return;
-  var e=over||ev.target,c=getComputedStyle(e),r=e.getBoundingClientRect();
+  var e=over||whole(ev.target),c=getComputedStyle(e),r=e.getBoundingClientRect();
   post({kind:'picked',thing:{name:what(e),selector:path(e),html:K.cut(e.outerHTML,1500),text:K.cut(K.words(e),300),width:r.width,height:r.height,
     style:['color','background-color','font-size','font-weight','padding','margin','border-radius','display'].map(function(k){return k+': '+c.getPropertyValue(k)}).join('; ')}});
   pick(false);
