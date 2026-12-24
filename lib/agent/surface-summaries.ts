@@ -82,8 +82,6 @@ export interface CostSurfaceInput {
   /** Input tokens per month, as the page models it. */
   inputPerMonth: number;
   outputPerMonth: number;
-  /** The benchmark on the frontier chart's x-axis. */
-  axis?: string;
 }
 
 export function costSurface(input: CostSurfaceInput): SurfaceContext {
@@ -93,7 +91,7 @@ export function costSurface(input: CostSurfaceInput): SurfaceContext {
       ? `costing ${count(input.selectedIds.length, "model")} at ${workload}`
       : `no models selected yet, workload ${workload}`,
   ];
-  if (input.axis) parts.push(`frontier against ${input.axis}`);
+
   return {
     moduleId: "cost",
     summary: clampSummary(parts.join(", ")),

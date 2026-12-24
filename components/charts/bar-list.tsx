@@ -41,8 +41,17 @@ export function BarList({
   const list = useGlide<HTMLUListElement>(rows.map((r) => r.id).join("|"));
   const top = max ?? Math.max(...rows.map((r) => r.value), 1e-9);
   const noted = rows.some((r) => r.note !== undefined);
+  // As wide as the longest one, so that every bar starts and ends at the same place.
+  const wide = (of: (r: BarRow) => unknown) => `${Math.max(3, ...rows.map((r) => String(of(r) ?? "").length)) * 0.62}em`;
+  const figures = wide((r) => r.shown ?? r.value);
+  const notes = rows.every((r) => typeof r.note !== "object") ? wide((r) => r.note) : "minmax(3.5rem,auto)";
   return (
-    <ul ref={list} aria-label={label} className={cn("grid gap-px", className)}>
+    <ul
+      style={{ "--cols": `${figures}${noted ? ` ${notes}` : ""}` } as React.CSSProperties}
+      ref={list}
+      aria-label={label}
+      className={cn("grid gap-px", className)}
+    >
       {rows.map((r, i) => {
         const Row = r.onClick ? "button" : "div";
         return (
@@ -51,7 +60,7 @@ export function BarList({
               {...(r.onClick ? { type: "button" as const, onClick: r.onClick } : {})}
               className={cn(
                 "-mx-2.5 grid min-h-10 w-[calc(100%+1.25rem)] items-center gap-3 rounded-lg px-2.5 text-left",
-                noted ? "grid-cols-[minmax(0,1fr)_24%_auto_minmax(3.5rem,auto)]" : "grid-cols-[minmax(0,1fr)_32%_auto]",
+                noted ? "grid-cols-[minmax(0,1fr)_14%_var(--cols)] sm:grid-cols-[minmax(0,1fr)_28%_var(--cols)]" : "grid-cols-[minmax(0,1fr)_24%_var(--cols)] sm:grid-cols-[minmax(0,1fr)_34%_var(--cols)]",
                 r.onClick && "transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
               )}
             >

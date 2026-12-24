@@ -1,17 +1,17 @@
 import type { Metadata } from "next";
 import { CostClient } from "@/components/cost/cost-client";
+import { Root } from "@/components/page/root";
 
 export const metadata: Metadata = {
   title: "Cost",
-  description:
-    "Enterprise cost calculator comparing open-source self-hosting vs. frontier APIs, with a cost-vs-capability frontier.",
+  description: "What a month of questions would cost with each model at today's prices, and which one does nearly the same for less.",
 };
 
-export default async function CostPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ model?: string }>;
-}) {
+export default async function CostPage({ searchParams }: { searchParams: Promise<{ model?: string }> }) {
   const { model } = await searchParams;
-  return <CostClient initialModelId={model} />;
+  return (
+    <Root>
+      <CostClient initialModelId={model} />
+    </Root>
+  );
 }

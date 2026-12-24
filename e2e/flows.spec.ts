@@ -41,7 +41,9 @@ test("learn: search finds a lesson and opens it", async ({ page, pageErrors }) =
 
 test("cost: the calculator renders model rows", async ({ page, pageErrors }) => {
   await page.goto("/cost");
-  await expect(page.getByRole("button", { name: "Remove" }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Coding helper" }).click();
+  await expect(page.getByLabel("Tokens in, each time").first()).toHaveValue("12,000");
+  await expect(page.getByRole("list", { name: "Cost of a month with each model" }).getByRole("listitem").nth(3)).toBeVisible();
   expectNoErrors(pageErrors);
 });
 
