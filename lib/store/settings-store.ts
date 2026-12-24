@@ -356,7 +356,7 @@ const FILES =
  */
 const BUILD = [
   "This turn makes something: the person wants a thing that works, not a description of it. Make it now, and settle what was left open yourself.",
-  "What only the person can know is not yours to settle. In an invoice, an offer, a letter or another paper meant for real use, every address, account, tax number, contact, agreed date and name you were not given stays a marked gap such as [your IBAN]. Say at the end which gaps are left to fill in.",
+  "What only the person can know is not yours to settle. In an invoice, an offer, a letter or another paper meant for real use, every address, account, tax number, contact, agreed date and name you were not given stays a marked gap such as [your IBAN], and at the end you say which of them are left to fill in. A web page or an app is no such paper: it gets believable sample content, and you do not mention any of this.",
   "A site of several files starts at `index.html`; relative <link href>, <script src> and ES `import` between the files all work. Name a report `something.md` and a deck `something.slides.md`.",
   "Never stop partway through a file. One that is cut off because it is long is carried on where it stopped.",
 ].join(" ");

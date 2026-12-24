@@ -35,6 +35,23 @@ const UNSAID: readonly [RegExp, string][] = [
   [/\b(read_parquet|to_parquet)\b/, "fastparquet"],
 ];
 
+/** What a script asks after by name to see whether it is there. It is, as soon as it is imported. */
+const ASKED_AFTER = new Set([...Object.keys(PACKAGE), "lxml", "matplotlib", "networkx", "numpy", "openpyxl", "pandas", "plotly", "pypdf", "reportlab", "requests", "scipy", "seaborn", "statsmodels", "sympy", "tabulate", "xlsxwriter"]);
+
+/**
+ * All that a script imports, also where no import says so: by name, and in a
+ * file of the project it runs. A model that looks first whether pandas is there
+ * was told that it is not, and set out to install it by hand.
+ */
+export function withHiddenImports(code: string, read: (path: string) => string | null = () => null): string {
+  const more: string[] = [];
+  if (/\b(import_module|__import__|find_spec)\b/.test(code)) {
+    for (const [, , name] of code.matchAll(/(["'])([A-Za-z_]\w*)\1/g)) if (ASKED_AFTER.has(name)) more.push(`import ${name}`);
+  }
+  for (const [, , path] of code.matchAll(/\b(?:run_path|open)\(\s*(["'])([^"']+\.py)\1/g)) more.push(read(path) ?? "");
+  return more.length ? [code, ...more].join("\n") : code;
+}
+
 /** Run once in an interpreter. Its names stay out of the script's own. */
 const SETUP = `
 import importlib, importlib.util, os, sys, warnings
@@ -214,9 +231,16 @@ export async function execute(
   };
   try {
     helpersOf(py).get("fresh")(o.cwd);
-    await py.loadPackagesFromImports(o.code).catch(() => {});
-    const missing = helpersOf(py).get("missing")(o.code);
-    await install(py, packagesFor(o.code, missing.toJs(), o.asked), tried);
+    const all = withHiddenImports(o.code, (path) => {
+      try {
+        return py.FS.readFile(path.startsWith("/") ? path : `${o.cwd}/${path}`, { encoding: "utf8" });
+      } catch {
+        return null;
+      }
+    });
+    await py.loadPackagesFromImports(all).catch(() => {});
+    const missing = helpersOf(py).get("missing")(all);
+    await install(py, packagesFor(all, missing.toJs(), o.asked), tried);
     missing.destroy();
     for (let late = 0; ; late++) {
       try {

@@ -23,7 +23,7 @@ import { diffLines, diffStat } from "@/lib/diff";
 import { describeSecretBlock, scanSecrets, shouldScanPath } from "@/lib/engine/security";
 import { dirname, isTextPath, normalizeProjectPath, type FileContent } from "../project/files";
 import type { FileDelta, Workspace } from "../workspace";
-import { clipOutput, failureHint, parsePackage, refuseCommand, staysUp, type CommandContext } from "./commands";
+import { clipOutput, failureHint, parsePackage, pythonIn, refuseCommand, staysUp, type CommandContext } from "./commands";
 import { globToRegExp } from "./glob";
 import type { SeenFiles } from "./seen";
 import type { ShellManager } from "./shells";
@@ -558,30 +558,7 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
       case "run_python": {
         const code = str(args.code);
         if (!code.trim()) return { result: "code is required.", isError: true };
-        if (!ctx.runPython) return { result: "Python is unavailable here.", isError: true };
-        ctx.onTerminal?.(`>>> python (${code.split("\n").length} lines)\n`);
-        const res = await ctx.runPython(code);
-        if (res.output.trim()) ctx.onTerminal?.(res.output.trimEnd() + "\n");
-        if (res.error) ctx.onTerminal?.(res.error + "\n");
-        const changes = res.written.map((w) =>
-          record(
-            w.path,
-            typeof w.before === "string" ? w.before : null,
-            typeof w.after === "string" ? w.after : null,
-            "run_python",
-          ),
-        );
-        for (const w of res.written) ctx.seen.add(w.path, typeof w.after === "string" ? w.after : undefined);
-        const files = res.written.length
-          ? `\n\nFiles written: ${res.written.map((w) => w.path).join(", ")}`
-          : "";
-        const body = [res.note, res.output.trim(), res.error].filter(Boolean).join("\n");
-        return {
-          result: cap(body || "(no output; print what you want to see)") + files,
-          isError: !!res.error,
-          display: res.error ? "python error" : res.written.length ? `python · ${res.written.length} files` : "python ok",
-          changes: changes.length ? changes : undefined,
-        };
+        return await python(code, ctx, record);
       }
 
       default:
@@ -629,6 +606,33 @@ async function isInstalled(ws: Workspace, dir: string): Promise<boolean> {
   return false;
 }
 
+async function python(code: string, ctx: CodeToolContext, record: RecordChange): Promise<ToolExecution> {
+  if (!ctx.runPython) return { result: "Python is unavailable here.", isError: true };
+  ctx.onTerminal?.(`>>> python (${code.split("\n").length} lines)\n`);
+  const res = await ctx.runPython(code);
+  if (res.output.trim()) ctx.onTerminal?.(res.output.trimEnd() + "\n");
+  if (res.error) ctx.onTerminal?.(res.error + "\n");
+  const changes = res.written.map((w) =>
+    record(
+      w.path,
+      typeof w.before === "string" ? w.before : null,
+      typeof w.after === "string" ? w.after : null,
+      "run_python",
+    ),
+  );
+  for (const w of res.written) ctx.seen.add(w.path, typeof w.after === "string" ? w.after : undefined);
+  const files = res.written.length
+    ? `\n\nFiles written: ${res.written.map((w) => w.path).join(", ")}`
+    : "";
+  const body = [res.note, res.output.trim(), res.error].filter(Boolean).join("\n");
+  return {
+    result: cap(body || "(no output; print what you want to see)") + files,
+    isError: !!res.error,
+    display: res.error ? "python error" : res.written.length ? `python · ${res.written.length} files` : "python ok",
+    changes: changes.length ? changes : undefined,
+  };
+}
+
 async function bash(args: Record<string, unknown>, ctx: CodeToolContext, record: RecordChange): Promise<ToolExecution> {
   const command = str(args.command).trim();
   if (!command) return { result: "command is required.", isError: true };
@@ -639,6 +643,9 @@ async function bash(args: Record<string, unknown>, ctx: CodeToolContext, record:
     kind: ctx.ws.kind,
     pkg: parsePackage(await ctx.ws.readFile(`${dir}package.json`).catch(() => null)),
   };
+  // The browser has Python, only not as a program.
+  const script = ctx.ws.kind !== "local" && ctx.runPython && !args.run_in_background ? pythonIn(command, dir.replace(/\/$/, "")) : null;
+  if (script) return python(script, ctx, record);
   const refusal = refuseCommand(command, about);
   if (refusal) return { result: `Not run. ${refusal}`, isError: true, display: "cannot run here" };
 

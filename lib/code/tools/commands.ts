@@ -110,7 +110,7 @@ const NOT_HERE: { programs: RegExp; say: (program: string) => string }[] = [
   {
     programs: /^(pip3?|pipx|uv|poetry|conda|pipenv)$/,
     say: (p) =>
-      `${p} does not exist here. Use the run_python tool instead: importing a common package (numpy, pandas, matplotlib and so on) loads it by itself.`,
+      `${p} does not exist here. Use the run_python tool instead: what a script imports is installed by itself, so there is nothing to install.`,
   },
   {
     programs: /^(apt|apt-get|brew|yum|dnf|apk|pacman|choco|winget|snap)$/,
@@ -134,6 +134,25 @@ const NOT_HERE: { programs: RegExp; say: (program: string) => string }[] = [
     say: (p) => `${p} does not exist here. Use node and npm.`,
   },
 ];
+
+/**
+ * The Python of a command that is nothing but `python file.py …` or
+ * `python -c "…"`, for a place that has Python but no such program.
+ */
+export function pythonIn(command: string, dir = ""): string | null {
+  const parts = splitCommands(command);
+  if (/^cd\s/.test(parts[0] ?? "") && parts.length === 2) parts.shift();
+  if (parts.length !== 1) return null;
+  const [program, ...words] = wordsOf(parts[0]);
+  if (!/^python3?$/.test(program ?? "") || words.some((w) => /^\d?[<>]/.test(w))) return null;
+  while (words[0] === "-u") words.shift();
+  const [first, ...rest] = words;
+  const set = `import runpy, sys\n${dir ? `import os\nos.chdir(${JSON.stringify(dir)})\n` : ""}`;
+  if (first === "-c" && rest[0]) return `${set}sys.argv = ${JSON.stringify(["-c", ...rest.slice(1)])}\n${rest[0].replace(/\\(["\\$`])/g, "$1")}`;
+  if (!first?.endsWith(".py")) return null;
+  // Leaving with nothing to complain about is how many scripts end.
+  return `${set}sys.argv = ${JSON.stringify(words)}\ntry:\n    _ = runpy.run_path(${JSON.stringify(first)}, run_name="__main__")\nexcept SystemExit as e:\n    if e.code not in (None, 0):\n        raise RuntimeError(f"it ended with exit code {e.code}") from None`;
+}
 
 function major(range: string | undefined): number | null {
   const m = /(\d+)/.exec(range ?? "");
@@ -168,7 +187,7 @@ export function refuseCommand(command: string, ctx: CommandContext): string | nu
     if (program === "sudo") return "There is no sudo here, and no need for it. Run the command without it.";
     for (const rule of NOT_HERE) if (rule.programs.test(program)) return rule.say(program);
     if (/^(python|python3)$/.test(program)) {
-      return "Use the run_python tool for Python: it has the project's files and loads common packages on import.";
+      return "Use the run_python tool for Python: it has the project's files, and what a script imports is installed by itself.";
     }
     const pnpm = [program, words[1]].find((w) => /^pnpm@/.test(w ?? ""));
     if (pnpm && (major(pnpm.slice(5)) ?? 0) >= 11) return "pnpm 11 and later cannot run here. Use npm.";

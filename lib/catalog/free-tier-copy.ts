@@ -54,7 +54,8 @@ export function tierLimits({ quota: q }: Pick<FreeTier, "quota">): string {
 /**
  * What a provider gives away, in a sentence or two.
  *
- *   OpenRouter → "Free, up to 20 requests a minute and 50 a day. No card is needed."
+ *   Groq       → "Free, up to 30 requests a minute and 1,000 a day. No card is needed."
+ *   OpenRouter → "Its free models need no card: up to 20 requests a minute and 50 a day. The others are charged to your own account there."
  *   Cerebras   → "$5 of credit for new accounts, then paid by use. A card is needed."
  *   Anthropic  → "Not free: what you use is charged to your own account there."
  *
@@ -68,10 +69,11 @@ export function tierSummary(meta: ProviderMeta): string {
 
   const { quota, dataSharing } = tier;
   const most = tierLimits(tier);
+  const some = quota.kind === "recurring" && tier.scope.kind !== "all";
   const given = quota.creditsUsd ? `$${amount(quota.creditsUsd)} of credit` : quota.tpMonth ? `${amount(quota.tpMonth)} tokens` : "A free amount";
   return [
-    quota.kind === "recurring" ? (most ? `Free, up to ${most}.` : "Free.") : `${given} for new accounts, then paid by use.`,
-    tier.cardRequired ? "A card is needed." : "No card is needed.",
+    some ? `Its free models ${tier.cardRequired ? "need a card" : "need no card"}${most ? `: up to ${most}` : ""}. The others are charged to your own account there.` : quota.kind === "recurring" ? (most ? `Free, up to ${most}.` : "Free.") : `${given} for new accounts, then paid by use.`,
+    some ? "" : tier.cardRequired ? "A card is needed." : "No card is needed.",
     dataSharing === "required" ? "What you send may be used for training." : dataSharing === "optional" ? "There is more for those who let it be used for training." : "",
   ]
     .filter(Boolean)

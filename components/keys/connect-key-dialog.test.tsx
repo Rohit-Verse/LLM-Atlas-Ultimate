@@ -17,7 +17,7 @@ describe("adding a key", () => {
   it("says what it gives, and where to get one", () => {
     render(<ConnectKeyDialog />);
     expect(screen.getByRole("dialog", { name: "Add your OpenRouter key" })).toBeTruthy();
-    expect(screen.getByText(/Free, up to 20 requests a minute and 50 a day/)).toBeTruthy();
+    expect(screen.getByText(/free models need no card: up to 20 requests a minute and 50 a day\. The others are charged/)).toBeTruthy();
     expect(screen.getByRole("link", { name: /Get one at openrouter\.ai/ }).getAttribute("href")).toContain("openrouter.ai");
   });
 

@@ -10,6 +10,7 @@ import {
   staysUp,
   waitingPrompt,
   wordsOf,
+  pythonIn,
   type CommandContext,
 } from "./commands";
 import { syntaxProblem } from "./syntax";
@@ -125,5 +126,18 @@ describe("syntaxProblem", () => {
     const page = "<!doctype html>\n<script src='x.js'></script>\n<script>\nconst a = {;\n</script>";
     expect(await syntaxProblem("index.html", page)).toMatchObject({ line: 4 });
     expect(await syntaxProblem("index.html", "<script type='application/ld+json'>{ not js }</script>")).toBeNull();
+  });
+});
+
+describe("Python as a command", () => {
+  it("is a script to run, with its arguments and in its folder", () => {
+    expect(pythonIn("python make.py --year 2025")).toContain('sys.argv = ["make.py","--year","2025"]');
+    expect(pythonIn("python3 -u make.py")).toContain('runpy.run_path("make.py", run_name="__main__")');
+    expect(pythonIn("cd tools && python make.py", "tools")).toContain('os.chdir("tools")');
+    expect(pythonIn("python -c \"print(1 + 1)\"")).toMatch(/print\(1 \+ 1\)$/);
+  });
+
+  it("is left to the shell, or its refusal, when there is more to it", () => {
+    for (const line of ["python make.py | head", "python make.py > out.txt", "python -m http.server", "python", "npm test && python make.py", "node a.js"]) expect(pythonIn(line), line).toBeNull();
   });
 });

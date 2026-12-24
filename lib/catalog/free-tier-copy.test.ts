@@ -49,7 +49,9 @@ describe("tierLimits", () => {
 
 describe("tierSummary", () => {
   it.each([
-    ["openrouter", "Free, up to 20 requests a minute and 50 a day. No card is needed."],
+    // Whoever comes here from a paid model must not read that it is free.
+    ["openrouter", "Its free models need no card: up to 20 requests a minute and 50 a day. The others are charged to your own account there."],
+    ["groq", "Free, up to 30 requests a minute and 1,000 a day. No card is needed."],
     // A credit that runs out is never called free.
     ["cerebras", "$5 of credit for new accounts, then paid by use. A card is needed."],
     ["deepseek", "5M tokens for new accounts, then paid by use. No card is needed."],
@@ -92,7 +94,7 @@ describe("every provider produces usable copy", () => {
 
   it("says so wherever a card is needed, and never calls a credit free", () => {
     for (const p of PROVIDER_LIST) {
-      if (p.freeTier?.cardRequired) expect(tierSummary(p)).toContain("A card is needed");
+      if (p.freeTier?.cardRequired) expect(tierSummary(p)).toMatch(/A card is needed|need a card/);
       if (p.freeTier?.quota.kind === "grant") expect(tierSummary(p)).not.toMatch(/^Free/);
     }
   });

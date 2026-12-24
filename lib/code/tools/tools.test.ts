@@ -240,3 +240,20 @@ describe("shell", () => {
     expect(r.result).toContain("exit code 127");
   });
 });
+
+describe("python in the shell", () => {
+  it("runs where there is Python but no such program, and its files count", async () => {
+    const asked: string[] = [];
+    const c = ctx({ "make.py": "print(1)" }, {
+      runPython: async (code) => {
+        asked.push(code);
+        return { output: "done", written: [{ path: "out.csv", before: null, after: "a,b" }] };
+      },
+    });
+    const done = await run(c, "bash", { command: "python make.py" });
+    expect(done.isError).toBeFalsy();
+    expect(done.result).toContain("Files written: out.csv");
+    expect(done.changes?.map((x) => x.path)).toEqual(["out.csv"]);
+    expect(asked[0]).toContain('"make.py"');
+  });
+});
