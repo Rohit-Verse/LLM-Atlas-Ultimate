@@ -87,7 +87,11 @@ jobs:
 
       - run: npx playwright install --with-deps chromium
 
+      # The same model list the test server uses, or the pages written now and
+      # the API asked later would not agree.
       - run: npm run build
+        env:
+          ATLAS_CATALOG_SYNC_DISABLED: "true"
 
       - run: npm run test:e2e
         env:
