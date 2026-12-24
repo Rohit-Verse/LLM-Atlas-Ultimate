@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
 import { BenchClient } from "@/components/bench/bench-client";
+import { Root } from "@/components/page/root";
 
 export const metadata: Metadata = {
-  title: "Atlas Bench",
-  description:
-    "Bring-your-own reproducible evals — run prompt sets against models, scored deterministically, with full reproducibility metadata.",
+  title: "Bench",
+  description: "Ask several models your own questions, see which gets them right and how long each takes, and keep the results.",
 };
 
-export default async function BenchPage() {
-  return <BenchClient />;
+export default function BenchPage() {
+  return (
+    <Root>
+      <BenchClient />
+    </Root>
+  );
 }
