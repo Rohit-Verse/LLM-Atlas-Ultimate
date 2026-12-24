@@ -28,11 +28,11 @@ export function ModelHealNotice({
     <div
       role="status"
       className={cn(
-        "flex items-start gap-2 rounded-xl border border-amber/30 bg-amber/10 px-3 py-2 text-xs text-foreground",
+        "flex items-start gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground",
         className,
       )}
     >
-      <Archive className="mt-0.5 size-3.5 shrink-0 text-amber" aria-hidden />
+      <Archive className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       <span className="min-w-0 flex-1">{sentence}</span>
       <button
         type="button"

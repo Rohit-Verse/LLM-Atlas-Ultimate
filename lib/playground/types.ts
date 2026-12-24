@@ -1,5 +1,3 @@
-import { defaultPlaygroundModels } from "@/lib/catalog/defaults";
-
 // Atlas Playground domain types (§5). A "config" is everything needed to
 // reproduce a run: conversation turns, parameters, models, tools, and template
 // variable values. Runs capture real per-model metrics from the typed event
@@ -112,7 +110,8 @@ export function defaultConfig(): PlaygroundConfig {
       },
     ],
     params: { ...DEFAULT_PARAMS },
-    models: defaultPlaygroundModels(),
+    // The page chooses them: this runs before the list of models is there.
+    models: [],
     toolsJson: "",
     variables: {},
   };

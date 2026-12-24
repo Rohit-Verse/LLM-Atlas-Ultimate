@@ -108,11 +108,14 @@ export function ComposerBox(p: ComposerBoxProps) {
     }
     const text = `${item.insert ?? item.label} `;
     onChange(before + text + after.replace(/^ /, ""));
-    const pos = before.length + text.length;
-    setCaret(pos);
+    // A saved prompt has blanks: the first one is selected, so that typing fills it.
+    const blank = /\{\{\s*\w+\s*\}\}/.exec(text);
+    const pos = before.length + (blank ? blank.index : text.length);
+    const end = blank ? pos + blank[0].length : pos;
+    setCaret(end);
     requestAnimationFrame(() => {
       ref.current?.focus();
-      ref.current?.setSelectionRange(pos, pos);
+      ref.current?.setSelectionRange(pos, end);
     });
   };
 

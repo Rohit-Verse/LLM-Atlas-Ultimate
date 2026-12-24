@@ -4,7 +4,6 @@ import * as React from "react";
 import {
   AppWindow,
   Blocks,
-  BookText,
   Brain,
   Check,
   FileDown,
@@ -44,7 +43,7 @@ import { useFeature } from "@/lib/store/entitlements-store";
 import { useKeysStore } from "@/lib/store/keys-store";
 import { usePanels } from "@/lib/store/panels-store";
 import { useProjectsStore, type Project } from "@/lib/store/projects-store";
-import { latest, usePromptStore } from "@/lib/store/prompt-store";
+import { usePromptOffers } from "@/components/conversation/prompt-offers";
 import { useSettingsStore } from "@/lib/store/settings-store";
 import { useUIStore } from "@/lib/store/ui-store";
 
@@ -100,7 +99,7 @@ const MOST = 10;
 export function ChatComposer(p: ChatComposerProps) {
   const settings = useSettingsStore();
   const projects = useProjectsStore((s) => s.projects);
-  const prompts = usePromptStore((s) => s.prompts);
+  const prompts = usePromptOffers();
   const canResearch = useFeature("deepResearch");
   const modelId = useUIStore((s) => s.activeModelId);
   const setModel = useUIStore((s) => s.setActiveModel);
@@ -138,7 +137,7 @@ export function ChatComposer(p: ChatComposerProps) {
   ];
   const own: Completion[] = [
     ...p.skills.map((s) => ({ id: `skill:${s.id}`, label: s.name, hint: s.description, icon: <Sparkles />, insert: `Use the "${s.name}" skill:` })),
-    ...prompts.map((x) => ({ id: `prompt:${x.id}`, label: x.title, hint: latest(x).body.split("\n")[0], icon: <BookText />, insert: latest(x).body })),
+    ...prompts,
   ];
 
   const complete = (text: string, caret: number): { from: number; items: Completion[] } | null => {

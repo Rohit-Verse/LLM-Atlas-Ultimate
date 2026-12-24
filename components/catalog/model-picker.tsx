@@ -2,8 +2,7 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { Check, ChevronDown, Cpu, KeyRound, LayoutGrid, Plus, Sparkles, X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Check, ChevronDown, Cpu, LayoutGrid, Plus, Sparkles, X } from "lucide-react";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { blendedPrice, getModelById, isNewModel, modelScore, PROVIDERS } from "@/lib/catalog";
@@ -312,12 +311,6 @@ export interface SelectedModelChipProps {
 /**
  * One chosen model, as a removable chip.
  *
- * Coloured by availability rather than by "selected", so a run's chip row shows
- * at a glance which lanes are free and which will be billed — the same
- * accent/action split the picker rows use. Playground, Bench, Cost and Compare
- * each had their own version of this, all of them a flat `primary` badge that
- * said nothing about cost.
- *
  * Renders nothing for an id the catalog no longer has: a sync can retire a model
  * out from under a persisted selection, and the surfaces heal that separately.
  */
@@ -338,9 +331,8 @@ export function SelectedModelChip({
   const free = kind === "free";
 
   return (
-    <Badge
-      variant={free ? "accent" : "primary"}
-      className={cn("gap-1", className)}
+    <span
+      className={cn("inline-flex h-8 min-w-0 items-center gap-1 rounded-full border border-border-strong pl-3 pr-1 text-sm", !onRemove && "pr-3", className)}
       title={
         free
           ? `${model.name} runs free on Atlas.`
@@ -349,11 +341,6 @@ export function SelectedModelChip({
             : `${model.name} is billed to your key.`
       }
     >
-      {free ? (
-        <Sparkles className="size-3 shrink-0" aria-hidden />
-      ) : (
-        <KeyRound className="size-3 shrink-0" aria-hidden />
-      )}
       <span className="truncate">{model.name}</span>
       {onRemove && (
         <button
@@ -361,12 +348,12 @@ export function SelectedModelChip({
           onClick={() => onRemove(modelId)}
           disabled={disabled}
           aria-label={`Remove ${model.name}`}
-          className="disabled:opacity-50"
+          className="grid size-6 place-items-center rounded-full text-muted-foreground hover:bg-surface-2 hover:text-foreground disabled:opacity-50"
         >
-          <X className="size-3" aria-hidden />
+          <X className="size-3.5" aria-hidden />
         </button>
       )}
-    </Badge>
+    </span>
   );
 }
 

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { AtSign, Check, ChevronDown, FileText, Paperclip, Plus, Settings2, SlashSquare } from "lucide-react";
 import { ModelPicker } from "@/components/catalog/model-picker";
+import { usePromptOffers } from "@/components/conversation/prompt-offers";
 import { Chip, ComposerBox, type Completion } from "@/components/conversation/composer-box";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -85,16 +86,20 @@ export function CodeComposer({
   const modelId = useCodeStore((s) => s.modelId);
   const setModelId = useCodeStore((s) => s.setModelId);
   const pick = React.useRef<HTMLInputElement>(null);
+  const prompts = usePromptOffers();
 
   const complete = React.useCallback(
     (text: string, caret: number): { from: number; items: Completion[] } | null => {
       const before = text.slice(0, caret);
-      const slash = /^\s*(\/[a-z-]*)$/i.exec(before);
+      const slash = /^\s*(\/[^\n/]{0,40})$/.exec(before);
       if (slash) {
         const q = slash[1].toLowerCase();
         return {
           from: caret - slash[1].length,
-          items: COMMANDS.filter((c) => c.command.startsWith(q)).map((c) => ({ id: c.command, label: c.command, hint: c.description })),
+          items: [
+            ...COMMANDS.filter((c) => c.command.startsWith(q)).map((c) => ({ id: c.command, label: c.command, hint: c.description })),
+            ...prompts.filter((p) => p.label.toLowerCase().includes(q.slice(1))),
+          ],
         };
       }
       const at = /(^|\s)@([\w./-]*)$/.exec(before);
@@ -111,7 +116,7 @@ export function CodeComposer({
           .map((p) => ({ id: p, label: p.slice(p.lastIndexOf("/") + 1), hint: p.includes("/") ? p : undefined, icon: <FileText />, insert: `@${p}` })),
       };
     },
-    [paths],
+    [paths, prompts],
   );
 
   const add = (text: string) => onChange(value && !/\s$/.test(value) ? `${value} ${text}` : value + text);

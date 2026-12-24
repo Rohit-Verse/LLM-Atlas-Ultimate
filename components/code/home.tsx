@@ -47,6 +47,13 @@ export function CodeHome() {
 
   const [text, setText] = useDraft("code:home");
   const [files, setFiles] = React.useState<File[]>([]);
+  const { brought, taken } = shell;
+  React.useEffect(() => {
+    if (!brought) return;
+    if (brought.text) setText(brought.text);
+    setFiles(brought.files);
+    taken();
+  }, [brought, taken, setText]);
 
   /** What was sent, on screen while the workspace it runs in is opening. */
   const [sent, setSent] = React.useState<string | null>(null);

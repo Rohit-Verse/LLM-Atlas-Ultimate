@@ -26,6 +26,12 @@ let start: Start | null = null;
 export const peekStart = (projectId: string): Start | null => (start?.projectId === projectId ? start : null);
 export const clearStart = () => void (start = null);
 
+/** What another page gives a new task to begin with. It is put in the box, to be read before it is sent. */
+export interface Brought {
+  text: string;
+  files: File[];
+}
+
 interface CodeShellApi {
   openTask: (projectId: string, taskId: string) => void;
   /** On the task that was open in it last. */
@@ -37,6 +43,9 @@ interface CodeShellApi {
   /** The empty message box, on this project when one is given. */
   newTask: (projectId?: string) => void;
   goProjects: () => void;
+  brought: Brought | null;
+  /** It is in the box now. */
+  taken: () => void;
 }
 
 const Context = React.createContext<CodeShellApi | null>(null);
@@ -48,6 +57,7 @@ export function useCodeShell(): CodeShellApi {
 
 export function CodeShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const [brought, setBrought] = React.useState<Brought | null>(null);
 
   const api = React.useMemo<CodeShellApi>(
     () => ({
@@ -71,12 +81,21 @@ export function CodeShell({ children }: { children: React.ReactNode }) {
         router.push(projectId ? `/code?project=${encodeURIComponent(projectId)}` : "/code");
       },
       goProjects: () => router.push("/code/projects"),
+      brought,
+      taken: () => setBrought(null),
     }),
-    [router],
+    [router, brought],
   );
 
   useSurfaceApi("code", {
-    startNew: () => api.newTask(useCodeStore.getState().project?.id),
+    startNew: (text, carry) => {
+      const said = text ?? carry?.draft;
+      const files = carry?.files?.flatMap((f) => (f.file ? [new File([f.file], f.name, { type: f.mime })] : [])) ?? [];
+      if (!said && !files.length) return api.newTask(useCodeStore.getState().project?.id);
+      setBrought({ text: said ?? "", files });
+      // It comes from somewhere else, so it has nothing to do with the project that is open.
+      api.newTask();
+    },
     open: () => {},
     projects: api.goProjects,
   });

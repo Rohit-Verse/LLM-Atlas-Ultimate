@@ -14,9 +14,7 @@
     "components/landing/pricing.tsx",
     "components/landing/proof-strip.tsx",
     "components/module-placeholder.tsx",
-    "components/prompt/prompt-client.tsx",
     "components/router/router-client.tsx",
-    "components/tool-call.tsx",
     "components/voice/voice-mode.tsx",
     "components/voice/voice-settings.tsx"
   ],
@@ -29,7 +27,6 @@
     "components/landing/ecosystem-map.tsx",
     "components/landing/social-proof.tsx",
     "components/pricing/pricing-table.tsx",
-    "components/prompt/prompt-client.tsx",
     "components/router/router-client.tsx"
   ],
   "dots": [
@@ -45,9 +42,6 @@
     "components/landing/hero.tsx",
     "components/landing/pricing.tsx",
     "components/landing/social-proof.tsx",
-    "components/playground/history-dialog.tsx",
-    "components/playground/playground-client.tsx",
-    "components/reasoning-block.tsx",
     "components/router/router-client.tsx"
   ],
   "arrows": [],

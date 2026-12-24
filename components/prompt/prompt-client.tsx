@@ -1,387 +1,322 @@
 "use client";
 
 import * as React from "react";
-import { AppLink as Link } from "@/components/nav/app-link";
-import {
-  Plus,
-  Search,
-  Copy,
-  Check,
-  Trash2,
-  Files,
-  Save,
-  History,
-  Variable,
-  PlayCircle,
-  Library,
-} from "lucide-react";
+import { Copy, MoreHorizontal, Plus, Search } from "lucide-react";
+import { ModelPicker } from "@/components/catalog/model-picker";
+import { Page } from "@/components/page/page";
+import { Empty } from "@/components/page/states";
+import { AnswerView } from "@/components/playground/answer-view";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-  DialogTrigger,
-  DialogClose,
-} from "@/components/ui/dialog";
-import {
-  usePromptStore,
-  latest,
-  extractVars,
-  render,
-  type Prompt,
-} from "@/lib/store/prompt-store";
-import { PromptTest } from "@/components/prompt/prompt-test";
+import { toast } from "@/components/ui/toast";
+import { useGo } from "@/components/workbench/use-go";
+import { defaultChatModel } from "@/lib/catalog/defaults";
+import { firstPickable } from "@/lib/catalog/picker";
 import { useMounted } from "@/lib/hooks/use-media-query";
+import { useRouteEnv } from "@/lib/hooks/use-route-env";
+import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
+import { ask, waiting, type Answer } from "@/lib/playground/ask";
+import { extractVars, latest, render, usePromptStore, type Prompt } from "@/lib/store/prompt-store";
 import { cn } from "@/lib/utils";
 
+const FIELD = "w-full resize-y rounded-xl border border-border-strong bg-surface px-3.5 py-2.5 text-body placeholder:text-faint focus-visible:border-action focus-visible:outline-none";
+
+/** Saved instructions with blanks. The same ones `/` offers in every message box. */
 export function PromptClient() {
   const mounted = useMounted();
   const prompts = usePromptStore((s) => s.prompts);
-  const saveVersion = usePromptStore((s) => s.saveVersion);
-  const updateMeta = usePromptStore((s) => s.updateMeta);
-  const remove = usePromptStore((s) => s.remove);
-  const duplicate = usePromptStore((s) => s.duplicate);
-  const add = usePromptStore((s) => s.add);
-
-  const [selectedId, setSelectedId] = React.useState<string | null>(null);
-  const [search, setSearch] = React.useState("");
-  const [draft, setDraft] = React.useState("");
-  const [note, setNote] = React.useState("");
-  const [vars, setVars] = React.useState<Record<string, string>>({});
-  const [copied, setCopied] = React.useState(false);
-
-  const selected = prompts.find((p) => p.id === selectedId) ?? prompts[0] ?? null;
-
-  React.useEffect(() => {
-    if (selected) setDraft(latest(selected).body);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id]);
-
-  const detectedVars = extractVars(draft);
-  const rendered = render(draft, vars);
-  const dirty = selected ? draft !== latest(selected).body : false;
-
-  const filtered = prompts.filter(
-    (p) =>
-      p.title.toLowerCase().includes(search.toLowerCase()) ||
-      p.tags.some((t) => t.includes(search.toLowerCase())),
-  );
-
-  if (!mounted) {
-    return (
-      <div className="mx-auto max-w-[1500px] px-4 py-8 sm:px-6 lg:py-10">
-        <div className="h-8 w-40 animate-pulse rounded bg-surface-2" />
-        <div className="mt-6 h-64 animate-pulse rounded-2xl bg-surface-2/60" />
-      </div>
-    );
-  }
+  const [chosen, setChosen] = React.useState<string | null>(null);
+  const [find, setFind] = React.useState("");
+  const [making, setMaking] = React.useState(false);
+  const q = find.trim().toLowerCase();
+  const list = prompts.filter((p) => !q || [p.title, ...p.tags].some((t) => t.toLowerCase().includes(q)));
+  const prompt = prompts.find((p) => p.id === chosen) ?? prompts[0];
 
   return (
-    <div className="mx-auto max-w-[1500px] px-4 py-8 sm:px-6 lg:py-10">
-      <div className="mb-6 flex items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
-            Prompt
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            A versioned prompt library with variables — shared across Chat, Code,
-            and Flow.
-          </p>
-        </div>
-        <NewPromptDialog onCreate={(p) => { add(p); setSelectedId(p.id); }} />
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
-        {/* Library list */}
-        <aside className="lg:sticky lg:top-20 lg:self-start">
-          <div className="relative mb-3">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search prompts…"
-              className="pl-9"
-            />
-          </div>
-          <div className="flex gap-2 overflow-x-auto pb-2 lg:flex-col lg:gap-1.5 lg:overflow-visible">
-            {filtered.map((p) => {
-              const active = selected?.id === p.id;
-              return (
-                <button
-                  key={p.id}
-                  onClick={() => setSelectedId(p.id)}
-                  className={cn(
-                    "shrink-0 rounded-xl border p-3 text-left transition-colors lg:w-full",
-                    active
-                      ? "border-action/40 bg-surface-2"
-                      : "border-border bg-surface/50 hover:border-border-strong",
-                  )}
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-medium">{p.title}</span>
-                    <Badge variant="default" className="ml-auto shrink-0 text-2xs">
-                      v{latest(p).v}
-                    </Badge>
-                  </div>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {p.tags.map((t) => (
-                      <span key={t} className="text-2xs text-muted-foreground">
-                        #{t}
-                      </span>
-                    ))}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </aside>
-
-        {/* Editor */}
-        {selected ? (
-          <div className="min-w-0 space-y-4">
-            <Card className="p-5">
-              <div className="mb-3 flex items-center gap-2">
-                <input
-                  value={selected.title}
-                  onChange={(e) => updateMeta(selected.id, { title: e.target.value })}
-                  className="min-w-0 flex-1 bg-transparent font-display text-lg font-semibold outline-none"
-                />
-                <Badge variant="primary">v{latest(selected).v}</Badge>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => {
-                    const nid = duplicate(selected.id);
-                    if (nid) setSelectedId(nid);
-                  }}
-                  title="Duplicate"
-                >
-                  <Files className="size-4" />
-                </Button>
-                {prompts.length > 1 && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="text-muted-foreground hover:text-danger"
-                    onClick={() => {
-                      remove(selected.id);
-                      setSelectedId(null);
-                    }}
-                    title="Delete"
-                  >
-                    <Trash2 className="size-4" />
-                  </Button>
-                )}
+    <Page
+      title="Prompts"
+      heading="Prompts"
+      about="Saved instructions with blanks to fill. Type / in any message box to use one."
+      tools={
+        <Button onClick={() => setMaking(true)}>
+          <Plus /> New prompt
+        </Button>
+      }
+    >
+      {!mounted ? null : !prompt ? (
+        <Empty title="No prompts yet" actions={<Button onClick={() => setMaking(true)}>New prompt</Button>}>
+          Save what you type often, with blanks for what changes.
+        </Empty>
+      ) : (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-x-7 gap-y-5 md:grid-cols-[13.5rem_minmax(0,1fr)]">
+          <nav aria-label="Prompts" className="min-w-0">
+            {prompts.length > 8 && (
+              <div className="relative mb-2">
+                <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input value={find} onChange={(e) => setFind(e.target.value)} aria-label="Find a prompt" placeholder="Find a prompt" className="pl-9" />
               </div>
-
-              <textarea
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                rows={6}
-                className="w-full resize-y rounded-xl border border-border bg-code p-3 font-mono text-sm leading-relaxed outline-none focus:border-action/40"
-              />
-
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Input
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="What changed? (version note)"
-                  className="h-9 max-w-xs flex-1"
-                />
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!dirty}
-                  onClick={() => {
-                    saveVersion(selected.id, draft, note);
-                    setNote("");
-                  }}
-                >
-                  <Save className="size-4" /> Save v{latest(selected).v + 1}
-                </Button>
-              </div>
-            </Card>
-
-            {/* Variables + preview */}
-            <Card className="p-5">
-              <div className="mb-3 flex items-center gap-2 text-sm font-medium">
-                <Variable className="size-4 text-accent" /> Variables
-                {detectedVars.length === 0 && (
-                  <span className="text-2xs font-normal text-muted-foreground">
-                    add {"{{name}}"} placeholders in the body
-                  </span>
-                )}
-              </div>
-              {detectedVars.length > 0 && (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {detectedVars.map((v) => (
-                    <div key={v}>
-                      <label className="mb-1 block font-mono text-2xs text-muted-foreground">
-                        {`{{${v}}}`}
-                      </label>
-                      <Input
-                        value={vars[v] ?? ""}
-                        onChange={(e) => setVars((s) => ({ ...s, [v]: e.target.value }))}
-                        placeholder={`value for ${v}`}
-                        className="h-9"
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="mt-4">
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
-                    Preview
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        navigator.clipboard.writeText(rendered);
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1500);
-                      }}
-                    >
-                      {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
-                      Copy
-                    </Button>
-                    <Button asChild variant="ghost" size="sm">
-                      <Link href={`/playground?prompt=${encodeURIComponent(rendered)}`}>
-                        <PlayCircle className="size-3.5" /> Playground
-                      </Link>
-                    </Button>
-                  </div>
-                </div>
-                <pre className="overflow-x-auto whitespace-pre-wrap rounded-xl border border-border bg-surface-2/40 p-3 text-sm leading-relaxed">
-                  {rendered}
-                </pre>
-              </div>
-            </Card>
-
-            <PromptTest rendered={rendered} />
-
-            {/* Version history */}
-            <Card className="p-5">
-              <div className="mb-3 flex items-center gap-2 text-sm font-medium">
-                <History className="size-4 text-action" /> Version history
-              </div>
-              <div className="space-y-1.5">
-                {[...selected.versions].reverse().map((ver) => (
+            )}
+            <ul className="flex gap-0.5 max-md:-mx-4 max-md:overflow-x-auto max-md:px-4 md:flex-col">
+              {list.map((p) => (
+                <li key={p.id} className="shrink-0">
                   <button
-                    key={ver.v}
-                    onClick={() => setDraft(ver.body)}
-                    className="flex w-full items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm transition-colors hover:border-border-strong"
+                    type="button"
+                    aria-current={p.id === prompt.id}
+                    onClick={() => setChosen(p.id)}
+                    className={cn(
+                      "min-h-9 w-full truncate rounded-lg px-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                      p.id === prompt.id ? "bg-surface-2 font-medium" : "text-soft hover:bg-surface-2",
+                    )}
                   >
-                    <Badge variant="default" className="shrink-0">v{ver.v}</Badge>
-                    <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                      {ver.note}
-                    </span>
-                    <span className="shrink-0 font-mono text-2xs text-muted-foreground">
-                      {ver.date}
-                    </span>
+                    {p.title}
                   </button>
-                ))}
-              </div>
-            </Card>
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-dashed border-border p-12 text-center">
-            <Library className="mx-auto mb-3 size-8 text-muted-foreground/50" />
-            <p className="text-sm text-muted-foreground">
-              No prompt selected. Create one to get started.
-            </p>
-          </div>
-        )}
-      </div>
-    </div>
+                </li>
+              ))}
+            </ul>
+            {!list.length && <p className="px-2.5 text-sm text-muted-foreground">None is called that.</p>}
+          </nav>
+          <One key={prompt.id} prompt={prompt} onOpen={setChosen} />
+        </div>
+      )}
+      <NewPrompt open={making} onOpenChange={setMaking} onMade={setChosen} />
+    </Page>
   );
 }
 
-function NewPromptDialog({
-  onCreate,
-}: {
-  onCreate: (p: { id: string; title: string; tags: string[]; body: string }) => void;
-}) {
-  const [title, setTitle] = React.useState("");
-  const [tags, setTags] = React.useState("");
-  const [body, setBody] = React.useState("");
+function One({ prompt, onOpen }: { prompt: Prompt; onOpen: (id: string | null) => void }) {
+  const { saveVersion, updateMeta, remove, duplicate } = usePromptStore.getState();
+  const { startNew, go } = useGo();
+  const now = latest(prompt);
+  const [body, setBody] = React.useState(now.body);
+  const [editing, setEditing] = React.useState(false);
+  const [note, setNote] = React.useState("");
+  const [fills, setFills] = React.useState<Record<string, string>>({});
+  const [leaving, setLeaving] = React.useState(false);
+  const blanks = extractVars(body);
+  const text = render(body, fills);
+
+  const save = () => {
+    saveVersion(prompt.id, body, note.trim());
+    setNote("");
+    setEditing(false);
+    toast(`Saved as version ${now.v + 1}`);
+  };
+  const copy = () =>
+    navigator.clipboard.writeText(text).then(
+      () => toast("Copied"),
+      () => toast("The browser did not allow copying", { tone: "error" }),
+    );
 
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="primary">
-          <Plus className="size-4" /> New prompt
+    <section aria-label={prompt.title} className="min-w-0">
+      <div className="mb-3 flex items-center gap-3">
+        <h2 className="min-w-0 truncate text-lg font-semibold">{prompt.title}</h2>
+        <span className="shrink-0 text-sm text-muted-foreground">Version {now.v}</span>
+        <span className="flex-1" />
+        <IconButton label="Copy with the blanks filled" onClick={() => void copy()}>
+          <Copy />
+        </IconButton>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <IconButton label="More">
+              <MoreHorizontal />
+            </IconButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => go(`/playground?prompt=${encodeURIComponent(text)}`)}>Open in Playground</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onOpen(duplicate(prompt.id))}>Make a copy</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setLeaving(true)}>Delete</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      {blanks.length > 0 && !editing && (
+        <div className="mb-4 grid gap-3 sm:grid-cols-2">
+          {blanks.map((b) => (
+            <label key={b} className="text-sm text-soft">
+              {b}
+              <Input value={fills[b] ?? ""} onChange={(e) => setFills({ ...fills, [b]: e.target.value })} className="mt-1" />
+            </label>
+          ))}
+        </div>
+      )}
+
+      {editing ? (
+        <div className="grid gap-3">
+          <label className="text-sm text-soft">
+            Name
+            <Input value={prompt.title} onChange={(e) => updateMeta(prompt.id, { title: e.target.value })} className="mt-1" />
+          </label>
+          <label className="text-sm text-soft">
+            Wording. {"{{name}}"} makes a blank.
+            <textarea autoFocus value={body} onChange={(e) => setBody(e.target.value)} rows={8} className={cn(FIELD, "mt-1 text-foreground")} />
+          </label>
+          <label className="text-sm text-soft">
+            What changed, if you want to remember it
+            <Input value={note} onChange={(e) => setNote(e.target.value)} className="mt-1" />
+          </label>
+          <div className="flex gap-2">
+            <Button variant="primary" disabled={body === now.body || !body.trim()} onClick={save}>
+              Save as version {now.v + 1}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setBody(now.body);
+                setEditing(false);
+              }}
+            >
+              {body === now.body ? "Done" : "Cancel"}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="whitespace-pre-wrap break-words rounded-xl border border-border bg-surface px-5 py-4 text-body leading-relaxed">{filled(body, fills)}</div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button variant="primary" onClick={() => startNew("chat", undefined, { draft: text })}>
+              Use in Chat
+            </Button>
+            <Button onClick={() => startNew("code", undefined, { draft: text })}>Use in Code</Button>
+            <Button variant="ghost" onClick={() => setEditing(true)}>
+              Edit the wording
+            </Button>
+          </div>
+          {body !== now.body && (
+            <p className="mt-3 text-sm text-muted-foreground">
+              This is an earlier version.{" "}
+              <button type="button" className="text-foreground underline underline-offset-4" onClick={save}>
+                Use it again
+              </button>
+            </p>
+          )}
+          <TryIt text={text} />
+        </>
+      )}
+
+      {prompt.versions.length > 1 && (
+        <section className="mt-9">
+          <h3 className="mb-1.5 text-body font-semibold">Versions</h3>
+          <ul className="border-t border-border">
+            {[...prompt.versions].reverse().map((v) => (
+              <li key={v.v} className="border-b border-border">
+                <button
+                  type="button"
+                  aria-pressed={v.body === body}
+                  onClick={() => setBody(v.body)}
+                  className="-mx-2.5 flex min-h-11 w-[calc(100%+1.25rem)] items-center gap-4 rounded-lg px-2.5 text-left transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                >
+                  <span className={cn("tnum w-20 shrink-0", v.body === body && "font-medium")}>Version {v.v}</span>
+                  <span className="min-w-0 flex-1 truncate text-soft">{v.note}</span>
+                  <span className="shrink-0 text-sm text-muted-foreground">{new Date(v.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <ConfirmDialog
+        open={leaving}
+        onOpenChange={setLeaving}
+        title={`Delete “${prompt.title}”?`}
+        description="All its versions go with it."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => {
+          onOpen(null);
+          remove(prompt.id);
+        }}
+      />
+    </section>
+  );
+}
+
+/** The wording with what is in each blank, or its name while there is nothing in it. */
+function filled(body: string, fills: Record<string, string>): React.ReactNode {
+  return body.split(/(\{\{\s*\w+\s*\}\})/g).map((part, i) => {
+    const name = /^\{\{\s*(\w+)\s*\}\}$/.exec(part)?.[1];
+    if (!name) return part;
+    return (
+      <mark key={i} className={cn("rounded bg-chart-1/20 px-1 py-px text-inherit", !fills[name] && "text-muted-foreground")}>
+        {fills[name] || name}
+      </mark>
+    );
+  });
+}
+
+/** What a model makes of it, before it is used anywhere. */
+function TryIt({ text }: { text: string }) {
+  const env = useRouteEnv();
+  const headers = useUserKeyHeaders();
+  const { startNew } = useGo();
+  const [picked, setPicked] = React.useState("");
+  const [answer, setAnswer] = React.useState<Answer | null>(null);
+  const abort = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => abort.current?.abort(), []);
+  const model = picked || firstPickable(env, [defaultChatModel()]) || defaultChatModel();
+  const live = answer?.status === "running";
+
+  const run = () => {
+    const ctrl = (abort.current = new AbortController());
+    setAnswer(waiting(model));
+    void ask(model, { modelId: model, messages: [{ role: "user", content: text }] }, { headers, signal: ctrl.signal, onChange: (a) => ctrl === abort.current && setAnswer(a) });
+  };
+
+  return (
+    <section className="mt-8 border-t border-border pt-4" aria-label="Try it">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={!model || !text.trim()} onClick={() => (live ? abort.current?.abort() : run())}>
+          {live ? "Stop" : answer ? "Try it again" : "Try it here"}
         </Button>
-      </DialogTrigger>
+        <ModelPicker value={model} onChange={setPicked} quiet disabled={live} />
+      </div>
+      {answer && (
+        <div className="mt-4">
+          <AnswerView answer={answer} onChat={() => startNew("chat", undefined, { draft: text })} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function NewPrompt({ open, onOpenChange, onMade }: { open: boolean; onOpenChange: (v: boolean) => void; onMade: (id: string) => void }) {
+  const add = usePromptStore((s) => s.add);
+  const [title, setTitle] = React.useState("");
+  const [body, setBody] = React.useState("");
+  const make = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !body.trim()) return;
+    const id = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "prompt"}-${Date.now().toString(36)}`;
+    add({ id, title: title.trim(), tags: [], body });
+    onMade(id);
+    onOpenChange(false);
+    setTitle("");
+    setBody("");
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>New prompt</DialogTitle>
+          <DialogDescription>Write {"{{name}}"} where something changes each time.</DialogDescription>
         </DialogHeader>
-        {/* Labels above fields, not placeholder-as-label: a placeholder
-            vanishes on the first keystroke and is a weak accessible name. */}
-        <div className="space-y-3">
-          <div className="space-y-1.5">
-            <label htmlFor="new-prompt-title" className="text-xs font-medium text-muted-foreground">
-              Title
-            </label>
-            <Input
-              id="new-prompt-title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Neutral summary"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor="new-prompt-tags" className="text-xs font-medium text-muted-foreground">
-              Tags <span className="text-faint">(comma-separated, optional)</span>
-            </label>
-            <Input
-              id="new-prompt-tags"
-              value={tags}
-              onChange={(e) => setTags(e.target.value)}
-              placeholder="summary, rag"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor="new-prompt-body" className="text-xs font-medium text-muted-foreground">
-              Prompt
-            </label>
-            <textarea
-              id="new-prompt-body"
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              rows={5}
-              placeholder="Use {{variables}} for fill-ins"
-              className="w-full resize-y rounded-xl border border-border bg-code p-3 font-mono text-sm outline-none placeholder:text-faint focus:border-action/40 focus-visible:ring-2 focus-visible:ring-ring/50"
-            />
-          </div>
-        </div>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button
-              variant="primary"
-              disabled={!title.trim() || !body.trim()}
-              onClick={() =>
-                onCreate({
-                  id: `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24)}-${Date.now()}`,
-                  title: title.trim(),
-                  tags: tags.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean),
-                  body,
-                })
-              }
-            >
-              Create
-            </Button>
-          </DialogClose>
-        </DialogFooter>
+        <form onSubmit={make} className="grid gap-4">
+          <label className="text-sm text-soft">
+            Name
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Weekly summary" className="mt-1" />
+          </label>
+          <label className="text-sm text-soft">
+            Wording
+            <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={6} placeholder={"Sum up {{text}} in three sentences."} className={cn(FIELD, "mt-1 text-foreground")} />
+          </label>
+          <Button type="submit" variant="primary" className="justify-self-end" disabled={!title.trim() || !body.trim()}>
+            Save
+          </Button>
+        </form>
       </DialogContent>
     </Dialog>
   );

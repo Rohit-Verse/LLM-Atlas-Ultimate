@@ -1,7 +1,7 @@
 /**
  * What is at work anywhere in Atlas, for the menu that is on every page.
  *
- * Chat, Code and Compare each tell this file what they are doing; the menu
+ * Chat, Code, Compare and the pages that run something each tell this file what they are doing; the menu
  * reads only this. It imports nothing: reading their stores instead would put
  * the chat engine, the code engine and the model catalog into the script of
  * every page.
@@ -27,8 +27,8 @@ export interface Notice {
   tone?: "success" | "error";
 }
 
-export type ActivitySource = "chat" | "code" | "compare";
-const ORDER: ActivitySource[] = ["chat", "code", "compare"];
+export type ActivitySource = "chat" | "code" | "compare" | "flow" | "bench" | "playground";
+const ORDER: ActivitySource[] = ["chat", "code", "compare", "flow", "bench", "playground"];
 
 interface State {
   by: Partial<Record<ActivitySource, Activity[]>>;

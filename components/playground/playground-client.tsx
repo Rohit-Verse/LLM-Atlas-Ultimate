@@ -1,1167 +1,359 @@
 "use client";
 
-import { isAccessCode } from "@/lib/billing/access-notice";
+import * as React from "react";
+import { ChevronRight, Plus, X } from "lucide-react";
+import { ModelHealNotice } from "@/components/catalog/heal-notice";
+import { ModelMultiPicker, SelectedModelChip } from "@/components/catalog/model-picker";
+import { isFree } from "@/components/compare/answer-card";
+import { AppLink } from "@/components/nav/app-link";
+import { Page } from "@/components/page/page";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { Input } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import { useGo } from "@/components/workbench/use-go";
 import { useSurfaceContext } from "@/lib/agent/surface-context";
 import { playgroundSurface } from "@/lib/agent/surface-summaries";
-import * as React from "react";
-import { defaultPlaygroundModels } from "@/lib/catalog/defaults";
-import {
-  Play,
-  Square,
-  Plus,
-  X,
-  Sparkles,
-  Check,
-  AlertCircle,
-  Coins,
-  BookmarkPlus,
-  Thermometer,
-  Settings2,
-  ChevronRight,
-  Wrench,
-  Braces,
-  History,
-  Code2,
-  Copy,
-  MessageSquare,
-  User,
-  Bot,
-  Trash2,
-  Layers,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Slider } from "@/components/ui/slider";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { Markdown } from "@/components/markdown";
-import { ReasoningBlock } from "@/components/reasoning-block";
-import { ToolCall } from "@/components/tool-call";
-import { ProviderBanner } from "@/components/provider-banner";
-import {
-  Popover,
-  PopoverTrigger,
-  PopoverContent,
-} from "@/components/ui/popover";
-import { ModelMultiPicker, SelectedModelChip } from "@/components/catalog/model-picker";
-import { ModelHealNotice } from "@/components/catalog/heal-notice";
-import { useHealedModels } from "@/lib/hooks/use-healed-models";
-import { ExportDialog } from "@/components/playground/export-dialog";
-import { HistoryDialog } from "@/components/playground/history-dialog";
 import { getModelById } from "@/lib/catalog";
-import { useProviders } from "@/lib/hooks/use-providers";
-import { useKeysStore } from "@/lib/store/keys-store";
+import { defaultPlaygroundModels } from "@/lib/catalog/defaults";
+import { textFile } from "@/lib/chat/carry";
+import { formatUsd } from "@/lib/chat/cost";
+import { useMounted } from "@/lib/hooks/use-media-query";
+import { useHealedModels } from "@/lib/hooks/use-healed-models";
+import { useRouteEnv } from "@/lib/hooks/use-route-env";
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
+import type { Answer } from "@/lib/playground/ask";
+import { useTries, type Try } from "@/lib/playground/runner";
+import { DEFAULT_PARAMS, EXAMPLE_TOOLS, parseTools, uuid, type PlaygroundParams } from "@/lib/playground/types";
 import { usePlaygroundStore } from "@/lib/store/playground-store";
-import { usePromptStore, extractVars } from "@/lib/store/prompt-store";
-import {
-  parseTools,
-  uuid,
-  EXAMPLE_TOOLS,
-  type RunToolCall,
-  type RunMetrics,
-} from "@/lib/playground/types";
-import { buildRequestBody } from "@/lib/playground/export-code";
-import { messageCostUsd, formatUsd } from "@/lib/chat/cost";
-import { postSSE, SSEHttpError } from "@/lib/sse-client";
-import { cn, formatUSD, timeAgo } from "@/lib/utils";
+import { extractVars, render } from "@/lib/store/prompt-store";
+import { cn } from "@/lib/utils";
+import { AnswerView } from "./answer-view";
+import { ExportDialog } from "./export-dialog";
+import { HistoryDialog } from "./history-dialog";
+import { SavePrompt, Setups } from "./saved";
 
-type Status = "idle" | "streaming" | "done" | "error";
+export const FIELD = "w-full resize-y rounded-xl border border-border-strong bg-surface px-3.5 py-2.5 text-body placeholder:text-faint focus-visible:border-action focus-visible:outline-none";
 
-interface RunCol {
-  status: Status;
-  text: string;
-  reasoning: string;
-  toolCalls: RunToolCall[];
-  provider?: string;
-  error?: string;
-  ttftMs?: number;
-  ms?: number;
-  promptTokens?: number;
-  completionTokens?: number;
-  finishReason?: string;
-}
-
-const emptyCol = (): RunCol => ({
-  status: "streaming",
-  text: "",
-  reasoning: "",
-  toolCalls: [],
-});
-
+/** Instructions and settings on one side, what real models make of them on the other. */
 export function PlaygroundClient({ initialPrompt }: { initialPrompt?: string }) {
-  const providers = useProviders();
-  const keyHeaders = useUserKeyHeaders();
-  const setKeyModalOpen = useKeysStore((s) => s.setKeyModalOpen);
-
-  const {
-    config,
-    presets,
-    runs,
-    init,
-    setConfig,
-    setParams,
-    resetParams,
-    addTurn,
-    updateTurn,
-    removeTurn,
-    setVariable,
-    toggleModel,
-    saveAsPreset,
-    applyPreset,
-    deletePreset,
-    recordRun,
-  } = usePlaygroundStore();
-
-  const addPrompt = usePromptStore((s) => s.add);
-
-  const [cols, setCols] = React.useState<Record<string, RunCol>>({});
-  const [running, setRunning] = React.useState(false);
-  const [runError, setRunError] = React.useState<string | null>(null);
-  const [exportOpen, setExportOpen] = React.useState(false);
-  const [historyOpen, setHistoryOpen] = React.useState(false);
-  const abortRef = React.useRef<AbortController | null>(null);
-
-  useSurfaceContext(
-    playgroundSurface({
-      modelIds: config.models,
-      promptChars: config.turns.reduce((n, t) => n + t.content.length, 0),
-      running,
-    }),
-  );
-
-  React.useEffect(() => {
-    init();
-  }, [init]);
-
-  // /prompt hands a rendered prompt via ?prompt= — seed a fresh conversation.
-  const seeded = React.useRef(false);
-  React.useEffect(() => {
-    if (initialPrompt && !seeded.current) {
-      seeded.current = true;
-      setConfig({
-        turns: [{ id: uuid(), role: "user", content: initialPrompt }],
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialPrompt]);
-
-  // A persisted config can name models the daily sync retired. `migrate` cannot
-  // fix this — the catalog is not loaded at rehydration time — so the repair
-  // happens here, once the snapshot is installed.
-  const setModels = React.useCallback(
-    (models: string[]) => setConfig({ models }),
-    [setConfig],
-  );
-  const heal = useHealedModels(config.models, setModels, {
-    fallback: defaultPlaygroundModels,
-  });
-
+  const { config, init, setConfig, setParams, resetParams, addTurn, updateTurn, removeTurn, setVariable, toggleModel } = usePlaygroundStore();
+  const { tries, running, start, stop, clear } = useTries();
+  const headers = useUserKeyHeaders();
+  const env = useRouteEnv();
+  const { startNew } = useGo();
+  const [code, setCode] = React.useState(false);
+  const [earlier, setEarlier] = React.useState(false);
   const { system, turns, params, models, toolsJson, variables } = config;
 
-  const vars = React.useMemo(
-    () => extractVars([system, ...turns.map((t) => t.content)].join("\n")),
-    [system, turns],
-  );
+  // What was typed last time is in this browser only, so the server cannot draw it.
+  const mounted = useMounted();
 
-  const toolsParsed = React.useMemo(() => parseTools(toolsJson), [toolsJson]);
-  const toolsError = toolsParsed && "error" in toolsParsed ? toolsParsed.error : null;
+  React.useEffect(() => {
+    void init();
+    if (!usePlaygroundStore.getState().config.models.length) setConfig({ models: defaultPlaygroundModels() });
+  }, [init, setConfig]);
+  const seeded = React.useRef(false);
+  React.useEffect(() => {
+    if (!initialPrompt || seeded.current) return;
+    seeded.current = true;
+    setConfig({ turns: [{ id: uuid(), role: "user", content: initialPrompt }] });
+  }, [initialPrompt, setConfig]);
 
-  const costPreview = React.useMemo(() => {
-    const chars =
-      system.length + turns.reduce((n, t) => n + t.content.length, 0);
-    const inTok = Math.ceil(chars / 4) + 16;
-    return models.reduce((sum, id) => {
-      const m = getModelById(id);
-      if (!m) return sum;
-      return (
-        sum +
-        (inTok / 1e6) * m.pricing.inputPerM +
-        (params.maxTokens / 1e6) * m.pricing.outputPerM
-      );
-    }, 0);
-  }, [models, system, turns, params.maxTokens]);
+  // The setup is kept between visits, and a model in it can be gone by now.
+  const setModels = React.useCallback((m: string[]) => setConfig({ models: m }), [setConfig]);
+  const heal = useHealedModels(models, setModels, { fallback: defaultPlaygroundModels });
+  useSurfaceContext(playgroundSurface({ modelIds: models, promptChars: turns.reduce((n, t) => n + t.content.length, 0), running }));
 
-  const canRun =
-    turns.some((t) => t.content.trim()) && models.length > 0 && !toolsError;
+  const blanks = React.useMemo(() => extractVars([system, ...turns.map((t) => t.content)].join("\n")), [system, turns]);
+  const tools = React.useMemo(() => parseTools(toolsJson), [toolsJson]);
+  const toolsError = tools && "error" in tools ? tools.error : null;
+  const canRun = turns.some((t) => t.content.trim()) && models.length > 0 && !toolsError;
+  const run = () => canRun && !running && void start(config, headers);
 
-  async function run() {
-    if (!canRun || running) return;
-    setRunning(true);
-    setRunError(null);
-    setCols(Object.fromEntries(models.map((id) => [id, emptyCol()])));
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    const snapshot = JSON.parse(JSON.stringify(config));
+  const tokens = Math.ceil((system.length + turns.reduce((n, t) => n + t.content.length, 0)) / 4) + 16;
+  const most = env
+    ? models.reduce((sum, id) => {
+        const m = getModelById(id);
+        return m && !isFree(id, env) ? sum + (tokens * m.pricing.inputPerM + params.maxTokens * m.pricing.outputPerM) / 1e6 : sum;
+      }, 0)
+    : 0;
 
-    await Promise.all(
-      models.map(async (id) => {
-        const body = buildRequestBody(config, id);
-        const t0 = performance.now();
-        let ttft: number | undefined;
-        let acc = "";
-        let reasoning = "";
-        const tools: RunToolCall[] = [];
-        let promptTokens: number | undefined;
-        let completionTokens: number | undefined;
-        let finishReason: string | undefined;
-        let errorMsg: string | undefined;
-
-        // Coalesce token updates (~20fps) so parallel streams stay smooth.
-        let timer: ReturnType<typeof setTimeout> | null = null;
-        const flush = () => {
-          timer = null;
-          setCols((c) => ({ ...c, [id]: { ...c[id], text: acc, reasoning } }));
-        };
-        const schedule = () => {
-          if (timer == null) timer = setTimeout(flush, 48);
-        };
-        const clearFlush = () => {
-          if (timer != null) {
-            clearTimeout(timer);
-            timer = null;
-          }
-        };
-
-        try {
-          for await (const ev of postSSE<any>(
-            "/api/v1/router/chat",
-            body,
-            ctrl.signal,
-            keyHeaders,
-          )) {
-            if (ev.type === "meta") {
-              setCols((c) => ({ ...c, [id]: { ...c[id], provider: ev.provider } }));
-            } else if (ev.type === "delta") {
-              if (ttft == null) ttft = performance.now() - t0;
-              acc += ev.text;
-              schedule();
-            } else if (ev.type === "reasoning") {
-              if (ttft == null) ttft = performance.now() - t0;
-              reasoning += ev.text;
-              schedule();
-            } else if (ev.type === "tool_call") {
-              tools.push({ id: ev.id, name: ev.name, arguments: ev.arguments });
-              setCols((c) => ({ ...c, [id]: { ...c[id], toolCalls: [...tools] } }));
-            } else if (ev.type === "usage") {
-              promptTokens = ev.promptTokens;
-              completionTokens = ev.completionTokens;
-            } else if (ev.type === "done") {
-              finishReason = ev.finishReason;
-            } else if (ev.type === "error") {
-              errorMsg = ev.message;
-              if (ev.code === "key_required") setKeyModalOpen(true);
-            }
-          }
-        } catch (e) {
-          if ((e as Error).name === "AbortError") {
-            // keep partial output
-          } else if (e instanceof SSEHttpError) {
-            if (e.code === "key_required" || (e.status === 402 && !isAccessCode(e.code))) setKeyModalOpen(true);
-            errorMsg = e.message;
-          } else {
-            errorMsg = (e as Error).message;
-          }
-        }
-
-        clearFlush();
-        const ms = Math.round(performance.now() - t0);
-        const genMs = ttft != null ? ms - ttft : ms;
-        const tps =
-          completionTokens != null && genMs > 50
-            ? completionTokens / (genMs / 1000)
-            : undefined;
-        const metrics: RunMetrics = {
-          ttftMs: ttft != null ? Math.round(ttft) : undefined,
-          totalMs: ms,
-          promptTokens,
-          completionTokens,
-          tps,
-          costUsd: messageCostUsd(id, promptTokens, completionTokens) || undefined,
-          finishReason,
-          provider: undefined,
-        };
-
-        setCols((c) => ({
-          ...c,
-          [id]: {
-            ...c[id],
-            status: errorMsg && !acc ? "error" : "done",
-            text: acc,
-            reasoning,
-            toolCalls: tools,
-            error: errorMsg,
-            ttftMs: metrics.ttftMs,
-            ms,
-            promptTokens,
-            completionTokens,
-            finishReason,
-          },
-        }));
-
-        if (!ctrl.signal.aborted) {
-          recordRun({
-            id: uuid(),
-            modelId: id,
-            output: acc,
-            reasoning: reasoning || undefined,
-            toolCalls: tools.length ? tools : undefined,
-            error: errorMsg,
-            metrics,
-            config: snapshot,
-            starred: false,
-            createdAt: Date.now(),
-          });
-        }
-      }),
-    );
-    setRunning(false);
-    abortRef.current = null;
-  }
-
-  function stop() {
-    abortRef.current?.abort();
-    setRunning(false);
-  }
-
-  const hasRuns = Object.keys(cols).length > 0;
-  const gridCols =
-    models.length <= 1
-      ? "grid-cols-1"
-      : models.length === 2
-        ? "md:grid-cols-2"
-        : "md:grid-cols-2 xl:grid-cols-3";
+  const toChat = (t: Try, a: Answer) => {
+    const said = (s: string) => render(s, t.config.variables);
+    const text = [t.config.system && `## Instructions\n\n${said(t.config.system)}`, ...t.config.turns.map((x) => `## ${x.role === "user" ? "Message" : "Answer"}\n\n${said(x.content)}`), `## Answer of ${getModelById(a.modelId)?.name ?? a.modelId}\n\n${a.text}`].filter(Boolean).join("\n\n");
+    startNew("chat", undefined, { files: [textFile("Playground", text)] });
+  };
 
   return (
-    <div className="mx-auto max-w-[1500px] px-4 py-8 sm:px-6 lg:py-10">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
-            Playground
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Multi-turn, multi-model experimentation with real metrics.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <PresetsMenu
-            presets={presets}
-            onApply={applyPreset}
-            onSave={saveAsPreset}
-            onDelete={deletePreset}
-          />
-          <Button variant="secondary" size="sm" onClick={() => setHistoryOpen(true)}>
-            <History className="size-4" /> History
-            {runs.length > 0 && (
-              <span className="rounded-full bg-surface-3 px-1.5 text-2xs tabular-nums">
-                {runs.length}
-              </span>
-            )}
+    <Page
+      title="Playground"
+      heading="Playground"
+      about="Try instructions and settings against real models, then take the code."
+      bar={
+        <>
+          <Setups />
+          <Button size="sm" variant="ghost" onClick={() => setEarlier(true)}>
+            Earlier
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setExportOpen(true)}
-            disabled={models.length === 0}
+        </>
+      }
+    >
+      {mounted && (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-x-6 gap-y-8 md:grid-cols-[repeat(2,minmax(0,1fr))]">
+          <div
+            className="grid min-w-0 content-start gap-5"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                run();
+              }
+            }}
           >
-            <Code2 className="size-4" /> Code
-          </Button>
-        </div>
-      </div>
-
-      {!providers.loading && !providers.any && (
-        <div className="mb-5">
-          <ProviderBanner />
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
-        {/* Config */}
-        <aside className="space-y-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto lg:self-start lg:pb-8 lg:pr-1">
-          {/* Conversation */}
-          <div className="space-y-3 rounded-2xl border border-border bg-surface/50 p-4">
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <MessageSquare className="size-4 text-action" /> Conversation
-            </div>
-            <div>
-              <Label className="mb-1.5 block text-xs text-muted-foreground">
-                System
-              </Label>
-              <textarea
-                value={system}
-                onChange={(e) => setConfig({ system: e.target.value })}
-                rows={2}
-                className="w-full resize-none rounded-xl border border-border bg-surface-2/50 p-2.5 text-sm outline-none focus:border-action/40"
-              />
-            </div>
+            <label className="block font-medium">
+              Instructions
+              <textarea value={system} onChange={(e) => setConfig({ system: e.target.value })} rows={3} className={cn(FIELD, "mt-1.5 font-normal")} />
+            </label>
             {turns.map((t, i) => (
-              <div key={t.id} className="group/turn">
-                <div className="mb-1.5 flex items-center justify-between">
-                  <button
-                    onClick={() =>
-                      updateTurn(t.id, {
-                        role: t.role === "user" ? "assistant" : "user",
-                      })
-                    }
-                    disabled={running}
-                    title="Toggle role"
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs font-medium",
-                      t.role === "user"
-                        ? "bg-surface-3 text-foreground"
-                        : "bg-action/15 text-action",
-                    )}
-                  >
-                    {t.role === "user" ? (
-                      <User className="size-3" />
-                    ) : (
-                      <Bot className="size-3" />
-                    )}
-                    {t.role}
-                  </button>
-                  {turns.length > 1 && (
-                    <button
-                      onClick={() => removeTurn(t.id)}
-                      disabled={running}
-                      className="opacity-0 transition-opacity group-hover/turn:opacity-100"
-                      title="Remove turn"
-                    >
-                      <X className="size-3.5 text-muted-foreground hover:text-danger" />
-                    </button>
+              <div key={t.id}>
+                <div className="flex min-h-8 items-center gap-2">
+                  {turns.length === 1 ? (
+                    <label htmlFor={t.id} className="font-medium">
+                      Message
+                    </label>
+                  ) : (
+                    <>
+                      <Segmented
+                        label={`Who says part ${i + 1}`}
+                        value={t.role}
+                        onChange={(role) => updateTurn(t.id, { role })}
+                        options={[
+                          { value: "user", label: "Message" },
+                          { value: "assistant", label: "Its answer" },
+                        ]}
+                      />
+                      <IconButton label={`Remove part ${i + 1}`} className="ml-auto" onClick={() => removeTurn(t.id)}>
+                        <X />
+                      </IconButton>
+                    </>
                   )}
                 </div>
-                <textarea
-                  value={t.content}
-                  onChange={(e) => updateTurn(t.id, { content: e.target.value })}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) run();
-                  }}
-                  rows={i === turns.length - 1 ? 4 : 2}
-                  placeholder={
-                    t.role === "user" ? "User message…" : "Assistant message…"
-                  }
-                  className="w-full resize-none rounded-xl border border-border bg-surface-2/50 p-2.5 text-sm outline-none focus:border-action/40"
-                />
+                <textarea id={t.id} aria-label={turns.length > 1 ? `Part ${i + 1}` : undefined} value={t.content} onChange={(e) => updateTurn(t.id, { content: e.target.value })} rows={i === turns.length - 1 ? 4 : 2} className={cn(FIELD, "mt-1.5")} />
               </div>
             ))}
-            <button
-              onClick={addTurn}
-              disabled={running}
-              className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-            >
-              <Plus className="size-3.5" /> Add turn
-            </button>
-          </div>
+            <div className="-mt-2 flex flex-wrap gap-1">
+              <Button size="sm" variant="ghost" onClick={addTurn}>
+                <Plus /> {turns[turns.length - 1]?.role === "user" ? "Add its answer" : "Add a message"}
+              </Button>
+              <SavePrompt body={turns.find((t) => t.role === "user")?.content ?? ""} />
+            </div>
 
-          {/* Variables */}
-          {vars.length > 0 && (
-            <div className="space-y-3 rounded-2xl border border-border bg-surface/50 p-4">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                <Braces className="size-4 text-accent" /> Variables
+            {blanks.length > 0 && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {blanks.map((b) => (
+                  <label key={b} className="text-sm text-soft">
+                    {b}
+                    <Input value={variables[b] ?? ""} onChange={(e) => setVariable(b, e.target.value)} className="mt-1" />
+                  </label>
+                ))}
               </div>
-              {vars.map((v) => (
-                <div key={v}>
-                  <Label className="mb-1 block font-mono text-xs text-muted-foreground">
-                    {"{{" + v + "}}"}
-                  </Label>
-                  <input
-                    value={variables[v] ?? ""}
-                    onChange={(e) => setVariable(v, e.target.value)}
-                    placeholder={`Value for ${v}`}
-                    className="h-9 w-full rounded-lg border border-border bg-surface-2/50 px-2.5 text-sm outline-none focus:border-action/40"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Parameters */}
-          <ParamsPanel
-            params={params}
-            onChange={setParams}
-            onReset={resetParams}
-          />
-
-          {/* Tools */}
-          <ToolsPanel
-            toolsJson={toolsJson}
-            error={toolsError}
-            onChange={(v) => setConfig({ toolsJson: v })}
-          />
-
-          {/* Models */}
-          <div className="rounded-2xl border border-border bg-surface/50 p-4">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="inline-flex items-center gap-2 text-sm font-medium">
-                <Layers className="size-4 text-action" /> Models
-              </span>
-              <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
-                <Coins className="size-3 text-amber" />
-                {formatUSD(costPreview, { precise: true })}/run
-              </span>
-            </div>
-            <ModelHealNotice
-              notice={heal.notice}
-              onDismiss={heal.dismiss}
-              className="mb-2"
-            />
-            <div className="flex flex-wrap gap-1.5">
-              {models.map((id) => (
-                <SelectedModelChip
-                  key={id}
-                  modelId={id}
-                  onRemove={toggleModel}
-                  disabled={running}
-                />
-              ))}
-              <ModelMultiPicker
-                selected={models}
-                onToggle={toggleModel}
-                disabled={running}
-              />
-            </div>
-          </div>
-
-          <div className="flex gap-2">
-            {running ? (
-              <Button variant="danger" className="flex-1" onClick={stop}>
-                <Square className="size-4" /> Stop
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                className="flex-1"
-                onClick={run}
-                disabled={!canRun}
-              >
-                <Play className="size-4" /> Run
-              </Button>
             )}
-            <SaveToLibrary
-              onSave={(title) => {
-                const body = turns.find((t) => t.role === "user")?.content ?? "";
-                addPrompt({
-                  id: `pg-${Date.now().toString(36)}`,
-                  title,
-                  tags: ["playground"],
-                  body,
-                });
-              }}
-            />
-          </div>
-        </aside>
 
-        {/* Runs */}
-        <div className="min-w-0">
-          {runError && (
-            <div className="mb-4 flex items-center gap-2 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
-              <AlertCircle className="size-4" /> {runError}
+            <div className="grid gap-5 sm:grid-cols-2">
+              <Setting label="Temperature" value={params.temperature} shown={params.temperature.toFixed(2)} min={0} max={2} step={0.05} onChange={(temperature) => setParams({ temperature })} />
+              <Setting label="Longest answer" value={params.maxTokens} shown={`${params.maxTokens.toLocaleString("en-US")} tokens`} min={64} max={8192} step={64} onChange={(maxTokens) => setParams({ maxTokens })} />
             </div>
-          )}
-          {hasRuns ? (
-            <div className={cn("grid gap-4", gridCols)}>
-              {models.map((id) => {
-                const col = cols[id];
-                const m = getModelById(id);
-                if (!col || !m) return null;
-                return <RunColumn key={id} model={m} col={col} />;
-              })}
+            <MoreSettings params={params} set={setParams} reset={resetParams} toolsJson={toolsJson} toolsError={toolsError} setTools={(v) => setConfig({ toolsJson: v })} />
+
+            <div>
+              <ModelHealNotice notice={heal.notice} onDismiss={heal.dismiss} className="mb-2" />
+              <div className="flex flex-wrap items-center gap-2">
+                {models.map((id) => (
+                  <SelectedModelChip key={id} modelId={id} onRemove={toggleModel} />
+                ))}
+                <ModelMultiPicker selected={models} onToggle={toggleModel} />
+              </div>
             </div>
-          ) : (
-            <div className="rounded-2xl border border-dashed border-border p-12 text-center">
-              <Sparkles className="mx-auto mb-3 size-8 text-muted-foreground/50" />
-              <p className="text-sm text-muted-foreground">
-                Compose a conversation, tune every parameter, then run it across
-                models side by side. ⌘/Ctrl+Enter runs from any editor.
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <ExportDialog open={exportOpen} onOpenChange={setExportOpen} config={config} />
-      <HistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />
-    </div>
-  );
-}
-
-// ── Run column ────────────────────────────────────────────────────────────────
-
-function RunColumn({
-  model,
-  col,
-}: {
-  model: NonNullable<ReturnType<typeof getModelById>>;
-  col: RunCol;
-}) {
-  const [copied, setCopied] = React.useState(false);
-  const streaming = col.status === "streaming";
-  const cost = messageCostUsd(model.id, col.promptTokens, col.completionTokens);
-
-  return (
-    <div className="flex min-h-[240px] flex-col rounded-2xl border border-border bg-surface/50">
-      <div className="flex items-center justify-between gap-2 border-b border-border p-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-medium">{model.name}</span>
-          {col.provider && (
-            <Badge variant="outline" className="text-2xs">
-              {col.provider}
-            </Badge>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {col.status === "done" && col.text && (
-            <button
-              onClick={() => {
-                navigator.clipboard.writeText(col.text);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              }}
-              title="Copy output"
-              className="text-muted-foreground hover:text-foreground"
-            >
-              {copied ? (
-                <Check className="size-3.5 text-success" />
+            <div className="flex flex-wrap items-center gap-2">
+              {running ? (
+                <Button onClick={stop}>Stop</Button>
               ) : (
-                <Copy className="size-3.5" />
+                <Button variant="primary" onClick={run} disabled={!canRun}>
+                  Run
+                </Button>
               )}
-            </button>
-          )}
-          <StatusPill status={col.status} ms={col.ms} />
-        </div>
-      </div>
+              <Button variant="ghost" onClick={() => setCode(true)} disabled={!models.length}>
+                Get the code
+              </Button>
+              {most > 0 && <span className="tnum text-sm text-muted-foreground">{formatUsd(most)} at most</span>}
+            </div>
+          </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 text-sm">
-        {(col.reasoning || (streaming && !col.text && !col.error)) && (
-          <ReasoningBlock
-            text={col.reasoning}
-            streaming={streaming && !col.text}
-          />
-        )}
-        {col.toolCalls.map((t) => (
-          <ToolCall key={t.id} call={t} />
-        ))}
-        {col.status === "error" && !col.text ? (
-          <span className="flex items-start gap-2 text-danger">
-            <AlertCircle className="mt-0.5 size-4 shrink-0" />
-            {col.error}
-          </span>
-        ) : col.text ? (
-          <Markdown streaming={streaming}>{col.text}</Markdown>
-        ) : !col.reasoning && !col.toolCalls.length && streaming ? (
-          <Dots />
-        ) : null}
-        {streaming && col.text && (
-          <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-caret-blink bg-action align-text-bottom" />
-        )}
-      </div>
-
-      {col.status === "done" && (
-        <div className="flex flex-wrap gap-x-3 gap-y-0.5 border-t border-border px-3 py-1.5 text-2xs text-muted-foreground">
-          {col.ttftMs != null && <span>TTFT {(col.ttftMs / 1000).toFixed(2)}s</span>}
-          {col.ms != null && <span>{(col.ms / 1000).toFixed(1)}s</span>}
-          {col.completionTokens != null && col.ttftMs != null && col.ms != null && col.ms - col.ttftMs > 50 && (
-            <span>{(col.completionTokens / ((col.ms - col.ttftMs) / 1000)).toFixed(0)} tok/s</span>
-          )}
-          {col.completionTokens != null ? (
-            <span>
-              {col.promptTokens ?? "?"} in · {col.completionTokens} out
-            </span>
-          ) : (
-            <span>~{Math.ceil(col.text.length / 4)} tokens</span>
-          )}
-          {cost > 0 && <span>{formatUsd(cost)}</span>}
-          {col.finishReason && col.finishReason !== "stop" && (
-            <span className="text-amber">finish: {col.finishReason}</span>
-          )}
-          {col.error && col.text && (
-            <span className="text-danger">interrupted: {col.error}</span>
-          )}
+          <div className="min-w-0 md:border-l md:border-border md:pl-6" aria-label="Answers" role="region">
+            {!tries.length ? (
+              <p className="text-body text-muted-foreground">Answers show here. Run it twice with different settings to compare.</p>
+            ) : (
+              <>
+                {tries.map((t, i) => (
+                  <article key={t.id} className={cn(i > 0 && "mt-6 border-t border-border pt-5")}>
+                    <h2 className="mb-3 text-sm text-muted-foreground">{settingsOf(t)}</h2>
+                    <div className="grid gap-6">
+                      {t.answers.map((a) => (
+                        <div key={a.modelId} className="min-w-0">
+                          <h3 className="mb-1.5 text-body font-semibold">
+                            <AppLink href={`/models/${encodeURIComponent(a.modelId)}`} className="hover:underline">
+                              {getModelById(a.modelId)?.name ?? a.modelId}
+                            </AppLink>
+                          </h3>
+                          <AnswerView answer={a} onChat={() => toChat(t, a)} />
+                        </div>
+                      ))}
+                    </div>
+                  </article>
+                ))}
+                {!running && (
+                  <Button size="sm" variant="ghost" className="-ml-3 mt-5" onClick={clear}>
+                    Clear the answers
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       )}
+      <ExportDialog open={code} onOpenChange={setCode} config={config} />
+      <HistoryDialog open={earlier} onOpenChange={setEarlier} />
+    </Page>
+  );
+}
+
+/** What was set for this try, as far as it differs from what one starts with. */
+function settingsOf({ config: { params: p, toolsJson } }: Try): string {
+  const d = DEFAULT_PARAMS;
+  return [
+    `Temperature ${p.temperature.toFixed(2)}`,
+    p.maxTokens !== d.maxTokens && `at most ${p.maxTokens.toLocaleString("en-US")} tokens`,
+    p.topP !== d.topP && `top-p ${p.topP.toFixed(2)}`,
+    p.topK !== d.topK && `top-k ${p.topK}`,
+    p.reasoningEffort !== "off" && `${p.reasoningEffort} effort`,
+    p.seed && `seed ${p.seed}`,
+    p.jsonMode && "JSON only",
+    toolsJson.trim() && "with tools",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function Setting({ label, value, shown, min, max, step, onChange }: { label: string; value: number; shown: string; min: number; max: number; step: number; onChange: (n: number) => void }) {
+  return (
+    <div>
+      <div className="mb-2.5 flex items-baseline justify-between gap-2 text-sm">
+        <span className="text-soft">{label}</span>
+        <span className="tnum font-medium">{shown}</span>
+      </div>
+      <Slider value={[value]} min={min} max={max} step={step} onValueChange={([v]) => onChange(v)} aria-label={label} aria-valuetext={shown} />
     </div>
   );
 }
 
-// ── Parameters panel ──────────────────────────────────────────────────────────
-
-function ParamsPanel({
-  params,
-  onChange,
-  onReset,
+function MoreSettings({
+  params: p,
+  set,
+  reset,
+  toolsJson,
+  toolsError,
+  setTools,
 }: {
-  params: import("@/lib/playground/types").PlaygroundParams;
-  onChange: (p: Partial<import("@/lib/playground/types").PlaygroundParams>) => void;
-  onReset: () => void;
+  params: PlaygroundParams;
+  set: (p: Partial<PlaygroundParams>) => void;
+  reset: () => void;
+  toolsJson: string;
+  toolsError: string | null;
+  setTools: (json: string) => void;
 }) {
-  const [advanced, setAdvanced] = React.useState(false);
-  const [stopDraft, setStopDraft] = React.useState("");
-
-  function addStop() {
-    const v = stopDraft.trim();
-    if (!v || params.stop.includes(v) || params.stop.length >= 4) return;
-    onChange({ stop: [...params.stop, v] });
-    setStopDraft("");
-  }
-
+  // As typed: a line that is empty for a moment is no stop word yet.
+  const [stops, setStops] = React.useState(() => p.stop.join("\n"));
   return (
-    <div className="space-y-4 rounded-2xl border border-border bg-surface/50 p-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <Settings2 className="size-4 text-action" /> Parameters
+    <details className="group">
+      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-1 text-sm font-medium [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
+        More settings
+      </summary>
+      <div className="grid gap-5 pb-2 pt-3">
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Setting label="Top-p" value={p.topP} shown={p.topP.toFixed(2)} min={0} max={1} step={0.05} onChange={(topP) => set({ topP })} />
+          <Setting label="Top-k" value={p.topK} shown={p.topK ? String(p.topK) : "Off"} min={0} max={100} step={1} onChange={(topK) => set({ topK })} />
+          <Setting label="Against repeating words" value={p.frequencyPenalty} shown={p.frequencyPenalty.toFixed(1)} min={-2} max={2} step={0.1} onChange={(frequencyPenalty) => set({ frequencyPenalty })} />
+          <Setting label="Towards new subjects" value={p.presencePenalty} shown={p.presencePenalty.toFixed(1)} min={-2} max={2} step={0.1} onChange={(presencePenalty) => set({ presencePenalty })} />
         </div>
-        <button
-          onClick={onReset}
-          className="text-2xs text-muted-foreground hover:text-foreground"
-        >
-          Reset
-        </button>
-      </div>
-      <ParamSlider
-        icon={Thermometer}
-        label="Temperature"
-        value={params.temperature}
-        display={params.temperature.toFixed(2)}
-        min={0}
-        max={2}
-        step={0.05}
-        onChange={(v) => onChange({ temperature: v })}
-      />
-      <ParamSlider
-        label="Top-p"
-        value={params.topP}
-        display={params.topP.toFixed(2)}
-        min={0}
-        max={1}
-        step={0.05}
-        onChange={(v) => onChange({ topP: v })}
-      />
-      <ParamSlider
-        label="Max tokens"
-        value={params.maxTokens}
-        display={String(params.maxTokens)}
-        min={64}
-        max={8192}
-        step={64}
-        onChange={(v) => onChange({ maxTokens: Math.round(v) })}
-      />
-
-      <button
-        onClick={() => setAdvanced((v) => !v)}
-        className="flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-      >
-        <ChevronRight
-          className={cn("size-3.5 transition-transform", advanced && "rotate-90")}
-        />
-        Advanced
-      </button>
-
-      {advanced && (
-        <div className="space-y-4 border-t border-border pt-3">
-          <ParamSlider
-            label="Top-k (0 = default)"
-            value={params.topK}
-            display={params.topK === 0 ? "off" : String(params.topK)}
-            min={0}
-            max={100}
-            step={1}
-            onChange={(v) => onChange({ topK: Math.round(v) })}
+        <div className="text-sm">
+          <p className="mb-1.5 text-soft">How long it thinks</p>
+          <Segmented
+            label="How long it thinks"
+            value={p.reasoningEffort}
+            onChange={(reasoningEffort) => set({ reasoningEffort })}
+            options={[
+              { value: "off", label: "As usual" },
+              { value: "low", label: "Short" },
+              { value: "medium", label: "Medium" },
+              { value: "high", label: "Long" },
+            ]}
+            className="[&_button]:px-2.5"
           />
-          <ParamSlider
-            label="Frequency penalty"
-            value={params.frequencyPenalty}
-            display={params.frequencyPenalty.toFixed(1)}
-            min={-2}
-            max={2}
-            step={0.1}
-            onChange={(v) => onChange({ frequencyPenalty: v })}
-          />
-          <ParamSlider
-            label="Presence penalty"
-            value={params.presencePenalty}
-            display={params.presencePenalty.toFixed(1)}
-            min={-2}
-            max={2}
-            step={0.1}
-            onChange={(v) => onChange({ presencePenalty: v })}
-          />
-
-          {/* Stop sequences */}
-          <div>
-            <Label className="mb-1.5 block text-xs text-muted-foreground">
-              Stop sequences (max 4)
-            </Label>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {params.stop.map((s) => (
-                <Badge key={s} variant="outline" className="gap-1 font-mono">
-                  {JSON.stringify(s)}
-                  <button
-                    onClick={() =>
-                      onChange({ stop: params.stop.filter((x) => x !== s) })
-                    }
-                  >
-                    <X className="size-3" />
-                  </button>
-                </Badge>
-              ))}
-              {params.stop.length < 4 && (
-                <input
-                  value={stopDraft}
-                  onChange={(e) => setStopDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      addStop();
-                    }
-                  }}
-                  onBlur={addStop}
-                  placeholder="Add + Enter"
-                  className="h-7 w-24 rounded-md border border-border bg-surface-2/50 px-2 text-xs outline-none focus:border-action/40"
-                />
-              )}
-            </div>
-          </div>
-
-          {/* Seed */}
-          <div>
-            <Label className="mb-1.5 block text-xs text-muted-foreground">
-              Seed (blank = random)
-            </Label>
-            <input
-              value={params.seed}
-              onChange={(e) =>
-                onChange({ seed: e.target.value.replace(/[^0-9]/g, "") })
-              }
-              inputMode="numeric"
-              placeholder="e.g. 42"
-              className="h-8 w-full rounded-lg border border-border bg-surface-2/50 px-2.5 font-mono text-xs outline-none focus:border-action/40"
-            />
-          </div>
-
-          {/* Reasoning effort */}
-          <div>
-            <Label className="mb-1.5 block text-xs text-muted-foreground">
-              Reasoning effort
-            </Label>
-            <div className="grid grid-cols-4 gap-1 rounded-lg border border-border bg-surface-2/60 p-0.5 text-xs">
-              {(["off", "low", "medium", "high"] as const).map((r) => (
-                <button
-                  key={r}
-                  onClick={() => onChange({ reasoningEffort: r })}
-                  className={cn(
-                    "rounded-md py-1 capitalize",
-                    params.reasoningEffort === r && "bg-surface shadow-sm",
-                  )}
-                >
-                  {r}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* JSON mode */}
-          <label className="flex items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">
-              JSON mode (response_format)
-            </span>
-            <Switch
-              checked={params.jsonMode}
-              onCheckedChange={(v) => onChange({ jsonMode: v })}
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="text-sm text-soft">
+            Stop at these words, one a line
+            <textarea
+              value={stops}
+              rows={2}
+              onChange={(e) => {
+                setStops(e.target.value);
+                set({ stop: [...new Set(e.target.value.split("\n").filter((l) => l.trim()))].slice(0, 4) });
+              }}
+              className={cn(FIELD, "mt-1 text-foreground")}
             />
           </label>
+          <label className="text-sm text-soft">
+            Seed, for the same answer each time
+            <Input value={p.seed} inputMode="numeric" placeholder="Random" onChange={(e) => set({ seed: e.target.value.replace(/\D/g, "") })} className="mt-1" />
+          </label>
         </div>
-      )}
-    </div>
-  );
-}
-
-// ── Tools panel ───────────────────────────────────────────────────────────────
-
-function ToolsPanel({
-  toolsJson,
-  error,
-  onChange,
-}: {
-  toolsJson: string;
-  error: string | null;
-  onChange: (v: string) => void;
-}) {
-  const [open, setOpen] = React.useState(toolsJson.trim().length > 0);
-  const active = toolsJson.trim().length > 0 && !error;
-
-  return (
-    <div className="rounded-2xl border border-border bg-surface/50 p-4">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 text-sm font-medium"
-      >
-        <Wrench className={cn("size-4", active ? "text-action" : "text-muted-foreground")} />
-        Tools
-        {active && (
-          <Badge variant="outline" className="text-2xs">
-            on
-          </Badge>
-        )}
-        <ChevronRight
-          className={cn(
-            "ml-auto size-4 text-muted-foreground transition-transform",
-            open && "rotate-90",
-          )}
-        />
-      </button>
-      {open && (
-        <div className="mt-3 space-y-2">
-          <textarea
-            value={toolsJson}
-            onChange={(e) => onChange(e.target.value)}
-            rows={8}
-            spellCheck={false}
-            placeholder='[{"type":"function","function":{"name":"…"}}]'
-            className={cn(
-              "w-full resize-y rounded-xl border bg-code p-2.5 font-mono text-xs leading-relaxed outline-none",
-              error ? "border-danger/50" : "border-border focus:border-action/40",
+        <label className="flex items-center justify-between gap-3 text-sm">
+          Answer in JSON only
+          <Switch checked={p.jsonMode} onCheckedChange={(jsonMode) => set({ jsonMode })} />
+        </label>
+        <div className="text-sm">
+          <div className="flex min-h-8 items-center justify-between">
+            <label htmlFor="pg-tools" className="text-soft">
+              Tools it may ask for, as JSON
+            </label>
+            {!toolsJson.trim() && (
+              <Button size="sm" variant="ghost" onClick={() => setTools(EXAMPLE_TOOLS)}>
+                Use an example
+              </Button>
             )}
-          />
-          {error ? (
-            <p className="text-2xs text-danger">{error}</p>
-          ) : (
-            <div className="flex items-center justify-between">
-              <p className="text-2xs text-muted-foreground">
-                OpenAI tools format. Calls render in each column.
-              </p>
-              {!toolsJson.trim() && (
-                <button
-                  onClick={() => onChange(EXAMPLE_TOOLS)}
-                  className="text-2xs text-action hover:underline"
-                >
-                  Insert example
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ── Presets menu ──────────────────────────────────────────────────────────────
-
-function PresetsMenu({
-  presets,
-  onApply,
-  onSave,
-  onDelete,
-}: {
-  presets: import("@/lib/playground/types").Preset[];
-  onApply: (id: string) => void;
-  onSave: (name: string) => void;
-  onDelete: (id: string) => void;
-}) {
-  const [open, setOpen] = React.useState(false);
-  const [name, setName] = React.useState("");
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="secondary" size="sm">
-          <BookmarkPlus className="size-4" /> Presets
-          {presets.length > 0 && (
-            <span className="rounded-full bg-surface-3 px-1.5 text-2xs tabular-nums">
-              {presets.length}
-            </span>
-          )}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 p-2">
-        <div className="mb-2 flex gap-1.5">
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && name.trim()) {
-                onSave(name);
-                setName("");
-              }
-            }}
-            placeholder="Save current as…"
-            className="h-8 flex-1 rounded-lg border border-border bg-surface-2/50 px-2.5 text-xs outline-none focus:border-action/40"
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!name.trim()}
-            onClick={() => {
-              onSave(name);
-              setName("");
-            }}
-          >
-            Save
-          </Button>
-        </div>
-        {presets.length === 0 ? (
-          <p className="px-1 py-3 text-center text-2xs text-muted-foreground">
-            No presets yet — save the current setup above.
-          </p>
-        ) : (
-          <div className="max-h-64 space-y-0.5 overflow-y-auto">
-            {presets.map((p) => (
-              <div
-                key={p.id}
-                className="group flex items-center gap-1 rounded-lg px-1 hover:bg-surface-2/60"
-              >
-                <button
-                  onClick={() => {
-                    onApply(p.id);
-                    setOpen(false);
-                  }}
-                  className="min-w-0 flex-1 py-1.5 text-left"
-                >
-                  <span className="block truncate text-xs font-medium">{p.name}</span>
-                  <span className="block text-2xs text-muted-foreground">
-                    {p.config.models.length} model
-                    {p.config.models.length === 1 ? "" : "s"} · {timeAgo(p.updatedAt)}
-                  </span>
-                </button>
-                <button
-                  onClick={() => onDelete(p.id)}
-                  className="opacity-0 transition-opacity group-hover:opacity-100"
-                  title="Delete preset"
-                >
-                  <Trash2 className="size-3.5 text-muted-foreground hover:text-danger" />
-                </button>
-              </div>
-            ))}
           </div>
-        )}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-// ── Save to prompt library ────────────────────────────────────────────────────
-
-function SaveToLibrary({ onSave }: { onSave: (title: string) => void }) {
-  const [open, setOpen] = React.useState(false);
-  const [title, setTitle] = React.useState("");
-  const [saved, setSaved] = React.useState(false);
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="secondary" title="Save prompt to library">
-          {saved ? <Check className="size-4 text-success" /> : <BookmarkPlus className="size-4" />}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 p-2">
-        <p className="mb-1.5 px-1 text-2xs text-muted-foreground">
-          Save the user prompt to Atlas Prompt library.
-        </p>
-        <div className="flex gap-1.5">
-          <input
-            autoFocus
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && title.trim()) {
-                onSave(title.trim());
-                setTitle("");
-                setOpen(false);
-                setSaved(true);
-                setTimeout(() => setSaved(false), 1500);
-              }
-            }}
-            placeholder="Prompt name…"
-            className="h-8 flex-1 rounded-lg border border-border bg-surface-2/50 px-2.5 text-xs outline-none focus:border-action/40"
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!title.trim()}
-            onClick={() => {
-              onSave(title.trim());
-              setTitle("");
-              setOpen(false);
-              setSaved(true);
-              setTimeout(() => setSaved(false), 1500);
-            }}
-          >
-            Save
-          </Button>
+          <textarea id="pg-tools" value={toolsJson} onChange={(e) => setTools(e.target.value)} rows={toolsJson ? 8 : 2} spellCheck={false} aria-invalid={!!toolsError} className={cn(FIELD, "mt-1 font-mono text-xs", toolsError && "border-danger")} />
+          {toolsError && (
+            <p role="alert" className="mt-1 text-danger">
+              {toolsError}
+            </p>
+          )}
         </div>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-// ── Bits ──────────────────────────────────────────────────────────────────────
-
-function StatusPill({ status, ms }: { status: Status; ms?: number }) {
-  if (status === "done")
-    return (
-      <span className="inline-flex items-center gap-1 text-2xs text-success">
-        <Check className="size-3.5" /> {ms ? `${(ms / 1000).toFixed(1)}s` : "done"}
-      </span>
-    );
-  if (status === "error") return <AlertCircle className="size-4 text-danger" />;
-  if (status === "streaming")
-    return (
-      <span className="inline-flex items-center gap-1 text-2xs text-action">
-        <span className="size-1.5 animate-pulse-dot rounded-full bg-action" /> streaming
-      </span>
-    );
-  return null;
-}
-
-function Dots() {
-  return (
-    <div className="flex items-center gap-1">
-      {[0, 1, 2].map((i) => (
-        <span
-          key={i}
-          className="size-1.5 animate-pulse-dot rounded-full bg-muted-foreground/60"
-          style={{ animationDelay: `${i * 0.18}s` }}
-        />
-      ))}
-    </div>
-  );
-}
-
-function ParamSlider({
-  icon: Icon,
-  label,
-  value,
-  display,
-  min,
-  max,
-  step,
-  onChange,
-}: {
-  icon?: React.ElementType;
-  label: string;
-  value: number;
-  display: string;
-  min: number;
-  max: number;
-  step: number;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <Label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-          {Icon && <Icon className="size-3.5" />}
-          {label}
-        </Label>
-        <span className="font-mono text-xs">{display}</span>
+        <Button
+          size="sm"
+          className="justify-self-start"
+          onClick={() => {
+            reset();
+            setStops("");
+          }}
+        >
+          Settings as they were
+        </Button>
       </div>
-      <Slider
-        value={[value]}
-        min={min}
-        max={max}
-        step={step}
-        onValueChange={([v]) => onChange(v)}
-      />
-    </div>
+    </details>
   );
 }
