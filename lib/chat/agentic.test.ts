@@ -8,6 +8,7 @@ import {
   isBuild,
   leavesOpen,
   takesSteps,
+  wantsLook,
   wantsPython,
   WEIGHTS,
   type BuildSignal,
@@ -28,6 +29,11 @@ describe("takesSteps", () => {
 describe("leavesOpen", () => {
   it.each(["Build me an app", "make a website please", "Can you create a nice game for me?", "I want you to build something"])("sees that %j does not say what about", (t) => expect(leavesOpen(t)).toBe(true));
   it.each(["Build a tip calculator", "Make a landing page for a coffee shop", "Build a snake game", "Create an app for tracking expenses", "Make the header blue", "Erstelle eine Seite über Kaffee"])("sees that %j does", (t) => expect(leavesOpen(t)).toBe(false));
+});
+
+describe("wantsLook", () => {
+  it.each(["The Clear button does nothing, fix it", "it doesn't work", "Nothing happens when I press Add", "Test it on a phone", "check that every link goes somewhere", "There is an error in the console"])("for %j", (t) => expect(wantsLook(t)).toBe(true));
+  it.each(["Make the header blue", "Add a section about opening hours", "Use a larger font", "Translate it to German"])("not for %j", (t) => expect(wantsLook(t)).toBe(false));
 });
 
 describe("wantsPython", () => {

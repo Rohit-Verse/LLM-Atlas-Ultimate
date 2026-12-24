@@ -123,7 +123,8 @@ export interface ChangeSet {
  * existing components and persisted sessions keep working unchanged.
  */
 export type LegacyUiEvent =
-  | { kind: "user"; id: string; text: string }
+  /** `about` is what was pointed at with it, by name. */
+  | { kind: "user"; id: string; text: string; about?: string[] }
   | {
       kind: "assistant";
       id: string;
@@ -175,7 +176,7 @@ export type TraceEvent = TraceMeta &
     | { kind: "todo"; id: string; todos: Todo[] }
     | { kind: "verdict"; id: string; verdict: Verdict; todoId?: string }
     | { kind: "hypothesis"; id: string; text: string; todoId?: string }
-    | { kind: "steering"; id: string; text: string }
+    | { kind: "steering"; id: string; text: string; about?: string[] }
     | { kind: "compaction"; id: string; beforeTokens: number; afterTokens: number; note?: string }
     | {
         kind: "subagent_span";

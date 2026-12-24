@@ -1,7 +1,7 @@
 /**
  * What the Atlas browser shows, and how an address or a link turns into it.
  *
- * The browser has three kinds of page:
+ * The browser has four kinds of page:
  *
  *  - **project**: a file of the artifact being built, rendered in the sandbox.
  *    A multi-page site is several of these, and a link between them is a
@@ -9,7 +9,8 @@
  *    base URL inherited from Atlas, so left alone `<a href="about.html">`
  *    resolves against Atlas's own route and lands on Atlas's 404 page.
  *  - **web**: an http(s) page on the open web, or on the user's own machine.
- *  - **search**: a query typed into the address bar.
+ *  - **server**: a page of a server that runs in the project, by its port.
+ *  - **search**: a query typed into the address bar. An empty one is a new tab.
  *
  * Pure, so the rules that decide where a click goes are unit tested.
  */
@@ -17,7 +18,11 @@
 export type BrowserPage =
   | { kind: "project"; path: string; hash: string }
   | { kind: "web"; url: string }
+  | { kind: "server"; port: number; path: string }
   | { kind: "search"; query: string };
+
+/** A tab with nothing in it yet. */
+export const NEW_TAB: BrowserPage = { kind: "search", query: "" };
 
 /** The scheme the address bar shows for a project page. Display only. */
 export const PROJECT_SCHEME = "project:";
@@ -125,12 +130,22 @@ export function parseAddress(input: string, projectFiles: readonly string[] = []
 export function displayAddress(page: BrowserPage): string {
   switch (page.kind) {
     case "project":
-      return `${PROJECT_SCHEME}/${page.path}${page.hash}`;
+      return `${page.path}${page.hash}`;
     case "web":
       return page.url;
+    case "server":
+      return `localhost:${page.port}${page.path === "/" ? "" : page.path}`;
     case "search":
       return page.query;
   }
+}
+
+/** An address on this computer that is really a server of the project, which only the project can reach. */
+export function atServer(page: BrowserPage, ports: readonly number[]): BrowserPage {
+  if (page.kind !== "web" || !ports.length || !isLocalUrl(page.url)) return page;
+  const u = new URL(page.url);
+  const port = Number(u.port || 80);
+  return ports.includes(port) ? { kind: "server", port, path: u.pathname + u.search + u.hash } : page;
 }
 
 export function samePage(a: BrowserPage, b: BrowserPage): boolean {

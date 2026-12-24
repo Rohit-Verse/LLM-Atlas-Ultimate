@@ -59,7 +59,7 @@ import { downloadText, slugify, toJSON, toMarkdown } from "@/lib/chat/export";
 import { isTable } from "@/lib/chat/file-kinds";
 import { visualPage } from "@/lib/chat/visual-doc";
 import { toRelativePath } from "@/lib/chat/workspace/fs";
-import type { Carry } from "@/lib/chat/carry";
+import { textFile, type Carry } from "@/lib/chat/carry";
 import { useChatStore } from "@/lib/store/chat-store";
 import { useIncognitoStore } from "@/lib/store/incognito-store";
 import { usePanels } from "@/lib/store/panels-store";
@@ -70,11 +70,20 @@ import { useGo } from "@/components/workbench/use-go";
 import { projectPageHref } from "@/lib/projects/links";
 import { useSurfaceApi } from "@/lib/workbench/surfaces";
 import type { PaneId } from "@/lib/workbench/layout";
+import { keyFor, useWorkbench } from "@/lib/workbench/store";
+import type { PointedAt } from "@/lib/workbench/context";
 
 // Fetched when they are opened: most chats need none of them.
 const PreviewPane = dynamic(() => import("@/components/chat/panes/preview").then((m) => m.PreviewPane), { ssr: false });
 const AtlasBrowser = dynamic(() => import("@/components/browser/atlas-browser").then((m) => m.AtlasBrowser), { ssr: false });
 const VoiceMode = dynamic(() => import("@/components/voice/voice-mode").then((m) => m.VoiceMode), { ssr: false });
+
+/** What was pointed at in a page goes into the message, as something that can be taken out again. */
+function point(what: PointedAt) {
+  usePanels.getState().intoMessage?.({ attachment: textFile(what.label, what.text) });
+  // A narrow window shows one thing at a time, and now that is the message.
+  useWorkbench.getState().showPane(keyFor("chat", useChatStore.getState().activeId), "thread");
+}
 
 const BLANK_PAGE: BrowserPage = { kind: "search", query: "" };
 
@@ -230,6 +239,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
         onRestore={(path, number) => void restore(path, number)}
         onKeep={(path, code) => void keep(path, code).then(() => announce(`Saved ${path}`))}
         onAsk={say}
+        onPoint={point}
         onFix={fix}
         // Merged, never replaced: an empty report is a page that just loaded, not one that works.
         onErrors={(errors) => {
@@ -262,7 +272,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
         icon: Globe,
         keep: true,
         keys: "Ctrl+Shift+B",
-        body: () => <AtlasBrowser project={null} start={page} origin={origin} head="" />,
+        body: () => <AtlasBrowser project={null} start={page} origin={origin} head="" onPoint={point} />,
       },
       {
         id: "files",

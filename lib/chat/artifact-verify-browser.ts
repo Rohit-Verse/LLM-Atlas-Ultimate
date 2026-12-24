@@ -6,6 +6,7 @@ import { withRuntime } from "./artifact-runtime-load";
 import { verifyArtifact, type VerifyResult } from "./artifact-verify";
 import { runArtifactDoc } from "./artifact-verify-frame";
 import type { Transform } from "./artifact-bundle";
+import { watchScript } from "@/lib/browser/bridge/script";
 import { tryOutScript } from "./page-tryout";
 
 /**
@@ -29,7 +30,7 @@ export async function verifyArtifactInBrowser(
   target: VerifyTarget,
   origin: string,
 ): Promise<VerifyResult | null> {
-  const head = errorClientScript() + storageStubScript() + tryOutScript();
+  const head = errorClientScript() + storageStubScript() + watchScript() + tryOutScript();
   const transform = needsTransform(target.entry, target.artifact.type, target.files)
     ? ((await import("@babel/standalone")).transform as unknown as Transform)
     : undefined;

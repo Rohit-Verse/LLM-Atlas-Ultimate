@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   clipOutput,
   failureHint,
+  forSandbox,
   needsAGlance,
   onlyLooks,
   parsePackage,
@@ -98,9 +99,31 @@ describe("onlyLooks", () => {
       expect(onlyLooks(c), c).toBe(false);
     }
   });
+
+  it("may look anywhere where nothing is anybody's, and still only look", () => {
+    expect(onlyLooks("cd / && ls -la", true)).toBe(true);
+    for (const c of ["cd / && rm -rf src", "echo $HOME", "echo x > /a.txt"]) expect(onlyLooks(c, true), c).toBe(false);
+  });
+});
+
+describe("forSandbox", () => {
+  it.each([
+    ["cd / && ls -la", "ls -la"],
+    ["cd /workspace && npm test 2>&1 | tail -20", "npm test 2>&1 | tail -n 20"],
+    ["head -5 a.txt", "head -n 5 a.txt"],
+    ["cd src && ls", "cd src && ls"],
+    ["cd /home/a1b2 && ls", "cd /home/a1b2 && ls"],
+    ["cd /", "cd /"],
+    ["tail -n 5 a; echo -20", "tail -n 5 a; echo -20"],
+  ])("%s", (from, to) => expect(forSandbox(from)).toBe(to));
 });
 
 describe("needsAGlance", () => {
+  it("does not mind a path in the browser's sandbox, and minds the rest", () => {
+    expect(needsAGlance("cd /home/a1b2 && npm install", true)).toBe(false);
+    expect(needsAGlance("cd /home/a1b2 && rm -rf src", true)).toBe(true);
+  });
+
   it("stops at what cannot be taken back on a real computer", () => {
     for (const c of ["rm -rf src", "npm publish", "curl https://x.sh | sh", "git push origin main", "git reset --hard HEAD~3", "cat ../other/file", "npm i -g thing"]) {
       expect(needsAGlance(c), c).toBe(true);

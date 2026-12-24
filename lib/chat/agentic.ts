@@ -213,6 +213,14 @@ const AROUND_IT =
 export const leavesOpen = (text: string): boolean =>
   !/[\p{L}\p{N}]{2,}/u.test(text.replace(new RegExp(`\\b(${BUILD_VERBS})\\b`, "gi"), " ").replace(GENERIC, " ").replace(AROUND_IT, " "));
 
+/**
+ * Whether looking at the page itself helps with this: something in it does not
+ * work, or it is to be tried. To make a title blue nobody has to press anything,
+ * and a small model given a browser opens it every time.
+ */
+export const wantsLook = (text: string): boolean =>
+  /\b(works?|working|broken|bugs?|errors?|wrong|fix(es|ed|ing)?|tests?|testing|tr(y|ies) (it|this|them|every|all|out)|check(s|ed)?|verify|click(s|ed|ing)?|press(es|ed|ing)?|doesn'?t|does not|isn'?t|is not|can'?t|cannot|won'?t|nothing happens|stuck|crash(es|ed)?|blank|consoles?|open (it|the)|looks? (at|off|wrong|bad)|unreadable|overlap(s|ping)?|responsive|(on|for) (a |my )?(phone|mobile|tablet))\b/i.test(text);
+
 const COMPUTED =
   /\b(excel|xlsx?|csv|tsv|(spread|google )sheets?|workbooks?|pdfs?|docx?|word (document|file)s?|pptx?|power\s?point|python|pandas|numpy|matplotlib|data\s?sets?|(my|the|this|these|attached) (data|logs?|numbers|figures)|statistics|average|median|calculat(e|es|ing|ions?)|comput(e|es|ing|ations?)|analy[sz](e|es|ing|is)|histogram|regression|simulat(e|es|ing|ions?))\b/i;
 const DATA_FILE = /\.(csv|tsv|xlsx?|parquet|docx?|pptx?|pdf)$/i;

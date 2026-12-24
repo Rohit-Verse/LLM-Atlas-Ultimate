@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  atServer,
   canGoBack,
   canGoForward,
   currentPage,
@@ -92,10 +93,10 @@ describe("parseAddress", () => {
 });
 
 describe("displayAddress", () => {
-  it("shows project pages under the project scheme and round-trips", () => {
+  it("shows a page of the project by its file, and gets there again from it", () => {
     const page = { kind: "project" as const, path: "blog/a.html", hash: "#x" };
-    expect(displayAddress(page)).toBe("project:/blog/a.html#x");
-    expect(parseAddress(displayAddress(page))).toEqual(page);
+    expect(displayAddress(page)).toBe("blog/a.html#x");
+    expect(parseAddress(displayAddress(page), ["blog/a.html"])).toEqual(page);
   });
 });
 
@@ -179,5 +180,17 @@ describe("search links", () => {
 
   it("builds the fallback results URL", () => {
     expect(fallbackSearchUrl("a b&c")).toBe("https://www.bing.com/search?q=a%20b%26c");
+  });
+});
+
+describe("a server of the project", () => {
+  it("is what an address on this computer means, when it is one of its ports", () => {
+    expect(atServer({ kind: "web", url: "http://localhost:5173/a?b=1#c" }, [5173])).toEqual({ kind: "server", port: 5173, path: "/a?b=1#c" });
+    expect(atServer({ kind: "web", url: "http://localhost:8080/" }, [5173])).toMatchObject({ kind: "web" });
+    expect(atServer({ kind: "web", url: "https://example.com:5173/" }, [5173])).toMatchObject({ kind: "web" });
+  });
+  it("has the address one would type", () => {
+    expect(displayAddress({ kind: "server", port: 5173, path: "/" })).toBe("localhost:5173");
+    expect(displayAddress({ kind: "server", port: 5173, path: "/a" })).toBe("localhost:5173/a");
   });
 });

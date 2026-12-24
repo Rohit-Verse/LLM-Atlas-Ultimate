@@ -198,3 +198,21 @@ describe("runArtifactRepair", () => {
     expect(state.surviving[0]).toContain("framer-motion");
   });
 });
+
+describe("what is small", () => {
+  const small: VerifyResult = { ...triageArtifactErrors([{ kind: "dead", message: "Nothing in the code answers when the button \"Clear\" is pressed." }]), ran: true, elapsedMs: 5 };
+
+  it("is tried once for each, and never makes a page that runs a broken one", async () => {
+    const repairTurn = vi.fn(async () => ok());
+    const { state } = await run({ verify: scripted([small]), repairTurn });
+    expect(repairTurn).toHaveBeenCalledTimes(1);
+    expect(state.status).toBe("clean");
+    expect(state.surviving).toEqual([]);
+  });
+
+  it("does not hide a real error beside it", async () => {
+    const both: VerifyResult = { ...triageArtifactErrors([{ kind: "dead", message: "Nothing answers" }, { kind: "error", message: "TypeError: boom is not a function" }]), ran: true, elapsedMs: 5 };
+    const { state } = await run({ verify: scripted([both]) });
+    expect(state.status).toBe("gave_up");
+  });
+});

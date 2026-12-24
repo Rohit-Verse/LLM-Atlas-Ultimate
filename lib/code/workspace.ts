@@ -507,11 +507,43 @@ declare global {
   var __atlasNode: BrowserWorkspace | undefined;
 }
 
+/** Without a word from it after this long, the page Node comes from is asked for again. */
+const ASK_AGAIN_MS = [20_000, 50_000];
+
+/**
+ * Node comes from another site, in a frame. When that one request is lost
+ * nobody says so and nobody tries again: every command then waits two minutes
+ * for nothing.
+ */
+async function patiently<T>(boot: () => Promise<T>): Promise<T> {
+  const from = "https://stackblitz.com";
+  let came = false;
+  const hear = (e: MessageEvent) => {
+    if (e.origin === from && (e.data as { type?: string } | null)?.type === "init") came = true;
+  };
+  window.addEventListener("message", hear);
+  const timers = ASK_AGAIN_MS.map((ms) =>
+    setTimeout(() => {
+      const frame = document.querySelector<HTMLIFrameElement>(`iframe[src^="${from}/headless"]`);
+      if (!came && frame) frame.src = `${frame.src}`;
+    }, ms),
+  );
+  try {
+    return await boot();
+  } finally {
+    timers.forEach(clearTimeout);
+    window.removeEventListener("message", hear);
+  }
+}
+
 /** The page's workspace. It starts empty; mount a project with `reset`. */
 export function getWorkspace(): BrowserWorkspace {
   return (globalThis.__atlasNode ??= createBrowserWorkspace(async () => {
     if (!crossOriginIsolated) throw new Error("this page is not cross-origin isolated");
     const { WebContainer } = await import("@webcontainer/api");
-    return new WebContainerWorkspace(await WebContainer.boot({ coep: STRICT_ONLY.test(navigator.userAgent) ? "require-corp" : "credentialless" }));
+    const wc = await patiently(() => WebContainer.boot({ coep: STRICT_ONLY.test(navigator.userAgent) ? "require-corp" : "credentialless" }));
+    // Every page its servers send can then be looked at and used by Atlas, and picked from by the person.
+    void import("@/lib/browser/bridge/script").then(({ serverScript }) => wc.setPreviewScript(serverScript(window.location.origin))).catch(() => {});
+    return new WebContainerWorkspace(wc);
   }));
 }

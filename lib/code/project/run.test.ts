@@ -31,3 +31,14 @@ describe("howItRuns", () => {
     expect(of({ "main.py": "print(1)" })).toEqual({ kind: "none" });
   });
 });
+
+describe("an app in a folder", () => {
+  const pkg = '{"scripts":{"dev":"vite"},"dependencies":{"vite":"6"}}';
+  it("is started there", () => {
+    expect(howItRuns(new Map([["web/package.json", pkg], ["web/index.html", "<div>"]]))).toEqual({ kind: "server", command: "cd web && npm install && npm run dev", dir: "web" });
+  });
+  it("does not stand in for the page at the top, and a name that is no plain folder starts nothing", () => {
+    expect(howItRuns(new Map([["index.html", "<p>"], ["web/package.json", pkg]]))).toEqual({ kind: "page", entry: "index.html" });
+    expect(howItRuns(new Map([["a; rm b/package.json", pkg]]))).toEqual({ kind: "none" });
+  });
+});

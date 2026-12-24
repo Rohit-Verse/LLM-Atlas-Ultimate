@@ -16,11 +16,13 @@ import { thinkingTokens } from "@/lib/agent-core/thinking";
 import { getModelById } from "@/lib/catalog";
 import { intrinsicAccess } from "@/lib/catalog/availability";
 import { applyFold, hasFoldedContext, type FoldSummary } from "@/lib/chat/compact";
-import { aboutModels, askedFor, detectBuildIntent, isBuild, leavesOpen, takesSteps, wantsPython, type AgenticMode } from "@/lib/chat/agentic";
+import { aboutModels, askedFor, detectBuildIntent, isBuild, leavesOpen, takesSteps, wantsLook, wantsPython, type AgenticMode } from "@/lib/chat/agentic";
 import { BuildBudget, limitsFor, maxMsFor } from "@/lib/chat/build-budget";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecRuntime } from "@/lib/chat/exec/runtime";
 import { filesAtHand, type FileAtHand } from "@/lib/chat/files/at-hand";
+import { isExecutable } from "@/lib/chat/artifact-sandbox";
+import { fileKind } from "@/lib/chat/file-kinds";
 import { attachedTo, type Attached } from "@/lib/chat/files/chat-files";
 import { asksAboutMemory, extractMemory, recallMemories, type MemoryItem } from "@/lib/chat/memory";
 import { memoryNotes, type MemoryFile } from "@/lib/chat/memory-fs";
@@ -312,6 +314,8 @@ export async function prepareTurn(
     subagents: buildMode && (ports.subagentsAllowed?.() ?? true),
     atlasTools: settings.atlasTools && (!buildMode || aboutAi),
     plan: input.planFirst,
+    // Whoever pays for a model gets one that can tell when to look.
+    browser: files.files.some((f) => isExecutable(fileKind(f.path).kind)) && (wantsLook(asked) || (!!model && intrinsicAccess(model) !== "free")),
   };
 
   // The interpreter's download happens on first use, not here.

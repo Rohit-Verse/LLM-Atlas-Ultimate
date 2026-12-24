@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AtSign, Check, ChevronDown, FileText, Hand, ListChecks, Paperclip, Pencil, Plus, Settings2, SlashSquare, Zap } from "lucide-react";
+import { AtSign, Check, ChevronDown, FileText, Hand, ListChecks, MousePointerClick, Paperclip, Pencil, Plus, Settings2, SlashSquare, Zap } from "lucide-react";
 import { ModelPicker } from "@/components/catalog/model-picker";
 import { usePromptOffers } from "@/components/conversation/prompt-offers";
 import { Chip, ComposerBox, type Completion } from "@/components/conversation/composer-box";
@@ -21,6 +21,7 @@ import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
 import { CODE_COMMANDS, useCodeStore } from "@/lib/store/code-store";
 import { cn } from "@/lib/utils";
+import type { PointedAt } from "@/lib/workbench/context";
 
 const COMMANDS = [...CODE_COMMANDS, ...TASK_TEMPLATES].map((c) => ({ command: c.command, description: c.description }));
 
@@ -53,6 +54,8 @@ export function CodeComposer({
   onFiles,
   files,
   onRemoveFile,
+  points = [],
+  onRemovePoint,
   running = false,
   onStop,
   disabled,
@@ -69,6 +72,9 @@ export function CodeComposer({
   onFiles: (files: File[]) => void;
   files: File[];
   onRemoveFile: (i: number) => void;
+  /** What was pointed at in a pane, for this message. */
+  points?: readonly PointedAt[];
+  onRemovePoint?: (id: string) => void;
   running?: boolean;
   onStop?: () => void;
   disabled?: boolean;
@@ -148,12 +154,20 @@ export function CodeComposer({
         focusKey={focusKey}
         hasExtras={files.length > 0}
         chips={
-          files.length > 0 &&
-          files.map((f, i) => (
-            <Chip key={`${f.name}:${i}`} icon={<Paperclip />} onRemove={() => onRemoveFile(i)} removeLabel={`Remove ${f.name}`}>
-              {f.name}
-            </Chip>
-          ))
+          files.length + points.length > 0 && (
+            <>
+              {points.map((p) => (
+                <Chip key={p.id} icon={<MousePointerClick />} title={p.text} onRemove={() => onRemovePoint?.(p.id)} removeLabel={`Remove ${p.label}`}>
+                  {p.label}
+                </Chip>
+              ))}
+              {files.map((f, i) => (
+                <Chip key={`${f.name}:${i}`} icon={<Paperclip />} onRemove={() => onRemoveFile(i)} removeLabel={`Remove ${f.name}`}>
+                  {f.name}
+                </Chip>
+              ))}
+            </>
+          )
         }
         left={
           <>

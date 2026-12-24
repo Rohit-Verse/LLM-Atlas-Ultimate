@@ -15,14 +15,17 @@
  */
 
 import * as React from "react";
-import { BookOpen, ExternalLink, FileCode2, Globe } from "lucide-react";
+import { BookOpen, ExternalLink, FileCode2, Globe, Server } from "lucide-react";
 import { SCREEN_WIDTH } from "@/components/browser/size-menu";
 import type { PageView } from "@/components/browser/use-pages";
 import { useArtifactDoc, type ArtifactProject } from "@/components/chat/hooks/use-artifact-doc";
 import { Markdown } from "@/components/markdown";
 import { Empty } from "@/components/page/states";
 import { Button } from "@/components/ui/button";
-import { fallbackSearchUrl, isLocalUrl, resolveProjectLink, unwrapTrackingLink, type BrowserPage } from "@/lib/browser/address";
+import type { RunningServer } from "@/lib/browser/agent";
+import { SILENT_MS } from "@/lib/browser/bridge/protocol";
+import { bridgeScript, watchScript } from "@/lib/browser/bridge/script";
+import { atServer, fallbackSearchUrl, isLocalUrl, resolveProjectLink, unwrapTrackingLink, type BrowserPage } from "@/lib/browser/address";
 import { attachArtifactBridge, attachArtifactErrorListener, savedLocalStorage, sayArtifactError } from "@/lib/chat/artifact-bridge";
 import { attachArtifactNavListener, navClientScript, sendFrameHash } from "@/lib/chat/artifact-nav";
 import { ARTIFACT_ALLOW, ARTIFACT_SANDBOX } from "@/lib/chat/artifact-sandbox";
@@ -49,6 +52,10 @@ export interface PagesProps {
   /** The project whose pages these are. Null where only the web is looked at. */
   project: ArtifactProject | null;
   origin: string;
+  /** Servers that run in the project, which only it can reach. */
+  servers?: readonly RunningServer[];
+  /** Start the one that is missing. Absent when nothing can be started. */
+  onStart?: () => void;
   /** Scripts for the head of a project's page: storage, errors, print. */
   head: string;
   /** What went wrong while the page was put together. */
@@ -59,18 +66,52 @@ export interface PagesProps {
   alone?: boolean;
 }
 
-export function Pages({ view, project, origin, head, onBuild, onRuntimeErrors, alone }: PagesProps) {
+const NO_SERVERS: readonly RunningServer[] = [];
+
+/** The place a page of this width gets here: as it is, or drawn smaller when the pane is narrower. */
+function useFitted(width: number | null) {
+  const box = React.useRef<HTMLDivElement>(null);
+  const [room, setRoom] = React.useState({ w: 0, h: 0 });
+  React.useEffect(() => {
+    const el = box.current;
+    if (!el || !width) return;
+    const read = () => setRoom({ w: el.clientWidth, h: el.clientHeight });
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [width]);
+  if (!width) return { box, outer: undefined, inner: undefined };
+  const scale = room.w ? Math.min(1, (room.w - 24) / width) : 1;
+  const h = Math.max(room.h - 24, 120);
+  return {
+    box,
+    outer: { width: width * scale, height: h },
+    inner: { width, height: h / scale, transform: scale < 1 ? `scale(${scale})` : undefined, transformOrigin: "0 0" },
+  };
+}
+
+export function Pages({ view, project, servers = NO_SERVERS, onStart, origin, head, onBuild, onRuntimeErrors, alone }: PagesProps) {
   const { page, size } = view;
+  const { box, outer, inner } = useFitted(size === "full" ? null : SCREEN_WIDTH[size]);
+  const ports = React.useMemo(() => servers.map((s) => s.port), [servers]);
+  const go = (to: BrowserPage) => view.go(atServer(to, ports));
   return (
-    <div className={cn("relative h-full min-h-0", size !== "full" && "grid justify-center overflow-auto bg-code p-4")}>
-      <div style={size === "full" ? undefined : { width: SCREEN_WIDTH[size] }} className={cn("h-full", size !== "full" && "min-h-[420px] overflow-hidden rounded-2xl border border-border-strong")}>
+    <div ref={box} className={cn("relative h-full min-h-0", size !== "full" && "grid place-content-center overflow-hidden bg-code")}>
+      <div style={outer} className={cn("h-full", size !== "full" && "overflow-hidden rounded-xl border border-border-strong")}>
+        <div style={inner} className="h-full">
         {page.kind === "project" && project ? (
           <ProjectPage key={`${page.path}:${view.loads}`} project={project} page={page} view={view} origin={origin} head={head} onBuild={onBuild} onRuntimeErrors={onRuntimeErrors} alone={alone} />
+        ) : page.kind === "server" ? (
+          <ServerPage key={`${page.port}:${view.loads}`} page={page} server={servers.find((s) => s.port === page.port)} view={view} onStart={onStart} />
+        ) : page.kind === "search" && !page.query && (project || servers.length > 0) ? (
+          <NewTab project={project} servers={servers} onGo={go} />
         ) : page.kind === "web" ? (
-          <WebPage key={`${page.url}:${view.loads}`} url={page.url} onGo={view.go} onTitle={view.setTitle} onRedirect={(url) => view.replace({ kind: "web", url })} />
+          <WebPage key={`${page.url}:${view.loads}`} url={page.url} onGo={go} onTitle={view.setTitle} onRedirect={(url) => view.replace({ kind: "web", url })} />
         ) : (
-          <SearchPage key={`${page.kind === "search" ? page.query : ""}:${view.loads}`} query={page.kind === "search" ? page.query : ""} onGo={view.go} />
+          <SearchPage key={`${page.kind === "search" ? page.query : ""}:${view.loads}`} query={page.kind === "search" ? page.query : ""} onGo={go} />
         )}
+        </div>
       </div>
     </div>
   );
@@ -95,7 +136,8 @@ function ProjectPage({
   onRuntimeErrors?: PagesProps["onRuntimeErrors"];
   alone?: boolean;
 }) {
-  const fullHead = head + navClientScript();
+  // The last two after Atlas's own scripts, whose listeners are not the page's.
+  const fullHead = head + navClientScript() + watchScript() + bridgeScript({ host: origin });
   const { frameDoc, errors, warnings, missing } = useArtifactDoc({
     project,
     page: page.path,
@@ -128,6 +170,11 @@ function ProjectPage({
     if (!frame || !project.artifactId) return;
     return attachArtifactBridge(frame, project.artifactId);
   }, [frame, project.artifactId, frameDoc]);
+
+  const { listen } = view;
+  React.useEffect(() => {
+    if (frame && frameDoc) return listen(frame);
+  }, [frame, frameDoc, listen]);
 
   React.useEffect(() => {
     const found: string[] = [];
@@ -192,6 +239,96 @@ function ProjectPage({
       allowFullScreen
       className="h-full w-full border-0 bg-white"
     />
+  );
+}
+
+/**
+ * A page of a server that runs in the project.
+ *
+ * /code is cross-origin isolated (WebContainer needs it), and an isolated page
+ * may only frame documents that opt in. WebContainer's preview addresses do,
+ * given `allow="cross-origin-isolated"`. Not `credentialless`: tried, and the
+ * frame stays blank, because the preview is served by a service worker that a
+ * credentialless frame does not get. "Open in your browser" is the fallback.
+ */
+function ServerPage({ page, server, view, onStart }: { page: Extract<BrowserPage, { kind: "server" }>; server?: RunningServer; view: PageView; onStart?: () => void }) {
+  const [frame, setFrame] = React.useState<HTMLIFrameElement | null>(null);
+  const { listen } = view;
+  React.useEffect(() => {
+    if (frame) return listen(frame);
+  }, [frame, listen]);
+  // Where the frame was sent. When the page says it went somewhere itself, it is there already.
+  const [sent, setSent] = React.useState({ path: page.path, n: 0 });
+  const at = React.useRef(page.path);
+  const { wentTo, arriving } = view;
+  React.useEffect(() => {
+    arriving.current = true;
+    if (!frame) return;
+    // Its request can be lost on the way, and then nothing ever comes. Twice more, and what the browser shows stays.
+    const timers = [SILENT_MS, SILENT_MS * 3].map((ms) => setTimeout(() => arriving.current && (frame.src = `${frame.src}`), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [sent, arriving, frame]);
+  React.useEffect(() => {
+    if (page.path === at.current) return;
+    at.current = page.path;
+    if (wentTo.current !== page.path) setSent((s) => ({ path: page.path, n: s.n + 1 }));
+  }, [page.path, wentTo]);
+
+  if (!server) {
+    return (
+      <Notice
+        icon={Server}
+        title={`Nothing runs on port ${page.port}`}
+        actions={
+          onStart && (
+            <Button size="sm" onClick={onStart}>
+              Start it
+            </Button>
+          )
+        }
+      >
+        The server was stopped, or it has not started yet.
+      </Notice>
+    );
+  }
+  return (
+    <iframe
+      ref={setFrame}
+      key={sent.n}
+      src={new URL(sent.path, server.url).toString()}
+      title="The project, running"
+      className="h-full w-full border-0 bg-white"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
+      allow="cross-origin-isolated; fullscreen; clipboard-write"
+      allowFullScreen
+    />
+  );
+}
+
+/** What there is to open, before anything is. */
+function NewTab({ project, servers, onGo }: { project: ArtifactProject | null; servers: readonly RunningServer[]; onGo: (p: BrowserPage) => void }) {
+  const pages = project ? [...project.files.keys()].filter((p) => /\.(html?|svg)$/i.test(p)).slice(0, 12) : [];
+  const row = "flex h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
+  return (
+    <div className="h-full overflow-auto bg-background">
+      <div className="mx-auto max-w-md px-4 py-10">
+        <h2 className="px-2.5 pb-2 text-lg font-semibold">Open a page</h2>
+        {servers.map((s) => (
+          <button key={s.port} type="button" onClick={() => onGo({ kind: "server", port: s.port, path: "/" })} className={row}>
+            <Server aria-hidden />
+            <span className="min-w-0 flex-1 truncate">localhost:{s.port}</span>
+            <span className="text-xs text-muted-foreground">Running</span>
+          </button>
+        ))}
+        {pages.map((p) => (
+          <button key={p} type="button" onClick={() => onGo({ kind: "project", path: p, hash: "" })} className={row}>
+            <FileCode2 aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{p}</span>
+          </button>
+        ))}
+        <p className="px-2.5 pt-3 text-sm text-muted-foreground">Or type an address above, or something to search for.</p>
+      </div>
+    </div>
   );
 }
 

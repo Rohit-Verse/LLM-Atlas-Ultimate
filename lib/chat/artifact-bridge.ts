@@ -154,7 +154,7 @@ const MAX_ERROR_LENGTH = 400;
 const MAX_ERRORS_PER_FRAME = 20;
 
 export interface ArtifactRuntimeError {
-  /** "error" | "unhandledrejection" | "console" | "blank" */
+  /** "error" | "unhandledrejection" | "console" | "blank" | "look" | "dead" */
   kind: string;
   message: string;
   /** In the document that ran, until `page-place.ts` has found the `file` it is in. */

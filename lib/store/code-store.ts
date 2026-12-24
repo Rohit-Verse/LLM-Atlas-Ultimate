@@ -46,7 +46,11 @@ import {
 } from "@/lib/code/project/checkpoint";
 import { normalizeProjectPath } from "@/lib/code/project/files";
 import { needsInstall } from "@/lib/code/project/templates";
+import { browserFor, hasSomethingToSee, tryPage, type ProjectPorts } from "@/lib/code/browser";
+import type { AgentBrowser } from "@/lib/browser/agent";
+import { readPage } from "@/lib/research/client";
 import { runPython } from "@/lib/code/pyodide";
+import { pointedText, type PointedAt } from "@/lib/workbench/context";
 import { ShellManager, type ShellInfo } from "@/lib/code/tools/shells";
 import { SeenFiles, type ChangeRecord } from "@/lib/code/tools";
 import { runCodeTurn, type PlanDecision, type Todo, type TurnReport } from "@/lib/code/engine/turn";
@@ -253,7 +257,7 @@ interface CodeState {
   costCeilingUsd: number;
   setCostCeiling: (v: number) => void;
 
-  queueSteering: (text: string) => void;
+  queueSteering: (text: string, about?: readonly PointedAt[]) => void;
 
   sessionId: string | null;
   /** The chat the open task came from, until that is saved with it. */
@@ -302,7 +306,7 @@ interface CodeState {
   restartShell: () => Promise<void>;
 
   /** `context` is said to the model with the goal and not shown as the person's words. */
-  runTask: (goal: string, keyHeaders: Record<string, string>, more?: { context?: string; from?: CodeSessionMeta["from"] }) => Promise<void>;
+  runTask: (goal: string, keyHeaders: Record<string, string>, more?: { context?: string; from?: CodeSessionMeta["from"]; about?: readonly PointedAt[] }) => Promise<void>;
   stop: () => void;
   /** Stop, and wait until the turn has put its work away. */
   halt: () => Promise<void>;
@@ -826,11 +830,11 @@ export const useCodeStore = create<CodeState>()(
         costCeilingUsd: 0,
         setCostCeiling: (v) => set({ costCeilingUsd: Math.max(0, v) }),
 
-        queueSteering(text) {
+        queueSteering(text, about = []) {
           const clean = text.trim();
-          if (!clean || !get().running) return;
-          steeringBuf.push(clean);
-          pushTrace({ kind: "steering", id: uid(), text: clean });
+          if ((!clean && !about.length) || !get().running) return;
+          steeringBuf.push([clean, pointedText(about)].filter(Boolean).join("\n\n"));
+          pushTrace({ kind: "steering", id: uid(), text: clean, ...(about.length ? { about: about.map((a) => a.label) } : {}) });
         },
 
         sessionId: null,
@@ -1131,12 +1135,15 @@ export const useCodeStore = create<CodeState>()(
         async addFiles(files) {
           if (!ws) return [];
           const out: string[] = [];
+          // A page or an app given to an empty project is the project, and not something put beside it.
+          const all = !(await ws.listFiles()).length && files.some((f) => /^package\.json$|\.html?$/i.test(f.name));
+          const folder = all ? "" : "uploads/";
           for (const f of files) {
             const clean = f.name.replace(/[\\/:*?"<>|]+/g, "-").replace(/^\.+/, "") || "file";
             const dot = clean.lastIndexOf(".");
             const [stem, ext] = dot > 0 ? [clean.slice(0, dot), clean.slice(dot)] : [clean, ""];
-            let path = `uploads/${clean}`;
-            for (let n = 2; await ws.exists(path); n++) path = `uploads/${stem}-${n}${ext}`;
+            let path = `${folder}${clean}`;
+            for (let n = 2; await ws.exists(path); n++) path = `${folder}${stem}-${n}${ext}`;
             const text = isTextPath(path);
             const content = text ? await f.text() : new Uint8Array(await f.arrayBuffer());
             await ws.writeFile(path, content);
@@ -1353,13 +1360,14 @@ export const useCodeStore = create<CodeState>()(
             systemNote(`No checkpoint for this turn: ${(e as Error).message}`, "error");
           }
 
-          pushTrace({ kind: "user", id: turnId, text: rawGoal });
+          pushTrace({ kind: "user", id: turnId, text: rawGoal, ...(more?.about?.length ? { about: more.about.map((a) => a.label) } : {}) });
           // Listed and kept from its first message, not from its first answer:
           // a reload during a long turn must not lose the turn.
           await persistSession();
           const autosave = setInterval(() => void persistSession(), AUTOSAVE_MS);
           abortCtrl = new AbortController();
           const signal = abortCtrl.signal;
+          let browser: AgentBrowser | undefined;
 
           try {
             const listed = await w.listFiles();
@@ -1374,7 +1382,7 @@ export const useCodeStore = create<CodeState>()(
               set({ waiting: null });
             }
             const { content: typedMessage, attached } = await expandMentions(goal, paths, (p) => w.readFile(p).catch(() => null));
-            const message = [typedMessage, more?.context].filter(Boolean).join("\n\n");
+            const message = [typedMessage, pointedText(more?.about ?? []), more?.context].filter(Boolean).join("\n\n");
             for (const p of attached) seen.add(p, await w.readFile(p).catch(() => undefined));
             const env = await getRouteEnv().catch(() => null);
             const pictures = canSee(modelId) ? await picturesOf(findMentions(goal, paths), (p) => w.readRaw(p)) : [];
@@ -1397,12 +1405,27 @@ export const useCodeStore = create<CodeState>()(
 
             const known = await whatIsKnown({ projectId: pid, name: get().project?.name ?? "project", asked: goal, modelId }).catch(() => null);
             const { github, atlasTools } = useSettingsStore.getState();
+            const project: ProjectPorts = {
+              files: () => get().readProject(),
+              servers: () => get().servers,
+              commands: () => !isLocal && get().commands !== "off",
+              installed: (dir) => w.exists(`${dir ? `${dir}/` : ""}node_modules/.package-lock.json`),
+              start: (command) => shells!.start(command),
+              shell: (id) => {
+                const s = shells!.list().find((x) => x.id === id);
+                return s ? { status: s.status, tail: shells!.tail(id) } : null;
+              },
+              read: readPage,
+            };
+            if (hasSomethingToSee(paths, goal)) browser = browserFor(pid, project, signal);
+            const own = browser;
             const external = await loadExternalTools({
               about: goal,
               toSearch: known?.toSearch,
               memoryTool: known?.memoryTool,
               githubToken: github ? useKeysStore.getState().githubKey : undefined,
               atlas: atlasTools ? { graph: atlasGraph, news: loadNews, routeEnv: env ?? undefined } : undefined,
+              browser,
               web: true,
               search: searchFromHere,
               signal,
@@ -1427,6 +1450,7 @@ export const useCodeStore = create<CodeState>()(
               repoMap: buildRepoMap(mapFiles),
               shells: shells.describeRunning(),
               roles: Object.values(roles).map((r) => ({ id: r.id, name: r.name, readonly: r.readonly })),
+              browser: !!browser && !!external,
               extra: [...(known?.promptBlocks ?? []), ...(external?.promptBlocks ?? [])],
             });
 
@@ -1466,6 +1490,7 @@ export const useCodeStore = create<CodeState>()(
                 runPython: isLocal ? undefined : (code) => runPython(code, w),
                 externalTool: external?.run,
                 externalToolDefs: external?.defs,
+                tryPage: own && ((changed) => tryPage(changed, own, project, signal)),
                 askUser: (q) =>
                   new Promise<string>((resolve) => {
                     questionResolve = resolve;
@@ -1685,6 +1710,7 @@ export const useCodeStore = create<CodeState>()(
               flushPending();
             }
             clearInterval(autosave);
+            browser?.close();
             // However the turn ended, nothing is still being written or run.
             pending.clear();
             writing.clear();

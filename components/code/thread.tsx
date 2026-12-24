@@ -3,7 +3,7 @@
 /** The conversation of an Atlas Code task: what was asked, what was done, what came of it. */
 
 import * as React from "react";
-import { CircleAlert, CircleCheck, CircleDashed, FileDiff, History, ListChecks, MessageCircleQuestion, ScanSearch } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, FileDiff, History, ListChecks, MousePointerClick, MessageCircleQuestion, ScanSearch } from "lucide-react";
 import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui/button";
 import { Collapsible } from "@/components/ui/collapsible";
@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { useThreadActions } from "@/components/conversation/actions";
+import { Chip } from "@/components/conversation/composer-box";
 import { CopyButton, UserMessage } from "@/components/conversation/message";
 import { Steps } from "@/components/conversation/steps";
 import { Working } from "@/components/conversation/working";
@@ -69,7 +70,7 @@ const TurnView = React.memo(function TurnView({
   return (
     <div className="space-y-4">
       {turn.said !== null && (
-        <UserMessage text={turn.said}>
+        <UserMessage text={turn.said} attachments={turn.about && <About names={turn.about} />}>
           <Rewind turnId={turn.id} />
         </UserMessage>
       )}
@@ -114,7 +115,7 @@ function Item({
     case "said":
       return (
         <div className="my-3">
-          <UserMessage text={item.text} note="Sent while working" />
+          <UserMessage text={item.text} attachments={item.about && <About names={item.about} />} note="Sent while working" />
         </div>
       );
     case "plan":
@@ -245,6 +246,15 @@ function Report({ report }: { report: TurnReport }) {
       </span>
     </div>
   );
+}
+
+/** What was pointed at with a message. */
+function About({ names = [] }: { names?: string[] }) {
+  return names.map((n, i) => (
+    <Chip key={i} icon={<MousePointerClick />}>
+      {n}
+    </Chip>
+  ));
 }
 
 /** Put things back as they were before this message. */

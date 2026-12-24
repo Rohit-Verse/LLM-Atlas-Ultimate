@@ -80,6 +80,10 @@ const TOOL_ALIASES: Record<string, readonly string[]> = {
   exit_plan_mode: ["exitplan", "submitplan", "presentplan", "planexit", "finishplan"],
   web_search: ["websearch", "searchweb", "googlesearch", "internetsearch", "search", "bravesearch"],
   web_fetch: ["webfetch", "fetch", "fetchurl", "readurl", "openurl", "fetchwebpage", "readwebpage", "visitpage"],
+  browser_open: ["openbrowser", "browsernavigate", "navigate", "openpage", "previewstart", "openpreview", "browser", "preview", "launchbrowser", "browsergoto", "goto"],
+  browser_look: ["browsersnapshot", "browserscreenshot", "screenshot", "takescreenshot", "readpage", "snapshot", "browserread", "getpagetext", "browserconsole", "readconsole", "browserview"],
+  browser_act: ["browserclick", "click", "browsertype", "browserfill", "browserpress", "browserinteract", "browseraction", "clickelement", "browseruse", "computer"],
+  browser_eval: ["browserevaluate", "evaluate", "browserexecute", "browserrun", "javascripttool", "evaluatejavascript", "runjavascript", "executejavascript", "browserjs"],
 };
 
 /**

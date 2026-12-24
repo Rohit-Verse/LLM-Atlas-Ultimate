@@ -39,6 +39,9 @@ const TOOL: Record<string, string> = {
   task: "Start helpers",
   web_search: "Search the web",
   web_fetch: "Read web pages",
+  browser_open: "Open the project's pages",
+  browser_act: "Press and type on them",
+  browser_eval: "Run code in them",
 };
 
 const SELECT = "h-8 rounded-md border border-border bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";

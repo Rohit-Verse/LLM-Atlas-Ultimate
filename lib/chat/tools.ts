@@ -29,6 +29,8 @@ import { searchFiles } from "@/lib/projects/search";
 import type { ExecFile, ExecRuntime } from "./exec/runtime";
 import { atHandList, type FileAtHand } from "./files/at-hand";
 
+import type { AgentBrowser } from "@/lib/browser/agent";
+import { BROWSER_TOOLS, isBrowserTool } from "@/lib/browser/tools";
 import { ATLAS_TOOLS, type AtlasToolPorts } from "@/lib/tools/atlas";
 
 /**
@@ -226,6 +228,8 @@ export interface ToolContext {
   askUser?: (q: { question: string; options?: string[] }) => Promise<string>;
   /** The model rewrote its checklist; the host shows it in the reply. */
   onTodos?: (todos: TodoItem[]) => void;
+  /** The browser Atlas uses itself. Absent where there is nothing to open. */
+  browser?: AgentBrowser;
   /** Put a plan to the user and wait. Only in a turn that plans first. */
   proposePlan?: (plan: string) => Promise<ToolResult>;
 }
@@ -923,6 +927,21 @@ const REGISTRY: ChatTool<any>[] = [
   ),
 ];
 
+REGISTRY.push(
+  ...BROWSER_TOOLS.map((t) =>
+    defineTool({
+      name: t.name,
+      description: t.description,
+      schema: t.schema,
+      offered: t.offered,
+      async execute(input, ctx) {
+        if (!ctx.browser) return { content: "There is no page to open in this turn. Go by the files.", isError: true };
+        return t.run(input, ctx.browser);
+      },
+    }),
+  ),
+);
+
 export const TOOL_NAMES = REGISTRY.map((t) => t.name);
 
 /** Which tools the user's current toggles permit this turn. */
@@ -995,6 +1014,8 @@ export interface ToolAvailability {
   todos?: boolean;
   /** The turn plans first. Gates `exit_plan_mode`. */
   plan?: boolean;
+  /** There is a page to look at, and looking at it helps. Gates the browser. */
+  browser?: boolean;
 }
 
 /**
@@ -1037,6 +1058,7 @@ export function toolDefsFor(opts: ToolAvailability): ToolDef[] {
     if (t.name === "workspace") return opts.buildMode || opts.hasFiles;
     if (t.name === "run_python") return opts.codeExecution;
     if (t.name.startsWith("atlas_")) return opts.atlasTools === true;
+    if (isBrowserTool(t.name)) return opts.browser === true;
     return true;
   });
   return allowed.map((t) => ({

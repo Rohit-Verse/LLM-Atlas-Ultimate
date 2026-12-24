@@ -6,6 +6,8 @@
  * instruction never lands in the conversation, and what comes back changes the
  * files instead of adding to it.
  */
+import type { AgentBrowser } from "@/lib/browser/agent";
+import { isBrowserTool } from "@/lib/browser/tools";
 import { getModelById } from "@/lib/catalog";
 import { runAgentLoop, type LoopMessage } from "@/lib/agent-core/loop";
 import { snapshotEvents } from "@/lib/agent-core/snapshots";
@@ -45,6 +47,8 @@ export interface RepairTurnInput {
 export interface RepairTurnPorts {
   post: ChatPost;
   onFilesChanged: () => void;
+  /** For looking at what is broken, and at the mended page. */
+  browser?: AgentBrowser;
   /** What a request cost the person. The list price unless told otherwise. */
   costOf?: typeof messageCostUsd;
   /** Rewrite the reply's own text, to keep the transcript in step with the fix. */
@@ -57,7 +61,7 @@ export interface RepairTurnResult {
   errored: boolean;
 }
 
-/** Only the files. This round has one job, and offering search invites it to spend money on something else. */
+/** Only the files, and the page they make. This round has one job, and offering search invites it to spend money on something else. */
 const TOOLS = toolDefsFor({
   webSearch: false,
   hasProject: false,
@@ -69,6 +73,7 @@ const TOOLS = toolDefsFor({
   buildMode: false,
   subagents: false,
   hasFoldedContext: false,
+  browser: true,
 });
 
 export async function runRepairTurn(i: RepairTurnInput, ports: RepairTurnPorts): Promise<RepairTurnResult> {
@@ -94,8 +99,8 @@ export async function runRepairTurn(i: RepairTurnInput, ports: RepairTurnPorts):
             maxTokens: outputBudget(getModelById(modelId)?.maxOutput, budget.limits.outputCeiling),
             ...(toolDefs?.length ? { tools: toolDefs } : {}),
           }),
-        runTool: (name, args) => executeTool(name, args, { signal: i.signal, conversationId: convId, workspace: stores.files }),
-        toolDefs: TOOLS,
+        runTool: (name, args) => executeTool(name, args, { signal: i.signal, conversationId: convId, workspace: stores.files, browser: ports.browser }),
+        toolDefs: ports.browser ? TOOLS : TOOLS.filter((d) => !isBrowserTool(d.function.name)),
         maxRounds: budget.limits.maxRounds,
         maxNudges: 1,
         maxContinuations: budget.limits.maxContinuations,

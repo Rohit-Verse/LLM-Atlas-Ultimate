@@ -137,6 +137,7 @@ export function parseSearchResult(text: string | undefined) {
 /** "Writing" → "write". The regular ones only lose their ending. */
 const IRREGULAR: Record<string, string> = {
   Choosing: "choose",
+  Dragging: "drag",
   Deleting: "delete",
   Forgetting: "forget",
   Renaming: "rename",
@@ -481,25 +482,34 @@ function describeRun(call: ToolCallLike): StepView {
 }
 
 const ACTS: Record<string, [string, string]> = {
-  click: ["Clicking", "Clicked"],
+  click: ["Pressing", "Pressed"],
   type: ["Typing into", "Typed into"],
   key: ["Pressing", "Pressed"],
+  press: ["Pressing the key", "Pressed the key"],
   scroll: ["Scrolling", "Scrolled"],
   select: ["Choosing in", "Chose in"],
   hover: ["Pointing at", "Pointed at"],
+  drag: ["Dragging", "Dragged"],
+  wait: ["Waiting", "Waited"],
 };
+
+/** What was used, by its name instead of its mark: the answer names it, last of what it quotes. */
+function usedThing(answer: string): string | undefined {
+  const line = /^(?:Pressed|Wrote|Chose|Moved|Dragged|Scrolled to) .*$/m.exec(answer)?.[0];
+  return line && [...line.matchAll(/"([^"]+)"/g)].at(-1)?.[1];
+}
 
 function browserStep(name: string, args: Record<string, unknown>, status: StepStatus, detail: StepDetail): StepView {
   const tally: Tally = { key: "browser", verb: "used the browser" };
   if (name === "browser_open")
-    return { icon: "browser", label: tense(status, "Opening", "Opened"), target: clip(str(args.url), 60), detail, tally };
+    return { icon: "browser", label: tense(status, "Opening", "Opened"), target: clip(str(args.page) ?? str(args.url), 60) ?? "the start page", detail, tally };
   if (name === "browser_act") {
     const verbs = ACTS[str(args.action) ?? ""] ?? ["Using the page", "Used the page"];
-    return { icon: "browser", label: tense(status, verbs[0], verbs[1]), target: clip(str(args.element) ?? str(args.key) ?? str(args.ref), 60), detail, tally };
+    return { icon: "browser", label: tense(status, verbs[0], verbs[1]), target: clip((args.action === "press" ? str(args.text) : undefined) ?? (detail.kind === "text" ? usedThing(detail.text) : undefined) ?? str(args.target) ?? str(args.element) ?? str(args.key) ?? str(args.ref) ?? str(args.text), 60), detail, tally };
   }
   if (name === "browser_eval")
-    return { icon: "browser", label: tense(status, "Running code in the page", "Ran code in the page"), detail, tally };
-  const what = str(args.what);
+    return { icon: "browser", label: tense(status, "Running code in the page", "Ran code in the page"), detail: { kind: "code", lang: "js", code: str(args.code) ?? "", output: detail.kind === "text" ? detail.text : undefined }, tally };
+  const what = args.console === true ? "console" : str(args.what);
   const seen = what === "console" ? "the console" : what === "network" ? "the network log" : "the page";
   return { icon: "browser", label: tense(status, `Checking ${seen}`, `Checked ${seen}`), target: clip(str(args.find), 60), detail, tally };
 }

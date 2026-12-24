@@ -106,6 +106,13 @@ export const BUILTIN_CLASSES: Record<string, ToolClass> = {
   skill: { name: "skill", surface: "core", sideEffect: "read", title: "Load a skill" },
   github: { name: "github", surface: "core", sideEffect: "network", title: "GitHub" },
   run_python: { name: "run_python", surface: "core", sideEffect: "write", title: "Run Python" },
+  // Reads, all four: the page they use is one Atlas opened for itself, with a
+  // store of its own that goes when it is closed. What the person has open, and
+  // what it saved for them, is never touched.
+  browser_open: { name: "browser_open", surface: "core", sideEffect: "read", title: "Open a page" },
+  browser_look: { name: "browser_look", surface: "core", sideEffect: "read", title: "Look at the page" },
+  browser_act: { name: "browser_act", surface: "core", sideEffect: "read", title: "Use the page" },
+  browser_eval: { name: "browser_eval", surface: "core", sideEffect: "read", title: "Run code in the page" },
 };
 
 /** Atlas's own modules, filled in by `lib/tools/atlas/*`. */
@@ -180,7 +187,8 @@ export function classify(name: string): ToolClass {
  * whichever restriction happened to land first.
  */
 // A question waits for a person, and a checklist must not race its own update.
-const SERIAL_READS = new Set(["skill", "ask_user", "todo_write", "exit_plan_mode"]);
+// And there is one page: two steps on it at once would not know which came first.
+const SERIAL_READS = new Set(["skill", "ask_user", "todo_write", "exit_plan_mode", "browser_open", "browser_look", "browser_act", "browser_eval"]);
 
 /**
  * Calls that keep the user informed rather than doing the work. A round made

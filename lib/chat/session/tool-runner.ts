@@ -110,6 +110,8 @@ export interface ChatToolRunnerOptions {
   /** Read at call time, so a rule changed mid-turn applies to the next call. */
   toolPolicy: () => ApprovalPolicy;
   requestApproval: (pending: PendingApproval) => Promise<ApprovalAnswer>;
+  /** The browser Atlas uses itself, for what this chat has made. */
+  browser?: ToolContext["browser"];
   /** The turn shows a plan first. Until it is approved, only looking is allowed. */
   plan?: PlanGate;
   host?: ChatToolHost;
@@ -251,6 +253,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       signal,
       cite,
       noCards: turn.buildMode,
+      browser: opts.browser,
       atlas: opts.atlas(),
       search: opts.search,
       fetchPage: opts.fetchPage,

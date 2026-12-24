@@ -40,7 +40,7 @@ const HOST_ATTR = "data-atlas-verify-host";
 /**
  * Where the frame lives while it runs.
  *
- * Positioned off to the left at a real viewport size, and *not* hidden. Each
+ * Inside the window at a real viewport size, unseen, and *not* hidden. Each
  * clause was measured in a real browser rather than reasoned about, because the
  * fake-DOM tests below cannot see any of this:
  *
@@ -55,12 +55,15 @@ const HOST_ATTR = "data-atlas-verify-host";
  *    a viewport that does not exist and either logs or throws, and the harness
  *    invents a failure the user would never have seen.
  *
- * Also measured: `requestAnimationFrame` does **not** run in an offscreen iframe
- * under any of these styles. `page-tryout.ts` puts a timer in its place, or a
- * game that breaks in its first frame would count as whole.
+ *  - Off to the side of the window it is laid out, and stands still: no
+ *    animation frame, no animation, and nothing that appears on scrolling. A
+ *    title that fades in counted as invisible.
+ *
+ * `page-tryout.ts` still gives animation frames by a timer, for the time when
+ * the whole window is in the background.
  */
 const HOST_STYLE =
-  "position:fixed;left:-10000px;top:0;width:1024px;height:768px;pointer-events:none;border:0;opacity:1;z-index:-1";
+  "position:fixed;left:0;top:0;width:1024px;height:768px;pointer-events:none;border:0;opacity:0;z-index:-1";
 
 function hostElement(doc: Document): HTMLElement {
   const existing = doc.querySelector(`[${HOST_ATTR}]`);

@@ -20,6 +20,7 @@ import { verifyEntryOf, type VerifyTarget } from "@/lib/chat/artifact-doc";
 import { describeGiveUp, repairLimitsFor, type RepairState } from "@/lib/chat/artifact-repair";
 import { runArtifactRepair } from "@/lib/chat/artifact-repair-run";
 import { isExecutable } from "@/lib/chat/artifact-sandbox";
+import { browserOfChat } from "@/lib/chat/browser";
 import { verifyArtifactInBrowser } from "@/lib/chat/artifact-verify-browser";
 import type { StopReason } from "@/lib/chat/build-budget";
 import { ancestorsOf, keepRecentFor, shouldAutoCompact, type FoldSummary } from "@/lib/chat/compact";
@@ -548,8 +549,10 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
         },
       })
     : undefined;
+  const browser = browserOfChat(chat, signal, () => c.openFile);
   const { runTool } = makeChatToolRunner({
     plan,
+    browser,
     modelId,
     conversationId: chat,
     asstId,
@@ -618,6 +621,7 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
     unapproved = result.unapproved;
     if (failed) holdQueue(chat);
   } finally {
+    browser.close();
     runs().setSide(chat, { settling: true });
     runs().end(chat, run);
   }
@@ -749,12 +753,13 @@ async function tryAndMend(chat: string, run: AbortController, asstId: string, mo
     if (works.get(chat)?.run === run) runs().setSide(chat, { repair });
   };
   const limits = repairLimitsFor({ maxAttempts: live().autoRepairAttempts, maxUsd: live().artifactRepairMaxUsd });
+  const browser = browserOfChat(chat, run.signal, () => target.entry);
   const { state } = await runArtifactRepair(target.entry, limits, {
     verify: async () => {
       const fresh = await snapshot();
       return fresh && unlessStopped(run.signal, verifyArtifactInBrowser(fresh, window.location.origin));
     },
-    repairTurn: async (instruction) =>
+    repairTurn: async (instruction, strategy) =>
       runRepairTurn(
         {
           asstId,
@@ -777,6 +782,8 @@ async function tryAndMend(chat: string, run: AbortController, asstId: string, mo
         },
         {
           post: postWith(c, run.signal),
+          // The first try has the error and its line. When that was not it, the page itself has to be looked at.
+          browser: strategy === "minimal_fix" ? undefined : browser,
           onFilesChanged: refreshFiles,
           patchMessage: (id, patch) => store().patchMessage(id, patch, chat),
           costOf: paidUsd,
@@ -785,7 +792,7 @@ async function tryAndMend(chat: string, run: AbortController, asstId: string, mo
     // Stopped, or another version of the answer was picked meanwhile.
     shouldStop: () => run.signal.aborted || pathOf(chat).at(-1)?.id !== asstId,
     onState: show,
-  });
+  }).finally(browser.close);
 
   show(state);
   if (state.status === "gave_up" && state.surviving.length) {

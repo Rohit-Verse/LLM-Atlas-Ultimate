@@ -172,6 +172,10 @@ export function repairReducer(state: RepairState, event: RepairEvent): RepairSta
   }
 }
 
+/** It runs, and something in it cannot be seen or does nothing. Worth going back for, not worth taking it apart. */
+export const onlySmall = (triage: Pick<Triage, "fatal">): boolean => triage.fatal.length > 0 && triage.fatal.every((e) => e.kind === "look" || e.kind === "dead");
+const TRIES_FOR_SMALL = 2;
+
 export type RepairDecision =
   | { kind: "done" }
   | { kind: "repair"; strategy: RepairStrategy; instruction: string }
@@ -196,11 +200,12 @@ export function planRepair(
     return triage.host.length > 0 ? { kind: "stop", reason: "unfixable" } : { kind: "done" };
   }
 
+  if (onlySmall(triage) && state.attempts.length >= TRIES_FOR_SMALL) return { kind: "done" };
   if (state.attempts.length >= limits.maxAttempts) return { kind: "stop", reason: "attempts" };
   if (state.spentUsd >= limits.maxUsd) return { kind: "stop", reason: "budget" };
   if (now - state.startedAt >= limits.maxMs) return { kind: "stop", reason: "budget" };
 
-  const strategy = nextRepairStrategy((state.tried[triage.signature] ?? []).length);
+  const strategy = onlySmall(triage) ? "minimal_fix" : nextRepairStrategy((state.tried[triage.signature] ?? []).length);
   if (!canRepair(state, triage.signature, strategy, limits, now)) {
     return { kind: "stop", reason: "repeat" };
   }
@@ -213,7 +218,7 @@ const STRATEGY_TEXT: Record<RepairStrategy, string> = {
   minimal_fix:
     "Change only what the error names. Do not restructure the file, rename anything, or rewrite working sections.",
   isolate:
-    "The last change did not mend it, so the cause is probably not the line the error names. Look at the whole file again, find what that code expects and does not get, and put that right. If you cannot find it, write the smallest part that could cause it anew.",
+    "The last change did not mend it, so the cause is probably not the line the error names. Open the page with browser_open and use it until you see where it goes wrong. Look at the whole file again, find what that code expects and does not get, and put that right. If you cannot find it, write the smallest part that could cause it anew.",
   simplify:
     "Two tries have failed. Rewrite the file with plain HTML, CSS and JavaScript, or with React if it uses that, and leave out every library it can do without. A simpler page that works is worth more than a richer one that does not.",
 };

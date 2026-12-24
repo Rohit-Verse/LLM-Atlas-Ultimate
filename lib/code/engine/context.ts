@@ -151,6 +151,8 @@ export interface PromptInput {
   shells?: string;
   /** Sub-agent roles the `task` tool can start. */
   roles?: { id: string; name: string; readonly: boolean }[];
+  /** It has a browser of its own to look at pages with. */
+  browser?: boolean;
   /** Index blocks for skills and connectors, already formatted. */
   extra?: string[];
 }
@@ -170,12 +172,16 @@ const MODE_NOTES: Record<PermissionMode, string> = {
 When the user approves it you can carry it out in the same turn. If they reject it, revise and call exit_plan_mode again.`,
 };
 
+const SANDBOX_NOTE =
+  "Permission mode: Accept edits. File edits and ordinary commands run without asking. The user is asked before a command that deletes a lot or publishes something. A declined call is final; adapt instead of retrying it.";
+
 export function buildSystemPrompt(p: PromptInput): string {
   const runtime =
     p.runtime === "local"
       ? `The user's own computer (${p.local?.platform ?? "unknown OS"}), folder ${p.local?.root ?? "?"}. Changes are real and immediate: there is no sandbox. Commands run in the system shell (${p.local?.platform === "win32" ? "cmd.exe: use Windows syntax" : "sh"}), with the user's installed tools.${p.local?.git ? " Use the git tool for version control; do not commit or push unless the user asks." : ""}${p.local?.readOnly ? " The runner is READ-ONLY: you can read and search but not change anything." : p.local?.noExec ? " Commands are turned off: you can read and edit files but not run anything." : ""}`
       : p.runtime === "webcontainer"
       ? `Node.js${p.node ? ` ${p.node.replace(/^v/, "")}` : ""} in a WebContainer (inside the browser), with the jsh shell: node, npm, npx, ls, cat, grep, mkdir, mv, cp, rm. It runs JavaScript and WebAssembly only.
+  - Every command starts in the project's folder, where package.json is. Do not look for it, and do not cd to it.
   - Not available: git, python, pip, docker, sudo, compilers, database servers, native npm addons. Use run_python for Python; bcryptjs, sql.js or PGlite, and sass instead of bcrypt, sqlite3 and node-sass.
   - Next.js 16 and later must be started with --webpack (Turbopack cannot run here).
   - Nobody can answer a prompt. For a new project write package.json, the config and the source files yourself; it is quicker and surer than a generator.`
@@ -191,7 +197,7 @@ ${p.runtime === "local" ? "- Files are the user's own; leave anything unrelated 
 1. Find the relevant code before changing it: glob and grep to locate, read_file to read. Ask for several files at once when you need several.
 2. For work with three or more steps, keep a todo_write checklist and update it as each step is done.
 3. Make changes with edit_file or multi_edit; use write_file for new files and whole rewrites. Copy old_string from the file as it is.
-4. Prove it works: run the tests, the build or the program itself with bash, read the output, and fix what fails. After your turn Atlas runs the project's own checks too and shows you any failure.
+4. Prove it works: run the tests, the build or the program itself with bash, read the output, and fix what fails.${p.browser ? " For a page, open it with browser_open, which also installs what is missing and starts the server, then use what you built with browser_act, and fix every error and everything that does nothing." : ""} After your turn Atlas runs the project's own checks too and shows you any failure.
 5. Keep going until everything that was asked for is done. Do not stop to announce the next step, to ask whether to go on, or to hand the rest to the user: call the tool and do it.
 6. Finish with two to four sentences: what changed and how you know it works. Never claim a check you did not run or a change you did not make.
 
@@ -207,7 +213,7 @@ ${p.runtime === "local" ? "- Files are the user's own; leave anything unrelated 
 - ATLAS.md is the project's memory. When the user asks you to remember a convention or command, add it there.
 - When a call is refused, by the user, a hook or the mode, change approach rather than repeating it.
 - Ask the user (ask_user) only when you cannot proceed sensibly without their choice.`,
-    `# Mode\n${MODE_NOTES[p.mode]}`,
+    `# Mode\n${p.mode === "acceptEdits" && p.runtime !== "local" ? SANDBOX_NOTE : MODE_NOTES[p.mode]}`,
   ];
 
   if (p.roles?.length) {

@@ -66,6 +66,8 @@ import { usePanels } from "@/lib/store/panels-store";
 import { useCodeStore } from "@/lib/store/code-store";
 import { keyFor, useWorkbench } from "@/lib/workbench/store";
 import type { PaneId } from "@/lib/workbench/layout";
+import type { PointedAt } from "@/lib/workbench/context";
+import { useAtWork } from "@/lib/browser/stage";
 
 /** The panes with a button of their own; the others are in the menu beside them. */
 const ON_BAR: readonly PaneId[] = ["browser", "changes", "terminal"];
@@ -111,13 +113,13 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
     if (begun.current && !silent) setStarting(null);
   }, [silent]);
 
-  const send = React.useCallback(async (text: string, files: File[] = [], handed?: Handover) => {
+  const send = React.useCallback(async (text: string, files: File[] = [], handed?: Handover, about: PointedAt[] = []) => {
     const s = useCodeStore.getState();
     const moved = handed ? await s.bringIn(handed.files) : [];
     const added = files.length ? await s.addFiles(files) : [];
     const said = [text.trim(), added.map((p) => `@${p}`).join(" ")].filter(Boolean).join("\n\n");
     const context = handed && [handed.context, moved.length ? `The project already had other files of the same name, so these are in from-chat/: ${moved.join(", ")}` : ""].filter(Boolean).join("\n\n");
-    if (said) await s.runTask(said, headers.current, handed && { context, from: handed.from });
+    if (said) await s.runTask(said, headers.current, { about, ...(handed && { context, from: handed.from }) });
   }, []);
 
   React.useEffect(() => {
@@ -163,11 +165,21 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
 
   const show = React.useCallback((pane: PaneId) => useWorkbench.getState().openPane(layoutKey, pane), [layoutKey]);
 
+  const [points, setPoints] = React.useState<PointedAt[]>([]);
+  const [asked, setAsked] = React.useState(0);
+  const point = React.useCallback((what: PointedAt) => {
+    // The same thing twice says no more than once.
+    setPoints((all) => [...all.filter((p) => p.label !== what.label || p.text !== what.text), what]);
+    setAsked((n) => n + 1);
+    // A narrow window shows one thing at a time, and now that is the message.
+    useWorkbench.getState().showPane(layoutKey, "thread");
+  }, [layoutKey]);
+
   const changeCount = useCodeStore((s) => Object.keys(s.changedMap).length);
   const live = useCodeStore((s) => s.shells.filter((x) => x.status === "running").length);
   const panes = React.useMemo<Pane[]>(
     () => [
-      { id: "browser", title: "Browser", icon: Globe, keep: true, keys: "Ctrl+Shift+B", body: () => <BrowserPane /> },
+      { id: "browser", title: "Browser", icon: Globe, keep: true, keys: "Ctrl+Shift+B", body: () => <BrowserPane onPoint={point} /> },
       {
         id: "changes",
         title: "Changes",
@@ -186,7 +198,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
         body: () => <ProcessesPane />,
       },
     ],
-    [layoutKey, changeCount, live],
+    [point, changeCount, live],
   );
   usePaneKeys(layoutKey, panes);
 
@@ -197,6 +209,15 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
     if (previewUrl && !hadPreview.current) show("browser");
     hadPreview.current = previewUrl;
   }, [previewUrl, show]);
+
+  // So is Atlas trying what it made, the first time in a task.
+  const trying = useAtWork((s) => !!s[`code:${projectId}`]);
+  const watched = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!trying || !sessionId || watched.current === sessionId || window.innerWidth < 1024) return;
+    watched.current = sessionId;
+    show("browser");
+  }, [trying, sessionId, show]);
 
   // So is the page a task has made. It needs no server, so nothing else says it is there.
   const shownFor = React.useRef<string | null>(null);
@@ -259,10 +280,12 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
       s.queueSteering(said);
       return s.resolveApproval(false);
     }
-    if (s.running) return s.queueSteering(said);
+    const about = points;
+    setPoints([]);
+    if (s.running) return s.queueSteering(said, about);
     const sent = files;
     setFiles([]);
-    void send(said, sent);
+    void send(said, sent, undefined, about);
   };
 
   const placeholder = question
@@ -357,13 +380,15 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
               onFiles={(list) => setFiles((f) => [...f, ...list])}
               files={files}
               onRemoveFile={(i) => setFiles((f) => f.filter((_, n) => n !== i))}
+              points={points}
+              onRemovePoint={(id) => setPoints((all) => all.filter((p) => p.id !== id))}
               running={running}
               onStop={() => useCodeStore.getState().stop()}
               disabled={!ready}
               placeholder={placeholder}
               paths={paths}
               onSettings={() => usePanels.getState().openSettings("code")}
-              focusKey={`${sessionId}:${ready}`}
+              focusKey={`${sessionId}:${ready}:${asked}`}
               onComputer={!!project?.local}
             />
           )

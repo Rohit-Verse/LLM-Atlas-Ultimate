@@ -1,5 +1,6 @@
 import {
   canRepair,
+  onlySmall,
   initialRepairState,
   planRepair,
   repairReducer,
@@ -64,19 +65,23 @@ export async function runArtifactRepair(
     ports.onState?.(state);
     return state;
   };
-  const settle = (status: "clean" | "gave_up", reason?: GiveUpReason) =>
-    emit(
+  const settle = (ended: "clean" | "gave_up", why?: GiveUpReason) => {
+    // A page that runs is not called broken because one of its buttons is for show.
+    const small = ended === "gave_up" && why !== "aborted" && latest && onlySmall(latest);
+    const [status, reason] = small ? (["clean", undefined] as const) : [ended, why];
+    return emit(
       repairReducer(state, {
         type: "settle",
         status,
         reason,
         // Only fatal errors are worth showing as "could not fix": a host fault
         // is reported separately and a warning was never going to be repaired.
-        surviving: latest
+        surviving: latest && !small
           ? (reason === "unfixable" ? latest.host : latest.fatal).map(sayArtifactError)
           : [],
       }),
     );
+  };
 
   const stopped = () => ports.shouldStop?.() === true;
 

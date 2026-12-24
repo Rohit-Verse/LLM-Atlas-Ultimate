@@ -75,6 +75,17 @@ export function splitCommands(line: string): string[] {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
+/**
+ * What was meant, in what the browser's shell understands. Commands start in
+ * the project's folder, and a model that cannot know that looks for it from the
+ * root, where nothing of it is. Its `tail` knows `-n 20` and not `-20`.
+ */
+export function forSandbox(command: string): string {
+  return command
+    .replace(/^\s*cd\s+(["']?)(?:\/|\/?~|\/(?:workspaces?|project|app|repo|code|home\/(?:project|user))\/?)\1\s*(?:&&|;)\s*(?=\S)/, "")
+    .replace(/(^|[|;&]\s*)(head|tail)\s+-(\d+)(?=\s|$)/g, "$1$2 -n $3");
+}
+
 /** The words of one simple command, quotes removed, leading `VAR=x` skipped. */
 export function wordsOf(command: string): string[] {
   const words = (command.match(/"(?:\\.|[^"\\])*"|'[^']*'|[^\s"']+(?:"[^"]*"|'[^']*'|[^\s"'])*/g) ?? []).map((w) =>
@@ -300,14 +311,14 @@ const LOOKS = /^(ls|dir|cat|type|head|tail|pwd|echo|grep|findstr|rg|find|which|w
 /**
  * A command worth a person's glance even in Auto mode when it runs on their own
  * computer: it deletes in bulk, publishes, changes the system, or reaches
- * outside the project folder.
+ * outside the project folder. In the browser's sandbox (`sealed`) nothing is outside.
  */
-export function needsAGlance(command: string): boolean {
+export function needsAGlance(command: string, sealed = false): boolean {
   if (/\|\s*(sudo\s+)?(ba|z|da)?sh\b|\|\s*(node|python3?|powershell|pwsh|cmd)\b/.test(command)) return true;
   return splitCommands(command).some((p) => {
     const [prog = "", ...rest] = wordsOf(p);
     const name = prog.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "").toLowerCase();
-    if (rest.some((w) => /(^|=)(~|\/(?!dev\/null)|\.\.([\\/]|$)|[A-Za-z]:[\\/])/.test(w) && !/^\/[a-z?]{1,2}$/i.test(w))) return true;
+    if (!sealed && rest.some((w) => /(^|=)(~|\/(?!dev\/null)|\.\.([\\/]|$)|[A-Za-z]:[\\/])/.test(w) && !/^\/[a-z?]{1,2}$/i.test(w))) return true;
     if (/^(sudo|su|dd|mkfs.*|fdisk|shutdown|reboot|format|diskpart|reg|sc|netsh|systemctl|launchctl|crontab|schtasks|chown|taskkill|killall|pkill|ssh|scp|rsync|nc|ncat|telnet|powershell|pwsh|eval)$/.test(name)) return true;
     if (name === "rm") return rest.some((w) => /^-[a-z]*r|^--recursive$/i.test(w)) && !rest.every((w) => w.startsWith("-") || /^(\.\/)?(node_modules|dist|build|\.next|\.cache|coverage|out|package-lock\.json)\/?$/.test(w));
     if (name === "del" || name === "rmdir" || name === "rd") return rest.some((w) => /^\/s$/i.test(w));
@@ -330,12 +341,14 @@ const REACHES_OUT = /[$%]|(^|=)(~|\/|\.\.([\\/]|$)|[A-Za-z]:[\\/])|[\\/]\.\.([\\
  * Commands that only look, inside the project: safe while planning, and never
  * worth asking about. Anything that could show the rest of someone's computer
  * (a path outside, an environment variable) is not one of them.
+ *
+ * `sealed`: it runs in the browser's own sandbox, where outside the project there is nothing of anybody's.
  */
-export function onlyLooks(command: string): boolean {
+export function onlyLooks(command: string, sealed = false): boolean {
   const line = command.replace(/2>&1|2>\s*\/dev\/null|>\s*\/dev\/null/g, "");
   if (/[<>`]|\$\(/.test(line)) return false;
   const parts = splitCommands(line);
-  if (parts.some((p) => wordsOf(p).slice(1).some((w) => REACHES_OUT.test(w)))) return false;
+  if (parts.some((p) => wordsOf(p).slice(1).some((w) => (sealed ? /[$%]/ : REACHES_OUT).test(w)))) return false;
   return (
     parts.length > 0 &&
     parts.every((p) => {

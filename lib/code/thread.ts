@@ -16,7 +16,7 @@ export type TurnItem =
   | { kind: "plan"; id: string; plan: string; status: "pending" | "approved" | "rejected"; feedback?: string }
   | { kind: "question"; id: string; question: string; answer?: string }
   /** Something the person added while the agent worked. */
-  | { kind: "said"; id: string; text: string }
+  | { kind: "said"; id: string; text: string; about?: string[] }
   | { kind: "compacted"; id: string; before: number; after: number }
   | { kind: "error"; id: string; text: string }
   /** The reviewer found something. */
@@ -27,6 +27,8 @@ export interface Turn {
   id: string;
   /** Null for what happened before anyone said anything. */
   said: string | null;
+  /** What was pointed at with it, by name. */
+  about?: string[];
   items: TurnItem[];
 }
 
@@ -134,7 +136,7 @@ function makeOther(ev: TraceEvent): TurnItem | null {
     case "question":
       return { kind: "question", id: ev.id, question: ev.question, answer: ev.answer };
     case "steering":
-      return { kind: "said", id: ev.id, text: ev.text };
+      return { kind: "said", id: ev.id, text: ev.text, about: ev.about };
     case "compaction":
       return { kind: "compacted", id: ev.id, before: ev.beforeTokens, after: ev.afterTokens };
     case "review":
@@ -186,7 +188,7 @@ export function threadReader(): (trace: readonly TraceEvent[]) => Turn[] {
       const first = events[0];
       const said = first.kind === "user" ? first.text : null;
       const same = was?.turn.id === first.id ? was.turn.items : [];
-      return { events, turn: { id: first.id, said, items: itemsOf(said === null ? events : events.slice(1), same) } };
+      return { events, turn: { id: first.id, said, about: first.kind === "user" ? first.about : undefined, items: itemsOf(said === null ? events : events.slice(1), same) } };
     });
     return last.map((x) => x.turn);
   };

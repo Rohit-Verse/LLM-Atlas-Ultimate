@@ -1,16 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { Monitor, Smartphone, Tablet, type LucideIcon } from "lucide-react";
+import { Monitor, MoveHorizontal, Smartphone, Tablet, type LucideIcon } from "lucide-react";
 import type { ScreenSize } from "@/components/browser/use-pages";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 
-/** In CSS pixels: an ordinary tablet held upright, and an ordinary phone. */
-export const SCREEN_WIDTH: Record<Exclude<ScreenSize, "full">, number> = { tablet: 768, phone: 390 };
+/** In CSS pixels: an ordinary laptop, a tablet held upright, and a phone. */
+export const SCREEN_WIDTH: Record<Exclude<ScreenSize, "full">, number> = { desktop: 1280, tablet: 768, phone: 390 };
 
 const SIZES: Record<ScreenSize, { label: string; icon: LucideIcon }> = {
-  full: { label: "As wide as here", icon: Monitor },
+  full: { label: "As wide as here", icon: MoveHorizontal },
+  desktop: { label: "Desktop", icon: Monitor },
   tablet: { label: "Tablet", icon: Tablet },
   phone: { label: "Phone", icon: Smartphone },
 };

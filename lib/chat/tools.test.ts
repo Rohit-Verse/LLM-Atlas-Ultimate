@@ -71,7 +71,7 @@ describe("toolDefsFor", () => {
   });
 
   it("offers project tools when one is attached", () => {
-    expect(names({ plan: true })).toEqual(expect.arrayContaining(TOOL_NAMES));
+    expect(names({ plan: true, browser: true })).toEqual(expect.arrayContaining(TOOL_NAMES));
   });
 
   // The user's toggle is authoritative: with Web search off the model must not

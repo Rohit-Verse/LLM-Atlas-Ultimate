@@ -23,7 +23,8 @@ import { diffLines, diffStat } from "@/lib/diff";
 import { describeSecretBlock, scanSecrets, shouldScanPath } from "@/lib/engine/security";
 import { dirname, isTextPath, normalizeProjectPath, type FileContent } from "../project/files";
 import type { FileDelta, Workspace } from "../workspace";
-import { clipOutput, failureHint, parsePackage, pythonIn, refuseCommand, staysUp, type CommandContext } from "./commands";
+import { clipOutput, failureHint, parsePackage, pythonIn, forSandbox,
+  refuseCommand, staysUp, type CommandContext } from "./commands";
 import { globToRegExp } from "./glob";
 import type { SeenFiles } from "./seen";
 import type { ShellManager } from "./shells";
@@ -634,8 +635,9 @@ async function python(code: string, ctx: CodeToolContext, record: RecordChange):
 }
 
 async function bash(args: Record<string, unknown>, ctx: CodeToolContext, record: RecordChange): Promise<ToolExecution> {
-  const command = str(args.command).trim();
-  if (!command) return { result: "command is required.", isError: true };
+  const asked = str(args.command).trim();
+  if (!asked) return { result: "command is required.", isError: true };
+  const command = ctx.ws.kind === "webcontainer" ? forSandbox(asked) : asked;
   const rawCwd = str(args.cwd).trim();
   const cwd = rawCwd && !/^[./\\]+$/.test(rawCwd) ? normalizeProjectPath(rawCwd) : undefined;
   const dir = commandDir(command, cwd);

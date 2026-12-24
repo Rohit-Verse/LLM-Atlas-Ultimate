@@ -43,6 +43,7 @@ import type { Attachment, ChatMessage, StoredToolCall } from "@/lib/chat/types";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import { reconcileCitations, groundingWarning } from "@/lib/research/citations";
 import { SSEHttpError } from "@/lib/sse-client";
+import { isBrowserTool } from "@/lib/browser/tools";
 import { isMcpToolName } from "@/lib/mcp/protocol";
 import { isBookkeepingTool, isConcurrencySafeTool, isUpkeepTool } from "@/lib/tools/spec";
 import { createBuildFinishCheck, WRITE_FILES } from "./finish";
@@ -450,7 +451,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           looks++;
           return false;
         },
-        loopGuard: { warnAt: 2, refuseAt: 2, maxRefusals: 8, isPolling: isMcpToolName, once: (name) => name === "skill" || isConcurrencySafeTool(name) },
+        loopGuard: { warnAt: 2, refuseAt: 2, maxRefusals: 8, isPolling: (name) => isMcpToolName(name) || isBrowserTool(name), once: (name) => name === "skill" || isConcurrencySafeTool(name) },
       },
       snapshotEvents({
         // A tool starting or finishing changes the parts without changing

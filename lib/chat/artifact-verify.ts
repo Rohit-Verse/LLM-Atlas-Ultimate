@@ -142,6 +142,8 @@ export function classifyArtifactError(e: ArtifactRuntimeError): Severity {
     case "bundle":
       return "fatal";
     case "blank":
+    case "look":
+    case "dead":
       return "fatal";
     case "timeout":
       return "fatal";

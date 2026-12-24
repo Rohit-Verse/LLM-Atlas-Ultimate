@@ -7,9 +7,15 @@
  * changed, the buttons pressed and a few keys struck, and whatever breaks is
  * reported together with what was done just before.
  *
- * Nothing here judges how a page looks or whether it does the right thing. It
- * only finds out whether using it makes it fall over.
+ * Two more things are plain without taste: text nobody can see on what is
+ * behind it, and a button no code listens to. What else a page looks like, and
+ * whether it does the right thing, is not judged here.
+ *
+ * Needs `watchScript` (`lib/browser/bridge/script.ts`) in front of it, which
+ * knows both.
  */
+
+import { ERROR_PROTOCOL } from "./artifact-bridge";
 
 /** The page has been used, and nothing more is coming. */
 export const TRIED_PROTOCOL = "atlas-artifact-tried";
@@ -32,7 +38,10 @@ const MOST_ALIKE = 24;
  */
 export function tryOutScript(): string {
   return `<script>(function(){
-  var w=window,step='',end=0,steps=0,used=new WeakSet(),alike={},frames=0;
+  var w=window,K=w.__atlasPage,step='',end=0,steps=0,used=new WeakSet(),alike={},frames=0,said={};
+  function tell(kind,message){if(!said[message]){said[message]=1;try{parent.postMessage({protocol:${JSON.stringify(ERROR_PROTOCOL)},kind:kind,message:message},'*')}catch(e){}}}
+  function readable(){if(K)try{K.sayFaint(K.faint().filter(function(f){return f.ratio<2})).slice(0,3).forEach(function(m){tell('look',m)})}catch(e){}}
+  function silent(e){if(K&&/^(BUTTON|INPUT)$|button/.test(e.tagName+(e.getAttribute('role')||''))&&K.answers(e)===false)tell('dead','Nothing in the code answers when the button '+K.quoted(K.named(e))+' is pressed. Make it do what it says, or take it out.')}
   w.__atlasStep=function(){return step};
   function put(o,k,v){try{Object.defineProperty(o,k,{value:v,configurable:true,writable:true})}catch(e){}}
   var no=function(){},yes=function(){return Promise.resolve()};
@@ -46,7 +55,7 @@ export function tryOutScript(): string {
   put(w,'requestAnimationFrame',function(f){return ++frames>400?0:setTimeout(function(){f(performance.now())},16)});
   put(w,'cancelAnimationFrame',function(id){clearTimeout(id)});
 
-  function done(){step='';try{parent.postMessage({protocol:${JSON.stringify(TRIED_PROTOCOL)}},'*')}catch(e){}}
+  function done(){step='';readable();try{parent.postMessage({protocol:${JSON.stringify(TRIED_PROTOCOL)}},'*')}catch(e){}}
   function shown(e){
     if(e.disabled||e.closest('[inert],fieldset:disabled'))return false;
     var r=e.getBoundingClientRect();
@@ -92,7 +101,7 @@ export function tryOutScript(): string {
       step='entering "'+v+'" in '+name(e);
       fire(e,'focusin',FocusEvent);set(e,v);fire(e,'keyup',KeyboardEvent,{key:v.slice(-1)});
     }else if(e.isContentEditable){step='writing in '+name(e);e.textContent='Test';fire(e,'input',InputEvent)}
-    else{step=t==='CANVAS'?'clicking in the drawing area':'pressing '+name(e);press(e)}
+    else{step=t==='CANVAS'?'clicking in the drawing area':'pressing '+name(e);silent(e);press(e)}
   }
   function fresh(list,also){
     for(var i=0;i<list.length;i++){
@@ -131,7 +140,7 @@ export function tryOutScript(): string {
     // A page that starts itself again is used once. Its name outlives a reload.
     if(w.name==='atlas-tried')return void setTimeout(done,350);
     // After the look at whether it shows anything, which must see it untouched.
-    setTimeout(function(){w.name='atlas-tried';end=performance.now()+${USE_MS};go()},650);
+    setTimeout(function(){w.name='atlas-tried';readable();end=performance.now()+${USE_MS};go()},650);
   });
 })();</script>`;
 }

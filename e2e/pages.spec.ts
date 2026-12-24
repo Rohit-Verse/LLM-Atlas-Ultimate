@@ -9,6 +9,7 @@ import { navClientScript } from "../lib/chat/artifact-nav";
 import { ARTIFACT_ALLOW, ARTIFACT_SANDBOX, TRIAL_SANDBOX } from "../lib/chat/artifact-sandbox";
 import { LIBRARIES, libraryGlobal } from "../lib/chat/page-libs";
 import { placed } from "../lib/chat/page-place";
+import { watchScript } from "../lib/browser/bridge/script";
 import { TRIED_PROTOCOL, tryOutScript } from "../lib/chat/page-tryout";
 
 /**
@@ -225,7 +226,7 @@ test("a page takes the cursor only once somebody is in it", async ({ page: tab }
 
 /** Uses the page as Atlas does, in a frame out of sight. What it reported and where that is, and what had the cursor in the end. */
 async function tryOut(page: Page, files: Record<string, string>) {
-  const { doc } = build(files, errorClientScript() + storageStubScript() + tryOutScript());
+  const { doc } = build(files, errorClientScript() + storageStubScript() + watchScript() + tryOutScript());
   await home(page);
   const { reports, ...rest } = await page.evaluate(
     ([srcdoc, sandbox, tried]) =>
@@ -237,7 +238,7 @@ async function tryOut(page: Page, files: Record<string, string>) {
         document.body.append(box);
         box.focus();
         const host = document.createElement("div");
-        host.style.cssText = "position:fixed;left:-10000px;top:0;width:1024px;height:768px;pointer-events:none";
+        host.style.cssText = "position:fixed;left:0;top:0;opacity:0;z-index:-1;width:1024px;height:768px;pointer-events:none";
         const f = document.createElement("iframe");
         f.setAttribute("sandbox", sandbox);
         f.style.cssText = "width:100%;height:100%;border:0";
@@ -286,6 +287,15 @@ test.describe("a page is tried out by using it", () => {
     const promise = await tryOut(tab, page("", "<button id=a>Go</button>\n<script>\na.onclick = async () => {\n  await 0;\n  a.missing.click();\n};\n</script>").files);
     expect(promise.said[0]).toMatch(/^TypeError: Cannot read properties of undefined \(reading 'click'\) \| /);
     expect(promise.where).toEqual([expect.stringMatching(/^index\.html:\d+ a\.missing\.click\(\);$/)]);
+  });
+
+  test("a button nothing answers to and text nobody can see are found, and nothing else is", async ({ page: tab }) => {
+    const { said } = await tryOut(tab, page("", `<style>#p{background:#eee;color:#e4e4e4}#fade{opacity:0;animation:in .2s .1s forwards}@keyframes in{to{opacity:1}}</style>
+<h2 id=fade>Welcome</h2><p id=p>Opening hours</p><button>Subscribe</button><button id=a>Works</button><form onsubmit="return false"><input aria-label=Mail><button>Send</button></form><details><summary>More</summary>Text</details><nav onclick="0"><button>By its parent</button></nav>
+<script>a.onclick=()=>{}</script>`).files);
+    expect(said).toHaveLength(2);
+    expect(said.join()).toContain('the button "Subscribe"');
+    expect(said.join()).toContain("Opening hours");
   });
 
   test("a list in React is filled, ticked and emptied", async ({ page: tab }) => {

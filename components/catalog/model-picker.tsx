@@ -49,10 +49,17 @@ export interface ModelListProps {
 /** Search, the short lists, and the way to all of them. */
 export function ModelList({ selected, onPick, require, hideSelected, onAfterPick, placeholder = "Find a model", className }: ModelListProps) {
   const [query, setQuery] = React.useState("");
+  // Enter takes the first of what was found: what had the mark before may not be in the list any more.
+  const [marked, setMarked] = React.useState("");
+  const list = React.useRef<HTMLDivElement>(null);
   const [browsing, setBrowsing] = React.useState(false);
   const [total, setTotal] = React.useState(0);
   // The input stays instant while the (capped) result list catches up.
   const deferredQuery = React.useDeferredValue(query);
+
+  React.useEffect(() => {
+    if (deferredQuery.trim()) setMarked(list.current?.querySelector("[cmdk-item]")?.getAttribute("data-value") ?? "");
+  }, [deferredQuery]);
 
   const pick = React.useCallback(
     (id: string) => {
@@ -66,9 +73,9 @@ export function ModelList({ selected, onPick, require, hideSelected, onAfterPick
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
       {/* `shouldFilter={false}`: filtering is ours, and cmdk's would score every row again on each key. */}
-      <Command shouldFilter={false} className="h-auto min-h-0 flex-1 rounded-none">
+      <Command shouldFilter={false} value={marked} onValueChange={setMarked} className="h-auto min-h-0 flex-1 rounded-none">
         <CommandInput placeholder={placeholder} value={query} onValueChange={setQuery} />
-        <CommandList className="max-h-none min-h-0 flex-1 p-1.5">
+        <CommandList ref={list} className="max-h-none min-h-0 flex-1 p-1.5">
           <ModelSections selected={selected} onPick={pick} query={deferredQuery} require={require} hideSelected={hideSelected} onCounts={setTotal} />
         </CommandList>
       </Command>

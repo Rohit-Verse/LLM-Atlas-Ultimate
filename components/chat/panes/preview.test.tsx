@@ -10,7 +10,7 @@ const file = (path: string, ...versions: FileVersion[]): MadeFile => ({ path, id
 const PAGE = file("index.html", version("<title>Tips</title><p>one</p>"), version("<title>Tips</title><p>two</p>"));
 const CSS = file("styles.css", version("body { margin: 0 }", { type: "code", lang: "css" }));
 
-const on = { onLook: vi.fn(), onRestore: vi.fn(), onKeep: vi.fn(), onAsk: vi.fn(), onFix: vi.fn(), onErrors: vi.fn(), onCopy: vi.fn() };
+const on = { onLook: vi.fn(), onRestore: vi.fn(), onKeep: vi.fn(), onAsk: vi.fn(), onPoint: vi.fn(), onFix: vi.fn(), onErrors: vi.fn(), onCopy: vi.fn() };
 const pane = (over: Partial<PreviewPaneProps> = {}) => <PreviewPane conversationId="c" files={[PAGE]} reads={1} path="index.html" picked={false} version={null} busy={false} {...on} {...over} />;
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const frame = () => document.querySelector("iframe");
@@ -157,6 +157,7 @@ describe("the Preview pane", () => {
     const more = await menu("More");
     expect(more.getAllByRole("menuitem").map((i) => i.textContent?.trim())).toEqual([
       "Open in a new tab",
+      "Console",
       "Fill the screen",
       "Print or save as PDF",
       "Copy the source",

@@ -24,11 +24,15 @@ import {
   FileDiff as FileDiffIcon,
   FolderDown,
   MoreHorizontal,
+  MousePointerClick,
   PanelsTopLeft,
   Pencil,
   Printer,
   RotateCw,
+  SquareTerminal,
 } from "lucide-react";
+import { AtWorkOver } from "@/components/browser/at-work";
+import { PageConsole, PickHint } from "@/components/browser/console";
 import { Pages } from "@/components/browser/pages";
 import { SizeMenu } from "@/components/browser/size-menu";
 import { usePages } from "@/components/browser/use-pages";
@@ -59,7 +63,9 @@ import { entryPathOf, isShown } from "@/lib/chat/file-kinds";
 import { fileName, saveFile } from "@/lib/chat/files/save";
 import { waitsFor } from "@/lib/chat/page-ready";
 import { printClientScript, printRenderedNode, requestFramePrint } from "@/lib/chat/print";
+import { uuid } from "@/lib/chat/types";
 import { cn, timeAgo } from "@/lib/utils";
+import { ofLogs, ofThing, type PointedAt } from "@/lib/workbench/context";
 
 export interface PreviewPaneProps {
   conversationId: string | null;
@@ -79,6 +85,8 @@ export interface PreviewPaneProps {
   onKeep: (path: string, code: string) => void;
   /** Ask Atlas something, as if it was typed. */
   onAsk: (text: string) => void;
+  /** Something of the page goes into the message. */
+  onPoint: (what: PointedAt) => void;
   onFix: (items: string[], what: string, broken: boolean) => void;
   /** What went wrong in the newest version. */
   onErrors: (errors: string[]) => void;
@@ -87,6 +95,15 @@ export interface PreviewPaneProps {
 }
 
 export function PreviewPane(p: PreviewPaneProps) {
+  return (
+    <div className="relative h-full">
+      <Made {...p} />
+      <AtWorkOver owner={p.conversationId} />
+    </div>
+  );
+}
+
+function Made(p: PreviewPaneProps) {
   const all = useGrowing(p.conversationId, p.files, p.reads);
   const file = all.find((f) => f.path === p.path) ?? all.find((f) => f.path === entryPathOf(all.map((x) => x.path)));
   // A page whose stylesheet is only now being written cannot be shown yet, and what is being written can.
@@ -127,7 +144,7 @@ interface Draft {
 }
 const NO_TROUBLE = { errors: [] as string[], warnings: [] as string[] };
 
-function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, onFix, onErrors, onCopy }: PreviewPaneProps & { file: MadeFile }) {
+function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, onPoint, onFix, onErrors, onCopy }: PreviewPaneProps & { file: MadeFile }) {
   const { path, versions } = file;
   const picked = version === null ? -1 : versions.findIndex((v) => v.number === version);
   const at = picked < 0 ? versions.length - 1 : picked;
@@ -165,7 +182,9 @@ function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, o
   /** Every file as it is now, and the one on screen as it was in the version looked at. */
   const project = useProject(files, file, shown, runs && !early);
   const start = React.useMemo(() => ({ kind: "project" as const, path, hash: "" }), [path]);
-  const view = usePages(start);
+  const view = usePages(start, (thing, at) => onPoint(ofThing(uuid(), thing, at)));
+  const [log, setLog] = React.useState(false);
+  const ours = view.page.kind === "project";
   const head = React.useMemo(() => (file.id ? storageClientScript() : "") + errorClientScript() + printClientScript(), [file.id]);
 
   const [build, setBuild] = React.useState(NO_TROUBLE);
@@ -274,6 +293,11 @@ function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, o
             </IconButton>
           </div>
         )}
+        {runs && !asSource && ours && (
+          <IconButton label={view.picking ? "Stop pointing" : "Point at something"} on={view.picking || undefined} onClick={() => view.setPicking(!view.picking)}>
+            <MousePointerClick />
+          </IconButton>
+        )}
         {runs && !asSource && <SizeMenu size={view.size} onSize={view.setSize} />}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -287,6 +311,11 @@ function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, o
             {runs && (
               <DropdownMenuItem onSelect={() => !openTab() && toast("There is no room left in this browser to hand it over. Download it instead.", { tone: "error" })}>
                 <ExternalLink /> Open in a new tab
+              </DropdownMenuItem>
+            )}
+            {runs && !asSource && ours && (
+              <DropdownMenuItem onSelect={() => setLog((o) => !o)}>
+                <SquareTerminal /> {log ? "Close the console" : "Console"}
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={() => void body.current?.requestFullscreen?.().catch(() => {})}>
@@ -323,6 +352,8 @@ function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, o
         </Line>
       )}
       {trouble && newest && <Trouble key={trouble.items[0]} {...trouble} onFix={() => onFix(trouble.items, shown.title || path, trouble.broken)} />}
+
+      {view.picking && !asSource && <PickHint />}
 
       <div
         ref={body}
@@ -372,6 +403,7 @@ function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, o
           !runs && <DocumentView code={shown.code} streaming={growing} />
         )}
       </div>
+      {log && runs && !asSource && ours && <PageConsole logs={view.logs} onClear={view.clearLogs} onClose={() => setLog(false)} onAdd={() => onPoint(ofLogs(uuid(), view.logs, path))} />}
     </div>
   );
 }

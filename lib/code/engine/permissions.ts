@@ -67,6 +67,11 @@ const READ = new Set([
   "atlas_catalog",
   "atlas_cost",
   "atlas_news",
+  // A page of its own, apart from the one the person has open.
+  "browser_open",
+  "browser_look",
+  "browser_act",
+  "browser_eval",
 ]);
 const EDIT = new Set(["write_file", "edit_file", "multi_edit", "delete_file"]);
 
@@ -187,7 +192,7 @@ export function decide(
 ): Verdict {
   const sub = name === "git" ? gitSub(opts.args) : "";
   // A command that only looks (`ls`, `cat`, `npm ls`) is a read like any other.
-  const looks = name === "bash" && onlyLooks(String(argsOf(opts.args).command ?? ""));
+  const looks = name === "bash" && onlyLooks(String(argsOf(opts.args).command ?? ""), !opts.local);
   const kind = name === "git" ? (GIT_READ.has(sub) ? "read" : "exec") : looks ? "read" : callKind(name, opts);
   const override = (name === "bash" ? bashRule(policy, opts.args) : undefined) ?? policy[name];
   if (override === "deny") return "deny";
@@ -204,7 +209,7 @@ export function decide(
     // nothing else, and every turn starts from a checkpoint. Asking about each
     // one only leaves work standing still while nobody is looking.
     if (!opts.local && (name === "run_python" || name === "task")) return "allow";
-    if (!opts.local && name === "bash" && !needsAGlance(String(argsOf(opts.args).command ?? ""))) return "allow";
+    if (!opts.local && name === "bash" && !needsAGlance(String(argsOf(opts.args).command ?? ""), true)) return "allow";
   }
   return "ask";
 }

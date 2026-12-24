@@ -11,6 +11,7 @@
  * context: how to search, how to fetch, which connectors exist, and how to ask.
  */
 
+import type { AgentBrowser } from "@/lib/browser/agent";
 import { aboutModels } from "@/lib/chat/agentic";
 import type { ProjectText } from "@/lib/projects/files";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
@@ -46,6 +47,10 @@ const WANTED = new Set([
   "atlas_cost",
   "atlas_news",
   "atlas_graph",
+  "browser_open",
+  "browser_look",
+  "browser_act",
+  "browser_eval",
 ]);
 
 const ON_GITHUB = /github|\brepo(sitor(y|ies))?s?\b|pull request|\bissue #?\d/i;
@@ -64,6 +69,8 @@ export async function loadExternalTools(opts: {
   githubToken?: string;
   /** Missing when Atlas's own tools are switched off. */
   atlas?: AtlasToolPorts;
+  /** Missing when the project has nothing to look at. */
+  browser?: AgentBrowser;
 }): Promise<ExternalTools> {
   const [skills, connectors] = await Promise.all([
     listEnabledSkills().then((all) => skillsFor(all, opts.about)).catch(() => []),
@@ -79,6 +86,7 @@ export async function loadExternalTools(opts: {
       hasSkills: skills.length > 0,
       github: opts.githubToken !== undefined && ON_GITHUB.test(opts.about),
       atlasTools: !!opts.atlas && aboutModels(opts.about.replace(NOT_AI, "")),
+      browser: !!opts.browser,
       hasFiles: false,
       buildMode: false,
       codeExecution: false,
@@ -95,6 +103,7 @@ export async function loadExternalTools(opts: {
     projectFiles: opts.toSearch,
     githubToken: opts.githubToken || undefined,
     atlas: opts.atlas,
+    browser: opts.browser,
     noCards: true,
     skills: { list: listEnabledSkills, get: getSkill },
     runMcpTool: (name, args) =>
