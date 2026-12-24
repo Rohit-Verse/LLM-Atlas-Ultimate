@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import {
   Archive,
   ArrowRight,
@@ -228,7 +228,7 @@ export function CatalogUpdates({
         </div>
 
         <div className="border-t border-border px-5 py-3 text-2xs text-muted-foreground">
-          <Link href="/leaderboard" className="text-action hover:underline">
+          <Link href="/models" className="text-action hover:underline">
             Browse the full catalog
           </Link>{" "}
           — retired models are hidden there by default, behind a “Show retired”

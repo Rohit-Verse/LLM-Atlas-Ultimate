@@ -35,8 +35,11 @@ export function OAuthCallback() {
       // The code is single-use and already spent; drop it from history.
       window.history.replaceState(null, "", "/oauth/callback");
       setTimeout(() => {
-        if (window.opener) window.close();
-        else window.location.replace("/chat");
+        // A window Atlas opened may be closed by it; a tab that came here itself
+        // may not, and goes back. `opener` cannot tell them apart: the page that
+        // opened this one is cut off from it.
+        window.close();
+        setTimeout(() => window.location.replace("/chat"), 300);
       }, 900);
     });
   }, []);

@@ -325,7 +325,7 @@ export function hrefFor(n: GraphNode): string {
     case "connector":
       return "/chat";
     default:
-      return "/leaderboard";
+      return "/models";
   }
 }
 

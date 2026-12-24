@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import { Lock } from "lucide-react";
 import type { Plan } from "@/lib/billing/plans";
 import { cn } from "@/lib/utils";

@@ -354,7 +354,7 @@ export function LeaderboardClient({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[248px_minmax(0,1fr)]">
         {/* Filter rail (desktop) */}
         <aside className="hidden lg:block">
-          <div className="sticky top-20 rounded-2xl border border-border bg-surface/50 p-4">
+          <div className="sticky top-4 rounded-2xl border border-border bg-surface/50 p-4">
             {filterPanel}
           </div>
         </aside>
@@ -450,10 +450,7 @@ export function LeaderboardClient({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 80, opacity: 0 }}
             transition={{ type: "spring", stiffness: 380, damping: 32 }}
-            // Below lg the mobile tab bar (z-40, ~4rem) owns the bottom edge; at
-            // bottom-0 this tray slid in underneath it and its Compare button
-            // could not be reached.
-            className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 px-4 pb-3 lg:bottom-0 lg:pb-6"
+            className="sticky bottom-0 z-40 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:pb-6"
           >
             <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-2xl border border-border bg-popover/95 p-3 pl-4 shadow-float backdrop-blur-xl">
               <span className="text-sm font-medium">

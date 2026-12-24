@@ -220,7 +220,7 @@ describe("hrefFor", () => {
   });
 
   it("falls back to the page where the fact lives", () => {
-    expect(hrefFor(g.nodes.get(nodeId("benchmark", "mmlu"))!)).toBe("/leaderboard");
+    expect(hrefFor(g.nodes.get(nodeId("benchmark", "mmlu"))!)).toBe("/models");
     expect(hrefFor(g.nodes.get(nodeId("provider", "openrouter"))!)).toBe("/router");
   });
 });

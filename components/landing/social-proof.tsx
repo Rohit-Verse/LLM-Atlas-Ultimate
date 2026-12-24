@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import { ArrowRight, ChevronDown } from "lucide-react";
 import { Reveal } from "@/components/motion/reveal";
 import { CountUp } from "@/components/motion/count-up";
@@ -152,7 +152,7 @@ export function SocialProof({ coverage }: { coverage: CoverageData }) {
 
       <Reveal className="mt-8">
         <Link
-          href="/leaderboard"
+          href="/models"
           className="group inline-flex items-center gap-2 text-sm font-medium text-action hover:underline"
         >
           Check every number on the leaderboard

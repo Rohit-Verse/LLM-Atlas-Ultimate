@@ -71,7 +71,6 @@ export function VoiceMode({
   const reduced = usePrefersReducedMotion();
   const correct = useFlag("voiceLexicon");
   const commandsEnabled = useFlag("voiceCommands");
-  const wakeAvailable = useFlag("voiceWake");
   const prefs = useVoiceStore();
 
   const [tab, setTab] = React.useState<"live" | "transcript" | "settings">("live");
@@ -179,7 +178,7 @@ export function VoiceMode({
     voiceUri: prefs.voiceUri,
     rate: prefs.rate,
     backchannel: prefs.backchannel,
-    wakeWord: prefs.wakeWord && wakeAvailable,
+    wakeWord: prefs.wakeWord,
     onEnd: onClose,
     atlas: {
       graph: () => atlasGraph(),
@@ -322,7 +321,7 @@ export function VoiceMode({
             onCaptions={(captions) => prefs.set({ captions })}
             wakeWord={prefs.wakeWord}
             onWakeWord={(wakeWord) => prefs.set({ wakeWord })}
-            wakeAvailable={wakeAvailable}
+            wakeAvailable
             models={models}
           />
         ) : (

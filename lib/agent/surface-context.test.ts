@@ -3,7 +3,7 @@ import { MAX_SUMMARY_CHARS, describeSurface, moduleForPath } from "./surface-con
 
 describe("moduleForPath", () => {
   it("resolves a module route", () => {
-    expect(moduleForPath("/leaderboard")?.id).toBe("leaderboard");
+    expect(moduleForPath("/models")?.id).toBe("leaderboard");
     expect(moduleForPath("/cost")?.id).toBe("cost");
   });
 
@@ -24,7 +24,7 @@ describe("describeSurface", () => {
       summary: "Filtered to open-weights models under $1/M",
       focus: ["llama-4", "qwen3"],
     });
-    expect(line).toContain("Leaderboard");
+    expect(line).toContain("Atlas Models");
     expect(line).toContain("open-weights");
     expect(line).toContain("Focus: llama-4, qwen3");
   });

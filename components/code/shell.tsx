@@ -1,29 +1,19 @@
 "use client";
 
 /**
- * What every page of Code shares: the list of tasks on the left, and the way
- * from one task to another.
- *
- * The browser runs one workspace at a time, so leaving a task that is still
- * working for another project stops it. That is asked first, here, whichever
- * way the person goes.
+ * What every page of Code shares: the way from one task to another. The list of
+ * them is in the menu, `components/code/recents.tsx`.
  */
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { FolderGit2, Search } from "lucide-react";
-import { ConfirmDialog } from "@/components/ui/alert-dialog";
-import { Toaster, toast } from "@/components/ui/toast";
-import { Frame } from "@/components/workbench/frame";
-import { Recents, type Recent } from "@/components/workbench/recents";
-import { SearchField } from "@/components/workbench/search-field";
-import { NavRow, SideNav } from "@/components/workbench/side-nav";
+import { toast } from "@/components/ui/toast";
+import { leaveFor } from "@/lib/code/leaving";
+import { followCode } from "@/lib/code/activity";
 import { projectHref, taskHref } from "@/lib/code/links";
-import { codeSessions } from "@/lib/code/sessions";
 import { getWorkspace } from "@/lib/code/workspace";
-import { allTasks, useCodeIndex } from "@/lib/store/code-index-store";
 import { useCodeStore } from "@/lib/store/code-store";
-import { useAtlasEvent } from "@/lib/atlas-events";
+import { useSurfaceApi } from "@/lib/workbench/surfaces";
 
 /** What a new task starts with, handed from the page it was typed on to the workspace that runs it. */
 export interface Start {
@@ -58,33 +48,16 @@ export function useCodeShell(): CodeShellApi {
 
 export function CodeShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const [leaving, setLeaving] = React.useState<(() => void) | null>(null);
-
-  /** Do it, or ask first when something is still running. */
-  const guard = React.useCallback((go: () => void) => {
-    if (useCodeStore.getState().running) setLeaving(() => go);
-    else go();
-  }, []);
 
   const api = React.useMemo<CodeShellApi>(
     () => ({
-      openTask(projectId, taskId) {
-        const s = useCodeStore.getState();
-        const go = () => router.push(taskHref(projectId, taskId));
-        if (s.running && s.project?.id === projectId && s.sessionId === taskId) go();
-        else guard(go);
-      },
-      openProject(projectId) {
-        const s = useCodeStore.getState();
-        const go = () => router.push(projectHref(projectId));
-        if (s.running && s.project?.id === projectId) go();
-        else guard(go);
-      },
+      openTask: (projectId, taskId) => leaveFor(() => router.push(taskHref(projectId, taskId)), { projectId, taskId }),
+      openProject: (projectId) => leaveFor(() => router.push(projectHref(projectId)), { projectId }),
       async closeProject(projectId) {
         if (useCodeStore.getState().project?.id === projectId) await useCodeStore.getState().close();
       },
       startTask(make) {
-        guard(() => {
+        leaveFor(() => {
           make().then(
             (next) => {
               start = next;
@@ -99,102 +72,21 @@ export function CodeShell({ children }: { children: React.ReactNode }) {
       },
       goProjects: () => router.push("/code/projects"),
     }),
-    [router, guard],
+    [router],
   );
 
-  useAtlasEvent("new", () => api.newTask(useCodeStore.getState().project?.id));
+  useSurfaceApi("code", {
+    startNew: () => api.newTask(useCodeStore.getState().project?.id),
+    open: () => {},
+    projects: api.goProjects,
+  });
+
+  React.useEffect(followCode, []);
 
   // Node is on its way before the first task needs it.
   React.useEffect(() => {
     if (window.crossOriginIsolated) getWorkspace();
   }, []);
 
-  return (
-    <Context.Provider value={api}>
-      <Frame nav={<CodeNav api={api} />}>{children}</Frame>
-      <Toaster />
-      <ConfirmDialog
-        open={!!leaving}
-        onOpenChange={(o) => !o && setLeaving(null)}
-        title="Stop the task that is running?"
-        description="Atlas works on one task at a time in this browser. What it has done so far is kept, and you can carry on with it later."
-        confirmLabel="Stop and continue"
-        onConfirm={() => {
-          const go = leaving;
-          setLeaving(null);
-          void useCodeStore.getState().halt().then(() => go?.());
-        }}
-      />
-    </Context.Provider>
-  );
-}
-
-function CodeNav({ api }: { api: CodeShellApi }) {
-  const projects = useCodeIndex((s) => s.projects);
-  const load = useCodeIndex((s) => s.load);
-  React.useEffect(() => void load(), [load]);
-
-  const openId = useCodeStore((s) => (s.project ? s.sessionId : null));
-  const running = useCodeStore((s) => s.running);
-  const [query, setQuery] = React.useState<string | null>(null);
-
-  const tasks = React.useMemo(() => allTasks(projects ?? []), [projects]);
-  const q = query?.trim().toLowerCase() ?? "";
-  const items = React.useMemo<Recent[]>(
-    () =>
-      tasks
-        .filter((t) => !q || t.name.toLowerCase().includes(q) || t.project.name.toLowerCase().includes(q))
-        .map((t) => ({
-          id: t.id,
-          title: t.name,
-          href: taskHref(t.projectId, t.id),
-          updatedAt: t.updatedAt,
-          note: t.project.name,
-          busy: running && t.id === openId,
-        })),
-    [tasks, q, running, openId],
-  );
-
-  return (
-    <SideNav
-      surface="code"
-      newLabel="New task"
-      newHref="/code"
-      onNew={() => api.newTask(useCodeStore.getState().project?.id)}
-      links={
-        <>
-          <NavRow icon={Search} onClick={() => setQuery((v) => (v === null ? "" : null))} on={query !== null}>
-            Search
-          </NavRow>
-          <NavRow icon={FolderGit2} onClick={api.goProjects}>
-            Projects
-          </NavRow>
-        </>
-      }
-    >
-      {query !== null && <SearchField value={query} onChange={setQuery} onClose={() => setQuery(null)} label="Search tasks" />}
-      {projects && (
-        <Recents
-          items={items}
-          activeId={openId}
-          noun="task"
-          deleteNote="and everything said in it will be removed. The project's files stay."
-          empty={q ? "No task matches that." : "Your tasks will be listed here."}
-          onOpen={(id) => {
-            const t = tasks.find((x) => x.id === id);
-            if (t) api.openTask(t.projectId, id);
-          }}
-          onRename={(id, name) => {
-            const s = useCodeStore.getState();
-            void (s.sessions.some((x) => x.id === id) ? s.renameSession(id, name) : codeSessions.rename(id, name));
-          }}
-          onDelete={(id) => {
-            const s = useCodeStore.getState();
-            if (id === s.sessionId) api.newTask(s.project?.id);
-            void (s.sessions.some((x) => x.id === id) ? s.deleteSession(id) : codeSessions.remove(id));
-          }}
-        />
-      )}
-    </SideNav>
-  );
+  return <Context.Provider value={api}>{children}</Context.Provider>;
 }

@@ -60,7 +60,7 @@ export function NewsFeed({
 }: NewsFeedProps) {
   const reducedMotion = useReducedMotion();
 
-  // Chunked reveal, the same treatment `/leaderboard` gives ~400 models. The
+  // Chunked reveal, the same treatment `/models` gives ~400 models. The
   // corpus runs to several hundred articles and every card carries an image, a
   // verification badge and a cluster lookup — mounting the lot costs the first
   // commit and every re-render after it, for rows nobody has scrolled to.

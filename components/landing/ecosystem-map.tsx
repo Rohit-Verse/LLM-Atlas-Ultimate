@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { AppLink } from "@/components/nav/app-link";
 import { motion, useReducedMotion } from "framer-motion";
 import { AtlasMark } from "@/components/brand/logo";

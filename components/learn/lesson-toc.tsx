@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { pageScroller } from "@/lib/hooks/use-page-scroll";
 import { motion } from "framer-motion";
 import { List } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -45,6 +46,7 @@ export function LessonToc({
         if (visible.length > 0) setActive(visible[0].id);
       },
       {
+        root: pageScroller(),
         // Bias the band toward the upper third of the viewport — the heading a
         // reader considers "current" is the one just above where they're reading.
         rootMargin: "-88px 0px -55% 0px",

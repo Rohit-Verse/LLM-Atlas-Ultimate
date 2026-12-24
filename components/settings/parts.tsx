@@ -134,3 +134,51 @@ export function TextRow({
     </div>
   );
 }
+
+/** What a part of the settings is for, in a sentence or two. */
+export function Lead({ children }: { children: React.ReactNode }) {
+  return <p className="max-w-[60ch] text-sm text-soft">{children}</p>;
+}
+
+/** Things one has, one under the other: keys, skills, connectors. */
+export function List({ children }: { children: React.ReactNode }) {
+  return <ul className="divide-y divide-border border-y border-border empty:hidden">{children}</ul>;
+}
+
+/** A thing in a list: its name, what it is, and what can be done with it. */
+export function Item({ name, note, children, below, dim }: { name: React.ReactNode; note?: React.ReactNode; /** At the end of the line. */ children?: React.ReactNode; below?: React.ReactNode; dim?: boolean }) {
+  return (
+    <li className="py-3">
+      <div className="flex items-center gap-3">
+        <div className={cn("min-w-0 flex-1", dim && "opacity-60")}>
+          <p className="truncate text-sm font-medium text-foreground">{name}</p>
+          {note && <p className="mt-0.5 text-xs text-muted-foreground">{note}</p>}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">{children}</div>
+      </div>
+      {below}
+    </li>
+  );
+}
+
+export function Problem({ children }: { children: React.ReactNode }) {
+  return (
+    <p role="alert" className="text-sm text-danger">
+      {children}
+    </p>
+  );
+}
+
+/** Before a part has arrived. */
+export function Skeletons() {
+  return (
+    <div role="status" aria-label="Loading" className="space-y-6 pt-3">
+      {[70, 45, 60, 50].map((w) => (
+        <div key={w} className="flex items-center justify-between gap-6">
+          <div className="h-3.5 animate-pulse rounded bg-surface-2" style={{ width: `${w}%` }} />
+          <div className="h-5 w-9 animate-pulse rounded-full bg-surface-2" />
+        </div>
+      ))}
+    </div>
+  );
+}

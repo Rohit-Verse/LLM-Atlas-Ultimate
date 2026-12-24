@@ -41,7 +41,8 @@ import {
   type LanePlanResult,
 } from "./lanes";
 import { getModelById } from "@/lib/catalog";
-import { deriveCompareProgress, publishCompareProgress } from "./live-pill";
+import { publishActivity } from "@/lib/workbench/activity";
+import { compareActivity } from "./activity";
 import { compareRepo } from "./repo";
 import {
   appendTurn,
@@ -225,16 +226,16 @@ class CompareRuntime {
   }
 
   /**
-   * Push the two numbers the always-mounted topbar pill draws.
+   * Tell the menu, which is on every page, how far this is.
    *
-   * The pill cannot subscribe to this runtime directly without dragging the
+   * The menu cannot subscribe to this runtime directly without dragging the
    * catalog and the whole compare engine into every route's shell chunk — see
-   * `lib/compare/live-pill.ts`. So the dependency is inverted: the runtime,
+   * `lib/workbench/activity.ts`. So the dependency is inverted: the runtime,
    * which is only ever loaded by Compare itself, publishes; the shell reads a
    * module that imports nothing.
    */
   private publishProgress(): void {
-    publishCompareProgress(this.run ? deriveCompareProgress(this.run.lanes) : null);
+    publishActivity("compare", this.run ? compareActivity(this.run.lanes, this.session?.title) : []);
   }
 
   /** Replace the session header and refresh the view without touching the turn. */

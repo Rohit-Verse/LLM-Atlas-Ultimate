@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { pageScroller } from "@/lib/hooks/use-page-scroll";
 
 // The feed keeps itself current. There is no Sync button.
 //
@@ -123,7 +124,7 @@ export function useNewsAutoSync({
     // clears and the new stories are somewhere above the fold, which reads as
     // the button having done nothing.
     if (typeof window !== "undefined") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      pageScroller()?.scrollTo({ top: 0, behavior: "smooth" });
     }
   }, [adopt]);
 
@@ -237,7 +238,7 @@ export function useNewsAutoSync({
 
 function atTopOfFeed(): boolean {
   if (typeof window === "undefined") return true;
-  return window.scrollY <= TOP_OF_FEED_PX;
+  return (pageScroller()?.scrollTop ?? 0) <= TOP_OF_FEED_PX;
 }
 
 /**

@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import { ArrowRight } from "lucide-react";
 import { Constellation } from "@/components/landing/constellation";
 import { Magnetic } from "@/components/motion/magnetic";
@@ -36,7 +36,7 @@ export function ClosingCTA() {
               </Button>
             </Magnetic>
             <Button asChild variant="glass" size="xl">
-              <Link href="/leaderboard">Browse the catalog</Link>
+              <Link href="/models">Browse the catalog</Link>
             </Button>
           </div>
         </Reveal>

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { AppLink } from "@/components/nav/app-link";
 import { ArrowRight, Check } from "lucide-react";
 import {
@@ -58,7 +57,7 @@ const FEATURES: Feature[] = [
       "Every benchmark attributed and dated",
       "Existing and upcoming models",
     ],
-    href: "/leaderboard",
+    href: "/models",
     cta: "Open the Leaderboard",
     preview: <PreviewLeaderboard />,
   },

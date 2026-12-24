@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { pageScroller } from "@/lib/hooks/use-page-scroll";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   ArrowLeft,
@@ -300,7 +301,7 @@ export function LessonView({
             prefs.focus && "opacity-30 hover:opacity-100",
           )}
         >
-          <div className="sticky top-20 space-y-3">
+          <div className="sticky top-4 space-y-3">
             <LessonToc entries={entries} />
 
             <div className="rounded-2xl border border-border bg-surface/50 p-3">
@@ -369,19 +370,20 @@ function StickyLessonBar({
   const [shown, setShown] = React.useState(false);
 
   React.useEffect(() => {
+    const box = pageScroller();
     let frame = 0;
     const update = () => {
       frame = 0;
-      setShown(window.scrollY > 320);
+      setShown((box?.scrollTop ?? 0) > 320);
     };
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(update);
     };
     update();
-    window.addEventListener("scroll", onScroll, { passive: true });
+    box?.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       if (frame) cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", onScroll);
+      box?.removeEventListener("scroll", onScroll);
     };
   }, []);
 
@@ -391,7 +393,7 @@ function StickyLessonBar({
       initial={false}
       animate={{ y: shown ? 0 : -64, opacity: shown ? 1 : 0 }}
       transition={{ type: "spring", stiffness: 320, damping: 34 }}
-      className="glass fixed inset-x-0 top-0 z-30 border-b border-border"
+      className="sticky top-0 z-30 border-b border-border bg-background"
       style={{ pointerEvents: shown ? "auto" : "none" }}
     >
       <div className="mx-auto flex max-w-[1500px] items-center gap-3 px-4 py-2 sm:px-6">
@@ -426,12 +428,13 @@ export function ReadingProgress() {
   const [pct, setPct] = React.useState(0);
 
   React.useEffect(() => {
+    const box = pageScroller();
     let frame = 0;
     const update = () => {
       frame = 0;
-      const doc = document.documentElement;
-      const max = doc.scrollHeight - doc.clientHeight;
-      setPct(max > 0 ? Math.min(100, (doc.scrollTop / max) * 100) : 0);
+      if (!box) return;
+      const max = box.scrollHeight - box.clientHeight;
+      setPct(max > 0 ? Math.min(100, (box.scrollTop / max) * 100) : 0);
     };
     const onScroll = () => {
       // Coalesce to one measurement per frame — scroll fires far more often
@@ -439,17 +442,17 @@ export function ReadingProgress() {
       if (!frame) frame = requestAnimationFrame(update);
     };
     update();
-    window.addEventListener("scroll", onScroll, { passive: true });
+    box?.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll);
     return () => {
       if (frame) cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", onScroll);
+      box?.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
     };
   }, []);
 
   return (
-    <div className="fixed inset-x-0 top-0 z-40 h-0.5 bg-transparent">
+    <div className="sticky top-0 z-40 -mb-0.5 h-0.5 bg-transparent">
       <div
         className="h-full bg-action transition-[width] duration-100"
         style={{ width: `${pct}%` }}

@@ -23,7 +23,6 @@ import {
 import { PlanLock } from "@/components/billing/plan-lock";
 import { ModelPicker } from "@/components/catalog/model-picker";
 import { AttachmentChip } from "@/components/chat/attachments";
-import type { ChatDialog } from "@/components/chat/chat-dialogs";
 import { BoxNotice, Chip, ComposerBox, type Completion } from "@/components/conversation/composer-box";
 import {
   DropdownMenu,
@@ -43,6 +42,7 @@ import type { Attachment } from "@/lib/chat/types";
 import type { Skill } from "@/lib/skills/parse";
 import { useFeature } from "@/lib/store/entitlements-store";
 import { useKeysStore } from "@/lib/store/keys-store";
+import { usePanels } from "@/lib/store/panels-store";
 import { useProjectsStore, type Project } from "@/lib/store/projects-store";
 import { latest, usePromptStore } from "@/lib/store/prompt-store";
 import { useSettingsStore } from "@/lib/store/settings-store";
@@ -67,12 +67,15 @@ export interface ChatComposerProps {
   project: Project | null;
   onProject: (id: string | null) => void;
   skills: Skill[];
-  onOpen: (dialog: ChatDialog) => void;
+  /** Choose or make a project. */
+  onProjects: () => void;
   editing: boolean;
   onEditLast: () => void;
   onCancelEdit: () => void;
   onVoice: () => void;
   onNew: () => void;
+  /** Beside another page, where there is little room. */
+  slim?: boolean;
   temporary: boolean;
   /** Into a chat that is not saved, or out of one. */
   onTemporary: () => void;
@@ -102,6 +105,7 @@ export function ChatComposer(p: ChatComposerProps) {
   const modelId = useUIStore((s) => s.activeModelId);
   const setModel = useUIStore((s) => s.setActiveModel);
   const openKeys = useKeysStore((s) => s.setKeyModalOpen);
+  const openSettings = usePanels((s) => s.openSettings);
   const pick = React.useRef<HTMLInputElement>(null);
 
   const research = settings.research && canResearch;
@@ -127,10 +131,10 @@ export function ChatComposer(p: ChatComposerProps) {
     { id: "temporary", label: "/temporary", hint: "A chat that is not saved", icon: <VenetianMask />, run: p.onTemporary },
     ...(p.onSummarise ? [{ id: "summarise", label: "/summarise", hint: "Sum up the start of this chat to make room", icon: <FoldVertical />, run: p.onSummarise }] : []),
     ...(p.onExport ? [{ id: "export", label: "/export", hint: "Save this chat as a web page", icon: <FileDown />, run: p.onExport }] : []),
-    { id: "memory", label: "/memory", hint: "What Atlas remembers about you", icon: <Brain />, run: () => p.onOpen("memory") },
-    { id: "skills", label: "/skills", hint: "What Atlas knows how to do", icon: <Sparkles />, run: () => p.onOpen("skills") },
-    { id: "connectors", label: "/connectors", hint: "Your other services", icon: <Blocks />, run: () => p.onOpen("connectors") },
-    { id: "settings", label: "/settings", hint: "How Atlas answers you", icon: <Settings2 />, run: () => p.onOpen("settings") },
+    { id: "memory", label: "/memory", hint: "What Atlas remembers about you", icon: <Brain />, run: () => openSettings("memory") },
+    { id: "skills", label: "/skills", hint: "What Atlas knows how to do", icon: <Sparkles />, run: () => openSettings("skills") },
+    { id: "connectors", label: "/connectors", hint: "Your other services", icon: <Blocks />, run: () => openSettings("connectors") },
+    { id: "settings", label: "/settings", hint: "How Atlas answers you", icon: <Settings2 />, run: () => openSettings() },
   ];
   const own: Completion[] = [
     ...p.skills.map((s) => ({ id: `skill:${s.id}`, label: s.name, hint: s.description, icon: <Sparkles />, insert: `Use the "${s.name}" skill:` })),
@@ -241,26 +245,28 @@ export function ChatComposer(p: ChatComposerProps) {
               <DropdownMenuItem onSelect={() => pick.current?.click()}>
                 <Paperclip /> Add files or pictures
               </DropdownMenuItem>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
-                  <Folder className="text-muted-foreground" />
-                  <span className="shrink-0">Use a project</span>
-                  <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">{p.project?.name}</span>
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-60">
-                  {projects.slice(0, 8).map((x) => (
-                    <DropdownMenuItem key={x.id} onSelect={() => p.onProject(x.id)}>
-                      <Folder /> <span className="min-w-0 flex-1 truncate">{x.name}</span>
-                      {x.id === p.project?.id && <Check aria-label="In use" />}
+              {!p.slim && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>
+                    <Folder className="text-muted-foreground" />
+                    <span className="shrink-0">Use a project</span>
+                    <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">{p.project?.name}</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-60">
+                    {projects.slice(0, 8).map((x) => (
+                      <DropdownMenuItem key={x.id} onSelect={() => p.onProject(x.id)}>
+                        <Folder /> <span className="min-w-0 flex-1 truncate">{x.name}</span>
+                        {x.id === p.project?.id && <Check aria-label="In use" />}
+                      </DropdownMenuItem>
+                    ))}
+                    {p.project && <DropdownMenuItem onSelect={() => p.onProject(null)}>No project</DropdownMenuItem>}
+                    {(projects.length > 0 || p.project) && <DropdownMenuSeparator />}
+                    <DropdownMenuItem onSelect={() => p.onProjects()}>
+                      <Plus /> {projects.length ? "New project and more" : "New project"}
                     </DropdownMenuItem>
-                  ))}
-                  {p.project && <DropdownMenuItem onSelect={() => p.onProject(null)}>No project</DropdownMenuItem>}
-                  {(projects.length > 0 || p.project) && <DropdownMenuSeparator />}
-                  <DropdownMenuItem onSelect={() => p.onOpen("projects")}>
-                    <Plus /> {projects.length ? "New project and more" : "New project"}
-                  </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
               <DropdownMenuSeparator />
               <Mode icon={<Globe />} name="Search the web" on={settings.webSearch} onChange={flip.web} />
               {canResearch ? (
@@ -277,13 +283,13 @@ export function ChatComposer(p: ChatComposerProps) {
               <Mode icon={<AppWindow />} name="Build an app" on={build} onChange={flip.build} />
               <DropdownMenuSeparator />
               <Mode icon={<VenetianMask />} name="Temporary chat" note="not saved" on={p.temporary} onChange={p.onTemporary} />
-              <DropdownMenuItem onSelect={() => p.onOpen("connectors")}>
+              <DropdownMenuItem onSelect={() => openSettings("connectors")}>
                 <Blocks /> Connect your services
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         }
-        right={<ModelPicker quiet value={modelId} placeholder="Model" onChange={setModel} align="end" className="max-w-[13rem]" />}
+        right={<ModelPicker quiet value={modelId} placeholder="Model" onChange={setModel} align="end" className={p.slim ? "max-w-[9rem]" : "max-w-[13rem]"} />}
       />
     </>
   );

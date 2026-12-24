@@ -20,7 +20,7 @@ export const PROTECTED_PREFIXES = [
   "/chat",
   "/code",
   "/playground",
-  "/vault",
+  "/projects",
   "/notebooks",
   "/datasets",
   "/prompt",

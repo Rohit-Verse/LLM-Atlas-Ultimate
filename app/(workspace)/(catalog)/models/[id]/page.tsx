@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { ModelDetail } from "@/components/leaderboard/model-detail";
@@ -30,7 +30,7 @@ export default async function ModelPage({ params }: Params) {
   if (!model) notFound();
   return (
     <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:py-10">
-      <Link href="/leaderboard" className="mb-5 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground">
+      <Link href="/models" className="mb-5 inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground">
         <ArrowLeft className="size-4" aria-hidden />
         All models
       </Link>

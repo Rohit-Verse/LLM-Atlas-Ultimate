@@ -4,7 +4,6 @@ import * as React from "react";
 import { FlaskConical } from "lucide-react";
 import { PLANS, type PlanId } from "@/lib/billing/plans";
 import { useEntitlements, useEntitlementsStore } from "@/lib/store/entitlements-store";
-import { cn } from "@/lib/utils";
 
 /**
  * Billing test mode: lets a developer impersonate any plan to check gating.
@@ -14,7 +13,7 @@ import { cn } from "@/lib/utils";
  * choice is a cookie the server honours only in that mode, so the same switch
  * drives both the browser's locks and the API's enforcement.
  */
-export function TestPlanSwitcher({ inline = false }: { /** In the page's own chrome instead of floating over it. */ inline?: boolean }) {
+export function TestPlanSwitcher() {
   const ent = useEntitlements();
   const setTestPlan = useEntitlementsStore((s) => s.setTestPlan);
   const [busy, setBusy] = React.useState(false);
@@ -26,10 +25,7 @@ export function TestPlanSwitcher({ inline = false }: { /** In the page's own chr
 
   return (
     <div
-      className={cn(
-        "flex items-center gap-2 rounded-xl border border-border py-1.5 pl-2.5 pr-1.5 text-xs",
-        !inline && "fixed bottom-20 right-3 z-40 bg-surface/95 shadow-float backdrop-blur lg:bottom-4 lg:right-4",
-      )}
+      className="flex items-center gap-2 rounded-xl border border-border py-1.5 pl-2.5 pr-1.5 text-xs"
     >
       <FlaskConical className="size-3.5 text-muted-foreground" aria-hidden />
       <label htmlFor={id} className="whitespace-nowrap text-muted-foreground">

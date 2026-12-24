@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import { motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
 import { ArrowRight, Sparkles, ChevronDown, Trophy } from "lucide-react";
 import { Constellation } from "@/components/landing/constellation";
@@ -140,7 +140,7 @@ export function Hero({ labels }: { labels?: string[] } = {}) {
               size="xl"
               className="w-full max-w-[22rem] sm:w-auto sm:max-w-none"
             >
-              <Link href="/leaderboard">
+              <Link href="/models">
                 <Trophy className="size-4" />
                 Explore the Leaderboard
               </Link>

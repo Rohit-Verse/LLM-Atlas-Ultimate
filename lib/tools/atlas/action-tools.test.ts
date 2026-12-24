@@ -68,8 +68,8 @@ describe("hrefForOpen", () => {
   it("drops state a module has no parameter for, and still goes there", () => {
     // Silently dropping is right: the destination is still correct, and an
     // error would refuse a navigation that works.
-    expect(hrefForOpen(open({ module: "vault", model_ids: ["summit-pro"] }))).toMatchObject({
-      href: "/vault",
+    expect(hrefForOpen(open({ module: "settings", model_ids: ["summit-pro"] }))).toMatchObject({
+      href: "/models?settings=keys",
     });
   });
 
@@ -85,9 +85,9 @@ describe("runOpenTool", () => {
   it("navigates through the port and says the person is already there", () => {
     const navigate = vi.fn();
     const r = runOpenTool(open({ module: "leaderboard", access: "free" }), navigate);
-    expect(navigate).toHaveBeenCalledWith("/leaderboard?access=free");
+    expect(navigate).toHaveBeenCalledWith("/models?access=free");
     expect(r.isError).toBeUndefined();
-    expect(r.content).toContain("/leaderboard?access=free");
+    expect(r.content).toContain("/models?access=free");
   });
 
   it("answers with the destination when the surface cannot navigate", () => {

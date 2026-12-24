@@ -155,33 +155,3 @@ export function SyncDialog({
     </Dialog>
   );
 }
-
-/**
- * Topbar sync status.
- *
- * Signed in, this reports that the workspace is syncing and offers the way out.
- * Signed out it renders nothing — that used to be this button's second job, but
- * `/login` now owns getting people in, and the account menu already shows a
- * "Sign in" control right beside this one. Two doors to the same room, one of
- * them a magic-link-only dialog, is worse than one.
- */
-export function SyncButton({ className }: { className?: string }) {
-  const { configured, email } = useAuth();
-  const [open, setOpen] = React.useState(false);
-  if (!configured || !email) return null;
-  return (
-    <>
-      <button
-        onClick={() => setOpen(true)}
-        className={className}
-        title={`Synced as ${email}`}
-      >
-        <CloudUpload className="size-4" />
-        <Badge variant="success" className="hidden md:inline-flex">
-          Synced
-        </Badge>
-      </button>
-      <SyncDialog open={open} onOpenChange={setOpen} />
-    </>
-  );
-}

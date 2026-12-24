@@ -5,14 +5,7 @@
     "components/auth/auth-shell.tsx",
     "components/bench/bench-client.tsx",
     "components/catalog/catalog-updates.tsx",
-    "components/chat/console/agent-lanes.tsx",
-    "components/chat/console/atlas-map.tsx",
-    "components/chat/console/console-panel.tsx",
-    "components/chat/console/run-log.tsx",
-    "components/chat/memory-dialog.tsx",
     "components/code/changes-view.tsx",
-    "components/code/config-dialog.tsx",
-    "components/code/config-extensions.tsx",
     "components/compare/depth-control.tsx",
     "components/compare/evidence-panel.tsx",
     "components/compare/follow-up-composer.tsx",
@@ -66,11 +59,7 @@
     "components/news/news-source-filter.tsx",
     "components/prompt/prompt-client.tsx",
     "components/router/router-client.tsx",
-    "components/shell/mobile-nav.tsx",
-    "components/shell/sidebar.tsx",
-    "components/shortcuts.tsx",
     "components/tool-call.tsx",
-    "components/vault/vault-client.tsx",
     "components/voice/voice-mode.tsx",
     "components/voice/voice-settings.tsx"
   ],
@@ -81,11 +70,7 @@
     "components/mermaid.tsx"
   ],
   "small-serif": [
-    "app/(workspace)/docs/page.tsx",
-    "components/agent/agent-dock.tsx",
-    "components/agent/agent-rail.tsx",
     "components/compare/verdict-card.tsx",
-    "components/hub/hub-client.tsx",
     "components/landing/ecosystem-map.tsx",
     "components/landing/social-proof.tsx",
     "components/learn/blocks.tsx",
@@ -109,12 +94,10 @@
   "dots": [
     "app/(workspace)/(catalog)/news/[id]/page.tsx",
     "app/layout.tsx",
-    "components/auth/account-menu.tsx",
     "components/bench/bench-client.tsx",
     "components/catalog/catalog-updates.tsx",
     "components/catalog/model-browser.tsx",
     "components/chat/connector-library.tsx",
-    "components/chat/console/agent-lanes.tsx",
     "components/chat/projects-dialog.tsx",
     "components/compare/composer.tsx",
     "components/compare/evidence-panel.tsx",
@@ -125,7 +108,6 @@
     "components/compare/verdict-card.tsx",
     "components/cost/cost-client.tsx",
     "components/cost/frontier-chart.tsx",
-    "components/hub/hub-client.tsx",
     "components/landing/architecture.tsx",
     "components/landing/ecosystem-map.tsx",
     "components/landing/footer.tsx",
@@ -152,41 +134,30 @@
     "components/playground/history-dialog.tsx",
     "components/playground/playground-client.tsx",
     "components/reasoning-block.tsx",
-    "components/router/router-client.tsx",
-    "components/shell/sidebar.tsx",
-    "components/vault/vault-client.tsx"
+    "components/router/router-client.tsx"
   ],
   "arrows": [
-    "components/hub/hub-client.tsx",
     "components/learn/viz/scaling-viz.tsx",
     "components/news/news-detail-body.tsx"
   ],
   "glass": [
-    "components/agent/agent-dock.tsx",
-    "components/agent/agent-rail.tsx",
     "components/auth/auth-shell.tsx",
-    "components/billing/test-plan-switcher.tsx",
     "components/cost/cost-client.tsx",
     "components/landing/closing-cta.tsx",
     "components/landing/ecosystem-map.tsx",
     "components/landing/hero.tsx",
     "components/landing/landing-nav.tsx",
     "components/leaderboard/leaderboard-client.tsx",
-    "components/learn/lesson-view.tsx",
     "components/news/news-card.tsx",
     "components/news/news-feed.tsx",
     "components/news/news-filter-bar.tsx",
     "components/news/news-live-wire.tsx",
     "components/news/news-verification.tsx",
-    "components/shell/mobile-nav.tsx",
-    "components/shell/topbar.tsx",
     "components/voice/voice-confirm.tsx",
     "components/voice/voice-mode.tsx"
   ],
   "waits-to-show": [
-    "app/(workspace)/docs/page.tsx",
     "components/compare/run-spine.tsx",
-    "components/hub/hub-client.tsx",
     "components/landing/architecture.tsx",
     "components/landing/closing-cta.tsx",
     "components/landing/ecosystem-map.tsx",
@@ -215,7 +186,6 @@
     "components/learn/xp-hud.tsx",
     "components/module-placeholder.tsx",
     "components/motion/reveal.tsx",
-    "components/router/router-client.tsx",
-    "components/vault/vault-client.tsx"
+    "components/router/router-client.tsx"
   ]
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import { Cover } from "@/components/charts/cover";
 import type { StoryCard } from "@/lib/chat/blocks";
 import { relativeTime } from "@/lib/news/format";

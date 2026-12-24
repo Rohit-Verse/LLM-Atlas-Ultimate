@@ -11,8 +11,7 @@ import {
   FlaskConical,
   Gauge,
   Library,
-  Boxes,
-  KeyRound,
+  Settings,
   Router,
   Database,
   NotebookPen,
@@ -151,12 +150,12 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: "leaderboard",
-    label: "Leaderboard",
-    name: "Atlas Leaderboard",
+    label: "Models",
+    name: "Atlas Models",
     tagline: "The complete model catalog",
     description:
       "Capabilities, benchmarks, pricing, and rankings for existing and upcoming models — every number attributed.",
-    href: "/leaderboard",
+    href: "/models",
     icon: Trophy,
     group: "Catalog",
     accent: "upland",
@@ -192,7 +191,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: "router",
-    label: "Router",
+    label: "API",
     name: "Atlas Router",
     tagline: "Unified inference gateway",
     description:
@@ -218,7 +217,7 @@ export const MODULES: ModuleDef[] = [
   },
   {
     id: "prompt",
-    label: "Prompt",
+    label: "Prompts",
     name: "Atlas Prompt",
     tagline: "Versioned prompt library",
     description:
@@ -230,28 +229,13 @@ export const MODULES: ModuleDef[] = [
     status: "live",
   },
   {
-    id: "hub",
-    label: "Hub",
-    name: "Atlas Hub",
-    tagline: "Your model orchestrator home",
-    description:
-      "The launchpad for every model — trending, new, free open weights, and frontier BYOK — with one-click jump into chat, compare, or cost.",
-    href: "/hub",
-    icon: Boxes,
-    group: "Catalog",
-    accent: "upland",
-    status: "live",
-    flagship: true,
-  },
-  {
-    id: "vault",
-    label: "Vault",
-    name: "Atlas Vault",
-    tagline: "Keys, secrets & access trail",
-    description:
-      "Manage your model key, operator provider status, and tool credentials — each masked, testable, and audited, with secrets never exposed to Atlas servers.",
-    href: "/vault",
-    icon: KeyRound,
+    id: "settings",
+    label: "Settings",
+    name: "Atlas Settings",
+    tagline: "Keys, memory, skills and more",
+    description: "Your own keys, what Atlas remembers, what it knows how to do, and the services it may use. All of it stays in this browser.",
+    href: "/models?settings=keys",
+    icon: Settings,
     group: "Learn",
     accent: "shelf",
     status: "live",
@@ -285,6 +269,18 @@ const MODULES_BY_GROUP: Record<ModuleGroup, ModuleDef[]> = MODULES.reduce(
 // Every group in MODULE_GROUPS resolves to an array, even if it holds no
 // modules — callers `.map` the result unconditionally.
 for (const group of MODULE_GROUPS) MODULES_BY_GROUP[group] ??= [];
+
+const page = (id: string) => MODULE_INDEX.get(id)!;
+
+/** The pages in the menu, in its order; the rest are one click further. */
+export const MENU_PAGES = ["leaderboard", "compare", "news", "learn"].map(page);
+export const MENU_MORE = ["cost", "playground", "prompt", "flow", "bench", "router"].map(page);
+
+/** The module an address belongs to: `/news/abc` is News. */
+export const moduleOf = (pathname: string): ModuleDef | undefined => {
+  const top = `/${pathname.split("/")[1]}`;
+  return MODULES.find((m) => m.href === top);
+};
 
 export function getModule(id: string): ModuleDef | undefined {
   return MODULE_INDEX.get(id);

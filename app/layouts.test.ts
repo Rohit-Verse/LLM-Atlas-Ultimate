@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 const INSIDE_AN_ELEMENT = /<([a-z][\w.]*)\b(?:[^<>{}]|\{[^{}]*\})*>\s*\{children\}/;
 
 /** Client components that are handed the children of a layout. */
-const FRAMES = ["components/page/root.tsx", "components/workbench/frame.tsx", "components/shell/page-transition.tsx", "components/auth/auth-shell.tsx", "components/code/shell.tsx", "components/providers.tsx"];
+const FRAMES = ["components/page/root.tsx", "components/workbench/frame.tsx", "components/auth/auth-shell.tsx", "components/code/shell.tsx", "components/providers.tsx"];
 
 const layouts = readdirSync("app", { recursive: true, encoding: "utf8" })
   .filter((f) => /(^|[\\/])layout\.tsx$/.test(f))

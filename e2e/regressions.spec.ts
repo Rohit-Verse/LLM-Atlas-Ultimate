@@ -23,7 +23,7 @@ test.describe("phone layout", () => {
 
   // Responsive grids with no base `grid-cols-*` sized their implicit column to
   // the content's min-width, pushing whole pages wider than the screen.
-  for (const path of ["/vault", "/prompt", "/router", "/news", "/hub", "/leaderboard", "/cost"]) {
+  for (const path of ["/prompt", "/router", "/news", "/models", "/cost", "/chat"]) {
     test(`${path} does not scroll sideways at 375px`, async ({ page }) => {
       await page.goto(path);
       await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
@@ -48,7 +48,7 @@ test.describe("phone layout", () => {
 
   // Icon-only controls must still have a name once their text label is hidden.
   test("icon-only buttons on phone have accessible names", async ({ page }) => {
-    for (const path of ["/leaderboard", "/learn", "/flow", "/chat"]) {
+    for (const path of ["/models", "/learn", "/flow", "/chat"]) {
       await page.goto(path);
       await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
       const unnamed = await page.evaluate(() =>
@@ -69,10 +69,10 @@ test.describe("phone layout", () => {
 test.describe("tablet layout", () => {
   test.use({ viewport: TABLET });
 
-  // Below lg the compare tray slid in underneath the mobile tab bar, so its
+  // The compare tray used to slide in underneath the bar at the bottom, so its
   // Compare button could not be reached.
-  test("leaderboard compare tray sits above the tab bar", async ({ page, pageErrors }) => {
-    await page.goto("/leaderboard");
+  test("leaderboard compare tray can be reached", async ({ page, pageErrors }) => {
+    await page.goto("/models");
     // exact: each row is itself role="button" and its name contains the
     // toggle's, so a substring match would click the row and expand it.
     const toggles = page.getByRole("button", { name: "Add to compare", exact: true });
@@ -89,36 +89,19 @@ test.describe("tablet layout", () => {
     await expect(page).toHaveURL(/\/compare\?models=/);
     expectNoErrors(pageErrors);
   });
-
-  // Top-bar icon buttons were flex-shrunk from 36px to 24px between md and lg.
-  test("top bar icon buttons keep their size", async ({ page }) => {
-    await page.goto("/cost");
-    for (const name of ["What's new", "Toggle theme"]) {
-      const box = await page.getByRole("button", { name }).boundingBox();
-      expect(box?.width ?? 0, name).toBeGreaterThanOrEqual(35);
-    }
-  });
 });
 
 // Store-controlled dialogs have no <DialogTrigger>, and closing one dropped
 // keyboard focus on <body>.
 test("closing a dialog returns focus to the button that opened it", async ({ page }) => {
-  await page.goto("/vault");
-  const opener = page.getByRole("button", { name: "Connect OpenRouter key" });
+  await page.goto("/models?settings=keys");
+  const opener = page.getByRole("button", { name: /key for OpenRouter/ });
   await opener.click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  const keys = page.getByRole("dialog", { name: /key/i });
+  await expect(keys).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(keys).toBeHidden();
   await expect(opener).toBeFocused();
-});
-
-// The bell used to list three hardcoded "notifications" under a permanent
-// unread dot.
-test("the What's new menu links to real pages", async ({ page }) => {
-  await page.goto("/leaderboard");
-  await page.getByRole("button", { name: "What's new" }).click();
-  await expect(page.getByRole("menuitem", { name: /Atlas News/ })).toHaveAttribute("href", "/news");
-  await expect(page.getByText(/price drop detected/i)).toHaveCount(0);
 });
 
 // Landing counters server-rendered "0" until scrolled into view.

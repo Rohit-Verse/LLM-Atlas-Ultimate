@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, Check } from "lucide-react";
 import { AppLink } from "@/components/nav/app-link";
@@ -185,7 +184,7 @@ function PlanColumn({
           <CheckoutButton plan={plan} currency={currency} interval={interval} className="" />
         ) : pricesConfirmed ? (
           <Button asChild variant={plan.featured ? "primary" : "outline"} className="w-full">
-            <Link href={`/register?plan=${plan.id}&interval=${interval}&currency=${currency}`}>Get {plan.name}</Link>
+            <AppLink href={`/register?plan=${plan.id}&interval=${interval}&currency=${currency}`}>Get {plan.name}</AppLink>
           </Button>
         ) : (
           <WaitlistForm plan={plan} interval={interval} currency={currency} className="" />
@@ -250,13 +249,13 @@ export function Pricing({ checkout = false }: { checkout?: boolean }) {
               ? "Prices exclude applicable taxes. Allowances reset each billing period."
               : "Paid plans open soon. Join a waitlist and we'll email you once, at launch."}
           </p>
-          <Link
+          <AppLink
             href="/pricing"
             className="group inline-flex items-center gap-1.5 font-medium text-foreground underline-offset-4 hover:underline"
           >
             Compare every feature
             <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
-          </Link>
+          </AppLink>
         </div>
       </div>
     </section>

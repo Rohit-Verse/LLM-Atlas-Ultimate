@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { pageScroller } from "@/lib/hooks/use-page-scroll";
 
 // Render a long list in chunks, revealing more as the user scrolls to the end.
 //
@@ -68,7 +69,7 @@ export function useInfiniteReveal(
       },
       // Start loading before the sentinel is actually visible, so the next chunk
       // is usually mounted by the time the user reaches it.
-      { rootMargin: "600px 0px" },
+      { root: pageScroller(), rootMargin: "600px 0px" },
     );
     observer.observe(node);
     return () => observer.disconnect();

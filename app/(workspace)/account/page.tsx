@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import { ManageBillingButton } from "@/components/account/manage-billing-button";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";

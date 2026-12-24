@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import { BrandLockup } from "@/components/brand/logo";
 
 export interface PlateStats {

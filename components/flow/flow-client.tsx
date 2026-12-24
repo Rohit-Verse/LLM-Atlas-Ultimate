@@ -252,7 +252,7 @@ export function FlowClient() {
   );
 
   return (
-    <div className="flex h-[calc(100dvh-4rem)] flex-col -mb-24 lg:mb-0">
+    <div className="flex h-full flex-col">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
         <div className="flex items-center gap-2">
@@ -386,7 +386,7 @@ export function FlowClient() {
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
             transition={{ type: "spring", stiffness: 320, damping: 34 }}
-            className="fixed inset-x-0 bottom-16 z-40 max-h-[55vh] overflow-y-auto rounded-t-2xl border-t border-border bg-surface shadow-float lg:hidden"
+            className="fixed inset-x-0 bottom-0 z-40 max-h-[55vh] overflow-y-auto rounded-t-2xl border-t border-border bg-surface shadow-float lg:hidden"
           >
             <div className="flex justify-end p-2">
               <Button variant="ghost" size="icon-sm" onClick={() => setSelected(null)} aria-label="Close inspector">

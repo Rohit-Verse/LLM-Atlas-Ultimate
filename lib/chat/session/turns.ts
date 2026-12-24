@@ -50,6 +50,7 @@ import { titleFrom, useChatStore } from "@/lib/store/chat-store";
 import { featureAllowed } from "@/lib/store/entitlements-store";
 import { buildSystemPrompt, useSettingsStore } from "@/lib/store/settings-store";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
+import { followChats } from "./activity";
 import { afterTurn } from "./after-turn";
 import { ask } from "./asks";
 import { browserTurnPorts } from "./browser-ports";
@@ -94,12 +95,16 @@ export interface TurnContext {
   clearFoldNotice: () => void;
   /** How full the model's memory of this conversation is, 0 to 1. */
   contextUsage: () => number;
+  /** The page this conversation stands beside, for the model. */
+  page?: () => string;
   atlasPorts: { current: AtlasToolPorts };
   search: (query: string, count?: number) => Promise<WebAnswer>;
   speak: (messageId: string, text: string) => void;
   /** Something happened in a chat nobody is looking at. */
   tell: (chat: string, what: "ready" | "failed" | "asks") => void;
 }
+
+followChats();
 
 const contexts = new Map<string, TurnContext>();
 /** The conversation somebody is looking at. */
@@ -497,6 +502,7 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
       project: c.project,
       connectors: c.connectors,
       openFile: c.openFile,
+      page: c.page?.(),
       toolSupport: c.toolSupport,
       now: Date.now(),
     },

@@ -4,16 +4,16 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
 interface UIState {
-  sidebarCollapsed: boolean;
-  /** The conversation list beside Chat and Code. Hidden is hidden, not a rail of icons. */
+  /** The menu. Hidden is hidden, not a rail of icons. */
   navHidden: boolean;
   activeModelId: string;
   /** Most-recently picked models, newest first. Powers the picker shortlist. */
   recentModelIds: string[];
   commandOpen: boolean;
   mobileNavOpen: boolean;
-  toggleSidebar: () => void;
-  setSidebarCollapsed: (v: boolean) => void;
+  /** Whether the menu shows chats or coding tasks on the pages that belong to neither. */
+  side: "chat" | "code";
+  setSide: (side: "chat" | "code") => void;
   toggleNav: () => void;
   /** `byHand` is false when Atlas set it: a default, or the model an opened chat was using. */
   setActiveModel: (id: string, byHand?: boolean) => void;
@@ -25,7 +25,7 @@ interface UIState {
 export const useUIStore = create<UIState>()(
   persist(
     (set) => ({
-      sidebarCollapsed: false,
+      side: "chat",
       navHidden: false,
       // Empty, not a hardcoded id. Resolving a real default needs the catalog,
       // and importing it here would pull ~90 KB of models into the chunk the
@@ -35,9 +35,7 @@ export const useUIStore = create<UIState>()(
       recentModelIds: [],
       commandOpen: false,
       mobileNavOpen: false,
-      toggleSidebar: () =>
-        set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
-      setSidebarCollapsed: (v) => set({ sidebarCollapsed: v }),
+      setSide: (side) => set({ side }),
       toggleNav: () => set((s) => ({ navHidden: !s.navHidden })),
       setActiveModel: (id, byHand = true) =>
         set((s) => ({
@@ -64,7 +62,7 @@ export const useUIStore = create<UIState>()(
         return (version < 2 || (version < 3 && never) ? { ...s, activeModelId: "", recentModelIds: [] } : s) as UIState;
       },
       partialize: (s) => ({
-        sidebarCollapsed: s.sidebarCollapsed,
+        side: s.side,
         navHidden: s.navHidden,
         activeModelId: s.activeModelId,
         recentModelIds: s.recentModelIds,

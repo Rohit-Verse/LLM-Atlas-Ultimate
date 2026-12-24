@@ -21,7 +21,7 @@ const props = (over: Partial<ChatComposerProps> = {}): ChatComposerProps => ({
   project: null,
   onProject: vi.fn(),
   skills: [],
-  onOpen: vi.fn(),
+  onProjects: vi.fn(),
   editing: false,
   onEditLast: vi.fn(),
   onCancelEdit: vi.fn(),

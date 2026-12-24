@@ -1,48 +1,59 @@
 /**
- * Routes that must be entered with a real document navigation.
+ * Which pages share one protected document, and when a link must load a new one.
  *
- * `/code` is cross-origin isolated: `next.config.mjs` sends
- * `Cross-Origin-Opener-Policy: same-origin` and
- * `Cross-Origin-Embedder-Policy: require-corp` for `/code/:path*`, which is what
- * gives the page `SharedArrayBuffer` and lets WebContainer boot the Node
- * runtime.
+ * Node in the browser needs a page that is cut off from others (cross-origin
+ * isolated). Those are headers of a *document*, and going from page to page
+ * keeps the document. It used to be `/code` alone that had them, so every way
+ * into Code loaded the page anew, and whatever ran before it was gone.
  *
- * Those are **document** headers. A client-side navigation does not fetch a new
- * document — it patches the one already on screen — so arriving at `/code` from
- * anywhere else left the page un-isolated with no way to recover except
- * `location.reload()`, which is exactly what `useIsolation()` in
- * `lib/hooks/use-isolation.ts` does.
+ * Now every page with Atlas's menu has them. Whoever is inside stays in one
+ * document: a coding task goes on while its owner reads the news.
  *
- * That recovery works, and it stays as the backstop for any entry path this set
- * misses. But it means the normal way in — clicking Code in the sidebar — costs
- * *two* page setups: the router fetches the RSC payload, downloads and parses
- * ~1.15 MB of route JS, hydrates, mounts the client, discovers it is not
- * isolated, and throws all of it away for a full reload that does the same work
- * again. Measured in the browser, `sameDoc: false` and `navType: "reload"`
- * after a single sidebar click.
+ * `artifact` is a page Atlas made in a tab of its own. It has no menu, but only
+ * a tab of the same kind can be found again by its name.
  *
- * Linking straight to a document navigation makes it one load instead of two,
- * and removes the window in which the page renders un-isolated and the
- * workspace could settle on the in-memory fallback.
+ * `next.config.mjs` sends the headers and cannot read this file; the test
+ * beside it keeps the two in step.
  */
-const DOCUMENT_NAV_PREFIXES = ["/code"];
+export const FRAMED = [
+  "account", "admin", "artifact", "bench", "chat", "code", "compare", "cost", "datasets", "flow", "learn",
+  "models", "news", "notebooks", "playground", "projects", "prompt", "router", 
+];
 
-/** Whether `href` has to be entered by replacing the document. */
-export function needsDocumentNav(href: string): boolean {
-  const path = href.split(/[?#]/)[0];
-  return DOCUMENT_NAV_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
+/** Where money or an account is dealt with: other companies' windows must work there. */
+const OPEN = ["/pricing", "/login", "/register"];
+
+const pathOf = (href: string) => href.split(/[?#]/)[0];
+
+export const isFramed = (href: string): boolean => FRAMED.includes(pathOf(href).split("/")[1] ?? "");
+
+/** Whether `href` has to be entered by loading a new document. `from` is where the person is now. */
+export function needsDocumentNav(href: string, from: string, isolated: boolean): boolean {
+  if (!href.startsWith("/")) return false;
+  if (OPEN.includes(pathOf(href))) return isolated;
+  if (isolated || !isFramed(href)) return false;
+  // Code cannot do without. Elsewhere a browser that never isolates (Safari) is
+  // not made to load every page anew: only on the way in.
+  return pathOf(href).split("/")[1] === "code" || !isFramed(from);
+}
+
+const here = (href: string) =>
+  typeof window !== "undefined" && needsDocumentNav(href, window.location.pathname, !!window.crossOriginIsolated);
+
+/** Load `href` as a new document when that is needed. False when the router can take it. */
+export function enter(href: string): boolean {
+  if (!here(href)) return false;
+  window.location.assign(href);
+  return true;
+}
+
+/** For callers without a link: the search, shortcuts, a tool. */
+export function navigateTo(href: string, push: (href: string) => void): void {
+  if (!enter(href)) push(href);
 }
 
 /**
- * Navigate to `href`, replacing the document when that route requires it.
- *
- * For imperative callers (the command palette, keyboard shortcuts) that would
- * otherwise reach for `router.push`.
+ * Safari does not know the lighter protection (`credentialless`), so there Code
+ * alone has the strict one. The same words are in `next.config.mjs`.
  */
-export function navigateTo(href: string, push: (href: string) => void): void {
-  if (needsDocumentNav(href) && typeof window !== "undefined") {
-    window.location.assign(href);
-    return;
-  }
-  push(href);
-}
+export const STRICT_ONLY = /^(?!.*(?:Chrome|Chromium|Android)).*Safari.*$/;

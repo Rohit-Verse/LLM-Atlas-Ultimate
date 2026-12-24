@@ -2,7 +2,7 @@
 
 import { isAccessCode } from "@/lib/billing/access-notice";
 import * as React from "react";
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import dynamic from "next/dynamic";
 import { Play, Square, RotateCcw, ArrowUpRight, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";

@@ -16,6 +16,7 @@
 // Everything is capped defensively: tool results feed straight back into the
 // model's context.
 
+import { STRICT_ONLY } from "@/lib/nav/document-routes";
 import { inSkippedDir, isTextPath, SKIP_DIRS, type FileContent } from "./project/files";
 
 export { isTextPath } from "./project/files";
@@ -511,6 +512,6 @@ export function getWorkspace(): BrowserWorkspace {
   return (globalThis.__atlasNode ??= createBrowserWorkspace(async () => {
     if (!crossOriginIsolated) throw new Error("this page is not cross-origin isolated");
     const { WebContainer } = await import("@webcontainer/api");
-    return new WebContainerWorkspace(await WebContainer.boot());
+    return new WebContainerWorkspace(await WebContainer.boot({ coep: STRICT_ONLY.test(navigator.userAgent) ? "require-corp" : "credentialless" }));
   }));
 }

@@ -360,7 +360,7 @@ export function CompareClient({ initialIds }: { initialIds?: string[] }) {
     <div className="flex">
       <aside
         className={cn(
-          "sticky top-16 hidden h-[calc(100vh-4rem)] shrink-0 border-r border-border bg-surface/40 transition-[width] duration-300 lg:block",
+          "sticky top-0 hidden h-[calc(100dvh-3rem)] shrink-0 border-r border-border bg-surface/40 transition-[width] duration-300 lg:block",
           railOpen ? "w-64" : "w-0 overflow-hidden border-r-0",
         )}
       >

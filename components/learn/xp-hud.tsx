@@ -142,7 +142,7 @@ export function RewardToasts() {
   }, [rewards, clearRewards, reduceMotion]);
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-16 z-50 flex flex-col items-center gap-2 px-4">
+    <div className="pointer-events-none fixed inset-x-0 top-14 z-50 flex flex-col items-center gap-2 px-4">
       <AnimatePresence>
         {rewards.map((r) => (
           <motion.div

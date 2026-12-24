@@ -7,8 +7,7 @@
  * unblock what was asked for. The key is tried out before it is kept.
  */
 import * as React from "react";
-import { Check, ExternalLink, Eye, EyeOff, KeyRound, Loader2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Check, ExternalLink, Eye, EyeOff, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
@@ -153,28 +152,5 @@ function KeyForm() {
         </Button>
       </DialogFooter>
     </form>
-  );
-}
-
-/** Small badge/button that opens the dialog and reflects connection state. */
-export function ConnectKeyButton({ className }: { className?: string }) {
-  const setOpen = useKeysStore((s) => s.setKeyModalOpen);
-  // `keysPresent`, not the key itself: that is decrypted async, and
-  // this badge only needs to know whether one exists.
-  const connected = useKeysStore((s) => s.keysPresent.length > 0);
-  return (
-    <button
-      onClick={() => setOpen(true)}
-      className={className}
-      title={connected ? "OpenRouter key connected" : "Connect your OpenRouter key for paid models"}
-    >
-      <KeyRound className="size-4" />
-      <Badge
-        variant={connected ? "success" : "outline"}
-        className="hidden whitespace-nowrap xl:inline-flex"
-      >
-        {connected ? "BYOK on" : "Connect key"}
-      </Badge>
-    </button>
   );
 }

@@ -65,7 +65,7 @@ describe("resolveCommand", () => {
       moduleId: "news",
       accepts: [],
     });
-    expect(r).toMatchObject({ kind: "navigate", href: "/leaderboard?access=free" });
+    expect(r).toMatchObject({ kind: "navigate", href: "/models?access=free" });
   });
 
   it("routes from no surface at all", () => {

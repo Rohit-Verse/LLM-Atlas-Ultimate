@@ -103,6 +103,8 @@ export interface PrepareTurnInput {
   connectors: BridgeConnector[];
   /** The file on screen, by name. */
   openFile?: string;
+  /** What is on the page the conversation stands beside. */
+  page?: string;
   toolSupport: { negatives: Record<string, number>; viaText: Record<string, number> };
   now: number;
 }
@@ -344,12 +346,13 @@ export async function prepareTurn(
     toolIndexBlock(offeredDefs.map((d) => d.function.name).filter((n) => !isMcpToolName(n) && (hasFiles || n !== "workspace") && helps(n)));
   // Riders go on the system prompt, not into the thread: they are machinery.
   const instructions = (...blocks: string[]) => blocks.filter(Boolean).join("\n\n");
-  const system = instructions(buildSystemPrompt(context), indexOf((n) => n !== PLAN_TOOL), recalled.block, input.voice ? VOICE_PROMPT : "");
+  const system = instructions(buildSystemPrompt(context), indexOf((n) => n !== PLAN_TOOL), recalled.block, input.page ?? "", input.voice ? VOICE_PROMPT : "");
   const planning = input.planFirst
     ? instructions(
         buildSystemPrompt({ ...context, planning: true, buildMode: false, steps: false, files: false }),
         indexOf(helpsPlanning),
         recalled.block,
+        input.page ?? "",
         PLAN_FIRST_NOTE,
       )
     : undefined;

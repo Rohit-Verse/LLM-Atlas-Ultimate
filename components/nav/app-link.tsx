@@ -2,39 +2,52 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { needsDocumentNav } from "@/lib/nav/document-routes";
+import { enter } from "@/lib/nav/document-routes";
 
 type LinkProps = React.ComponentProps<typeof Link>;
 
 /**
- * `next/link`, except for the routes that cannot be entered by the client
- * router.
+ * A link that loads a new document where one is needed, and only there.
  *
- * `/code` is cross-origin isolated by response headers, and a client-side
- * navigation never fetches a new document to carry them — so the router lands
- * there un-isolated and the page has to reload itself to recover, paying for
- * two full page setups to reach one route. See `lib/nav/document-routes.ts`.
- *
- * A plain anchor gets it right the first time. Prefetching is also skipped for
- * those hrefs: the RSC payload the router would warm is one it will never use.
- *
- * Everything else goes through `next/link` unchanged, so this is safe to use
- * anywhere a module href is rendered from data rather than written literally.
+ * Decided when it is clicked: the server cannot know what kind of document the
+ * link will stand in. See `lib/nav/document-routes.ts`.
  */
-export function AppLink({ href, prefetch, children, ...rest }: LinkProps) {
-  const target = typeof href === "string" ? href : href.pathname ?? "";
-
-  if (needsDocumentNav(target)) {
-    return (
-      <a href={target} {...(rest as React.AnchorHTMLAttributes<HTMLAnchorElement>)}>
-        {children}
-      </a>
-    );
-  }
-
+export const AppLink = React.forwardRef<HTMLAnchorElement, LinkProps>(function AppLink({ href, onClick, ...rest }, ref) {
+  const to = typeof href === "string" ? href : (href.pathname ?? "");
   return (
-    <Link href={href} prefetch={prefetch} {...rest}>
-      {children}
-    </Link>
+    <Link
+      ref={ref}
+      href={href}
+      onClick={(e) => {
+        onClick?.(e);
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || rest.target === "_blank") return;
+        if (enter(to)) e.preventDefault();
+      }}
+      {...rest}
+    />
+  );
+});
+
+/**
+ * For links that are on every page: the page behind one is fetched when the
+ * pointer or the focus reaches it. Next fetches every link it can see, and
+ * with the menu in view that was the script of Chat and of the whole course on
+ * every page, for people who went to neither.
+ */
+export function MenuLink({ onPointerEnter, onFocus, ...rest }: LinkProps) {
+  const [near, setNear] = React.useState(false);
+  return (
+    <AppLink
+      {...rest}
+      prefetch={near ? undefined : false}
+      onPointerEnter={(e) => {
+        onPointerEnter?.(e);
+        setNear(true);
+      }}
+      onFocus={(e) => {
+        onFocus?.(e);
+        setNear(true);
+      }}
+    />
   );
 }

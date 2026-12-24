@@ -9,13 +9,13 @@ import {
 
 describe("classifyPath", () => {
   it("gates the surfaces that persist per-user rows", () => {
-    for (const p of ["/chat", "/code", "/playground", "/vault", "/notebooks"]) {
+    for (const p of ["/chat", "/code", "/playground", "/projects", "/notebooks"]) {
       expect(classifyPath(p)).toBe("protected");
     }
   });
 
   it("leaves reference surfaces open", () => {
-    for (const p of ["/", "/leaderboard", "/news", "/docs", "/learn", "/cost"]) {
+    for (const p of ["/", "/models", "/news", "/learn", "/cost"]) {
       expect(classifyPath(p)).toBe("public");
     }
   });
@@ -33,9 +33,9 @@ describe("classifyPath", () => {
     expect(classifyPath("/administration")).toBe("public");
   });
 
-  it("separates /learn from /leaderboard", () => {
+  it("separates /learn from /models", () => {
     expect(classifyPath("/learn")).toBe("public");
-    expect(classifyPath("/leaderboard")).toBe("public");
+    expect(classifyPath("/models")).toBe("public");
   });
 
   it("classifies admin ahead of everything else", () => {
@@ -62,7 +62,7 @@ describe("requiresSession", () => {
   it("covers protected and admin, not public or auth", () => {
     expect(requiresSession("/chat")).toBe(true);
     expect(requiresSession("/admin")).toBe(true);
-    expect(requiresSession("/leaderboard")).toBe(false);
+    expect(requiresSession("/models")).toBe(false);
     expect(requiresSession("/login")).toBe(false);
   });
 });
@@ -70,7 +70,7 @@ describe("requiresSession", () => {
 describe("safeNext", () => {
   it("keeps same-origin paths, including query strings", () => {
     expect(safeNext("/chat")).toBe("/chat");
-    expect(safeNext("/leaderboard?sort=elo")).toBe("/leaderboard?sort=elo");
+    expect(safeNext("/models?sort=elo")).toBe("/models?sort=elo");
   });
 
   it("falls back when there is nothing to honour", () => {
@@ -103,7 +103,7 @@ describe("safeNext", () => {
   });
 
   it("honours an explicit fallback", () => {
-    expect(safeNext("https://evil.com", "/leaderboard")).toBe("/leaderboard");
+    expect(safeNext("https://evil.com", "/models")).toBe("/models");
   });
 });
 

@@ -514,7 +514,7 @@ export async function dropExhaustedCandidates(
     "quota_exhausted",
     `${model.name} has used up the free allowance on ${lanes} for now. ` +
       `It resets in about ${humanizeMs(retryAfterMs)} — or connect your own ` +
-      `key in the Vault to keep going straight away.`,
+      `key in Settings to keep going straight away.`,
     429,
   );
   err.retryAfterMs = retryAfterMs;
@@ -1024,7 +1024,7 @@ function aggregateFailure(
     return new RouterError(
       "provider_key_invalid",
       allUserKeyed
-        ? `Your ${answeredProviders()} key was rejected. Check it in the Vault, or reconnect it.`
+        ? `Your ${answeredProviders()} key was rejected. Check it in Settings, or reconnect it.`
         : `The operator key for ${answeredProviders()} was rejected. Check the provider API key.`,
       502,
       attempts,

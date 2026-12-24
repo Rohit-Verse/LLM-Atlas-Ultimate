@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import { ArrowUpRight } from "lucide-react";
 import {
   blendedPrice,
@@ -221,7 +221,7 @@ export function ScalingViz() {
             quality {active.quality.toFixed(0)} · ${active.price.toFixed(2)}/M
           </span>
           <Link
-            href={`/leaderboard?model=${active.model.id}`}
+            href={`/models?model=${active.model.id}`}
             className="ml-auto inline-flex items-center gap-0.5 text-2xs text-action hover:underline"
           >
             Leaderboard <ArrowUpRight className="size-3" />

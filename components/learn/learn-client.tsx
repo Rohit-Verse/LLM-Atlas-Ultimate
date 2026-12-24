@@ -327,7 +327,7 @@ export function LearnClient() {
                     focus && "opacity-30 hover:opacity-100",
                   )}
                 >
-                  <div className="sticky top-20 space-y-2">
+                  <div className="sticky top-4 space-y-2">
                     <LessonRail
                       currentLessonId={lesson.id}
                       progress={progress}

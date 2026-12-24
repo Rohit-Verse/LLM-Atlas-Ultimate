@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { AppLink } from "@/components/nav/app-link";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Star, Github, Menu, X, ChevronRight, ArrowRight } from "lucide-react";
@@ -39,9 +38,9 @@ export function LandingNav() {
       )}
     >
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6">
-        <Link href="/" className="shrink-0">
+        <AppLink href="/" className="shrink-0">
           <BrandLockup size={28} />
-        </Link>
+        </AppLink>
 
         {/* Tighter below lg: with Pricing in the row, the full spacing pushed the
             main button off the edge of a tablet. */}
@@ -80,25 +79,25 @@ export function LandingNav() {
               </div>
             </PopoverContent>
           </Popover>
-          <Link
-            href="/leaderboard"
+          <AppLink
+            href="/models"
             className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
             Leaderboard
-          </Link>
-          <Link
-            href="/docs"
+          </AppLink>
+          <AppLink
+            href="/models?ask=help"
             className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
-            Docs
-          </Link>
+            Help
+          </AppLink>
           {pricingPageEnabled() && (
-            <Link
+            <AppLink
               href="/pricing"
               className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
               Pricing
-            </Link>
+            </AppLink>
           )}
         </nav>
 
@@ -116,10 +115,10 @@ export function LandingNav() {
           </a>
           <ThemeToggle />
           <Button asChild variant="ghost" className="hidden px-2 sm:inline-flex lg:px-4">
-            <Link href="/login">Sign in</Link>
+            <AppLink href="/login">Sign in</AppLink>
           </Button>
           <Button asChild variant="primary" className="hidden sm:inline-flex">
-            <Link href="/chat">Open the Workspace</Link>
+            <AppLink href="/chat">Open the Workspace</AppLink>
           </Button>
 
           {/* Mobile */}
@@ -171,20 +170,20 @@ export function LandingNav() {
             <div className="mt-4 space-y-2">
               {pricingPageEnabled() && (
                 <Button asChild variant="ghost" size="lg" className="w-full">
-                  <Link href="/pricing" onClick={() => setMobileOpen(false)}>
+                  <AppLink href="/pricing" onClick={() => setMobileOpen(false)}>
                     Pricing
-                  </Link>
+                  </AppLink>
                 </Button>
               )}
               <Button asChild variant="primary" size="lg" className="w-full">
-                <Link href="/chat" onClick={() => setMobileOpen(false)}>
+                <AppLink href="/chat" onClick={() => setMobileOpen(false)}>
                   Open the Workspace <ArrowRight className="size-4" />
-                </Link>
+                </AppLink>
               </Button>
               <Button asChild variant="outline" size="lg" className="w-full">
-                <Link href="/login" onClick={() => setMobileOpen(false)}>
+                <AppLink href="/login" onClick={() => setMobileOpen(false)}>
                   Sign in
-                </Link>
+                </AppLink>
               </Button>
             </div>
           </DialogPrimitive.Content>

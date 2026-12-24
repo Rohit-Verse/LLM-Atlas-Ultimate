@@ -36,7 +36,6 @@ import { RenameField } from "@/components/workbench/recents";
 import { Workbench, type Pane } from "@/components/workbench/workbench";
 import { ChangesView } from "@/components/code/changes-view";
 import { CodeComposer } from "@/components/code/composer";
-import { ConfigDialog } from "@/components/code/config-dialog";
 import { ConnectForm, RunnerInstructions } from "@/components/code/connect-folder";
 import { BrowserPane } from "@/components/code/panes/browser";
 import { FilesPane } from "@/components/code/panes/files";
@@ -57,6 +56,7 @@ import { useIsolation } from "@/lib/hooks/use-isolation";
 import { refreshQuota } from "@/lib/hooks/use-quota";
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
 import { useCodeIndex } from "@/lib/store/code-index-store";
+import { usePanels } from "@/lib/store/panels-store";
 import { useCodeStore } from "@/lib/store/code-store";
 import { keyFor, useWorkbench } from "@/lib/workbench/store";
 import type { PaneId } from "@/lib/workbench/layout";
@@ -64,7 +64,7 @@ import type { PaneId } from "@/lib/workbench/layout";
 /** The panes with a button of their own; the others are in the menu beside them. */
 const ON_BAR: readonly PaneId[] = ["browser", "changes", "terminal"];
 
-type DialogId = "settings" | "publish" | "delete" | null;
+type DialogId = "publish" | "delete" | null;
 
 export function CodeWorkspace({ projectId }: { projectId: string }) {
   const isolated = useIsolation();
@@ -355,7 +355,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
               disabled={!ready}
               placeholder={placeholder}
               paths={paths}
-              onSettings={() => setDialog("settings")}
+              onSettings={() => usePanels.getState().openSettings("code")}
               focusKey={`${sessionId}:${ready}`}
               onComputer={!!project?.local}
             />
@@ -409,7 +409,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
               <DropdownMenuItem onSelect={() => setNaming("task")}>
                 <Pencil /> Rename
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setDialog("settings")}>
+              <DropdownMenuItem onSelect={() => usePanels.getState().openSettings("code")}>
                 <Settings2 /> Permissions, checks and more
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -470,7 +470,6 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
       <ThreadActionsProvider value={actions}>
         <Workbench layoutKey={layoutKey} thread={thread} threadTitle="Task" threadIcon={MessagesSquare} panes={panes} />
       </ThreadActionsProvider>
-      <ConfigDialog open={dialog === "settings"} onOpenChange={close} />
       <PublishDialog open={dialog === "publish"} onOpenChange={close} />
       <ConfirmDialog
         open={dialog === "delete"}

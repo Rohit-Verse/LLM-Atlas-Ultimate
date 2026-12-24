@@ -116,7 +116,7 @@ const NAV_VERBS = [
  * Extra words people use for a module that are not its label.
  *
  * Only unambiguous ones. "Models" is missing on purpose: it could mean the
- * Leaderboard, the Hub or the catalog, and guessing wrong navigates away from
+ * Leaderboard, or the catalog, and guessing wrong navigates away from
  * whatever someone was reading.
  */
 const MODULE_SYNONYMS: Record<string, string[]> = {
@@ -126,13 +126,12 @@ const MODULE_SYNONYMS: Record<string, string[]> = {
   compare: ["comparison", "arena", "side by side", "head to head"],
   playground: ["sandbox", "scratchpad"],
   prompt: ["prompts", "prompt library", "my prompts", "library"],
-  vault: ["keys", "my keys", "api keys", "credentials"],
+  settings: ["vault", "keys", "my keys", "api keys", "credentials"],
   bench: ["benchmarks", "benchmark", "evals", "evaluations"],
   code: ["editor", "the ide"],
   chat: ["conversation", "assistant"],
   learn: ["lessons", "courses", "tutorials"],
   router: ["routing", "routes", "failover"],
-  hub: ["catalog", "model catalog"],
   flow: ["workflows", "workflow", "pipelines"],
   datasets: ["data sets", "data"],
   notebooks: ["notebook"],

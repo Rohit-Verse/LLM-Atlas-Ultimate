@@ -30,22 +30,35 @@ const nextConfig = {
     // client state, so there is nothing that goes stale in 30s.
     staleTimes: { dynamic: 30, static: 180 },
   },
+  async redirects() {
+    // Addresses that were kept, bookmarked or linked to before their pages were joined.
+    return [
+      { source: "/leaderboard/:path*", destination: "/models", permanent: true },
+      { source: "/hub", destination: "/models", permanent: true },
+      { source: "/vault", destination: "/models?settings=keys", permanent: true },
+      { source: "/docs", destination: "/models?ask=help", permanent: true },
+    ];
+  },
   async headers() {
+    // Node in the browser needs a document that is cut off from others. Every page
+    // with Atlas's menu is one, so that going from Code to the news and back is
+    // no new document and stops nothing. The list and the reasons are in
+    // `lib/nav/document-routes.ts`; its test compares the two.
+    //
+    // `credentialless` lets pictures from elsewhere in, without cookies. Safari
+    // does not know it: there Code alone gets the strict kind, as before.
     return [
       {
-        // Atlas Code only: cross-origin isolation so WebContainer can use
-        // SharedArrayBuffer. Scoped to /code because COEP require-corp blocks
-        // cross-origin subresources that lack CORP/CORS headers, which would
-        // break external images elsewhere. Monaco + Pyodide load from
-        // jsDelivr, which serves Cross-Origin-Resource-Policy: cross-origin.
-        // `:path*` matters: scoped to the bare `/code`, no sub-route was
-        // cross-origin isolated, so WebContainer silently failed to boot there
-        // and `run_command` degraded to a MemoryWorkspace returning exit 127.
-        source: "/code/:path*",
+        source: "/:page(account|admin|artifact|bench|chat|code|compare|cost|datasets|flow|learn|models|news|notebooks|playground|projects|prompt|router)/:path*",
         headers: [
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
-          { key: "Cross-Origin-Embedder-Policy", value: "require-corp" },
+          { key: "Cross-Origin-Embedder-Policy", value: "credentialless" },
         ],
+      },
+      {
+        source: "/code/:path*",
+        has: [{ type: "header", key: "user-agent", value: "(?!.*(?:Chrome|Chromium|Android)).*Safari.*" }],
+        headers: [{ key: "Cross-Origin-Embedder-Policy", value: "require-corp" }],
       },
     ];
   },

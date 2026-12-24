@@ -1,21 +1,20 @@
-import Link from "next/link";
 import { AppLink } from "@/components/nav/app-link";
 import { Github } from "lucide-react";
 import { BrandLockup } from "@/components/brand/logo";
 import { MODULE_GROUPS, modulesByGroup } from "@/lib/modules";
 
 const RESOURCES = [
-  { label: "Docs", href: "/docs" },
-  { label: "API Reference", href: "/docs" },
-  { label: "Roadmap", href: "/docs" },
+  { label: "Help", href: "/models?ask=help" },
+  { label: "API Reference", href: "/models?ask=help" },
+  { label: "Roadmap", href: "/models?ask=help" },
   { label: "Changelog", href: "/news" },
-  { label: "Status", href: "/docs" },
+  { label: "Status", href: "/models?ask=help" },
 ];
 
 const COMMUNITY = [
   { label: "GitHub", href: "https://github.com" },
-  { label: "Contributing", href: "/docs" },
-  { label: "Atlas Hub", href: "/hub" },
+  { label: "Contributing", href: "/models?ask=help" },
+  { label: "Models", href: "/models" },
 ];
 
 export function Footer() {
@@ -78,12 +77,12 @@ export function Footer() {
             <ul className="space-y-2">
               {RESOURCES.map((r) => (
                 <li key={r.label}>
-                  <Link
+                  <AppLink
                     href={r.href}
                     className="text-sm text-muted-foreground transition-colors hover:text-foreground"
                   >
                     {r.label}
-                  </Link>
+                  </AppLink>
                 </li>
               ))}
             </ul>

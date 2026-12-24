@@ -274,7 +274,8 @@ function WebPage({ url, onGo, onTitle, onRedirect }: { url: string; onGo: (p: Br
           This page is on your own computer. If it stays blank, it does not let itself be shown here. <TabLink url={state.url}>Open it in a tab</TabLink>
         </Above>
       )}
-      <iframe title={url} src={state.url} sandbox={WEB_SANDBOX} allow="fullscreen; clipboard-write" allowFullScreen referrerPolicy="no-referrer" className="min-h-0 w-full flex-1 border-0 bg-white" />
+      {/* Without its cookies, or a page as protected as ours may not show it at all. */}
+      <iframe {...{ credentialless: "" }} title={url} src={state.url} sandbox={WEB_SANDBOX} allow="fullscreen; clipboard-write" allowFullScreen referrerPolicy="no-referrer" className="min-h-0 w-full flex-1 border-0 bg-white" />
     </div>
   );
 }

@@ -7,18 +7,15 @@ import { test, expect, expectNoErrors } from "./fixtures";
  */
 const PAGES: { path: string; heading?: RegExp }[] = [
   { path: "/", heading: /LLM universe/i },
-  { path: "/leaderboard", heading: /Leaderboard/ },
+  { path: "/models", heading: /Leaderboard|Models/ },
   { path: "/news", heading: /News/ },
-  { path: "/docs", heading: /Docs/ },
   { path: "/learn", heading: /Learn/ },
   { path: "/cost", heading: /Cost/ },
   { path: "/router", heading: /Router/ },
-  { path: "/hub" },
   { path: "/compare", heading: /Compare/ },
   { path: "/playground", heading: /Playground/ },
   { path: "/bench", heading: /Bench/ },
   { path: "/prompt", heading: /Prompt/ },
-  { path: "/vault", heading: /Vault/ },
   { path: "/datasets", heading: /Datasets/ },
   { path: "/notebooks", heading: /Notebooks/ },
   { path: "/login" },
@@ -49,4 +46,17 @@ test("/admin does not exist on a deployment without accounts", async ({ page }) 
 test("/pricing is off unless the deployment sells plans", async ({ page }) => {
   const res = await page.goto("/pricing");
   expect(res?.status()).toBe(404);
+});
+
+test("old addresses lead to where their pages went", async ({ page, pageErrors }) => {
+  for (const [from, to] of [["/leaderboard", "/models"], ["/hub", "/models"], ["/leaderboard?access=free", "/models?access=free"]]) {
+    await page.goto(from);
+    await expect(page, from).toHaveURL(new RegExp(to.replace("?", "\\?") + "$"));
+  }
+  await page.goto("/vault");
+  await expect(page.getByRole("dialog").getByRole("tab", { name: "Models and keys" })).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/\/models$/);
+  await page.goto("/docs");
+  await expect(page.getByRole("complementary", { name: "Ask Atlas" })).toBeVisible();
+  expectNoErrors(pageErrors);
 });

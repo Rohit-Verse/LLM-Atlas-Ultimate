@@ -3,7 +3,7 @@
 /** Answers about models: the best ones under a price, one of them, several beside each other. */
 
 import * as React from "react";
-import Link from "next/link";
+import { AppLink as Link } from "@/components/nav/app-link";
 import { useRouter } from "next/navigation";
 import { useThreadActions } from "@/components/conversation/actions";
 import { BarList } from "@/components/charts/bar-list";

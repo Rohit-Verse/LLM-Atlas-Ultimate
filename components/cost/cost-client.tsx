@@ -460,7 +460,7 @@ export function CostClient({ initialModelId }: { initialModelId?: string }) {
 
       {/* Mobile sticky estimate */}
       {cheapest && (
-        <div className="fixed inset-x-0 bottom-16 z-30 border-t border-border bg-background/90 px-4 py-2.5 backdrop-blur-xl lg:hidden">
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/90 px-4 py-2.5 backdrop-blur-xl lg:hidden">
           <div className="flex items-center justify-between text-sm">
             <span className="text-muted-foreground">Cheapest</span>
             <span className="font-mono font-semibold">

@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { AppLink } from "@/components/nav/app-link";
 import { ArrowRight, Check, Sparkles } from "lucide-react";
 import { ModuleGlyph } from "@/components/brand/glyph";
@@ -146,9 +145,9 @@ export function ModulePlaceholder({ id }: { id: string }) {
         </div>
         <div className="mt-8">
           <Button asChild variant="link">
-            <Link href="/">
+            <AppLink href="/">
               Back to overview <ArrowRight className="size-4" />
-            </Link>
+            </AppLink>
           </Button>
         </div>
       </Reveal>

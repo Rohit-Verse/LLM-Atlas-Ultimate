@@ -3,7 +3,7 @@ import { test, expect, expectNoErrors } from "./fixtures";
 /** The core journeys a user takes. Those of Chat are in chat.spec.ts. */
 
 test("leaderboard search narrows the model list", async ({ page, pageErrors }) => {
-  await page.goto("/leaderboard");
+  await page.goto("/models");
   const compareButtons = page.getByRole("button", { name: "Add to compare" });
   await expect(compareButtons.first()).toBeVisible();
   const before = await compareButtons.count();
@@ -29,9 +29,9 @@ test("cost: the calculator renders model rows", async ({ page, pageErrors }) => 
   expectNoErrors(pageErrors);
 });
 
-test("command palette opens from the top bar", async ({ page, pageErrors }) => {
-  await page.goto("/leaderboard");
-  await page.getByRole("button", { name: /Search or jump to/ }).click();
+test("the search opens from the menu", async ({ page, pageErrors }) => {
+  await page.goto("/models");
+  await page.getByRole("button", { name: /^Search/ }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();

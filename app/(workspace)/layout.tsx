@@ -1,38 +1,23 @@
-import { Sidebar } from "@/components/shell/sidebar";
-import { Topbar } from "@/components/shell/topbar";
-import { MobileTabBar, MobileDrawer } from "@/components/shell/mobile-nav";
-import { CommandPalette } from "@/components/command-palette";
-import { Shortcuts } from "@/components/shortcuts";
-import { PageTransition } from "@/components/shell/page-transition";
-import { CatalogHeal } from "@/components/catalog/catalog-heal-mount";
-import { AgentDockMount } from "@/components/agent/agent-dock-mount";
 import { AccessNoticeMount } from "@/components/billing/access-notice-mount";
-import { TestPlanSwitcherMount } from "@/components/billing/test-plan-switcher-mount";
-import { pricingPageEnabled } from "@/lib/billing/plans";
+import { CatalogHeal } from "@/components/catalog/catalog-heal-mount";
+import { Root } from "@/components/page/root";
+import { Overlays } from "@/components/workbench/overlays";
+import { Frame } from "@/components/workbench/frame";
+import { AskMount } from "@/components/ask/ask-mount";
 
-export default function WorkspaceLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+/**
+ * Every page of Atlas but the home page, the prices and the sign-in: one menu,
+ * and what can be opened over any of them. What is loaded here is loaded by
+ * every page, so nothing in it may import the chat or code stores, the model
+ * catalog or framer-motion; those come with `next/dynamic`, when they are used.
+ */
+export default function WorkspaceLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen w-full bg-background">
-      <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar />
-        <main className="flex-1 pb-24 lg:pb-0">
-          <PageTransition>{children}</PageTransition>
-        </main>
-      </div>
-      <MobileTabBar />
-      <MobileDrawer />
-      <CommandPalette />
-      <Shortcuts />
+    <Root>
+      <Frame beside={<AskMount />}>{children}</Frame>
+      <Overlays />
       <CatalogHeal />
-      <AgentDockMount />
       <AccessNoticeMount />
-      {/* Billing test mode; only where plans are sold, and it hides itself outside test mode. */}
-      {pricingPageEnabled() && <TestPlanSwitcherMount />}
-    </div>
+    </Root>
   );
 }
