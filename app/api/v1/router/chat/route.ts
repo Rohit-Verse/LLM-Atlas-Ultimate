@@ -79,6 +79,8 @@ interface Body {
   toolProtocol?: StreamParams["toolProtocol"];
   /** Another free model may answer when this free one is silent. See `StreamParams`. */
   freeSwap?: boolean;
+  /** Not this one, though. See `StreamParams`. */
+  except?: string;
   /** Which product vertical made the call, for the usage ledger. Optional. */
   vertical?: string;
 }
@@ -121,6 +123,7 @@ export async function POST(req: NextRequest) {
       messages: body.messages,
       maxTokens: body.maxTokens,
       freeSwap: body.freeSwap === true,
+      except: typeof body.except === "string" ? body.except : undefined,
       userKeys,
     });
     providerId = candidates[0].route.provider;
@@ -203,6 +206,7 @@ export async function POST(req: NextRequest) {
           tools: body.tools,
           toolChoice: body.toolChoice,
           freeSwap: body.freeSwap === true,
+          except: typeof body.except === "string" ? body.except : undefined,
           // Every agent surface reaches models through this route, so the
           // default lives here: a route that rejects native `tools` gets them
           // through the prompt instead of silently losing them. A caller that

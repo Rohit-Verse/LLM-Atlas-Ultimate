@@ -137,7 +137,10 @@ const Pair = React.memo(function Pair({
     // The answer to a message that is already up there does not move it again.
     if (!last || !newest || (before && before === user?.id)) return;
     const just = before ? newest : (user ?? newest);
-    if (Date.now() - just.createdAt < 3_000 && box.current) toTop?.(box.current);
+    if (Date.now() - just.createdAt >= 3_000 || !box.current) return;
+    // A second opinion is read beside the answer it is about, while there is room for both.
+    if (!user && reply?.secondOpinionOf && box.current.getBoundingClientRect().top < window.innerHeight * 0.6) return;
+    toTop?.(box.current);
     // Only what is new counts, not every word of it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, reply?.id]);

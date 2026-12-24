@@ -334,7 +334,7 @@ function ReaderPage({ url, reason, onGo }: { url: string; reason: string; onGo: 
       ) : (
         <article className="prose-atlas mx-auto max-w-[46rem] px-5 py-6 text-body" onClick={linkHandler(url, onGo)}>
           {doc.title && <h1 className="mb-4 text-title font-semibold">{doc.title}</h1>}
-          <Markdown>{doc.content || "This page has no text to read."}</Markdown>
+          <Markdown document>{doc.content || "This page has no text to read."}</Markdown>
         </article>
       )}
     </div>

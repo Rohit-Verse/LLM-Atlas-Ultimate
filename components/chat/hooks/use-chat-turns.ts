@@ -146,10 +146,10 @@ export function useChatTurns(ctx: TurnContext) {
   const letGo = (key: string, ctrl: AbortController) => useChatRunStore.getState().end(key, ctrl);
   /** Settings as they are now, not as they were in the render that captured them. */
   const live = () => useSettingsStore.getState();
-  const post = (signal: AbortSignal): ChatPost => (body) =>
+  const post = (signal: AbortSignal, except?: string): ChatPost => (body) =>
     // A free model that stays silent may be stood in for by another free one;
     // the reply says which one answered.
-    postSSE<WireEvent>("/api/v1/router/chat", { freeSwap: true, ...body }, signal, c.keyHeaders);
+    postSSE<WireEvent>("/api/v1/router/chat", { freeSwap: true, except, ...body }, signal, c.keyHeaders);
 
   /** Research fan-out or a one-shot pre-search, for models that cannot search themselves. */
   async function maybeSearch(text: string, signal: AbortSignal): Promise<WebSource[] | undefined> {
@@ -230,6 +230,8 @@ export function useChatTurns(ctx: TurnContext) {
       carryOn?: { parts: MessagePart[]; more?: string; sources?: WebSource[]; count: number };
       /** A closing instruction sent but never shown; see `PrepareTurnInput`. */
       followUp?: string;
+      /** The model that must not stand in for this one. */
+      except?: string;
       /** The answer will be read aloud. */
       voice?: boolean;
     },
@@ -291,9 +293,9 @@ export function useChatTurns(ctx: TurnContext) {
       maxUsd: budget.limits.maxUsd,
     });
     const sink = createTurnSink(conversationId, asstId);
-    const send = post(ctrl.signal);
+    const send = post(ctrl.signal, opts?.except);
     const env = await getRouteEnv().catch(() => null);
-    const fallbackModels = (id: string) => fallbackModelsFor(id, env);
+    const fallbackModels = (id: string) => fallbackModelsFor(id, env).filter((m) => m !== opts?.except);
 
     const plan = planFirst
       ? createPlanGate({
@@ -700,7 +702,7 @@ export function useChatTurns(ctx: TurnContext) {
       },
       false,
     );
-    await streamInto(newId, modelId, undefined, { run, verify: false, followUp: SECOND_OPINION_INSTRUCTION });
+    await streamInto(newId, modelId, undefined, { run, verify: false, followUp: SECOND_OPINION_INSTRUCTION, except: answer.model });
   }
 
   /** Answer again, beside the first answer. Given the question itself, answer that: nothing came back the last time. */

@@ -63,7 +63,8 @@ export function Toaster() {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-20 z-[60] flex flex-col items-center gap-2 px-4 sm:bottom-6"
+      // Under the header, where nothing is typed or pressed: at the bottom it lay on the message box.
+      className="pointer-events-none fixed inset-x-0 top-14 z-[60] flex flex-col items-center gap-2 px-4"
     >
       {items.map((t) => (
         <ToastRow key={t.id} item={t} />
@@ -86,7 +87,7 @@ function ToastRow({ item }: { item: ToastItem }) {
       role={item.tone === "error" ? "alert" : "status"}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className="pointer-events-auto flex max-w-md items-center gap-2.5 rounded-xl border border-border bg-popover px-3.5 py-2.5 text-sm text-foreground shadow-float animate-in fade-in-0 slide-in-from-bottom-2"
+      className="pointer-events-auto flex max-w-md items-center gap-2.5 rounded-xl border border-border bg-popover px-3.5 py-2.5 text-sm text-foreground shadow-float animate-in fade-in-0 slide-in-from-top-2"
     >
       <Icon
         className={cn(

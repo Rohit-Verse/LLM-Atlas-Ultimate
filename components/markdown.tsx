@@ -8,6 +8,7 @@ import remarkMath from "remark-math";
 import { Check, Copy, Hash } from "lucide-react";
 import { MarkdownTable } from "@/components/markdown-table";
 import { MermaidBlock } from "@/components/mermaid";
+import { remarkLineBreaks } from "@/lib/markdown/line-breaks";
 import { useMarkdownPlugins } from "./markdown-plugins";
 import { cn } from "@/lib/utils";
 import { scanFences } from "@/lib/chat/artifact-extract";
@@ -160,6 +161,8 @@ interface MarkdownProps {
    * streaming completes.
    */
   streaming?: boolean;
+  /** A file and not something that was said: one line break is a space, as in every other reader of it. */
+  document?: boolean;
   /**
    * Sources the text may cite as `[n]`. With them, each marker becomes a chip
    * that names its source on hover and opens it on click.
@@ -176,13 +179,16 @@ export const Markdown = React.memo(function Markdown({
   children,
   className,
   streaming = false,
+  document = false,
   citations,
 }: MarkdownProps) {
   const text = React.useMemo(() => withCitations(children, citations), [children, citations]);
   return (
     <CitationContext.Provider value={citations ?? null}>
       <div className={cn(PROSE, className)}>
-        <MarkdownBody streaming={streaming}>{text}</MarkdownBody>
+        <MarkdownBody streaming={streaming} document={document}>
+          {text}
+        </MarkdownBody>
       </div>
     </CitationContext.Provider>
   );
@@ -202,7 +208,7 @@ export const StreamingMarkdown = React.memo(function StreamingMarkdown({
   children,
   className,
   citations,
-}: Omit<MarkdownProps, "streaming">) {
+}: Omit<MarkdownProps, "streaming" | "document">) {
   const blocks = React.useMemo(
     () => splitMarkdownBlocks(withCitations(children, citations)),
     [children, citations],
@@ -250,9 +256,11 @@ export const Source = React.memo(function Source({ text, lang, growing = false }
 const MarkdownBody = React.memo(function MarkdownBody({
   children,
   streaming,
+  document = false,
 }: {
   children: string;
   streaming: boolean;
+  document?: boolean;
 }) {
   // Chosen from the text, and fetched on demand — KaTeX and highlight.js are
   // ~580 KB between them and most documents need neither. See
@@ -270,7 +278,7 @@ const MarkdownBody = React.memo(function MarkdownBody({
       // text between them was parsed as one LaTeX span and rendered as
       // squashed, italicised nonsense. `$$…$$` still works for real math;
       // a lone `$` now stays literal, which is what a price is.
-      remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
+      remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }], ...(document ? [] : [remarkLineBreaks])]}
       rehypePlugins={rehypePlugins}
       components={{
         pre: ({ children }) => <Fence open={open}>{children}</Fence>,

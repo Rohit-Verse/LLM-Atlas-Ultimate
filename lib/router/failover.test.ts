@@ -17,6 +17,7 @@ import {
   resolveCandidates,
   streamChatEvents,
   type RouterEvent,
+  candidatesFor,
 } from "./index";
 
 // Failover semantics, pinned against the measured production failures.
@@ -857,6 +858,16 @@ describe("freeSwap", () => {
   beforeEach(() => {
     resetSnapshot();
     installSnapshot(makeSnapshot([lone, helper, meteredOnly]));
+  });
+
+  it("never lets a model check its own answer", async () => {
+    const asked = async (p: { modelId: string; except?: string }) => [...new Set((await candidatesFor({ freeSwap: true, messages: [{ role: "user", content: "hi" }], ...p })).map((c) => c.model.id))];
+    expect(await asked({ modelId: "lone" })).toEqual(["lone", "helper"]);
+    expect(await asked({ modelId: "lone", except: "helper" })).toEqual(["lone"]);
+    // With nobody else there, better it than nobody.
+    expect(await asked({ modelId: "auto-free", except: "helper" })).toEqual(["helper"]);
+    // Chosen by the person all the same, it answers.
+    expect(await asked({ modelId: "helper", except: "helper" })).toContain("helper");
   });
 
   it("asks the next free model after ten seconds and names the one that answered", async () => {

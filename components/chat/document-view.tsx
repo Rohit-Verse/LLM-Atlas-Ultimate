@@ -28,7 +28,9 @@ export function DocumentView({
   return (
     <div className="mx-auto max-w-[52rem] px-6 py-8 sm:px-10">
       <article data-print-root className="doc">
-        <Markdown streaming={streaming}>{code}</Markdown>
+        <Markdown document streaming={streaming}>
+          {code}
+        </Markdown>
       </article>
     </div>
   );
@@ -54,7 +56,9 @@ export function SlidesView({
             key={i}
             className="slide aspect-[16/9] overflow-hidden rounded-xl border border-border bg-surface-2/40 p-6"
           >
-            <Markdown streaming={streaming}>{s.body}</Markdown>
+            <Markdown document streaming={streaming}>
+              {s.body}
+            </Markdown>
           </section>
         ))}
       </div>

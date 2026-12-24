@@ -555,7 +555,7 @@ function suitsRequest(params: Pick<StreamParams, "messages" | "maxTokens">): (m:
  * who pays. Only models that can do the job: big enough for the conversation,
  * and able to see when it holds pictures.
  */
-function standIns(modelId: string, params: Pick<StreamParams, "messages" | "userKeys" | "maxTokens">): ResolvedRoute[] {
+function standIns(modelId: string, params: Pick<StreamParams, "messages" | "userKeys" | "maxTokens" | "except">): ResolvedRoute[] {
   const model = getModelById(modelId);
   const env = routeEnv(params.userKeys);
   if (!model || modelAvailability(model, env).kind !== "free") return [];
@@ -564,7 +564,7 @@ function standIns(modelId: string, params: Pick<StreamParams, "messages" | "user
   let models = 0;
   for (const m of agentGradeFreeModels(env)) {
     if (models >= MAX_STAND_INS) break;
-    if (m.id === model.id || !suits(m)) continue;
+    if (m.id === model.id || m.id === params.except || !suits(m)) continue;
     try {
       out.push(...resolveCandidates(m.id, params.userKeys));
       models++;
@@ -582,13 +582,13 @@ function standIns(modelId: string, params: Pick<StreamParams, "messages" | "user
  * this" is still an HTTP error rather than a broken stream.
  */
 export async function candidatesFor(
-  params: Pick<StreamParams, "modelId" | "messages" | "userKeys" | "maxTokens" | "freeSwap">,
+  params: Pick<StreamParams, "modelId" | "messages" | "userKeys" | "maxTokens" | "freeSwap" | "except">,
 ): Promise<ResolvedRoute[]> {
   const auto = params.modelId === AUTO_FREE_MODEL_ID;
   let own = resolveCandidates(params.modelId, params.userKeys);
   if (auto) {
     const suits = suitsRequest(params);
-    const able = own.filter((c) => suits(c.model));
+    const able = own.filter((c) => suits(c.model) && c.model.id !== params.except);
     if (able.length) own = able;
   }
   const others = params.freeSwap && !auto ? standIns(params.modelId, params) : [];
@@ -650,6 +650,11 @@ export interface StreamParams {
    * to a model anybody pays for, and never applies to one that is paid for.
    */
   freeSwap?: boolean;
+  /**
+   * The model that must not answer in place of another: a second opinion on an
+   * answer is none when it comes from whoever gave it.
+   */
+  except?: string;
   signal?: AbortSignal;
   userKeys?: UserKeys;
 }
