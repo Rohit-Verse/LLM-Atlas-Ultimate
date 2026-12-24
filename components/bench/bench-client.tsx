@@ -64,7 +64,7 @@ export function BenchClient() {
   function toggleSuite(id: string) {
     setSuites((s) => {
       const n = new Set(s);
-      n.has(id) ? n.delete(id) : n.add(id);
+      if (!n.delete(id)) n.add(id);
       return n;
     });
   }

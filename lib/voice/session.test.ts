@@ -183,7 +183,7 @@ describe("confirming something that writes", () => {
   });
 
   it("routes the next utterance as a reply rather than a question", () => {
-    let state = reduce(
+    const state = reduce(
       listening(),
       { kind: "confirm_needed", name: "atlas_prompt", question: "q", now: 0 },
       DEFAULT_VOICE,

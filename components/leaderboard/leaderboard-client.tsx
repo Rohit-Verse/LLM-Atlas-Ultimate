@@ -274,7 +274,7 @@ export function LeaderboardClient({
   const toggleCompare = React.useCallback((id: string) => {
     setCompare((s) => {
       const next = new Set(s);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (!next.delete(id)) next.add(id);
       return next;
     });
   }, []);
@@ -670,7 +670,7 @@ function FilterControls({
   const providers = brandProviders();
   const toggleProvider = (p: string) => {
     const next = new Set(filters.providers);
-    next.has(p) ? next.delete(p) : next.add(p);
+    if (!next.delete(p)) next.add(p);
     set({ providers: next });
   };
 

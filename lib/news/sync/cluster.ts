@@ -34,7 +34,7 @@ export function titleTokens(title: string): string[] {
     // Keep digits and dots joined so "4.8" and "gpt-5" survive as one token.
     .replace(/[^a-z0-9.\-\s]/g, " ")
     .split(/\s+/)
-    .map((t) => t.replace(/^[.\-]+|[.\-]+$/g, ""))
+    .map((t) => t.replace(/^[.-]+|[.-]+$/g, ""))
     .filter((t) => t.length > 1 && !STOPWORDS.has(t));
 }
 

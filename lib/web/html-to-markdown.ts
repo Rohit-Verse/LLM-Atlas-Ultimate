@@ -160,10 +160,11 @@ export function htmlToMarkdown(html: string, baseUrl?: string): string {
   // Collapse whitespace inside lines, then blank-line runs between them.
   s = s
     .split("\n")
-    .map((line) => line.replace(/[ \t ]+/g, " ").trim())
+    .map((line) => line.replace(/[ \t\u00a0]+/g, " ").trim())
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
+  // eslint-disable-next-line no-control-regex -- the marks put in above, which no page contains
   return s.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => kept[Number(i)] ?? "");
 }

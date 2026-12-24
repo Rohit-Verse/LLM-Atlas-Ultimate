@@ -105,7 +105,7 @@ describe("parseXml", () => {
   });
 
   it("tolerates a UTF-8 BOM before the declaration", () => {
-    const { root } = parseXml(`﻿<?xml version="1.0"?><rss><channel/></rss>`);
+    const { root } = parseXml(`\uFEFF<?xml version="1.0"?><rss><channel/></rss>`);
     expect(root?.local).toBe("rss");
   });
 

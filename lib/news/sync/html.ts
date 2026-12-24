@@ -80,7 +80,7 @@ export function htmlToText(input: string | undefined | null): string {
 
   return decodeHtmlEntities(flattened)
     .replace(/\r/g, "")
-    .replace(/[ \t ]+/g, " ")
+    .replace(/[ \t\u00a0]+/g, " ")
     .replace(/ *\n */g, "\n")
     .replace(/\n{2,}/g, "\n")
     .trim();

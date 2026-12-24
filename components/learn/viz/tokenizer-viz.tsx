@@ -74,7 +74,7 @@ export function tokenize(input: string): TokenPiece[] {
 
     // Anything non-ASCII (emoji, CJK, accents) is byte-encoded and costs
     // several tokens per character.
-    if (/[^\x00-\x7F]/.test(core)) {
+    if (/[\u0080-\uFFFF]/.test(core)) {
       for (const ch of Array.from(core)) {
         const cost = ch.codePointAt(0)! > 0xffff ? 3 : 2;
         for (let i = 0; i < cost; i++) {

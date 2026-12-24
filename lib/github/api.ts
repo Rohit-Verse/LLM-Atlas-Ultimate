@@ -81,7 +81,7 @@ export function parseRepoRef(input: string): RepoRef | GithubError {
   if (!/^[A-Za-z0-9._-]{1,100}$/.test(repo)) {
     return { error: `"${repo}" is not a valid repository name.` };
   }
-  if (ref && !/^[A-Za-z0-9._\/-]{1,255}$/.test(ref)) {
+  if (ref && !/^[A-Za-z0-9._/-]{1,255}$/.test(ref)) {
     return { error: "That ref contains characters GitHub does not allow." };
   }
 
