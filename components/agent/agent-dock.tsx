@@ -15,7 +15,7 @@ import { needsProviderBanner } from "@/lib/agent/dock-errors";
 import { AnswerCards } from "@/components/chat/blocks";
 import { replyView } from "@/lib/chat/reply-view";
 import { atlasGraph } from "@/lib/graph/atlas-graph";
-import { cachedNewsCorpus, primeNewsCorpus } from "@/lib/news/client-corpus";
+import { loadNews } from "@/lib/news/client-corpus";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
 import { runAskTurn, type ApprovalRequest, type AskTurn } from "@/lib/agent/ask-turn";
 import { fallbackModelsFor } from "@/lib/catalog/fallback";
@@ -116,15 +116,6 @@ export function AgentDock({
     abortRef.current?.abort();
   }, []);
 
-  // Only once the panel has been opened, which is the point of the split with
-  // `agent-rail.tsx`: a workspace page that never summons the dock pays nothing.
-  React.useEffect(() => {
-    if (!open) return;
-    const ctrl = new AbortController();
-    void primeNewsCorpus(ctrl.signal);
-    return () => ctrl.abort();
-  }, [open]);
-
   const send = React.useCallback(async () => {
     const question = input.trim();
     if (!question || streaming) return;
@@ -168,7 +159,7 @@ export function AgentDock({
           history: turns,
           surface: describeSurface(surface, pathname ?? undefined),
           openRouterKey: getOpenrouterKey() || undefined,
-          atlas: { graph: () => atlasGraph(), news: () => cachedNewsCorpus(), routeEnv: routeEnv ?? undefined },
+          atlas: { graph: () => atlasGraph(), news: loadNews, routeEnv: routeEnv ?? undefined },
           signal: ctrl.signal,
         },
         {

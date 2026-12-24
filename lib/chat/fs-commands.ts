@@ -75,6 +75,8 @@ export interface FsLimits {
   allowAppend?: boolean;
   /** Call files by their path from the root, as a person would: `src/app.js`. */
   relative?: boolean;
+  /** Said below the list of all files: what else there is, and how to reach it. */
+  beside?: string;
 }
 
 const DEFAULT_VIEW_CHARS = 32 * 1024;
@@ -404,14 +406,15 @@ export async function runFsCommand(
       const path = paths.path;
       if (path === root) {
         const files = await store.list();
+        const beside = limits.beside ? `\n\n${limits.beside}` : "";
         if (files.length === 0) {
-          return { content: limits.relative ? "There are no files yet." : `${root}/ is empty.` };
+          return { content: (limits.relative ? "There are no files yet." : `${root}/ is empty.`) + beside };
         }
         const lines = files
           .slice()
           .sort((a, b) => a.path.localeCompare(b.path))
           .map((f) => `${named(f.path)} (${byteLength(f.text)} bytes)`);
-        return { content: limits.relative ? lines.join("\n") : `${root}/\n${lines.join("\n")}` };
+        return { content: (limits.relative ? lines.join("\n") : `${root}/\n${lines.join("\n")}`) + beside };
       }
       const file = await store.read(path);
       if (!file) return { content: `No such file: ${named(path)}`, isError: true };

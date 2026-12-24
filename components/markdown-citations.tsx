@@ -18,6 +18,7 @@ function hostOf(url: string): string {
 /**
  * One `[n]` in an answer: a small numbered chip that opens its source, and on
  * hover says which source it is before the person decides to leave the page.
+ * Plain inline text, so that a comma after it never starts the next line.
  */
 export function CitationChip({ n }: { n: number }) {
   const sources = React.useContext(CitationContext);
@@ -31,7 +32,7 @@ export function CitationChip({ n }: { n: number }) {
           target="_blank"
           rel="noreferrer"
           aria-label={`Source ${n}: ${src.title}`}
-          className="mx-0.5 inline-grid h-[1.15rem] min-w-[1.15rem] place-items-center rounded-md bg-surface-3 px-1 align-[0.1em] text-[0.68rem] font-medium leading-none text-muted-foreground no-underline transition-colors hover:bg-action/15 hover:text-action"
+          className="tnum ml-0.5 rounded-md bg-surface-3 px-[0.4rem] py-[0.15rem] align-[0.1em] text-[0.68rem] font-medium leading-none text-muted-foreground no-underline transition-colors hover:bg-action/15 hover:text-action"
         >
           {n}
         </a>

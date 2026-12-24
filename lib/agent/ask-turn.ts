@@ -4,6 +4,7 @@ import { postSSE } from "@/lib/sse-client";
 import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
 import { withGate, type RunTool } from "@/lib/agent-core/gate";
 import { createRecovery } from "@/lib/agent-core/recovery";
+import { todayLine } from "@/lib/agent-core/today";
 import { SourceBook } from "@/lib/agent-core/sources";
 import type { MessagePart } from "@/lib/agent-core/types";
 import { settleParts, snapshotParts } from "@/lib/chat/parts";
@@ -210,7 +211,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
     );
     const result = await runAgentLoop(
       [
-        { role: "system", content: role.prompt },
+        { role: "system", content: `${role.prompt}\n\n${todayLine()}` },
         { role: "user", content: task.instruction },
       ],
       {
@@ -258,6 +259,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
 
   const system = [
     ASK_SYSTEM,
+    todayLine(),
     req.surface ? `The person is looking at: ${req.surface}` : "",
     req.systemExtra ?? "",
     context?.text ?? "",

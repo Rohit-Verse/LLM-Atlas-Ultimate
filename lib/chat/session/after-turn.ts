@@ -26,6 +26,8 @@ export interface AfterTurnInput {
   files?: readonly ArtifactMatch[];
   /** The files its tool wrote or changed. */
   toolWrote?: readonly string[];
+  /** The messages of lines that were left: what they made of a file is no change of this reply. */
+  left?: ReadonlySet<string>;
   /** The reply ended in an error. */
   errored: boolean;
   /**
@@ -65,7 +67,7 @@ export async function afterTurn(i: AfterTurnInput, ports: AfterTurnPorts): Promi
   let changed: string[] = [];
   try {
     await keepWritten(convId, asstId, i.files ?? filesIn(finalText), i.toolWrote);
-    await keepVersions(convId, asstId);
+    await keepVersions(convId, asstId, i.left);
     changed = await changedBy(convId, asstId);
   } catch {
     /* the reply itself has them; never fail the turn over keeping them */

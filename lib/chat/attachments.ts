@@ -197,6 +197,9 @@ export function withOwnName(att: Attachment, others: readonly Attachment[]): Att
 
 // ── What the model gets ─────────────────────────────────────────────────────
 
+/** What has more to it than the text that is taken from it. */
+const ONLY_TEXT_OF = new Set<Attachment["kind"]>(["pdf", "docx", "xlsx", "pptx"]);
+
 /** The files of a message as text. Pictures travel beside it. */
 export function attachmentsToPromptText(atts: readonly Attachment[], python = false): string {
   return atts
@@ -205,7 +208,9 @@ export function attachmentsToPromptText(atts: readonly Attachment[], python = fa
       const note =
         a.kind === "file"
           ? `[This is not text.${python ? " Python can open it." : " It cannot be read here."}]`
-          : a.more && `[${a.more} not shown here.${python ? ` Python has the whole file${a.kind === "pdf" ? ": read it with pypdf" : ""}.` : ""}]`;
+          : a.more
+            ? `[${a.more} not shown here.${python ? ` Python has the whole file${a.kind === "pdf" ? ": read it with pypdf" : ""}.` : ""}]`
+            : python && ONLY_TEXT_OF.has(a.kind) && "[This is only the text in it. To change it, open the file itself in Python by its name, so that its formats, formulas and pictures stay.]";
       return `<attachment name="${a.name}" type="${a.kind}">\n${[a.text, note].filter(Boolean).join("\n\n")}\n</attachment>`;
     })
     .join("\n\n");

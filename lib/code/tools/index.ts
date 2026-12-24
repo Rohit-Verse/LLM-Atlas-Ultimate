@@ -69,6 +69,7 @@ export interface CodeToolContext {
   runPython?: (code: string) => Promise<{
     output: string;
     error?: string;
+    note?: string;
     written: { path: string; before: FileContent | null; after: FileContent }[];
   }>;
   /** Default foreground timeout. */
@@ -216,7 +217,7 @@ export const CODE_TOOL_DEFS: ToolDef[] = [
   fn("kill_shell", "Stop a background command.", { shell_id: { type: "string" } }, ["shell_id"]),
   fn(
     "run_python",
-    "Run Python 3 (Pyodide, in the browser). The project's files are in the working directory, so open('data.csv') works, and files Python creates or changes are saved back to the project. Globals persist between calls. Common scientific packages load on import. No network.",
+    "Run Python 3 (Pyodide, in the browser). The project's files are in the working directory, so open('data.csv') works, and files Python creates or changes are saved back to the project. Globals persist between calls. What a script imports is installed by itself: pandas, matplotlib, scikit-learn, openpyxl, docx, reportlab and most of PyPI. No network.",
     { code: { type: "string" } },
     ["code"],
   ),
@@ -574,7 +575,7 @@ export async function runCodeTool(name: string, argsJson: string, ctx: CodeToolC
         const files = res.written.length
           ? `\n\nFiles written: ${res.written.map((w) => w.path).join(", ")}`
           : "";
-        const body = [res.output.trim(), res.error].filter(Boolean).join("\n");
+        const body = [res.note, res.output.trim(), res.error].filter(Boolean).join("\n");
         return {
           result: cap(body || "(no output; print what you want to see)") + files,
           isError: !!res.error,

@@ -8,7 +8,7 @@ import { newModels } from "@/lib/catalog";
 import { modelHref } from "@/lib/catalog/links";
 import { taskHref } from "@/lib/code/links";
 import { rankOf } from "@/lib/catalog/ranking";
-import { primeNewsCorpus } from "@/lib/news/client-corpus";
+import { loadNews } from "@/lib/news/client-corpus";
 import type { NewsArticle } from "@/lib/news/types";
 import { allTasks, useCodeIndex } from "@/lib/store/code-index-store";
 
@@ -60,7 +60,7 @@ function useStory(): NewsArticle | null {
   const [story, setStory] = React.useState<NewsArticle | null>(null);
   React.useEffect(() => {
     let current = true;
-    void primeNewsCorpus().then((corpus) => {
+    void loadNews().then((corpus) => {
       if (!current || !corpus) return;
       const by = new Map(corpus.articles.map((a) => [a.id, a]));
       const lead = corpus.clusters

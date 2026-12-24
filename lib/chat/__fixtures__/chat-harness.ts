@@ -22,6 +22,7 @@ import type { ChatMessage } from "@/lib/chat/types";
 import { bindWorkspace } from "@/lib/chat/workspace/fs";
 import { resetWorkspaceRepo, workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import { resetWorkspaceDb } from "@/lib/chat/workspace/repo-idb";
+import type { ExecRuntime } from "@/lib/chat/exec/runtime";
 import { adoptFiles } from "@/lib/chat/workspace/sync";
 
 export const MODEL = "nemotron-3-ultra-550b";
@@ -70,19 +71,44 @@ export type Round = (WireEvent | (() => Promise<void>))[];
 
 export function openChat(id = "c1") {
   let thread: ChatMessage[] = [];
+  /** Replies that were tried again. */
+  const gone = new Map<string, ChatMessage>();
+  const left = () => new Set([...gone.keys()].filter((g) => !thread.some((m) => m.id === g)));
+
+  interface Over {
+    openFile?: string;
+    settings?: Partial<TurnSettings>;
+    /** More of the question than its words. */
+    question?: Partial<ChatMessage>;
+    /** The Python of the turn. */
+    python?: ExecRuntime;
+  }
 
   /** Say something, and let the model answer with these rounds. */
-  async function say(message: string, rounds: Round[], over: { openFile?: string; settings?: Partial<TurnSettings> } = {}): Promise<Said> {
+  function say(message: string, rounds: Round[], over: Over = {}): Promise<Said> {
     const n = thread.length;
-    const asstId = `r${n}`;
-    let reply: ChatMessage = { id: asstId, role: "assistant", content: "", createdAt: n + 1 };
-    thread = [...thread, { id: `q${n}`, role: "user", content: message, createdAt: n }, reply];
+    thread = [...thread, { id: `q${n}`, role: "user", content: message, createdAt: n, ...over.question }];
+    return answer(`r${n}`, rounds, over);
+  }
+
+  /** Have the last question answered once more, beside the answer it has. */
+  function again(rounds: Round[], over: Over = {}): Promise<Said> {
+    const old = thread[thread.length - 1];
+    gone.set(old.id, old);
+    thread = thread.slice(0, -1);
+    return answer(`${old.id}-again`, rounds, over);
+  }
+
+  async function answer(asstId: string, rounds: Round[], over: Over): Promise<Said> {
+    let reply: ChatMessage = { id: asstId, role: "assistant", content: "", createdAt: thread.length };
+    thread = [...thread, reply];
 
     const turn = await prepareTurn(
       {
         asstId,
         modelId: MODEL,
         path: thread,
+        left: left(),
         foldSummary: null,
         conversationId: id,
         settings: { ...SETTINGS, ...over.settings },
@@ -102,7 +128,7 @@ export function openChat(id = "c1") {
         listMemoryFiles: async () => [],
         listEnabledSkills: async () => [],
         resolveProjectContext: async () => ({ context: "", retrieved: false }),
-        pythonFor: async () => ({}) as never,
+        pythonFor: async () => over.python ?? ({} as never),
       },
     );
 
@@ -122,6 +148,7 @@ export function openChat(id = "c1") {
     const runner = makeChatToolRunner({
       modelId: MODEL,
       conversationId: id,
+      asstId,
       signal: ctrl.signal,
       turn,
       settings: { webSearch: false, memory: false, github: false },
@@ -133,6 +160,14 @@ export function openChat(id = "c1") {
       costOf: () => 0,
       toolPolicy: () => ({}),
       requestApproval: async () => true,
+      host: {
+        onBlobWritten: (file) => {
+          reply = { ...reply, producedFiles: [...(reply.producedFiles ?? []).filter((f) => f.path !== file.path), file] };
+        },
+        onTodos: (todos) => {
+          reply = { ...reply, todos };
+        },
+      },
     });
     let meters = EMPTY_RUN_METERS;
     const result = await runChatTurn({
@@ -165,14 +200,14 @@ export function openChat(id = "c1") {
       },
     });
     const changed = await afterTurn(
-      { convId: id, asstId, modelId: MODEL, finalText: reply.content, files: filesInText(reply), toolWrote: toolFiles(partsOf(reply)), errored: !!reply.error, title: null, index: null },
+      { convId: id, asstId, modelId: MODEL, finalText: reply.content, files: filesInText(reply), toolWrote: toolFiles(partsOf(reply)), left: turn.left, errored: !!reply.error, title: null, index: null },
       { post, currentTitle: () => undefined, rename: () => {} },
     );
     thread = [...thread.slice(0, -1), reply];
     return { reply, turn, result, bodies, changed };
   }
 
-  return { id, say, thread: () => thread, replace: (next: ChatMessage[]) => void (thread = next) };
+  return { id, say, again, thread: () => thread, left, replace: (next: ChatMessage[]) => void (thread = next) };
 }
 
 /** The files of a chat as they are now, by path. */

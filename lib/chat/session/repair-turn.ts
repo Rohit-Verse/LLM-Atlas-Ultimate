@@ -35,6 +35,8 @@ export interface RepairTurnInput {
   instruction: string;
   /** The conversation's active path, read when the attempt starts. */
   path: ChatMessage[];
+  /** The messages of lines that were left. */
+  left?: ReadonlySet<string>;
   foldSummary: FoldSummary | null;
   system: string;
   signal: AbortSignal;
@@ -132,7 +134,7 @@ export async function runRepairTurn(i: RepairTurnInput, ports: RepairTurnPorts):
   }
 
   // Not under the reply's own id: that would write over the version it mends.
-  const changed = await keepVersions(convId);
+  const changed = await keepVersions(convId, undefined, i.left);
   if (changed.length) {
     ports.onFilesChanged();
     // The reply shows no code, but the next request reads it, and so does a

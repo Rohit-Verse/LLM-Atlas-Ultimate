@@ -11,7 +11,7 @@ import { VoiceConfirm } from "./voice-confirm";
 import { CopyTranscript, VoicePanel, VoiceTranscript } from "./voice-settings";
 import { allModels } from "@/lib/catalog";
 import { atlasGraph } from "@/lib/graph/atlas-graph";
-import { cachedNewsCorpus, primeNewsCorpus } from "@/lib/news/client-corpus";
+import { loadNews } from "@/lib/news/client-corpus";
 import { latest as latestPromptVersion, usePromptStore } from "@/lib/store/prompt-store";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
 import { useVoiceSession, type VoiceTurnRunner } from "@/lib/hooks/use-voice-session";
@@ -77,11 +77,9 @@ export function VoiceMode({
   const [tab, setTab] = React.useState<"live" | "transcript" | "settings">("live");
   const [voices, setVoices] = React.useState<VoiceLike[]>([]);
 
+  // Somebody who talks should not wait for it as well.
   React.useEffect(() => {
-    if (!open) return;
-    const ctrl = new AbortController();
-    void primeNewsCorpus(ctrl.signal);
-    return () => ctrl.abort();
+    if (open) void loadNews();
   }, [open]);
 
   // The graph is built off the render path. Previously this ran during render,
@@ -185,7 +183,7 @@ export function VoiceMode({
     onEnd: onClose,
     atlas: {
       graph: () => atlasGraph(),
-      news: () => cachedNewsCorpus(),
+      news: loadNews,
       routeEnv: routeEnv ?? undefined,
       // Wired at last. `atlas_open` navigates without asking (reversible, and
       // the person chose that); everything else that writes is read aloud and

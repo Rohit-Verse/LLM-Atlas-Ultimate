@@ -25,6 +25,7 @@ import { WORKSPACE_LIMITS, workspaceChangeSchema, workspaceCommandSchema } from 
 import { tasksFrom } from "./workspace/tasks";
 import type { WorkspaceTask } from "./workspace/types";
 import type { ExecFile, ExecRuntime } from "./exec/runtime";
+import { atHandList, type FileAtHand } from "./files/at-hand";
 
 import { ATLAS_TOOLS, type AtlasToolPorts } from "@/lib/tools/atlas";
 
@@ -137,6 +138,8 @@ export interface ToolContext {
    * writing somewhere else.
    */
   workspace?: FsStore;
+  /** The files it does not have; see `files/at-hand.ts`. Read at call time, since a script may have made one since. */
+  filesBeside?: () => readonly FileAtHand[];
   /** Where a build's checklist is kept, so it outlives the messages. Absent: it belongs to the reply alone. */
   tasks?: {
     conversationId: string;
@@ -636,7 +639,7 @@ const workspace = defineTool({
         isError: true,
       };
     }
-    const result = await runFsCommand(input, ctx.workspace, WORKSPACE_LIMITS);
+    const result = await runFsCommand(input, ctx.workspace, { ...WORKSPACE_LIMITS, beside: atHandList(ctx.filesBeside?.() ?? []) });
     // The panel reads from storage, not from the transcript, so it has to be
     // told that storage changed. Only on a successful write: a rejected path
     // must not cause a re-render that suggests something happened.
@@ -895,7 +898,7 @@ const REGISTRY: ChatTool<any>[] = [
             isError: true,
           };
         }
-        const found = t.run(input, { ...ctx.atlas, cite: ctx.cite });
+        const found = await t.run(input, { ...ctx.atlas, cite: ctx.cite });
         if (!found.card || found.isError) return found;
         return ctx.noCards ? { ...found, card: undefined } : { ...found, note: ON_SCREEN };
       },

@@ -20,6 +20,7 @@ import { aboutModels, detectBuildIntent, isBuild, leavesOpen, takesSteps, wantsP
 import { BuildBudget, limitsFor, maxMsFor } from "@/lib/chat/build-budget";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecRuntime } from "@/lib/chat/exec/runtime";
+import { filesAtHand, type FileAtHand } from "@/lib/chat/files/at-hand";
 import { attachedTo, type Attached } from "@/lib/chat/files/chat-files";
 import { asksAboutMemory, extractMemory, recallMemories, type MemoryItem } from "@/lib/chat/memory";
 import { memoryNotes, type MemoryFile } from "@/lib/chat/memory-fs";
@@ -32,6 +33,7 @@ import { ACTIONS_BUDGET } from "@/lib/chat/turn-actions";
 import type { ChatMessage, WebSource } from "@/lib/chat/types";
 import { buildWorkspaceContext, openFileContext, withoutOldCode } from "@/lib/chat/workspace/context";
 import type { BuildStores } from "@/lib/chat/workspace/fs";
+import { formatLedger, tasksFrom } from "@/lib/chat/workspace/tasks";
 import type { WorkspaceSnapshot } from "@/lib/chat/workspace/types";
 import { connectorToolDefs, connectorsIndexBlock, type BridgeConnector } from "@/lib/mcp/bridge";
 import { isMcpToolName } from "@/lib/mcp/protocol";
@@ -75,6 +77,8 @@ export interface PrepareTurnInput {
   modelId: string;
   /** The active path at the moment the turn starts. */
   path: ChatMessage[];
+  /** The messages of lines that were left; see `leftBehind`. The chat's files go back to what they were without them. */
+  left?: ReadonlySet<string>;
   foldSummary: FoldSummary | null;
   /** Sources found by a pre-search, when one ran. Otherwise the last user turn's. */
   searchSources?: WebSource[];
@@ -111,7 +115,7 @@ export interface PrepareTurnPorts {
   /** Whether the user's plan includes parallel sub-agents. Absent: it does. */
   subagentsAllowed?: () => boolean;
   /** Puts what is only in the history of the files among them; see `workspace/sync.ts`. */
-  adoptFiles?: (conversationId: string) => Promise<void>;
+  adoptFiles?: (conversationId: string, left?: ReadonlySet<string>) => Promise<void>;
   workspaceSnapshot: (conversationId: string) => Promise<WorkspaceSnapshot>;
   bindWorkspace: (conversationId: string) => Promise<BuildStores>;
   listMemoryFiles: () => Promise<MemoryFile[]>;
@@ -134,6 +138,10 @@ export interface PreparedTurn {
   hasFiles: boolean;
   /** What was attached to the messages that lead here. */
   attached: Attached[];
+  /** The files that only Python can open. */
+  atHand: FileAtHand[];
+  /** The messages of lines that were left. */
+  left: ReadonlySet<string> | undefined;
   /** The chat's files, when the turn may change them. */
   stores: BuildStores | null;
   system: string;
@@ -227,8 +235,16 @@ export async function prepareTurn(
   // a page is answered from the page.
   let files: WorkspaceSnapshot = { files: [], tasks: [] };
   if (conversationId) {
-    await optional(async () => ports.adoptFiles?.(conversationId));
+    await optional(async () => ports.adoptFiles?.(conversationId, input.left));
     files = (await optional(() => ports.workspaceSnapshot(conversationId))) ?? files;
+    // The checklist of a reply that is tried again is not the one of this reply.
+    if (input.left?.size && files.tasks.length) {
+      const tasks = tasksFrom(conversationId, input.path.findLast((m) => m.todos?.length)?.todos ?? []);
+      if (formatLedger(tasks) !== formatLedger(files.tasks)) {
+        await optional(async () => (await ports.bindWorkspace(conversationId)).ledger.replace(tasks));
+        files = { ...files, tasks };
+      }
+    }
   }
   const hasFiles = files.files.length > 0;
 
@@ -251,6 +267,13 @@ export async function prepareTurn(
       : null;
   history = withoutOldCode(history, files.files);
 
+  // Only Python can do anything with these.
+  const closed = !!lastUser?.attachments?.some((a) => !a.failed && (a.kind === "file" || a.more));
+  const atHand = filesAtHand(input.path);
+  const names = [...files.files.map((f) => f.path), ...(lastUser?.attachments?.map((a) => a.name) ?? []), ...atHand.filter((f) => !f.attached).map((f) => f.path)];
+  const forPython = closed || wantsPython(query, names);
+  const python = settings.codeExecution && !!conversationId && (!buildMode || forPython);
+
   const base = buildSystemPrompt({
     style: settings.style,
     aboutYou: settings.aboutYou,
@@ -267,18 +290,11 @@ export async function prepareTurn(
     buildMode,
     steps,
     files: !!stores && hasFiles,
-    workspaceContext: buildWorkspaceContext(files, input.openFile) || undefined,
+    workspaceContext: buildWorkspaceContext(files, input.openFile, python ? atHand : []) || undefined,
     openFile: openFileContext(files.files, input.openFile, history) || undefined,
     hasFoldedContext: foldedContext,
   });
 
-  // Only Python can do anything with these.
-  const closed = !!lastUser?.attachments?.some((a) => !a.failed && (a.kind === "file" || a.more));
-  const atHand = [
-    ...files.files.map((f) => f.path),
-    ...(lastUser?.attachments?.map((a) => a.name) ?? []),
-    ...input.path.flatMap((m) => m.producedFiles?.map((f) => f.path) ?? []),
-  ];
   const model = getModelById(modelId);
   const aboutAi = aboutModels(...input.path.slice(-5).map((m) => m.content));
   // Whoever pays for a model gets one that can tell when there is something to look up.
@@ -291,7 +307,7 @@ export async function prepareTurn(
     github: settings.github,
     hasFiles: !!stores,
     buildMode,
-    codeExecution: settings.codeExecution && !!conversationId && (!buildMode || closed || wantsPython(query, atHand)),
+    codeExecution: python,
     hasFoldedContext: foldedContext,
     // Three parallel model runs is the most expensive thing one call can do, so
     // it is offered only where a dollar ceiling and its meter are already shown.
@@ -303,7 +319,7 @@ export async function prepareTurn(
   // The interpreter's download happens on first use, not here.
   const exec = toolAvailability.codeExecution ? await ports.pythonFor(conversationId) : undefined;
   // It is as good as certain to be used, and loads while the model thinks.
-  if (exec && (closed || wantsPython(query, atHand))) exec.warm?.();
+  if (exec && forPython) exec.warm?.();
   // Derived from the registry, never restated: a hand-kept list of which
   // switches imply tools had already drifted from what the registry offers.
   // Asking the person and the checklist ride along with a turn that is already
@@ -359,6 +375,8 @@ export async function prepareTurn(
     buildMode,
     hasFiles,
     attached: attachedTo(input.path),
+    atHand,
+    left: input.left,
     stores,
     system,
     routerMessages,

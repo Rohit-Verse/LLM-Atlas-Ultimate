@@ -160,6 +160,7 @@ export interface CodeTurnPorts {
   runPython?: (code: string) => Promise<{
     output: string;
     error?: string;
+    note?: string;
     written: { path: string; before: FileContent | null; after: FileContent }[];
   }>;
   /** Tools borrowed from chat: web_search, web_fetch, skill and connectors. */

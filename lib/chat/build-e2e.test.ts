@@ -264,3 +264,82 @@ describe("a few lines of a file, under its name", () => {
     expect((await filesNow())["styles.css"]).toBe(css.replace(".r0 { margin: 0px }", ".r0 { color: red }"));
   });
 });
+
+/** What the model is told of the chat's files. */
+const listed = (b: { messages: { content: unknown }[] }) => String(b.messages[0].content);
+
+describe("a reply that is tried again", () => {
+  it("starts from what there was before it, and gets nothing of the first try to see", async () => {
+    const chat = openChat();
+    await chat.say("Build me a landing page for a coffee shop, step by step", [[PLAN(), block("index.html", PAGE), block("old.css", "p {}")], [text("Done with half of it.")]]);
+    expect(Object.keys(await filesNow()).sort()).toEqual(["index.html", "old.css"]);
+    expect((await workspaceSnapshot("c1")).tasks).toHaveLength(2);
+
+    const other = PAGE.replaceAll("Coffee", "Beans");
+    const second = await chat.again([[block("index.html", other), text("Here it is.")]]);
+    expect(listed(second.bodies[0])).not.toMatch(/index\.html \(|old\.css|checklist, /);
+    expect(second.bodies[0].messages.some((m) => String(m.content).includes("half of it"))).toBe(false);
+    expect(second.changed).toEqual(["index.html"]);
+    expect(await filesNow()).toEqual({ "index.html": other });
+    // Both are kept, to go back to.
+    expect((await historyNow())["index.html"]).toEqual([PAGE, other]);
+  });
+
+  it("changes a page as it was, not as the first try left it", async () => {
+    const chat = openChat();
+    await chat.say("Build me a landing page for a coffee shop", [[block("index.html", PAGE), text("Here it is.")]]);
+    await chat.say("Call it Beans", [[call("workspace", { command: "str_replace", path: "index.html", old_str: "<h1>Coffee</h1>", new_str: "<h1>Tea</h1>" })], [text("Done.")]]);
+    const second = await chat.again([[call("workspace", { command: "str_replace", path: "index.html", old_str: "<h1>Coffee</h1>", new_str: "<h1>Beans</h1>" })], [text("Done.")]]);
+    expect(second.reply.toolCalls?.[0].result).not.toMatch(/not found|No match/i);
+    expect((await filesNow())["index.html"]).toContain("<h1>Beans</h1>");
+    expect((await historyNow())["index.html"]).toHaveLength(3);
+  });
+});
+
+describe("a file that only Python can make or open", () => {
+  const book = new Uint8Array([80, 75, 3, 4]);
+  const python = (saves: string) => ({ kind: "pyodide" as const, dispose() {}, runPython: vi.fn(async () => ({ output: "", files: [{ path: saves, bytes: book }], skippedNote: "", installed: [] })) });
+  const attachments = [{ id: "a", name: "report.xlsx", kind: "xlsx" as const, mime: "", size: 5_700, text: "region,revenue\nEast,1" }];
+  const ask = "In this Excel file, add a column to the first sheet that shows each region's average order value, and make the header row bold on dark blue";
+
+  it("is named to the model, with the way to it", async () => {
+    const run = python("report.xlsx");
+    const said = await openChat().say(ask, [[call("run_python", { code: "save()" })], [text("I added the column.")]], { question: { attachments }, python: run, settings: { codeExecution: true } });
+    expect(listed(said.bodies[0])).toContain("- report.xlsx (attached, 6 KB)");
+    expect(String(said.bodies[0].messages.at(-1)!.content)).toContain("open the file itself in Python");
+    expect(run.runPython).toHaveBeenCalledTimes(1);
+  });
+
+  it("is work done: the model is not sent back for having written nothing", async () => {
+    const said = await openChat().say(ask, [[call("run_python", { code: "save()" })], [text("Done. I have added the column and saved the file as new.xlsx.")]], {
+      question: { attachments },
+      python: python("new.xlsx"),
+      settings: { codeExecution: true, agenticMode: "always" },
+    });
+    expect(said.turn.buildMode).toBe(true);
+    expect(said.bodies).toHaveLength(2);
+    expect(said.reply.producedFiles).toMatchObject([{ path: "new.xlsx", size: 4 }]);
+  });
+
+  it("is not there for the second try when the first one made it", async () => {
+    const chat = openChat();
+    await chat.say(ask, [[call("run_python", { code: "save()" })], [text("I added the column.")]], { question: { attachments }, python: python("new.xlsx"), settings: { codeExecution: true } });
+    const run = python("better.xlsx");
+    const second = await chat.again([[call("run_python", { code: "save()" })], [text("I added the column.")]], { python: run, settings: { codeExecution: true } });
+    expect(listed(second.bodies[0])).toContain("report.xlsx");
+    expect(listed(second.bodies[0])).not.toContain("new.xlsx");
+    // Nor in the folder the script finds: only what was attached, which has no bytes here.
+    expect(run.runPython).toHaveBeenCalledWith("save()", [], expect.anything());
+  });
+
+  it("is on the list the model gets of the chat's files, as soon as it is made", async () => {
+    const chat = openChat();
+    await chat.say("Build me a landing page for a coffee shop", [[block("index.html", PAGE), text("Here it is.")]]);
+    const said = await chat.say(`${ask}, and look at the files`, [[call("run_python", { code: "save()" })], [call("workspace", { command: "view" })], [text("Both are there.")]], {
+      question: { attachments },
+      python: python("new.xlsx"),
+      settings: { codeExecution: true },
+    });
+    expect(said.reply.toolCalls?.find((c) => c.name === "workspace")?.result).toMatch(/index\.html[\s\S]*- report\.xlsx \(attached, 6 KB\)\n- new\.xlsx \(made here, 4 B\)/);
+  });
+});

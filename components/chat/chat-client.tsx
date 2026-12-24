@@ -135,7 +135,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
   const temporary = useIncognitoStore((s) => s.active);
   const online = useOnline();
   const tts = useTTS();
-  const atlasPorts = useAtlasPorts(useSettingsStore((s) => s.atlasTools));
+  const atlasPorts = useAtlasPorts();
 
   const activeId = useChatStore((s) => s.activeId);
   const chat = useChatStore((s) => s.conversations.find((c) => c.id === s.activeId));

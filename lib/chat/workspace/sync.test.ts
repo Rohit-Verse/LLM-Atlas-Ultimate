@@ -115,3 +115,37 @@ describe("filesFromMessages, for a chat that came without its files", () => {
     expect(await filesFromMessages("c", [reply("r", "Hello.")])).toBe(false);
   });
 });
+
+describe("a line of the conversation that was left", () => {
+  // index.html: r1 made it, r2 changed it and it was mended after that. r2 is then tried again.
+  beforeEach(async () => {
+    await keepFile("c", { path: "index.html", code: "one", messageId: "r1" });
+    await keepFile("c", { path: "index.html", code: "two", messageId: "r2" });
+    await keepFile("c", { path: "index.html", code: "two, mended" });
+    await keepFile("c", { path: "extra.css", code: "p {}", messageId: "r2" });
+  });
+  const left = new Set(["r2"]);
+
+  it("takes its files with it, and brings them back", async () => {
+    await adoptFiles("c", left);
+    expect(await now()).toEqual({ "index.html": "one" });
+    expect(await versions("index.html")).toEqual(["one", "two", "two, mended"]);
+    await adoptFiles("c", new Set(["r3"]));
+    expect(await now()).toEqual({ "index.html": "two, mended", "extra.css": "p {}" });
+  });
+
+  it("does not count as a change of the reply that comes instead", async () => {
+    await adoptFiles("c", left);
+    await write("app.js", "start()");
+    expect(await keepVersions("c", "r3", left)).toEqual(["app.js"]);
+    await write("index.html", "three");
+    expect(await keepVersions("c", "r3", left)).toEqual(["index.html"]);
+    expect(await versions("index.html")).toEqual(["one", "two", "two, mended", "three"]);
+  });
+
+  it("leaves alone what was changed and not kept yet", async () => {
+    await write("index.html", "in the middle of it");
+    await adoptFiles("c", left);
+    expect((await now())["index.html"]).toBe("in the middle of it");
+  });
+});

@@ -4,11 +4,11 @@ import { makeModel, makeSnapshot } from "@/lib/catalog/__fixtures__/snapshots";
 import { MINI_MODELS, miniGraph } from "@/lib/graph/__fixtures__/mini-catalog";
 import { nodeId } from "@/lib/graph/types";
 import type { NewsArticle, NewsCluster, Verification } from "@/lib/news/types";
-import { ATLAS_TOOLS, ATLAS_TOOL_NAMES, findAtlasTool } from "./index";
+import { ATLAS_TOOLS, ATLAS_TOOL_NAMES, findAtlasTool, type AtlasToolResult } from "./index";
 import { runGraphTool } from "./graph-tool";
 import { runCatalogTool } from "./catalog-tool";
 import { runCostTool } from "./cost-tool";
-import { runNewsTool, type NewsCorpus } from "./news-tool";
+import { runNewsTool, subjectOf, type NewsCorpus } from "./news-tool";
 import { SourceBook } from "@/lib/agent-core/sources";
 
 const g = miniGraph();
@@ -36,7 +36,7 @@ describe("registry", () => {
 
   it("says so plainly when a port is missing, rather than answering emptily", () => {
     const graph = findAtlasTool("atlas_graph")!;
-    const r = graph.run({ command: "query", search_query: "x", max_results: 5 }, {});
+    const r = graph.run({ command: "query", search_query: "x", max_results: 5 }, {}) as AtlasToolResult;
     expect(r.isError).toBe(true);
     expect(r.content).toContain("not available");
   });
@@ -357,6 +357,21 @@ describe("atlas_news", () => {
     expect(r.sources?.[0].url).toContain("https://");
   });
 
+  it("takes a question for the news in general as just that", () => {
+    const ask = (search_query: string) => runNewsTool({ command: "search", search_query, verified_only: false, max_results: 5 }, corpus, now).content;
+    expect(ask("AI this week")).toContain("Summit Pro launches");
+    expect(ask("latest AI news December 2026")).toContain("Summit Pro launches");
+    expect(ask("Summit Pro price")).toMatch(/^No story has all of these words[\s\S]*Summit Pro launches/);
+    expect(ask("bicycles")).toContain("Nothing in Atlas News matches");
+    expect(subjectOf("What's new with GPT-5.5 in 2026?")).toEqual(["gpt-5.5"]);
+  });
+
+  it("waits for the news to arrive", async () => {
+    const tool = findAtlasTool("atlas_news")!;
+    const r = await tool.run(tool.schema.parse({ command: "search" }), { news: async () => corpus, now: () => now });
+    expect(r.content).toContain("Summit Pro launches");
+  });
+
   it("collapses a cluster to one story rather than repeating it", () => {
     const r = runNewsTool(
       { command: "search", search_query: "Summit", verified_only: false, max_results: 5 },
@@ -472,14 +487,18 @@ describe("what a tool shows the person", () => {
   });
 
   it("shows one model on its own and several beside each other", () => {
-    expect(run(() => runCatalogTool({ command: "get", model_ids: ["best"], max_results: 5 })).card).toEqual({ kind: "model", id: "best" });
+    const best = run(() => runCatalogTool({ command: "get", model_ids: ["best"], max_results: 5 }));
+    expect(best.card).toEqual({ kind: "model", id: "best" });
+    // The card shows the place, so the words have to know it too.
+    expect(best.content).toMatch(/Score: \d+, ranked #1 among \d+ rated models/);
+    expect(run(() => runCatalogTool({ command: "get", model_ids: ["best", "cheap"], max_results: 5 })).card).toBeUndefined();
     expect(run(() => runCatalogTool({ command: "compare", model_ids: ["best", "cheap"], max_results: 5 })).card).toEqual({ kind: "compare", ids: ["best", "cheap"] });
     expect(run(() => runCatalogTool({ command: "get", model_ids: ["nobody"], max_results: 5 })).card).toBeUndefined();
   });
 
   it("gives the cost card the volume the text was worked out with", () => {
     const r = run(() => runCostTool({ command: "estimate", model_ids: ["best"], requests_per_day: 200, cached_ratio: 0.5 }));
-    expect(r.content).toContain("At 200 requests/day, 900 in / 350 out per request (50% cached)");
+    expect(r.content).toContain("At 200 requests/day, 900 in / 350 out per request (50% cached) - 7.5M tokens/month");
     expect(r.card).toEqual({ kind: "cost", ids: ["best"], perDay: 200, input: 900, output: 350, cached: 0.5 });
   });
 

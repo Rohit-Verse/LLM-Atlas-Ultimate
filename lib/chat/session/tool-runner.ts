@@ -12,6 +12,7 @@
  */
 import { withGate, type ApprovalAnswer } from "@/lib/agent-core/gate";
 import { createRecovery } from "@/lib/agent-core/recovery";
+import { todayLine } from "@/lib/agent-core/today";
 import { THINKING } from "@/lib/agent-core/thinking";
 import type { AgentToolResult } from "@/lib/agent-core/types";
 import { getModelById } from "@/lib/catalog";
@@ -20,6 +21,7 @@ import { outputBudget } from "@/lib/chat/continuation";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecFile } from "@/lib/chat/exec/runtime";
 import { mimeForPath, removeBlob, writeBlob } from "@/lib/chat/files/blob-repo";
+import type { FileAtHand } from "@/lib/chat/files/at-hand";
 import { filesOfChat } from "@/lib/chat/files/chat-files";
 import {
   encodeSubagentProgress,
@@ -89,8 +91,10 @@ export interface ChatToolRunnerOptions {
   modelId: string;
   /** "" when there is no conversation. */
   conversationId: string;
+  /** The reply being written, which is what a file made now belongs to. */
+  asstId?: string;
   signal: AbortSignal;
-  turn: Pick<PreparedTurn, "buildMode" | "stores" | "budget" | "exec" | "foldedContext" | "cited" | "attached">;
+  turn: Pick<PreparedTurn, "buildMode" | "stores" | "budget" | "exec" | "foldedContext" | "cited" | "attached"> & Partial<Pick<PreparedTurn, "atHand" | "left">>;
   settings: { webSearch: boolean; memory: boolean; github: boolean };
   project: ProjectSnapshot | null;
   githubToken?: string;
@@ -150,7 +154,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
     const model = createRecovery({ modelId: opts.modelId, signal, fallbacks: () => opts.fallbackModels?.(opts.modelId) ?? [] });
     const result = await runAgentLoop(
       [
-        { role: "system", content: subagentPrompt(task) },
+        { role: "system", content: `${subagentPrompt(task)}\n\n${todayLine()}` },
         { role: "user", content: task.instruction },
       ],
       {
@@ -214,6 +218,9 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
     };
   };
 
+  /** What a script made in this turn, which no message says yet. */
+  const madeNow = new Map<string, FileAtHand>();
+
   /** Where an interpreter's output file lands depends on what it is. */
   const onExecFile = async (file: ExecFile) => {
     if (!conversationId) throw new Error("there is no chat to keep it in");
@@ -223,18 +230,20 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
     if (file.text !== undefined && abs && file.text.length <= WS_MAX_FILE_BYTES) {
       await stores.files.write(abs, file.text);
       await ports.removeBlob(conversationId, file.path);
+      madeNow.delete(file.path);
       host.onWorkspaceChanged?.();
       return;
     }
     // Everything else is a file to take away: what is not text, and tables too
     // long to be read. One path is one file, so the shorter one before it goes.
     const bytes = file.bytes ?? new TextEncoder().encode(file.text ?? "");
-    const written = await ports.writeBlob(conversationId, file.path, bytes.slice().buffer as ArrayBuffer);
+    const written = await ports.writeBlob(conversationId, file.path, bytes.slice().buffer as ArrayBuffer, opts.asstId);
     if (!written.ok) throw new Error(written.reason ?? "there is no room for it");
     if (abs && file.text !== undefined && (await stores.files.read(abs))) {
       await stores.files.remove(abs);
       host.onWorkspaceChanged?.();
     }
+    madeNow.set(file.path, { path: file.path, size: bytes.byteLength });
     host.onBlobWritten?.({ path: file.path, size: bytes.byteLength, mime: mimeForPath(file.path) });
   };
 
@@ -252,7 +261,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       exec: turn.exec,
       // Read at call time: a file written last round should be in the
       // interpreter's working directory this round.
-      execMount: async () => (conversationId ? ports.filesOfChat(conversationId, turn.attached) : []),
+      execMount: async () => (conversationId ? ports.filesOfChat(conversationId, turn.attached, turn.left) : []),
       onExecFile,
       onToolProgress: (chunk) => host.onToolProgress?.(callId, chunk),
       subagentTurn,
@@ -274,6 +283,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       githubToken: opts.githubToken,
       // Bound to this conversation before the tool sees it.
       workspace: turn.stores?.files,
+      filesBeside: () => (turn.exec ? [...(turn.atHand ?? []).filter((f) => !madeNow.has(f.path)), ...madeNow.values()] : []),
       // The checklist of an ordinary answer goes no further than the answer.
       tasks: turn.buildMode ? turn.stores?.ledger : undefined,
       onWorkspaceChanged: host.onWorkspaceChanged,

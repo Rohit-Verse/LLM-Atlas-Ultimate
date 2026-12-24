@@ -28,8 +28,8 @@ import { promptToolSchema, runPromptTool, type PromptPort } from "./prompt-tool"
 export interface AtlasToolPorts {
   /** The assembled knowledge graph. Absent means the flag is off or it failed to build. */
   graph?: () => AtlasGraph | null;
-  /** The news corpus. Chat does not hold one unless a caller attached it. */
-  news?: () => NewsCorpus | null;
+  /** The news, loaded when a tool first asks. `null` when it cannot be reached. */
+  news?: () => NewsCorpus | null | Promise<NewsCorpus | null>;
   /** Which providers the current user can reach, for `atlas_catalog availability`. */
   routeEnv?: RouteEnv;
   now?: () => number;
@@ -63,7 +63,7 @@ export interface AtlasTool {
   description: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- heterogeneous schemas
   schema: any;
-  run: (input: any, ports: AtlasToolPorts) => AtlasToolResult; // eslint-disable-line @typescript-eslint/no-explicit-any
+  run: (input: any, ports: AtlasToolPorts) => AtlasToolResult | Promise<AtlasToolResult>; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
 export const ATLAS_TOOLS: AtlasTool[] = [
@@ -105,7 +105,7 @@ export const ATLAS_TOOLS: AtlasTool[] = [
       "about recent releases; every result links to the original. The person sees the first stories " +
       "as cards, so say what matters about them instead of listing them again.",
     schema: newsToolSchema,
-    run: (input, ports) => runNewsTool(input, ports.news?.() ?? null, ports.now?.(), ports.cite),
+    run: async (input, ports) => runNewsTool(input, (await ports.news?.()) ?? null, ports.now?.(), ports.cite),
   },
   // The two that act. Both are classed `write` in `lib/tools/spec.ts`, so both
   // reach the person before they run - the read tools above never do.

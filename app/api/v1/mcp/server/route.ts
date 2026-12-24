@@ -180,7 +180,7 @@ async function handleCall(id: string | number | null, params: unknown) {
   }
 
   const { graph, news } = await serverGraph();
-  const result = tool.run(args.data, {
+  const result = await tool.run(args.data, {
     graph: () => graph,
     news: () => news,
     // No `routeEnv`: which providers are configured is operator state, and

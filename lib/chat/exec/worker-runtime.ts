@@ -22,7 +22,8 @@ const newRunId = () => Math.random().toString(36).slice(2, 10);
 
 const nothing = (error: string): PythonRun => ({ output: "", error, files: [], skippedNote: "", installed: [] });
 
-export function createWorkerRuntime(): ExecRuntime {
+/** `moved` is told when a script begins and when it ends. */
+export function createWorkerRuntime(moved: () => void = () => {}): ExecRuntime {
   if (typeof Worker === "undefined") return UNAVAILABLE_RUNTIME;
 
   let worker: Worker | null = null;
@@ -30,6 +31,8 @@ export function createWorkerRuntime(): ExecRuntime {
   let killed = false;
   /** A run has ended in this worker, so its variables are what a script can count on. */
   let used = false;
+  /** How each script that is running is ended from outside. */
+  const running = new Set<(why: string) => void>();
 
   const spawn = (): Worker => (worker ??= new Worker(new URL("./worker/pyodide.worker.ts", import.meta.url), { type: "module" }));
   const send = (to: Worker, msg: WorkerRequest) => to.postMessage(msg);
@@ -43,6 +46,8 @@ export function createWorkerRuntime(): ExecRuntime {
 
   return {
     kind: "pyodide",
+
+    busy: () => running.size > 0,
 
     warm() {
       if (worker) return;
@@ -68,12 +73,15 @@ export function createWorkerRuntime(): ExecRuntime {
       return new Promise<PythonRun>((resolve, reject) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const end = (say: () => void) => {
+          running.delete(close);
           w.removeEventListener("message", onMessage);
           w.removeEventListener("error", onError);
           opts?.signal?.removeEventListener("abort", onAbort);
           clearTimeout(timer);
           say();
+          moved();
         };
+        const close = (why: string) => end(() => resolve(nothing(why)));
         const giveUp = (ms: number, why: string) => {
           clearTimeout(timer);
           timer = setTimeout(() => {
@@ -104,10 +112,12 @@ export function createWorkerRuntime(): ExecRuntime {
           end(() => reject(new DOMException("Aborted", "AbortError")));
         };
 
+        running.add(close);
         w.addEventListener("message", onMessage);
         w.addEventListener("error", onError);
         opts?.signal?.addEventListener("abort", onAbort, { once: true });
         if (opts?.signal?.aborted) return onAbort();
+        moved();
         giveUp(LOADING_MS, "Python did not load in time. Try again.");
         send(w, { type: "run", runId, code, mount, install: opts?.install });
       });
@@ -116,6 +126,8 @@ export function createWorkerRuntime(): ExecRuntime {
     dispose() {
       worker?.terminate();
       worker = null;
+      used = false;
+      for (const close of [...running]) close("Python was closed before the script ended.");
     },
   };
 }

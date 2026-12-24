@@ -151,7 +151,7 @@ describe("makeChatToolRunner — what tools are given", () => {
     );
     await r.runTool("run_python", "{}", "t1");
     await calls[0].ctx.onExecFile?.({ path: "out.xlsx", bytes: new Uint8Array([1, 2, 3]) } as never);
-    expect(writeBlob).toHaveBeenCalledWith("c1", "out.xlsx", expect.any(ArrayBuffer));
+    expect(writeBlob).toHaveBeenCalledWith("c1", "out.xlsx", expect.any(ArrayBuffer), undefined);
     expect(onBlobWritten).toHaveBeenCalledWith(expect.objectContaining({ path: "out.xlsx", size: 3 }));
   });
 
@@ -202,7 +202,7 @@ describe("makeChatToolRunner — what tools are given", () => {
     await r.runTool("run_python", "{}", "t1");
     await calls[0].ctx.onExecFile?.({ path: "all.csv", text: "a,b\n".repeat(100_000) });
     expect(write).not.toHaveBeenCalled();
-    expect(writeBlob).toHaveBeenCalledWith("c1", "all.csv", expect.any(ArrayBuffer));
+    expect(writeBlob).toHaveBeenCalledWith("c1", "all.csv", expect.any(ArrayBuffer), undefined);
     expect(remove).toHaveBeenCalledWith("/workspace/all.csv");
   });
 
@@ -212,7 +212,7 @@ describe("makeChatToolRunner — what tools are given", () => {
     const r = makeChatToolRunner(options({ ports: { executeTool, writeBlob: writeBlob as never } }));
     await r.runTool("run_python", "{}", "t1");
     await calls[0].ctx.onExecFile?.({ path: "Verkäufe 2026.csv", text: "a,b" });
-    expect(writeBlob).toHaveBeenCalledWith("c1", "Verkäufe 2026.csv", expect.any(ArrayBuffer));
+    expect(writeBlob).toHaveBeenCalledWith("c1", "Verkäufe 2026.csv", expect.any(ArrayBuffer), undefined);
   });
 
   it("puts what was attached where Python finds it", async () => {
@@ -223,7 +223,7 @@ describe("makeChatToolRunner — what tools are given", () => {
     const r = makeChatToolRunner({ ...o, turn: { ...o.turn, attached }, ports: { ...o.ports, executeTool, filesOfChat } });
     await r.runTool("run_python", "{}", "t1");
     expect(await calls[0].ctx.execMount?.()).toEqual([{ path: "sales.csv", text: "a,b" }]);
-    expect(filesOfChat).toHaveBeenCalledWith("c1", attached);
+    expect(filesOfChat).toHaveBeenCalledWith("c1", attached, undefined);
   });
 
   it("says so when there is no conversation to keep a produced file in", async () => {

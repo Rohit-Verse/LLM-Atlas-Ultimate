@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { packagesFor, readTree, runScript, tidyError, CWD } from "./script";
+import { packagesFor, tidyError, whyNot } from "@/lib/python/execute";
+import { readTree, runScript, CWD } from "./script";
 
 /** A Python that keeps files, and does what `run` says when a script is run. */
 function python({ run = () => undefined, missing = [], cannot = [] }: { run?: (code: string, py: ReturnType<typeof python>) => unknown; missing?: string[]; cannot?: string[] } = {}) {
@@ -11,6 +12,10 @@ function python({ run = () => undefined, missing = [], cannot = [] }: { run?: (c
     missing: () => ({ toJs: () => missing, destroy() {} }),
     fresh: vi.fn(),
     figures: vi.fn(),
+    install: async (name: string) => {
+      asked.push(name);
+      if (cannot.includes(name)) throw new Error("ValueError: Can't fetch metadata for 'nowhere'. Please make sure you have entered a correct package name.");
+    },
   };
   const py = {
     files,
@@ -31,12 +36,6 @@ function python({ run = () => undefined, missing = [], cannot = [] }: { run?: (c
     runPython() {},
     loadPackagesFromImports: async () => {},
     loadPackage: async () => {},
-    pyimport: () => ({
-      install: async (name: string) => {
-        asked.push(name);
-        if (cannot.includes(name)) throw new Error("no such package");
-      },
-    }),
     setStdout: (o?: { batched: (s: string) => void }) => void (say = o?.batched),
     setStderr() {},
     runPythonAsync: async (code: string) => run(code, py as never),
@@ -78,7 +77,7 @@ describe("a Python run", () => {
     const out = await runScript(py, { code: "import docx, nowhere", mount: [] });
     expect(py.asked).toEqual(["python-docx", "nowhere"]);
     expect(out.installed).toEqual(["python-docx"]);
-    expect(out.skippedNote).toBe("Could not be installed: nowhere.");
+    expect(out.skippedNote).toBe("Could not be installed: nowhere (PyPI has no package of that name).");
   });
 
   it("installs what turns up missing on the way, and starts again", async () => {
@@ -96,7 +95,7 @@ describe("a Python run", () => {
   });
 
   it("says what went wrong, without the frames of what runs it", async () => {
-    const trace = 'Traceback (most recent call last):\n  File "/lib/python312.zip/_pyodide/_base.py", line 523, in eval_code\n    .run()\n  File "<exec>", line 2, in <module>\nZeroDivisionError: division by zero\n';
+    const trace = 'Traceback (most recent call last):\n  File "/lib/python313.zip/_pyodide/_base.py", line 523, in eval_code\n    .run()\n  File "<exec>", line 2, in <module>\nZeroDivisionError: division by zero\n';
     const py = python({
       run: () => {
         throw Object.assign(new Error(trace), { name: "PythonError" });
@@ -127,6 +126,14 @@ describe("what a script needs", () => {
     expect(packagesFor("df.to_excel('a.xlsx')", [])).toEqual(["openpyxl"]);
     expect(packagesFor("pd.read_excel('old.xls')", ["PIL"])).toEqual(["pillow", "openpyxl", "xlrd"]);
     expect(packagesFor("print(1)", [], ["docx"])).toEqual(["python-docx"]);
+  });
+});
+
+describe("whyNot", () => {
+  it("says what stands in the way", () => {
+    expect(whyNot("PythonError: Traceback\nValueError: Can't find a pure Python 3 wheel for: 'psycopg2'.\nSee: https://pyodide.org")).toContain("compiled parts");
+    expect(whyNot("TypeError: Failed to fetch")).toBe("PyPI could not be reached");
+    expect(whyNot("PythonError: Traceback\nRuntimeError: something else\n")).toBe("something else");
   });
 });
 

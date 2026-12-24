@@ -25,6 +25,8 @@ export interface BlobFile {
   mime: string;
   bytes: ArrayBuffer;
   createdAt: number;
+  /** The reply it was made in. */
+  messageId?: string;
 }
 
 /** Metadata without the payload, for listings that must not read megabytes. */
@@ -115,6 +117,7 @@ export async function writeBlob(
   conversationId: string,
   path: string,
   bytes: ArrayBuffer,
+  messageId?: string,
 ): Promise<BlobWriteResult> {
   if (bytes.byteLength > MAX_BLOB_BYTES) {
     return {
@@ -140,7 +143,7 @@ export async function writeBlob(
     };
   }
 
-  const file: BlobFile = { conversationId, path, mime: mimeForPath(path), bytes, createdAt: Date.now() };
+  const file: BlobFile = { conversationId, path, mime: mimeForPath(path), bytes, createdAt: Date.now(), ...(messageId ? { messageId } : {}) };
   if (isPrivateChat(conversationId)) {
     unsaved.set(conversationId, (unsaved.get(conversationId) ?? new Map<string, BlobFile>()).set(path, file));
   } else {

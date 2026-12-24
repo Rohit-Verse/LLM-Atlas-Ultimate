@@ -54,13 +54,12 @@ describe("classifyCall", () => {
     expect(classifyCall({ id: "x", name: "web_search", arguments: "{}" })).toBe("barren");
   });
 
-  // A traceback is the model learning something. Worth a round; not worth
+  // What a script prints is something learnt. Worth a round; not worth
   // resetting the counter that asks whether anything has been written.
-  it("counts code execution as productive only when it ran", () => {
-    expect(classifyCall(mk("run_python", { code: "1" }, "42\nexit code: 0"))).toBe("productive");
-    expect(classifyCall(mk("run_python", { code: "x" }, "Traceback...\nexit code: 1"))).toBe(
-      "informative",
-    );
+  it("counts a script as work done when it left a file behind", () => {
+    expect(classifyCall(mk("run_python", { code: "1" }, "Installed: openpyxl\n\nready\n\nSaved: report.xlsx"))).toBe("productive");
+    expect(classifyCall(mk("run_python", { code: "1" }, "42"))).toBe("informative");
+    expect(classifyCall(mk("run_python", { code: "x" }, "Traceback (most recent call last):\nNameError: x"))).toBe("informative");
   });
 
   it("tolerates unparseable arguments without crashing", () => {

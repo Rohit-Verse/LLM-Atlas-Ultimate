@@ -20,11 +20,9 @@
  * What a run is, is in `../script.ts`.
  */
 
+import { PYODIDE_URL } from "@/lib/python/source";
 import { runScript } from "../script";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
-
-const PYODIDE_VERSION = "0.26.4";
-const INDEX_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
 
 declare const self: DedicatedWorkerGlobalScope & {
   loadPyodide?: (opts: { indexURL: string }) => Promise<unknown>;
@@ -35,9 +33,9 @@ let loading: Promise<unknown> | null = null;
 
 function loadPyodide(): Promise<unknown> {
   loading ??= (async () => {
-    self.importScripts(`${INDEX_URL}pyodide.js`);
+    self.importScripts(`${PYODIDE_URL}pyodide.js`);
     if (!self.loadPyodide) throw new Error("Pyodide loader missing after importScripts");
-    return self.loadPyodide({ indexURL: INDEX_URL });
+    return self.loadPyodide({ indexURL: PYODIDE_URL });
   })().catch((e) => {
     // Not kept: one failed download must not switch Python off for good.
     loading = null;

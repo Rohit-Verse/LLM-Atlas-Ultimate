@@ -1,21 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { cachedNewsCorpus, clearNewsCorpus, primeNewsCorpus } from "./client-corpus";
+import { forgetNews, loadNews } from "./client-corpus";
 
-/**
- * The corpus cache.
- *
- * Two properties are load-bearing and neither is obvious. `cachedNewsCorpus`
- * must never fetch — it is called from inside a tool call, and a synchronous
- * port that reaches the network is a port that returns `undefined` and lies.
- * And a failed prime must be indistinguishable from "not primed yet": this runs
- * on the mount of a page whose job is not news.
- */
+/** Loaded once, when somebody asks. A failure is not remembered, and never thrown: the page it runs on is not about news. */
 const article = (id: string) => ({ id, title: id });
 
-beforeEach(() => clearNewsCorpus());
+beforeEach(() => forgetNews());
 afterEach(() => {
   vi.unstubAllGlobals();
-  clearNewsCorpus();
+  forgetNews();
 });
 
 const stubFetch = (impl: () => Promise<unknown>) =>
@@ -24,16 +16,7 @@ const stubFetch = (impl: () => Promise<unknown>) =>
     vi.fn(async () => (await impl()) as Response),
   );
 
-describe("cachedNewsCorpus", () => {
-  it("is null before anything is primed, and never fetches to find out", () => {
-    const spy = vi.fn();
-    vi.stubGlobal("fetch", spy);
-    expect(cachedNewsCorpus()).toBeNull();
-    expect(spy).not.toHaveBeenCalled();
-  });
-});
-
-describe("primeNewsCorpus", () => {
+describe("loadNews", () => {
   it("loads once and serves the rest from memory", async () => {
     const fetchMock = vi.fn(async () => ({
       ok: true,
@@ -41,11 +24,11 @@ describe("primeNewsCorpus", () => {
     }));
     vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
 
-    await primeNewsCorpus();
-    await primeNewsCorpus();
+    await loadNews();
+    await loadNews();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(cachedNewsCorpus()?.articles).toHaveLength(1);
+    expect((await loadNews())?.articles).toHaveLength(1);
   });
 
   it("shares one request between concurrent callers", async () => {
@@ -59,7 +42,7 @@ describe("primeNewsCorpus", () => {
         }) as unknown as Response,
     );
     vi.stubGlobal("fetch", fetchMock);
-    await Promise.all([primeNewsCorpus(), primeNewsCorpus()]);
+    await Promise.all([loadNews(), loadNews()]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -67,8 +50,7 @@ describe("primeNewsCorpus", () => {
     stubFetch(async () => {
       throw new Error("offline");
     });
-    await expect(primeNewsCorpus()).resolves.toBeNull();
-    expect(cachedNewsCorpus()).toBeNull();
+    await expect(loadNews()).resolves.toBeNull();
   });
 
   it("stays null on a non-200, and can be retried afterwards", async () => {
@@ -81,14 +63,14 @@ describe("primeNewsCorpus", () => {
       } as unknown as Response);
     vi.stubGlobal("fetch", fetchMock);
 
-    expect(await primeNewsCorpus()).toBeNull();
+    expect(await loadNews()).toBeNull();
     // A failure must not be cached as an answer — the feed comes back.
-    expect(await primeNewsCorpus()).not.toBeNull();
+    expect(await loadNews()).not.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("refuses a body that is not a corpus", async () => {
     stubFetch(async () => ({ ok: true, json: async () => ({ error: "nope" }) }));
-    expect(await primeNewsCorpus()).toBeNull();
+    expect(await loadNews()).toBeNull();
   });
 });

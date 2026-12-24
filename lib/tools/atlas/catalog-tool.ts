@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { allModels, blendedPrice, getModelById, modelScore, SCORE_SOURCE } from "@/lib/catalog";
-import { bestModels, ratedModels } from "@/lib/catalog/ranking";
+import { bestModels, rankOf, ratedModels } from "@/lib/catalog/ranking";
 import { searchModels } from "@/lib/catalog/search";
 import type { AnswerCard } from "@/lib/chat/blocks";
 import { modelAvailability, type RouteEnv } from "@/lib/catalog/availability";
@@ -140,7 +140,8 @@ function getCommand(input: CatalogToolInput): CatalogToolResult {
     if (m) known.push(m.id);
     parts.push(m ? detail(m) : `${id}: not in the catalog.`);
   }
-  return { content: parts.join("\n\n"), card: cardFor(known) };
+  // Several at once is a model reading up; `compare` is the one that shows them side by side.
+  return { content: parts.join("\n\n"), card: known.length === 1 ? cardFor(known) : undefined };
 }
 
 function compareCommand(input: CatalogToolInput): CatalogToolResult {
@@ -163,7 +164,7 @@ function compareCommand(input: CatalogToolInput): CatalogToolResult {
     const scores = [...shared]
       .map((k) => `${BENCHMARK_MAP[k]?.label ?? k} ${m.benchmarks.find((b) => b.key === k)?.score}`)
       .join(", ");
-    return `${m.name} (${m.id}): $${m.pricing.inputPerM}/M in, $${m.pricing.outputPerM}/M out, ${m.contextWindow} context, ${m.license}${scores ? ` - ${scores}` : ""}`;
+    return `${m.name} (${m.id}): $${m.pricing.inputPerM}/M in, $${m.pricing.outputPerM}/M out, ${m.contextWindow} context, ${m.license}, score ${standing(m)}${scores ? ` - ${scores}` : ""}`;
   });
 
   if (shared.size === 0) {
@@ -210,8 +211,16 @@ function availabilityCommand(
   return { content: lines.join("\n") };
 }
 
+/** The score with its place. Without the place a model says "not at the very top" about the one that is. */
+function standing(m: CatalogModel): string {
+  const score = modelScore(m);
+  const place = rankOf(m);
+  if (score === undefined) return "not rated";
+  return place ? `${score}, ranked #${place.rank} among ${place.of} rated models` : String(score);
+}
+
 function oneLine(m: CatalogModel): string {
-  return `${m.name} (${m.id}) - ${m.provider}, ${m.license}, $${blendedPrice(m).toFixed(2)}/M blended, ${m.contextWindow} context`;
+  return `${m.name} (${m.id}) - ${m.provider}, ${m.license}, $${blendedPrice(m).toFixed(2)}/M blended, ${m.contextWindow} context, score ${standing(m)}`;
 }
 
 function detail(m: CatalogModel): string {
@@ -232,7 +241,7 @@ function detail(m: CatalogModel): string {
     scores ? `Benchmarks: ${scores}` : "Benchmarks: none recorded",
     score === undefined
       ? "Score: not rated. No independent index exists for it; the maker's own benchmark results are not comparable with one."
-      : `Score: ${score} (${SCORE_SOURCE.name} Intelligence Index)`,
+      : `Score: ${standing(m)} (${SCORE_SOURCE.name} Intelligence Index)`,
     m.routes.length
       ? `Routes: ${m.routes.map((r) => `${r.provider}/${r.model}`).join(", ")}`
       : "Routes: none - this model cannot be called",

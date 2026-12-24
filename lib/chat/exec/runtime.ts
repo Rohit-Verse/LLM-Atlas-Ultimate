@@ -64,6 +64,8 @@ export interface ExecRuntime {
   ): Promise<PythonRun>;
   /** Get it ready ahead of time. It is a download of ten megabytes the first time. */
   warm?(): void;
+  /** A script is running. */
+  busy?(): boolean;
   /** Release the interpreter. Safe to call when nothing was ever started. */
   dispose(): void;
 }
@@ -91,19 +93,38 @@ export type { MountEntry };
 const MOST_ALIVE = 2;
 const alive = new Map<string, ExecRuntime>();
 
-/** The Python of a chat. The same one in every turn, so what was loaded for one answer is there for the next. */
-export async function pythonFor(chat: string): Promise<ExecRuntime> {
-  const python = alive.get(chat) ?? (await createExecRuntime());
-  // Last used, last in line.
+/** This chat is being worked in. The ones left alone for longest make room, but never one that is working itself. */
+function keep(chat: string, python: ExecRuntime): void {
   alive.delete(chat);
-  if (python.kind === "unavailable") return python;
   alive.set(chat, python);
   for (const [other, old] of alive) {
-    if (alive.size <= MOST_ALIVE) break;
+    if (alive.size <= MOST_ALIVE) return;
+    if (other === chat || old.busy?.()) continue;
     alive.delete(other);
     old.dispose();
   }
+}
+
+/** The Python of a chat. The same one in every turn, so what was loaded for one answer is there for the next. */
+export async function pythonFor(chat: string): Promise<ExecRuntime> {
+  const known = alive.get(chat);
+  if (known) {
+    keep(chat, known);
+    return known;
+  }
+  // Room is made again whenever a script ends: until then nobody may have been free to go.
+  const python: ExecRuntime = await createExecRuntime(() => keep(chat, python));
+  // Asked for twice at once, a chat still has one.
+  const first = alive.get(chat);
+  if (first) return first;
+  if (python.kind !== "unavailable") keep(chat, python);
   return python;
+}
+
+/** The chat is gone, and what it had loaded with it. */
+export function forgetPython(chat: string): void {
+  alive.get(chat)?.dispose();
+  alive.delete(chat);
 }
 
 /**
@@ -113,10 +134,10 @@ export async function pythonFor(chat: string): Promise<ExecRuntime> {
  * a worker leaves users with today's behaviour rather than none. `unavailable`
  * last, which `run_python` turns into an honest refusal.
  */
-async function createExecRuntime(): Promise<ExecRuntime> {
+async function createExecRuntime(moved: () => void): Promise<ExecRuntime> {
   try {
     const { createWorkerRuntime } = await import("./worker-runtime");
-    const runtime = createWorkerRuntime();
+    const runtime = createWorkerRuntime(moved);
     if (runtime.kind !== "unavailable") return runtime;
   } catch {
     /* fall through to the main thread */

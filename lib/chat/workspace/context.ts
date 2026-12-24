@@ -1,4 +1,5 @@
 import { filesIn, replaceFiles } from "../artifact-extract";
+import { atHandList, type FileAtHand } from "../files/at-hand";
 import type { ChatMessage } from "../types";
 import { toRelativePath } from "./fs";
 import { formatLedger, ledgerProgress } from "./tasks";
@@ -22,8 +23,8 @@ export const WORKSPACE_CONTEXT_MAX_CHARS = 2400;
 const MAX_FILES_LISTED = 40;
 const MAX_TASKS_LISTED = 24;
 
-/** Compose the block, or "" when the chat has made nothing. */
-export function buildWorkspaceContext(snap: WorkspaceSnapshot, open?: string): string {
+/** Compose the block, or "" when the chat has made nothing. `beside` are the files the `workspace` tool does not have. */
+export function buildWorkspaceContext(snap: WorkspaceSnapshot, open?: string, beside: readonly FileAtHand[] = []): string {
   const parts: string[] = [];
 
   if (snap.files.length) {
@@ -37,6 +38,8 @@ export function buildWorkspaceContext(snap: WorkspaceSnapshot, open?: string): s
       ].join("\n"),
     );
   }
+
+  if (beside.length) parts.push(`${snap.files.length ? "" : "## The files of this chat\n"}${atHandList(beside)}`);
 
   if (snap.tasks.length) {
     const { done, total } = ledgerProgress(snap.tasks);

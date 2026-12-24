@@ -58,5 +58,7 @@ export async function copyFiles(from: string, to: string, messages?: ReadonlyMap
 
   for (const [path, content] of now) await repo.writeFile(to, path, content);
   if (tasks.length) await repo.replaceTasks(to, tasks.map((t) => ({ ...t, id: uuid(), conversationId: to })));
-  for (const { path, bytes } of await allBlobs(from)) await writeBlob(to, path, bytes);
+  for (const { path, bytes, messageId } of await allBlobs(from)) {
+    if (!messages || !messageId || messages.has(messageId)) await writeBlob(to, path, bytes, messageId && messages?.get(messageId));
+  }
 }

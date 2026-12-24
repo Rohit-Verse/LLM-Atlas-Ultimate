@@ -26,7 +26,7 @@ export const newsToolSchema = z.object({
     .describe(
       "search: recent AI news matching a query or topic. story: every publisher that reported one story.",
     ),
-  search_query: z.string().max(200).optional(),
+  search_query: z.string().max(200).optional().describe("What the story is about, in one to three words. Leave it out for the latest news in general."),
   topic: z
     .string()
     .max(40)
@@ -56,7 +56,24 @@ export interface NewsToolResult {
 }
 
 const NO_CORPUS =
-  "Atlas News is not loaded in this session, so recent news cannot be checked. Say that rather than answering from memory - anything you recall about recent releases may be out of date.";
+  "Atlas News cannot be reached right now. Look it up with web_search if you have it. Otherwise say that the news cannot be checked at the moment, rather than answering from memory: what you recall about recent releases may be out of date.";
+
+/** Words that say "news", or when. They are in the question, not in the story. */
+const NOT_THE_SUBJECT = new Set(
+  (
+    "a an the in on of and or for about with to from is are was were what what's whats which who any anything something there happened happening going " +
+    "ai a.i. artificial intelligence industry world tech technology new news newest latest recent recently current currently top big biggest important main major key " +
+    "today yesterday now this last past week weeks weekly month months monthly year years day days " +
+    "january february march april may june july august september october november december " +
+    "story stories headline headlines update updates development developments announcement announcements announced release releases released launch launches launched"
+  ).split(" "),
+);
+
+/** What a query is about, or nothing when it only asks for the news. */
+export function subjectOf(query: string | undefined): string[] {
+  const words = (query ?? "").toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}.'+-]*/gu) ?? [];
+  return [...new Set(words.map((w) => w.replace(/[.']+$/, "")).filter((w) => w && !NOT_THE_SUBJECT.has(w) && !/^(19|20)\d\d$/.test(w)))];
+}
 
 type Cite = (source: { title: string; url: string; snippet: string }) => number;
 
@@ -81,27 +98,35 @@ function search(input: NewsToolInput, corpus: NewsCorpus, now: number, cite?: Ci
     };
   }
 
-  const { articles } = selectArticles({
-    articles: corpus.articles,
-    clusters: corpus.clusters,
-    filters: {
-      ...DEFAULT_FILTERS,
-      query: input.search_query?.trim() ?? "",
-      topics: topic ? [topic] : [],
-      verifiedOnly: input.verified_only,
-    },
-    now,
-  });
+  const find = (query: string) =>
+    selectArticles({
+      articles: corpus.articles,
+      clusters: corpus.clusters,
+      filters: { ...DEFAULT_FILTERS, query, topics: topic ? [topic] : [], verifiedOnly: input.verified_only },
+      now,
+    }).articles;
 
-  const top = articles.slice(0, input.max_results);
+  const words = subjectOf(input.search_query);
+  let found = find(words.join(" "));
+  let lead = "";
+  if (!found.length && words.length > 1) {
+    // No story has all the words. The ones with most of them, best first.
+    const hits = new Map<NewsArticle, number>();
+    for (const w of words) for (const a of find(w)) hits.set(a, (hits.get(a) ?? 0) + 1);
+    const most = Math.max(0, ...hits.values());
+    found = [...hits].filter(([, n]) => n === most).map(([a]) => a);
+    if (found.length) lead = "No story has all of these words. The closest:\n";
+  }
+
+  const top = found.slice(0, input.max_results);
   if (top.length === 0) {
     return {
-      content: `Nothing in the Atlas News corpus matches that. Do not substitute a recollection - say nothing recent was found.`,
+      content: "Nothing in Atlas News matches that. Look it up with web_search if you have it. Otherwise say that nothing recent was found, and do not substitute a recollection.",
     };
   }
 
   return {
-    content: top.map((a) => line(a, now, cite)).join("\n"),
+    content: lead + top.map((a) => line(a, now, cite)).join("\n"),
     sources: top.map(toSource),
     card: { kind: "news", stories: top.slice(0, 3).map(storyOf) },
   };

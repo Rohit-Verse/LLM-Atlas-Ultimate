@@ -144,7 +144,7 @@ function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, o
   const [changes, setChanges] = React.useState(false);
   // A stylesheet has nothing to show but its text.
   const asSource = source || !isShown(path) || early;
-  const before = at > 0 ? versions[at - 1] : undefined;
+  const before = versions.slice(0, at).findLast((v) => !v.elsewhere === !shown.elsewhere);
 
   /** What was typed and not saved, by file: looking at another one does not lose it. */
   const [drafts, setDrafts] = React.useState<Record<string, Draft>>({});
@@ -439,7 +439,10 @@ function VersionMenu({ versions, at, onPick }: { versions: FileVersion[]; at: nu
           {versions
             .map((v, i) => (
               <DropdownMenuRadioItem key={i} value={String(i)}>
-                <span className="tnum flex-1">{name(v)}</span>
+                <span className="tnum flex-1">
+                  {name(v)}
+                  {v.elsewhere && <span className="ml-1.5 text-xs text-muted-foreground">other answer</span>}
+                </span>
                 {v.at && <span className="text-xs text-muted-foreground">{timeAgo(v.at)}</span>}
               </DropdownMenuRadioItem>
             ))

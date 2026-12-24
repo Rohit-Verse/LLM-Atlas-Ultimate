@@ -74,8 +74,13 @@ export const closeGaps = (text: string): string =>
 /** A text without its citations, for where the numbers would mean nothing. `items[0]` in a sentence is an index. */
 export const withoutCitations = (markdown: string): string => closeGaps(replaceCitations(markdown, (_, { word }) => (word ? null : GONE)));
 
+/** The space between a word and its citation, which must not become a line's end. Not after a list's or a heading's mark. */
+const LOOSE = /(?<=[\p{L}\p{N}"'”’%])[ \t]+(?=\[\d+\]\(#cite-)/gu;
+
 export const linkCitations = (markdown: string, count: number): string =>
-  count < 1 ? markdown : replaceCitations(markdown, (ns) => (ns.every((n) => n >= 1 && n <= count) ? ns.map((n) => `[${n}](${CITE_PREFIX}${n})`).join("") : null));
+  count < 1
+    ? markdown
+    : replaceCitations(markdown, (ns) => (ns.every((n) => n >= 1 && n <= count) ? ns.map((n) => `[${n}](${CITE_PREFIX}${n})`).join("") : null)).replace(LOOSE, "\u00a0");
 
 /** `#cite-3` → 3; anything else → null. */
 export function citationIndex(href: string | undefined): number | null {

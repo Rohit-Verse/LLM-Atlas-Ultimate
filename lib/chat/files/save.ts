@@ -3,12 +3,6 @@ import { attachedFile } from "../attachment-files";
 import type { Attachment } from "../types";
 import { readBlob } from "./blob-repo";
 
-export function sizeText(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 export const fileName = (path: string): string => path.split("/").pop() || path;
 
 export function saveFile(data: string | Uint8Array | Blob, name: string, mime: string): void {

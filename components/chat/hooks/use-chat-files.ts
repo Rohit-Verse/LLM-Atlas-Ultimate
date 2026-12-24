@@ -12,7 +12,8 @@ import { isRunning, NO_CONVERSATION, useChatRunStore } from "@/lib/chat/session/
 import { titleIn } from "@/lib/chat/artifact-extract";
 import { toRelativePath } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
-import { adoptFiles, filesFromMessages, keepFile, restoreVersion } from "@/lib/chat/workspace/sync";
+import { leftBehind } from "@/lib/chat/tree";
+import { adoptFiles, filesFromMessages, keepFile, restoreVersion, versionsHere } from "@/lib/chat/workspace/sync";
 import type { Attachment } from "@/lib/chat/types";
 import { useChatStore } from "@/lib/store/chat-store";
 
@@ -22,6 +23,8 @@ export interface FileVersion extends Artifact {
   /** The reply that wrote it. Missing when it was mended, gone back to or changed by hand. */
   messageId?: string;
   at?: number;
+  /** From a line of the conversation that was left, such as the first try of a reply. */
+  elsewhere?: boolean;
 }
 
 /** One file of a chat with all it has been, the newest last. There is always at least one. */
@@ -44,12 +47,18 @@ export function versionFrom(f: MadeFile, messageId: string): FileVersion | undef
 
 const NO_FILES: MadeFile[] = [];
 
-async function readFiles(conversationId: string): Promise<MadeFile[]> {
+async function readFiles(conversationId: string, left?: ReadonlySet<string>): Promise<MadeFile[]> {
   const [records, now] = await Promise.all([listArtifactsForConversation(conversationId), workspaceSnapshot(conversationId)]);
   const files = new Map<string, MadeFile>();
   for (const rec of records) {
     const path = pathOf(rec);
-    const versions = (await listVersions(rec.id)).map((v): FileVersion => ({ type: v.kind, lang: v.lang, code: v.code, title: v.title, path, number: v.versionNumber, messageId: v.messageId, at: v.createdAt }));
+    const all = await listVersions(rec.id);
+    const here = versionsHere(all, left);
+    // Only a reply that was tried again had it. It comes back with that reply.
+    if (!here.length && !now.files.some((f) => toRelativePath(f.path) === path)) continue;
+    const version = (v: (typeof all)[number]): FileVersion => ({ type: v.kind, lang: v.lang, code: v.code, title: v.title, path, number: v.versionNumber, messageId: v.messageId, at: v.createdAt });
+    // What counts here goes last, whatever was made elsewhere since.
+    const versions = [...all.filter((v) => !here.includes(v)).map((v) => ({ ...version(v), elsewhere: true })), ...here.map(version)];
     if (versions.length) files.set(path, { path, id: rec.id, versions });
   }
   // What a build has changed so far is kept as a version when it ends, and worth seeing before that.
@@ -63,6 +72,12 @@ async function readFiles(conversationId: string): Promise<MadeFile[]> {
     files.set(path, { path, id: had?.id, versions: [...(had?.versions ?? []), version] });
   }
   return [...files.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** The messages of lines that were left, in the chat on screen. */
+function leftNow(conversationId: string): ReadonlySet<string> | undefined {
+  const { activeId, tree, messages } = useChatStore.getState();
+  return activeId === conversationId ? leftBehind(tree.nodes, messages) : undefined;
 }
 
 /** The same objects for what is the same, so that a file which did not change is not drawn again. */
@@ -113,7 +128,7 @@ export function useChatFiles(activeId: string | null) {
   React.useEffect(() => {
     if (!activeId) return;
     let current = true;
-    void readFiles(activeId).then(
+    void readFiles(activeId, leftNow(activeId)).then(
       (files) => current && setRead((r) => ({ chat: activeId, files: settle(r.chat === activeId ? r.files : NO_FILES, files), reads: r.reads + 1 })),
       () => {},
     );
@@ -126,14 +141,16 @@ export function useChatFiles(activeId: string | null) {
   // Once for each chat that is opened. Its files may only be in its messages,
   // because it was written elsewhere, or only in their history, because it is
   // from before the two were one.
+  // And whenever another line of the conversation is on screen: its files are others.
   const reading = useChatStore((s) => s.reading !== null && s.reading === activeId);
+  const last = useChatStore((s) => (s.activeId === activeId ? s.messages[s.messages.length - 1]?.id : undefined));
   React.useEffect(() => {
     if (!activeId || reading || isRunning(activeId)) return;
     let current = true;
     void (async () => {
       const { activeId: now, messages } = useChatStore.getState();
       if (now !== activeId) return;
-      if (!(await filesFromMessages(activeId, messages))) await adoptFiles(activeId);
+      if (!(await filesFromMessages(activeId, messages))) await adoptFiles(activeId, leftNow(activeId));
       if (current) refresh();
     })().catch(() => {
       /* the messages still have what they say */
@@ -141,7 +158,7 @@ export function useChatFiles(activeId: string | null) {
     return () => {
       current = false;
     };
-  }, [activeId, reading, refresh]);
+  }, [activeId, reading, last, refresh]);
 
   // The newest reply that made something, and what. A string, so nothing here is drawn again while it stays the same.
   const newest = useChatStore((s) => {
@@ -200,14 +217,15 @@ export function useChatFiles(activeId: string | null) {
   React.useEffect(() => {
     if (!activeId) return;
     let current = true;
+    const left = leftNow(activeId);
     void listBlobs(activeId).then(
-      (rows) => current && setBlobs({ chat: activeId, files: rows.map((b) => ({ path: b.path, size: b.size, mime: b.mime })) }),
+      (rows) => current && setBlobs({ chat: activeId, files: rows.filter((b) => !b.messageId || !left?.has(b.messageId)).map((b) => ({ path: b.path, size: b.size, mime: b.mime })) }),
       () => {},
     );
     return () => {
       current = false;
     };
-  }, [activeId, blobTick]);
+  }, [activeId, blobTick, last]);
   const produced = React.useMemo(() => (blobs.chat === activeId ? blobs.files : []), [blobs, activeId]);
 
   return {

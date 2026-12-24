@@ -274,7 +274,7 @@ describe("prepareTurn", () => {
       }),
       ports({ adoptFiles: adopt, workspaceSnapshot: async () => ({ files, tasks: [] }) }),
     );
-    expect(adopt).toHaveBeenCalledWith("c1");
+    expect(adopt).toHaveBeenCalledWith("c1", undefined);
     expect(t.system).toContain("The text of index.html as it is now:\n```\n<h1>v2</h1>");
     // What the page used to be is not left for the model to edit.
     expect(JSON.stringify(t.routerMessages)).not.toContain("<h1>v1</h1>");

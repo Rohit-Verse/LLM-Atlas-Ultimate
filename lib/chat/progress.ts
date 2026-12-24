@@ -90,11 +90,9 @@ export function classifyCall(call: StoredToolCall): RoundProgress {
     return readOnly.test(command) ? "informative" : "productive";
   }
 
-  // Code execution is productive only when it ran. A traceback is the model
-  // learning something — worth a round, not worth resetting the write counter.
-  if (call.name === "run_python" || call.name === "run_command") {
-    return /(^|\n)(exit code: 0\b|ok\b)/i.test(call.result ?? "") ? "productive" : "informative";
-  }
+  // A script moved the work on when it left a file behind. What it printed, a
+  // traceback included, is something learnt: worth a round, no more.
+  if (call.name === "run_python") return /(^|\n)Saved: \S/.test(call.result ?? "") ? "productive" : "informative";
 
   // Everything that reaches outside for information: search, GitHub, project
   // files, past chats, skills, and every connector tool. These are the calls the

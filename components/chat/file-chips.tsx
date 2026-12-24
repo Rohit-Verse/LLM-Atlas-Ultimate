@@ -6,7 +6,8 @@ import * as React from "react";
 import { Download, FileSpreadsheet, FileText, FileType, Image as ImageIcon, Loader2, Package, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { readBlob } from "@/lib/chat/files/blob-repo";
-import { fileName, saveProduced, sizeText } from "@/lib/chat/files/save";
+import { fileName, saveProduced } from "@/lib/chat/files/save";
+import { sizeText } from "@/lib/chat/files/size";
 import { cn } from "@/lib/utils";
 
 export interface ProducedFile {

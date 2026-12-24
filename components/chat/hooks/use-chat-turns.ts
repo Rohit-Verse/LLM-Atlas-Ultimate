@@ -31,6 +31,7 @@ import { fallbackModelsFor } from "@/lib/catalog/fallback";
 import { getRouteEnv } from "@/lib/hooks/use-route-env";
 import { makeChatToolRunner, type ChatPost } from "@/lib/chat/session/tool-runner";
 import { createTurnSink } from "@/lib/chat/session/turn-sink";
+import { leftBehind } from "@/lib/chat/tree";
 import { shouldOfferTools, toolSupportFor } from "@/lib/chat/tool-support";
 import type { WireEvent } from "@/lib/agent-core/loop";
 import type { MessagePart } from "@/lib/agent-core/types";
@@ -252,11 +253,14 @@ export function useChatTurns(ctx: TurnContext) {
     const key = conversationId || NO_CONVERSATION;
     const ctrl = opts?.run ?? take(asstId);
     const runs = useChatRunStore.getState();
+    const { tree, messages: path } = useChatStore.getState();
+    const left = leftBehind(tree.nodes, path);
     const turn = await prepareTurn(
       {
         asstId,
         modelId,
-        path: useChatStore.getState().messages,
+        path,
+        left,
         foldSummary: c.foldSummary.current,
         searchSources,
         planFirst,
@@ -286,6 +290,8 @@ export function useChatTurns(ctx: TurnContext) {
     }
     const { buildMode, budget } = turn;
     setSystemChars(turn.system.length);
+    // The page of the reply this one replaces is gone from its files.
+    if (left.size) c.refreshFiles();
 
     runs.write(key, asstId, ctrl, {
       ...EMPTY_RUN_METERS,
@@ -309,6 +315,7 @@ export function useChatTurns(ctx: TurnContext) {
       plan,
       modelId,
       conversationId,
+      asstId,
       signal: ctrl.signal,
       turn,
       settings: live(),
@@ -433,6 +440,7 @@ export function useChatTurns(ctx: TurnContext) {
         finalText,
         files: reply && !reply.error ? filesInText(reply) : undefined,
         toolWrote: reply && toolFiles(partsOf(reply)),
+        left: turn.left,
         errored: failed || !!reply?.error,
         title: firstExchange ? { user: turn.lastUser?.content ?? "", titleAtStart } : null,
         index:
@@ -553,6 +561,7 @@ export function useChatTurns(ctx: TurnContext) {
     if (!target) return;
     const entry = target.entry;
 
+    const left = leftBehind(useChatStore.getState().tree.nodes, useChatStore.getState().messages);
     // One guard for five races: a send, a regenerate, an edit, a sibling
     // switch and a conversation switch all move the leaf away from this turn.
     const guard = () => {
@@ -583,6 +592,7 @@ export function useChatTurns(ctx: TurnContext) {
               entry,
               instruction,
               path: useChatStore.getState().messages,
+              left,
               foldSummary: c.foldSummary.current,
               system: buildSystemPrompt({
                 style: live().style,

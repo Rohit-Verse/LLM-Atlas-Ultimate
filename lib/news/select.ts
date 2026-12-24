@@ -99,23 +99,15 @@ export function hasActiveFilters(state: NewsFilterState): boolean {
 /**
  * Does this article match the query?
  *
- * Matches the domain and the model ids as well as the prose, so `openai.com` and
- * `claude-opus-4-8` are both valid searches — the two things a reader is most
- * likely to paste in.
+ * Every word has to occur, each of them anywhere: "gemini price" finds the
+ * story that says "Google cuts the price of Gemini". The domain and the model
+ * ids count as well as the prose, so `openai.com` and `claude-opus-4-8` are both
+ * valid searches — the two things a reader is most likely to paste in.
  */
 function matchesQuery(article: NewsArticle, needle: string): boolean {
   if (!needle) return true;
-  return (
-    article.title.toLowerCase().includes(needle) ||
-    article.summary.toLowerCase().includes(needle) ||
-    (article.abstract?.toLowerCase().includes(needle) ?? false) ||
-    article.sourceName.toLowerCase().includes(needle) ||
-    article.host.toLowerCase().includes(needle) ||
-    article.domain.toLowerCase().includes(needle) ||
-    (article.author?.toLowerCase().includes(needle) ?? false) ||
-    article.orgs.some((org) => org.toLowerCase().includes(needle)) ||
-    article.models.some((id) => id.toLowerCase().includes(needle))
-  );
+  const hay = [article.title, article.summary, article.abstract, article.sourceName, article.host, article.domain, article.author, ...article.orgs, ...article.models].join("\n").toLowerCase();
+  return needle.split(/\s+/).every((word) => hay.includes(word));
 }
 
 // --- Filtering ---------------------------------------------------------------

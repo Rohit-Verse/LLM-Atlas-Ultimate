@@ -87,6 +87,12 @@ export function siblingsOf(tree: Tree, id: string): { ids: string[]; index: numb
   return { ids, index: Math.max(0, ids.indexOf(id)) };
 }
 
+/** The messages that are not on the way to here: replies tried again, questions put differently, and what came after those. */
+export function leftBehind(nodes: Record<string, ChatMessage>, path: readonly ChatMessage[]): Set<string> {
+  const here = new Set(path.map((m) => m.id));
+  return new Set(Object.keys(nodes).filter((id) => !here.has(id)));
+}
+
 /** Id of the last node on the active path (where new turns attach), or null. */
 export function activeLeafId(tree: Tree): string | null {
   const path = activePath(tree);

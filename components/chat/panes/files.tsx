@@ -12,7 +12,8 @@ import { Empty } from "@/components/page/states";
 import { IconButton } from "@/components/ui/icon-button";
 import { toast } from "@/components/ui/toast";
 import { isTable } from "@/lib/chat/file-kinds";
-import { fileName, saveFile, sizeText } from "@/lib/chat/files/save";
+import { fileName, saveFile } from "@/lib/chat/files/save";
+import { sizeText } from "@/lib/chat/files/size";
 import { csvToXlsx, parseDelimited } from "@/lib/chat/files/xlsx";
 import type { Attachment } from "@/lib/chat/types";
 

@@ -19,7 +19,8 @@ export interface Attached {
 export const attachedTo = (path: readonly ChatMessage[]): Attached[] =>
   path.flatMap((m) => (m.attachments ?? []).filter((a) => !a.failed).map((file) => ({ file, at: m.createdAt })));
 
-export async function filesOfChat(conversationId: string, attached: readonly Attached[]): Promise<ExecFile[]> {
+/** `left` are the messages of lines that were left: what was made in them is not here. */
+export async function filesOfChat(conversationId: string, attached: readonly Attached[], left?: ReadonlySet<string>): Promise<ExecFile[]> {
   const [made, { files: texts }] = await Promise.all([allBlobs(conversationId), workspaceSnapshot(conversationId)]);
   const newest = new Map<string, { at: number; read: () => Promise<ExecFile | null> }>();
   const offer = (path: string, at: number, read: () => Promise<ExecFile | null>) => {
@@ -31,7 +32,7 @@ export async function filesOfChat(conversationId: string, attached: readonly Att
       return blob ? { path: file.name, blob } : null;
     });
   }
-  for (const f of made) offer(f.path, f.createdAt, async () => ({ path: f.path, blob: new Blob([f.bytes]) }));
+  for (const f of made) if (!f.messageId || !left?.has(f.messageId)) offer(f.path, f.createdAt, async () => ({ path: f.path, blob: new Blob([f.bytes]) }));
   for (const f of texts) offer(toRelativePath(f.path), f.updatedAt, async () => ({ path: toRelativePath(f.path), text: f.content }));
   const files = await Promise.all([...newest.values()].map((f) => f.read()));
   return files.filter((f) => f !== null);

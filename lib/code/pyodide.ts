@@ -11,11 +11,10 @@
 // changed comes back out after it, so a generated CSV, chart or module is a
 // real project file.
 
+import { execute } from "@/lib/python/execute";
+import { PYODIDE_URL } from "@/lib/python/source";
 import { fromBytes, inSkippedDir, type FileContent } from "./project/files";
 import type { Workspace } from "./workspace";
-
-const PYODIDE_VERSION = "0.26.4";
-const INDEX_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -39,10 +38,10 @@ function injectScript(src: string): Promise<void> {
 }
 
 async function loadInner(): Promise<any> {
-  await injectScript(`${INDEX_URL}pyodide.js`);
+  await injectScript(`${PYODIDE_URL}pyodide.js`);
   const loadPyodide = (window as any).loadPyodide;
   if (!loadPyodide) throw new Error("Pyodide loader missing after script load");
-  return loadPyodide({ indexURL: INDEX_URL });
+  return loadPyodide({ indexURL: PYODIDE_URL });
 }
 
 /**
@@ -149,6 +148,8 @@ function walk(py: any, dir = HOME, prefix = ""): string[] {
 export interface PythonResult {
   output: string;
   error?: string;
+  /** What had to be installed for it, and what could not be. */
+  note?: string;
   /** Files Python created or changed, already written back to the workspace. */
   written: { path: string; before: FileContent | null; after: FileContent }[];
 }
@@ -156,30 +157,23 @@ export interface PythonResult {
 /** Run Python with captured stdout/stderr and the repr of a final expression. */
 export async function runPython(code: string, workspace: Workspace | null): Promise<PythonResult> {
   const py = await getPyodide();
-  const synced = workspace ? await syncIn(py, workspace) : new Map<string, FileContent>();
+  // Chat runs its scripts elsewhere in the same interpreter where it has no worker.
+  py.FS.chdir(HOME);
+  let synced = workspace ? await syncIn(py, workspace) : new Map<string, FileContent>();
 
   let out = "";
   const capture = (s: string) => {
     if (out.length < MAX_OUTPUT) out += s + "\n";
   };
-  py.setStdout({ batched: capture });
-  py.setStderr({ batched: capture });
-
-  let error: string | undefined;
-  try {
-    await py.loadPackagesFromImports(code).catch(() => {});
-    const result = await py.runPythonAsync(code);
-    if (result !== undefined && result !== null) {
-      const repr = String(result);
-      if (repr && repr !== "undefined") out += repr + "\n";
-    }
-  } catch (e) {
-    error = String(e).slice(0, 4000);
-  } finally {
-    // Restore default handlers so unrelated logs are not captured.
-    py.setStdout();
-    py.setStderr();
-  }
+  const { error, installed, lacking } = await execute(py, {
+    code,
+    cwd: HOME,
+    print: capture,
+    again: async () => {
+      out = "";
+      if (workspace) synced = await syncIn(py, workspace);
+    },
+  });
 
   const written: PythonResult["written"] = [];
   if (workspace) {
@@ -204,5 +198,6 @@ export async function runPython(code: string, workspace: Workspace | null): Prom
     tracked = now;
   }
 
-  return { output: out.slice(0, MAX_OUTPUT), error, written };
+  const note = [installed.length ? `Installed: ${installed.join(", ")}.` : "", lacking].filter(Boolean).join(" ");
+  return { output: out.slice(0, MAX_OUTPUT), error, ...(note ? { note } : {}), written };
 }

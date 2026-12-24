@@ -16,6 +16,7 @@ import {
   type Tree,
 } from "@/lib/chat/tree";
 import { clearBranchState, loadBranchState } from "@/lib/chat/branch-state";
+import { forgetPython } from "@/lib/chat/exec/runtime";
 import { isIncognito, markSaved, markTemporary } from "@/lib/chat/incognito";
 import { paidUsd } from "@/lib/chat/paid";
 import { overlayInflight } from "@/lib/chat/session/inflight";
@@ -519,6 +520,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
    * than merely hidden.
    */
   dropTemporary() {
+    for (const c of get().conversations) if (c.temporary) forgetPython(c.id);
     set((s) => {
       const conversations = s.conversations.filter((c) => !c.temporary);
       const activeGone =
@@ -564,6 +566,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   async remove(id) {
     const wasActive = get().activeId === id;
     clearBranchState(id);
+    forgetPython(id);
     // Drop the past-chat search index too. A deleted conversation that still
     // turned up in `search_past_chats` would be a deletion that didn't delete.
     // Fire-and-forget and dynamically imported so this store stays free of the

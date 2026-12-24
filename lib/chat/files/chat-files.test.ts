@@ -38,6 +38,13 @@ describe("the files of a chat", () => {
     expect(await said(await filesOfChat("c3", [before, after]))).toEqual({ "sales.xlsx": "attached again" });
   });
 
+  it("are not those of a reply that was tried again", async () => {
+    await writeBlob("c5", "first.xlsx", bytes("1"), "r1");
+    await writeBlob("c5", "second.xlsx", bytes("2"), "r1-again");
+    expect((await filesOfChat("c5", [], new Set(["r1"]))).map((f) => f.path)).toEqual(["second.xlsx"]);
+    expect((await filesOfChat("c5", [])).map((f) => f.path)).toEqual(["first.xlsx", "second.xlsx"]);
+  });
+
   it("leave out what is not on this device", async () => {
     const elsewhere = { ...att("sales.csv", ""), file: undefined, fileRef: "c4/m1/x" };
     expect(await filesOfChat("c4", [{ file: elsewhere, at: 1 }])).toEqual([]);

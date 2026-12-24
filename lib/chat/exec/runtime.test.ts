@@ -57,6 +57,40 @@ describe("the Python of a chat", () => {
   });
 });
 
+describe("several chats at work at once", () => {
+  it("never stops one that is working, and makes room once it is done", async () => {
+    const a = await runtime.pythonFor("a");
+    const inA = a.runPython("x", []);
+    const [b, c] = [await runtime.pythonFor("b"), await runtime.pythonFor("c")];
+    const inB = b.runPython("x", []);
+    const inC = c.runPython("x", []);
+    expect(FakeWorker.all.map((w) => w.gone)).toEqual([false, false, false]);
+    for (const w of FakeWorker.all) w.say({ type: "done", output: "ok" });
+    expect((await Promise.all([inA, inB, inC])).map((r) => r.output)).toEqual(["ok", "ok", "ok"]);
+    expect(FakeWorker.all.map((w) => w.gone)).toEqual([true, false, false]);
+  });
+
+  it("counts one again that is used after it had made room", async () => {
+    const a = await runtime.pythonFor("a");
+    await runtime.pythonFor("b");
+    const c = await runtime.pythonFor("c");
+    c.warm!();
+    const run = a.runPython("x", []);
+    FakeWorker.all.at(-1)!.say({ type: "done" });
+    await run;
+    expect(await runtime.pythonFor("a")).toBe(a);
+  });
+
+  it("goes with its chat, and says so to a script that was running", async () => {
+    const a = await runtime.pythonFor("a");
+    const run = a.runPython("x", []);
+    runtime.forgetPython("a");
+    expect(FakeWorker.all[0].gone).toBe(true);
+    expect((await run).error).toContain("closed");
+    expect(await runtime.pythonFor("a")).not.toBe(a);
+  });
+});
+
 describe("a run in the worker", () => {
   const go = async () => {
     const python = await runtime.pythonFor("a");

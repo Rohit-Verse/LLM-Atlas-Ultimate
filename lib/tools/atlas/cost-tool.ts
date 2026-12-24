@@ -12,6 +12,7 @@ import {
 } from "@/lib/cost/engine";
 import type { AnswerCard } from "@/lib/chat/blocks";
 import { formatUsd } from "@/lib/chat/cost";
+import { formatCompact } from "@/lib/utils";
 
 /**
  * The cost engine, as a tool.
@@ -44,8 +45,13 @@ export const costToolSchema = z.object({
     .max(100_000_000)
     .optional()
     .describe("Only when the person said how many. Left out, 1,000 a day is assumed, and they can move it on the card."),
-  avg_input_tokens: z.number().min(0).max(2_000_000).optional().describe("Only when known. Left out, 900 is assumed."),
-  avg_output_tokens: z.number().min(0).max(2_000_000).optional().describe("Only when known. Left out, 350 is assumed."),
+  avg_input_tokens: z.number().min(0).max(2_000_000).optional().describe("What goes in each time. Left out, 900 is assumed: a question with some context. A document to read is 700 a page."),
+  avg_output_tokens: z
+    .number()
+    .min(0)
+    .max(2_000_000)
+    .optional()
+    .describe("What comes out each time. Left out, 350 is assumed: a chat answer. Estimate it when they make something else: an email 250, a page of text 700, a long report 5,000, a small app 6,000."),
   cached_ratio: z.number().min(0).max(1).optional().describe("Share of input served from cache."),
   gpu_hourly: z.number().min(0).max(1000).optional().describe("For `selfhost`: $ per GPU-hour."),
   gpu_count: z.number().int().min(1).max(1024).optional(),
@@ -105,7 +111,7 @@ export function runCostTool(input: CostToolInput): CostToolResult {
  */
 function describeWorkload(w: Workload): string {
   const { total } = tokensPerMonth(w);
-  return `At ${w.requestsPerDay.toLocaleString()} requests/day, ${w.avgInputTokens} in / ${w.avgOutputTokens} out per request (${(w.cachedRatio * 100).toFixed(0)}% cached) - ${Math.round(total / 1_000_000).toLocaleString()}M tokens/month.`;
+  return `At ${w.requestsPerDay.toLocaleString()} requests/day, ${w.avgInputTokens} in / ${w.avgOutputTokens} out per request (${(w.cachedRatio * 100).toFixed(0)}% cached) - ${formatCompact(total)} tokens/month.`;
 }
 
 function estimate(input: CostToolInput, w: Workload): CostToolResult {

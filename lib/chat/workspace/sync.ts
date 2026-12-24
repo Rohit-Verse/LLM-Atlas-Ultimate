@@ -80,8 +80,24 @@ export async function changedBy(conversationId: string, messageId: string): Prom
   return out;
 }
 
-/** A version of every file that changed since its last one, from the reply that changed it. Returns which those were. */
-export async function keepVersions(conversationId: string, messageId?: string): Promise<string[]> {
+/**
+ * The versions that count here: not those of replies that were left behind, nor
+ * what was mended or changed by hand right after one of them.
+ */
+export function versionsHere<V extends { messageId?: string }>(versions: readonly V[], left: ReadonlySet<string> | undefined): readonly V[] {
+  if (!left?.size) return versions;
+  let on = true;
+  return versions.filter((v) => {
+    if (v.messageId) on = !left.has(v.messageId);
+    return on;
+  });
+}
+
+/**
+ * A version of every file that changed since its last one, from the reply that
+ * changed it. Returns which those were. `left` as in `adoptFiles`.
+ */
+export async function keepVersions(conversationId: string, messageId?: string, left?: ReadonlySet<string>): Promise<string[]> {
   const files = await (await workspaceRepo()).listFiles(conversationId);
   const changed: string[] = [];
   for (const f of files) {
@@ -89,7 +105,7 @@ export async function keepVersions(conversationId: string, messageId?: string): 
     if (!f.content.trim()) continue;
     const path = toRelativePath(f.path);
     const { kind, lang } = fileKind(path);
-    const was = await newest(conversationId, path);
+    const was = await newest(conversationId, path, left);
     if (was === f.content) continue;
     await recordVersion({ conversationId, messageId, path, kind, lang, title: titleIn(path, f.content) ?? path, code: f.content });
     changed.push(path);
@@ -97,18 +113,23 @@ export async function keepVersions(conversationId: string, messageId?: string): 
   return changed;
 }
 
-async function newest(conversationId: string, path: string): Promise<string | undefined> {
+async function newest(conversationId: string, path: string, left?: ReadonlySet<string>): Promise<string | undefined> {
   const rec = (await listArtifactsForConversation(conversationId)).find((r) => pathOf(r) === path);
-  return rec && (await listVersions(rec.id)).at(-1)?.code;
+  return rec && versionsHere(await listVersions(rec.id), left).at(-1)?.code;
 }
 
 /**
- * Bring what is only in the history into the files, so Atlas can work on it.
+ * Bring the files to where their history says they are, so Atlas can work on them.
  *
- * For chats from before the two were one, and for one that was written on
- * another device: its messages came along, and its pages were found in them.
+ * What is only in the history is added: chats from before the two were one, and
+ * those written on another device, whose pages were found in their messages.
+ *
+ * `left` are the messages of lines that were left (`leftBehind` in tree.ts).
+ * A reply that is tried again starts from what was there before it: shown the
+ * page of the one it replaces, a model says that the work is done. Every
+ * version stays, so going back to that line brings its files back as well.
  */
-export async function adoptFiles(conversationId: string): Promise<void> {
+export async function adoptFiles(conversationId: string, left?: ReadonlySet<string>): Promise<void> {
   const records = await listArtifactsForConversation(conversationId);
   if (!records.length) return;
   const repo = await workspaceRepo();
@@ -116,6 +137,16 @@ export async function adoptFiles(conversationId: string): Promise<void> {
   for (const rec of records) {
     let path = pathOf(rec);
     const versions = await listVersions(rec.id);
+    const had = files.get(path);
+    // What was changed and never kept as a version belongs to no line. It stays.
+    if (left?.size && (!had || versions.some((v) => v.code === had.content))) {
+      const at = toWorkspacePath(path);
+      const then = versionsHere(versions, left).at(-1)?.code;
+      if (!at || then === had?.content) continue;
+      if (then === undefined) await repo.removeFile(conversationId, at);
+      else await repo.writeFile(conversationId, at, then);
+      continue;
+    }
     // Gone back to an earlier one, as that used to work: the later ones were kept and it pointed at this.
     const now = versions.find((v) => v.versionNumber === rec.currentVersion) ?? versions.at(-1);
     if (!now?.code.trim()) continue;

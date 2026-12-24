@@ -1,5 +1,6 @@
 "use client";
 
+import { todayLine } from "@/lib/agent-core/today";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { AgenticMode } from "@/lib/chat/agentic";
@@ -349,6 +350,7 @@ const FILES =
  */
 const BUILD = [
   "This turn makes something: the person wants a thing that works, not a description of it. Make it now, and settle what was left open yourself.",
+  "What only the person can know is not yours to settle. In an invoice, an offer, a letter or another paper meant for real use, every address, account, tax number, contact, agreed date and name you were not given stays a marked gap such as [your IBAN]. Say at the end which gaps are left to fill in.",
   "A site of several files starts at `index.html`; relative <link href>, <script src> and ES `import` between the files all work. Name a report `something.md` and a deck `something.slides.md`.",
   "Never stop partway through a file. One that is cut off because it is long is carried on where it stopped.",
 ].join(" ");
@@ -425,6 +427,7 @@ export function buildSystemPrompt(ctx: SystemContext): string {
   if (ctx.files) parts.push({ text: FILES, priority: 0 });
   if (ctx.buildMode) parts.push({ text: `${BUILD} ${ctx.steps ? IN_STEPS : AT_ONCE}`, priority: 0 });
   if (ctx.files || ctx.buildMode) parts.push({ text: PAGES, priority: 0 });
+  parts.push({ text: todayLine(), priority: 0 });
   // Priority 0, and for the same reason as the workspace block: the model cannot
   // ask about turns it does not know were removed. Without this sentence it
   // reads the summary as the whole conversation and answers from it — which is
