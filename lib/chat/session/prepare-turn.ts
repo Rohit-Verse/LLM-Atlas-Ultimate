@@ -20,11 +20,12 @@ import { aboutModels, detectBuildIntent, isBuild, leavesOpen, takesSteps, wantsP
 import { BuildBudget, limitsFor, maxMsFor } from "@/lib/chat/build-budget";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecRuntime } from "@/lib/chat/exec/runtime";
+import { attachedTo, type Attached } from "@/lib/chat/files/chat-files";
 import { asksAboutMemory, extractMemory, recallMemories, type MemoryItem } from "@/lib/chat/memory";
 import { memoryNotes, type MemoryFile } from "@/lib/chat/memory-fs";
 import { restsOnFacts } from "@/lib/chat/needs-web";
 import type { resolveProjectContext } from "@/lib/chat/rag";
-import { toRouterMessages, type RouterMsg } from "@/lib/chat/request";
+import { toRouterMessages, type RequestOptions, type RouterMsg } from "@/lib/chat/request";
 import { toolProtocolFor, toolSupportFor } from "@/lib/chat/tool-support";
 import { toolDefsFor, type ToolAvailability } from "@/lib/chat/tools";
 import { ACTIONS_BUDGET } from "@/lib/chat/turn-actions";
@@ -116,7 +117,7 @@ export interface PrepareTurnPorts {
   listMemoryFiles: () => Promise<MemoryFile[]>;
   listEnabledSkills: () => Promise<Skill[]>;
   resolveProjectContext: typeof resolveProjectContext;
-  createExecRuntime: () => Promise<ExecRuntime>;
+  pythonFor: (conversationId: string) => Promise<ExecRuntime>;
 }
 
 export interface PreparedTurn {
@@ -131,6 +132,8 @@ export interface PreparedTurn {
   buildMode: boolean;
   /** The chat had files before this turn. */
   hasFiles: boolean;
+  /** What was attached to the messages that lead here. */
+  attached: Attached[];
   /** The chat's files, when the turn may change them. */
   stores: BuildStores | null;
   system: string;
@@ -146,20 +149,16 @@ export interface PreparedTurn {
   exec: ExecRuntime | undefined;
 }
 
-/** Build this turn's wire messages. Shared with the context meter. */
+/** Build this turn's wire messages. */
 export function buildRequest(
   msgs: ChatMessage[],
   modelId: string,
-  system: string,
-  searchSources: WebSource[] | undefined,
-  turnActions: boolean,
-  cite?: (source: WebSource) => number,
+  opts: Pick<RequestOptions, "system" | "searchSources" | "cite" | "python"> & { turnActions: boolean },
 ): RouterMsg[] {
+  const { turnActions, ...rest } = opts;
   return toRouterMessages(msgs, {
-    system,
+    ...rest,
     vision: !!getModelById(modelId)?.modalities.includes("vision"),
-    searchSources,
-    cite,
     actions: turnActions ? ACTIONS_BUDGET : false,
   });
 }
@@ -273,6 +272,8 @@ export async function prepareTurn(
     hasFoldedContext: foldedContext,
   });
 
+  // Only Python can do anything with these.
+  const closed = !!lastUser?.attachments?.some((a) => !a.failed && (a.kind === "file" || a.more));
   const atHand = [
     ...files.files.map((f) => f.path),
     ...(lastUser?.attachments?.map((a) => a.name) ?? []),
@@ -290,7 +291,7 @@ export async function prepareTurn(
     github: settings.github,
     hasFiles: !!stores,
     buildMode,
-    codeExecution: settings.codeExecution && !!conversationId && (!buildMode || wantsPython(query, atHand)),
+    codeExecution: settings.codeExecution && !!conversationId && (!buildMode || closed || wantsPython(query, atHand)),
     hasFoldedContext: foldedContext,
     // Three parallel model runs is the most expensive thing one call can do, so
     // it is offered only where a dollar ceiling and its meter are already shown.
@@ -300,9 +301,9 @@ export async function prepareTurn(
   };
 
   // The interpreter's download happens on first use, not here.
-  const exec = toolAvailability.codeExecution
-    ? await ports.createExecRuntime()
-    : undefined;
+  const exec = toolAvailability.codeExecution ? await ports.pythonFor(conversationId) : undefined;
+  // It is as good as certain to be used, and loads while the model thinks.
+  if (exec && (closed || wantsPython(query, atHand))) exec.warm?.();
   // Derived from the registry, never restated: a hand-kept list of which
   // switches imply tools had already drifted from what the registry offers.
   // Asking the person and the checklist ride along with a turn that is already
@@ -334,14 +335,13 @@ export async function prepareTurn(
   const system = [base, toolIndex, recalled.block, input.planFirst ? PLAN_FIRST_NOTE : "", input.voice ? VOICE_PROMPT : ""]
     .filter(Boolean)
     .join("\n\n");
-  const routerMessages = buildRequest(
-    history,
-    modelId,
+  const routerMessages = buildRequest(history, modelId, {
     system,
-    searched,
-    ports.flag("turnActions"),
-    (s) => cited.number(s),
-  );
+    searchSources: searched,
+    turnActions: ports.flag("turnActions"),
+    cite: (s) => cited.number(s),
+    python: !!exec,
+  });
   if (input.followUp) routerMessages.push({ role: "user", content: input.followUp });
 
   // The clock follows the model: a 550B model can need nine minutes for one
@@ -358,6 +358,7 @@ export async function prepareTurn(
     foldedContext,
     buildMode,
     hasFiles,
+    attached: attachedTo(input.path),
     stores,
     system,
     routerMessages,

@@ -789,30 +789,20 @@ const todoWrite = defineTool({
 const runPython = defineTool({
   name: "run_python",
   description:
-    "Run Python in a sandbox and get back stdout, errors, and any files it wrote. The files of " +
-    "this chat are in the working directory, so `open('data.csv')` reads a file the " +
-    "user attached or you created, and anything you write, including binary formats like " +
-    ".xlsx, .docx and .pdf, is saved back as a real file the user can download. Variables " +
-    "persist between calls in one conversation, so you can load data once and work with it " +
-    "over several turns. Use this for anything computed rather than recalled: analysing data, " +
-    "checking arithmetic, plots, and Excel, Word or PDF files. Never use it to write a page, a " +
-    "script or a text: those are written in your reply. There is no network access inside the " +
-    "sandbox.",
+    "Run Python and get back what it prints, its errors and the files it wrote. Every file of " +
+    "this chat, attached or made here, is in the working directory: `open('data.csv')`. What " +
+    "you write there is saved for the person to download, Excel, Word, PowerPoint and PDF " +
+    "included, and pictures are shown to them. Import what you need, such as pandas, " +
+    "matplotlib, openpyxl, docx, pptx, reportlab or pypdf: it is installed by itself. Variables " +
+    "stay from one call to the next. There is no network. Use it for anything computed rather " +
+    "than recalled and for files that are not text. Never use it to write a page, a script or a " +
+    "text: those are written in your reply.",
   schema: z.object({
-    code: z
-      .string()
-      .min(1)
-      .max(40_000)
-      .describe("The Python source to run. Print what you want to see; a trailing expression is also shown."),
-    install: z
-      .array(z.string().min(1).max(60))
-      .max(8)
-      .optional()
-      .describe(
-        "Extra packages to install first, e.g. ['python-docx', 'reportlab']. numpy, pandas, " +
-          "matplotlib, scipy, openpyxl and pillow are already available.",
-      ),
+    code: z.string().min(1).max(40_000),
+    install: z.array(z.string().min(1).max(60)).max(8).optional(),
   }),
+  // What is imported is installed, so there is nothing to ask for.
+  offered: z.object({ code: z.string().describe("The script. Print what you want to see.") }),
   async execute({ code, install }, ctx) {
     // An honest refusal rather than a fabricated result, matching the pattern
     // `MemoryWorkspace.exec` sets in lib/code/workspace.ts. A tool that silently
@@ -835,16 +825,14 @@ const runPython = defineTool({
 
     // Written back before the result is composed, so a script whose output is
     // purely a file still reports something the user can act on.
-    let saved: string[] = [];
-    if (run.files.length && ctx.onExecFile) {
-      saved = [];
+    const saved: string[] = [];
+    const lost: string[] = [];
+    if (ctx.onExecFile) {
       for (const f of run.files) {
-        try {
-          await ctx.onExecFile(f);
-          saved.push(f.path);
-        } catch {
-          /* reported by its absence from `saved`, below */
-        }
+        await ctx.onExecFile(f).then(
+          () => saved.push(f.path),
+          (e: Error) => lost.push(`${f.path} was not saved: ${e.message}`),
+        );
       }
     }
 
@@ -852,6 +840,7 @@ const runPython = defineTool({
     if (run.installed.length) parts.push(`Installed: ${run.installed.join(", ")}`);
     if (run.output.trim()) parts.push(run.output.trimEnd());
     if (saved.length) parts.push(`Saved: ${saved.join(", ")}`);
+    parts.push(...lost);
     if (run.files.length && !ctx.onExecFile) {
       parts.push(
         "Files were produced but there is nowhere to save them in this context; print what you need instead.",

@@ -69,6 +69,8 @@ describe("toRouterMessages", () => {
     });
     expect(Array.isArray(out[1].content)).toBe(true);
     expect(out[1].content[1].type).toBe("image_url");
+    // By name, or it cannot be opened with Python or put on a page.
+    expect(out[1].content[0].text).toBe("what is this?\n\n[Attached: a.png]");
   });
 
   /**
@@ -99,7 +101,7 @@ describe("toRouterMessages", () => {
     const out = toRouterMessages(msgs, { ...base, vision: true });
     // The oldest is past the budget: named, not sent.
     expect(out[1].content).toContain("shot-0.png");
-    expect(out[1].content).toContain("not re-sent");
+    expect(out[1].content).toContain("not shown again");
     // The newest always goes.
     expect(Array.isArray(out[out.length - 1].content)).toBe(true);
   });
@@ -107,7 +109,14 @@ describe("toRouterMessages", () => {
   it("does not send images at all to a model without vision", () => {
     const out = toRouterMessages([msg("user", "x", { attachments: [image("a.png")] })], base);
     expect(Array.isArray(out[1].content)).toBe(false);
-    expect(out[1].content).toContain("a.png");
+    expect(out[1].content).toContain("you cannot see pictures: a.png");
+  });
+
+  it("says that Python has the rest of a long file, when it is there", () => {
+    const long = { id: "f", name: "log.txt", kind: "text", mime: "text/plain", size: 1, text: "first", more: "9 more pages" } as Attachment;
+    const m = [msg("user", "sum it up", { attachments: [long] })];
+    expect(toRouterMessages(m, base)[1].content).not.toContain("Python");
+    expect(toRouterMessages(m, { ...base, python: true })[1].content).toContain("Python has the whole file");
   });
 });
 

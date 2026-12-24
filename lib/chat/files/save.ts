@@ -1,4 +1,6 @@
 /** Getting a file of a conversation onto the person's own disk. Browser only. */
+import { attachedFile } from "../attachment-files";
+import type { Attachment } from "../types";
 import { readBlob } from "./blob-repo";
 
 export function sizeText(bytes: number): string {
@@ -9,7 +11,7 @@ export function sizeText(bytes: number): string {
 
 export const fileName = (path: string): string => path.split("/").pop() || path;
 
-export function saveFile(data: string | Uint8Array, name: string, mime: string): void {
+export function saveFile(data: string | Uint8Array | Blob, name: string, mime: string): void {
   const url = URL.createObjectURL(new Blob([data as unknown as BlobPart], { type: mime }));
   const a = document.createElement("a");
   a.href = url;
@@ -17,6 +19,13 @@ export function saveFile(data: string | Uint8Array, name: string, mime: string):
   a.click();
   // Not at once: some browsers cancel a download whose address is already gone.
   setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
+
+/** A file the person attached. False when it is not on this device. */
+export async function saveAttached(a: Attachment): Promise<boolean> {
+  const file = await attachedFile(a);
+  if (file) saveFile(file, a.name, a.mime);
+  return !!file;
 }
 
 /** A file a tool made. False when it is no longer stored. */

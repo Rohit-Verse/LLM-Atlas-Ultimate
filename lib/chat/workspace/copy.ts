@@ -1,5 +1,5 @@
 import { artifactStore, listArtifactsForConversation, listVersions, pathOf, type ArtifactRecord, type ArtifactStorageRow, type ArtifactVersionRecord } from "../artifact-repo";
-import { listBlobs, readBlob, writeBlob } from "../files/blob-repo";
+import { allBlobs, writeBlob } from "../files/blob-repo";
 import { ARTIFACT_STORAGE, ARTIFACT_VERSIONS, ARTIFACTS, BY_ARTIFACT } from "../idb";
 import { uuid } from "../types";
 import { toWorkspacePath } from "./fs";
@@ -58,8 +58,5 @@ export async function copyFiles(from: string, to: string, messages?: ReadonlyMap
 
   for (const [path, content] of now) await repo.writeFile(to, path, content);
   if (tasks.length) await repo.replaceTasks(to, tasks.map((t) => ({ ...t, id: uuid(), conversationId: to })));
-  for (const { path } of await listBlobs(from)) {
-    const file = await readBlob(from, path);
-    if (file) await writeBlob(to, path, file.bytes);
-  }
+  for (const { path, bytes } of await allBlobs(from)) await writeBlob(to, path, bytes);
 }

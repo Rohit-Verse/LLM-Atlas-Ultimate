@@ -9,7 +9,7 @@ const texts: ChatFile[] = [
   { path: "app.js", text: "start()" },
 ];
 const show = (over: Partial<React.ComponentProps<typeof ChatFilesPane>> = {}) => {
-  const p = { conversationId: "c1", texts, produced: [], onPreview: vi.fn(), open: null, onOpen: vi.fn(), ...over };
+  const p = { conversationId: "c1", texts, produced: [], attached: [], onPreview: vi.fn(), open: null, onOpen: vi.fn(), ...over };
   return { p, ...render(<ChatFilesPane {...p} />) };
 };
 
@@ -36,6 +36,14 @@ describe("the files of a chat", () => {
     expect(screen.getByRole("button", { name: "Save as Excel" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "All files" }));
     expect(p.onOpen).toHaveBeenCalledWith(null);
+  });
+
+  it("show what was attached, and what Atlas reads of it", () => {
+    show({ texts: [], attached: [{ id: "a", name: "survey.pdf", kind: "pdf", mime: "application/pdf", size: 2_048, text: "[Page 1]\nHello", more: "36 more pages" }] });
+    expect(screen.getByText("You attached")).toBeTruthy();
+    fireEvent.click(screen.getByTitle("survey.pdf"));
+    expect(screen.getByRole("dialog").textContent).toContain("The rest, 36 more pages, it opens when you ask about it.");
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Download" })).toBeTruthy();
   });
 
   it("say so when a file is no longer in this browser", async () => {

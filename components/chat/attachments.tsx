@@ -3,20 +3,30 @@
 /** Files in a conversation: what a person sends with a message, and the pictures Atlas makes. */
 
 import * as React from "react";
-import { Download, FileText, Image as ImageIcon, Table2, X } from "lucide-react";
+import { Download, FileArchive, FileText, Image as ImageIcon, Presentation, Table2, X, type LucideIcon } from "lucide-react";
 import { Chip } from "@/components/conversation/composer-box";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
-import type { Attachment } from "@/lib/chat/types";
+import { toast } from "@/components/ui/toast";
+import { saveAttached } from "@/lib/chat/files/save";
+import type { Attachment, AttachmentKind } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 
-const TABLES = new Set(["csv", "xlsx"]);
+const ICONS: Partial<Record<AttachmentKind, LucideIcon>> = { image: ImageIcon, csv: Table2, xlsx: Table2, pptx: Presentation, file: FileArchive };
+export const attachmentIcon = (att: Attachment): LucideIcon => ICONS[att.kind] ?? FileText;
+
+/** Give a file back to whoever attached it. */
+export const takeBack = (att: Attachment): void =>
+  void saveAttached(att).then((ok) => {
+    if (!ok) toast(`${att.name} is not on this device. It was attached on another one, or before files were kept.`, { tone: "error" });
+  });
 
 /** A file that goes with a message. It opens to show what Atlas can read of it. */
 export function AttachmentChip({ att, onRemove }: { att: Attachment; onRemove?: () => void }) {
   const [open, setOpen] = React.useState(false);
   const picture = att.kind === "image" && att.dataUrl;
-  const Icon = att.kind === "image" ? ImageIcon : TABLES.has(att.kind) ? Table2 : FileText;
+  const Icon = attachmentIcon(att);
   return (
     <>
       {picture ? (
@@ -48,27 +58,46 @@ export function AttachmentChip({ att, onRemove }: { att: Attachment; onRemove?: 
           title={att.name}
           onRemove={onRemove}
           removeLabel={`Remove ${att.name}`}
-          onClick={att.text ? () => setOpen(true) : undefined}
+          onClick={() => setOpen(true)}
         >
           {att.failed ? `${att.name} could not be read` : att.name}
         </Chip>
       )}
-      <Viewer att={att} open={open} onOpenChange={setOpen} />
+      <AttachmentViewer att={att} open={open} onOpenChange={setOpen} />
     </>
   );
 }
 
-function Viewer({ att, open, onOpenChange }: { att: Attachment; open: boolean; onOpenChange: (open: boolean) => void }) {
+/** What Atlas has of a file, in words. */
+function said(att: Attachment): string {
+  if (att.failed) return "This file did not reach Atlas.";
+  if (att.dataUrl) return "";
+  if (att.kind === "file") return "This is not text, so Atlas opens it with Python when you ask about it.";
+  return att.more ? `Atlas reads this part right away. The rest, ${att.more}, it opens when you ask about it.` : "";
+}
+
+export function AttachmentViewer({ att, open, onOpenChange }: { att: Attachment; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const note = said(att);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88dvh] max-w-3xl grid-rows-[auto_minmax(0,1fr)]">
-        <DialogTitle className="truncate pr-8 text-base">{att.name}</DialogTitle>
-        <DialogDescription className="sr-only">{att.dataUrl ? "The picture" : "What Atlas can read of this file"}</DialogDescription>
+      <DialogContent className="max-h-[88dvh] max-w-3xl grid-rows-[auto_minmax(0,1fr)_auto]">
+        <div className="min-w-0 space-y-1 pr-8">
+          <DialogTitle className="truncate text-base">{att.name}</DialogTitle>
+          <DialogDescription className={cn("text-sm", !note && "sr-only")}>{note || (att.dataUrl ? "The picture" : "What Atlas reads of this file")}</DialogDescription>
+        </div>
         {att.dataUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={att.dataUrl} alt={att.name} className="mx-auto max-h-full max-w-full rounded-lg object-contain" />
         ) : (
-          <pre className="overflow-auto whitespace-pre-wrap break-words rounded-lg bg-code p-3 font-mono text-xs leading-relaxed">{att.text}</pre>
+          <div className="min-h-0 overflow-auto rounded-lg bg-code empty:hidden">{att.text && <pre className="whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed">{att.text}</pre>}</div>
+        )}
+        {!att.failed && (
+          <div className="flex justify-end">
+            <Button variant="outline" size="sm" onClick={() => takeBack(att)}>
+              <Download />
+              Download
+            </Button>
+          </div>
         )}
       </DialogContent>
     </Dialog>
@@ -102,7 +131,7 @@ export function GeneratedImages({ images }: { images: Attachment[] }) {
           </IconButton>
         </figure>
       ))}
-      {open && <Viewer att={open} open onOpenChange={(o) => !o && setOpen(null)} />}
+      {open && <AttachmentViewer att={open} open onOpenChange={(o) => !o && setOpen(null)} />}
     </div>
   );
 }

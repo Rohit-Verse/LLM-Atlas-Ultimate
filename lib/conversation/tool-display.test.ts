@@ -21,7 +21,7 @@ describe("describeToolCall", () => {
     expect(describeToolCall({ name: "write_file", arguments: '{"path":"a.js"}', status: "error" }).label).toBe("Could not write");
     expect(describeToolCall({ name: "delete_file", arguments: '{"path":"a.js"}', status: "error" }).label).toBe("Could not delete");
     // These did run, whatever came of it.
-    expect(describeToolCall({ name: "run_python", status: "error" }).label).toBe("Ran Python, with an error");
+    expect(describeToolCall({ name: "run_python", status: "error" }).label).toBe("Ran Python with an error");
     expect(describeToolCall({ name: "bash", arguments: '{"command":"npm test"}', status: "error" }).label).toBe("Ran, with errors:");
     expect(
       summarizeCalls([
@@ -120,6 +120,17 @@ describe("a search that found less than the web", () => {
 describe("parseSearchResult", () => {
   it("ignores blocks without a URL", () => {
     expect(parseSearchResult("No results found. Try a different phrasing.")).toEqual([]);
+  });
+});
+
+describe("a script that broke off", () => {
+  const python = (status: string) => ({ name: "run_python", arguments: '{"code":"open(1)"}', status });
+  it("is not said to have run", () => {
+    expect(summarizeCalls([python("error")])).toBe("Ran Python with an error");
+    expect(summarizeCalls([python("error"), python("error")])).toBe("Ran Python with errors");
+  });
+  it("is forgotten once one has worked", () => {
+    expect(summarizeCalls([python("error"), python("done")])).toBe("Ran Python");
   });
 });
 

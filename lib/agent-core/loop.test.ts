@@ -565,7 +565,7 @@ describe("recovering from a failed request", () => {
     const f = failing(1, new TypeError("network error"));
     const recover = vi.fn(async () => "retry" as const);
     const r = await runAgentLoop(START, deps({ stream: f.stream, recover }));
-    expect(recover).toHaveBeenCalledWith(expect.objectContaining({ network: true }), 1);
+    expect(recover).toHaveBeenCalledWith(expect.objectContaining({ network: true }), 1, expect.any(Boolean));
     expect(r.content).toBe("done");
   });
 

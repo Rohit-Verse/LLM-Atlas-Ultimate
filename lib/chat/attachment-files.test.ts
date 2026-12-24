@@ -3,6 +3,7 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { resetAgentDb } from "@/lib/agent-db";
 import {
+  attachedFile,
   blobToDataUrl,
   dataUrlToBlob,
   idbAttachmentStore,
@@ -124,6 +125,82 @@ describe("withAttachmentFiles", () => {
     await r.addMessage("c1", msg("m1", [image("a")]));
     await r.deleteConversation("c1");
     expect(store.size()).toBe(0);
+  });
+});
+
+describe("files that are not pictures", () => {
+  const table = (over: Partial<Attachment> = {}): Attachment => ({ id: "t", name: "sales.csv", kind: "csv", mime: "text/csv", size: 9, text: "a,b", more: "9 more lines", file: new Blob(["a,b\n1,2\n"]), ...over });
+
+  it("are stored whole, with only their text in the row", async () => {
+    const store = memoryAttachmentStore();
+    const { repo, rows } = rowRepo();
+    const r = withAttachmentFiles(repo, store);
+    await r.addMessage("c1", msg("m1", [table()]));
+    expect(rows.get("m1")!.attachments).toEqual([{ id: "t", name: "sales.csv", kind: "csv", mime: "text/csv", size: 9, text: "a,b", more: "9 more lines", fileRef: "c1/m1/t" }]);
+    const [m] = await r.listMessages("c1");
+    expect(m.attachments![0].dataUrl).toBeUndefined();
+    expect(await (await attachedFile(m.attachments![0], store))!.text()).toBe("a,b\n1,2\n");
+  });
+
+  it("leave their text behind when they cannot be stored", async () => {
+    const { repo, rows } = rowRepo();
+    const broken = { ...memoryAttachmentStore(), put: async () => Promise.reject(new Error("quota")) };
+    await withAttachmentFiles(repo, broken).addMessage("c1", msg("m1", [table()]));
+    expect(rows.get("m1")!.attachments![0]).toMatchObject({ text: "a,b" });
+    expect(rows.get("m1")!.attachments![0].file).toBeUndefined();
+  });
+
+  it("belong to a copied chat too, whatever becomes of the first", async () => {
+    const store = memoryAttachmentStore();
+    const { repo, rows } = rowRepo();
+    const r = withAttachmentFiles(repo, store);
+    await r.addMessage("c1", msg("m1", [table()]));
+    await r.addMessage("c2", msg("n1", rows.get("m1")!.attachments));
+    expect(rows.get("n1")!.attachments![0].fileRef).toBe("c2/n1/t");
+    await store.deleteConversation("c1");
+    expect(await (await attachedFile(rows.get("n1")!.attachments![0], store))!.text()).toBe("a,b\n1,2\n");
+  });
+
+  it("are shared by the versions of one message", async () => {
+    const store = memoryAttachmentStore();
+    const { repo, rows } = rowRepo();
+    const r = withAttachmentFiles(repo, store);
+    await r.addMessage("c1", msg("m1", [table()]));
+    await r.addMessage("c1", msg("m2", rows.get("m1")!.attachments));
+    expect(rows.get("m2")!.attachments![0].fileRef).toBe("c1/m1/t");
+    expect(store.size()).toBe(1);
+  });
+
+  it("are what their text says when they are from before files were kept", async () => {
+    const old = table({ kind: "text", file: undefined, more: undefined });
+    expect(await (await attachedFile(old, memoryAttachmentStore()))!.text()).toBe("a,b");
+    expect(await attachedFile({ ...old, kind: "pdf" }, memoryAttachmentStore())).toBeUndefined();
+  });
+});
+
+describe("a large picture", () => {
+  const photo = () => ({ ...image("p"), file: new Blob(["the whole photo"]) });
+
+  it("is shown small and kept whole", async () => {
+    const store = memoryAttachmentStore();
+    const { repo, rows } = rowRepo();
+    const r = withAttachmentFiles(repo, store);
+    await r.addMessage("c1", msg("m1", [photo()]));
+    expect(rows.get("m1")!.attachments![0].dataUrl).toBeUndefined();
+    const [m] = await r.listMessages("c1");
+    expect(m.attachments![0].dataUrl).toBe(BIG);
+    expect(await (await attachedFile(m.attachments![0], store))!.text()).toBe("the whole photo");
+    // Written back as it is read, neither takes the place of the other.
+    await r.updateMessage("c1", "m1", { attachments: m.attachments });
+    expect(await (await store.get("c1/m1/p"))!.text()).toBe("the whole photo");
+  });
+
+  it("stays in the row for whoever is signed in, so that another device can show it", async () => {
+    const store = memoryAttachmentStore();
+    const { repo, rows } = rowRepo();
+    await withAttachmentFiles({ ...repo, remote: true }, store).addMessage("c1", msg("m1", [photo()]));
+    expect(rows.get("m1")!.attachments![0]).toMatchObject({ dataUrl: BIG, fileRef: "c1/m1/p" });
+    expect(store.size()).toBe(1);
   });
 });
 

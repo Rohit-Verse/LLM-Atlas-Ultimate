@@ -22,7 +22,7 @@ import type { ToolDef } from "@/lib/router";
 import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
 import { roomFor, summarise } from "@/lib/agent-core/compact";
 import { withGate } from "@/lib/agent-core/gate";
-import { createRecovery, failureReason, type RecoveryState } from "@/lib/agent-core/recovery";
+import { createRecovery, failureReason, heldUpBy, type RecoveryState } from "@/lib/agent-core/recovery";
 import { followSwaps } from "@/lib/agent-core/swap";
 import type { AgentToolResult } from "@/lib/agent-core/types";
 import { trimToolTranscript, trimPolicyFor } from "@/lib/chat/transcript-trim";
@@ -345,7 +345,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
       signal,
       fallbacks: () => ports.fallbackModels?.(modelId) ?? [],
       onWait: ({ modelId: id, delayMs, failure }) => {
-        if (!quiet) onEvent({ type: "waiting", text: `${nameOf(id)}: ${failureReason(failure)}`, until: Date.now() + delayMs });
+        if (!quiet) onEvent({ type: "waiting", text: heldUpBy(failure, nameOf(id)), until: Date.now() + delayMs });
       },
       onSwitch: ({ from, to, failure }) => {
         if (!quiet) onEvent({ type: "model", from, to, text: `${nameOf(from)} could not carry on: ${failureReason(failure)}. ${nameOf(to)} took over.` });

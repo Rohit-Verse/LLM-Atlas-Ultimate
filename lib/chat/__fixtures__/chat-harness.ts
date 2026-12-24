@@ -102,7 +102,7 @@ export function openChat(id = "c1") {
         listMemoryFiles: async () => [],
         listEnabledSkills: async () => [],
         resolveProjectContext: async () => ({ context: "", retrieved: false }),
-        createExecRuntime: async () => ({}) as never,
+        pythonFor: async () => ({}) as never,
       },
     );
 

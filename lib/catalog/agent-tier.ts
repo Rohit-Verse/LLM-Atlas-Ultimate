@@ -55,9 +55,13 @@ function suitsAgent(m: CatalogModel): boolean {
  *
  * `env` decides "free": the same `modelAvailability` the pickers and the router
  * use, so this can never name a model that would answer 402.
+ *
+ * `can` says what the work asks for besides, such as seeing pictures. It is
+ * asked before the list is cut to its length: of the first six models only two
+ * may be able to do it, and the seventh is the one that answers.
  */
-export function agentGradeFreeModels(env: RouteEnv, limit = TIER_SIZE): CatalogModel[] {
-  const isFree = (m: CatalogModel) => modelAvailability(m, env).kind === "free";
+export function agentGradeFreeModels(env: RouteEnv, limit = TIER_SIZE, can: (m: CatalogModel) => boolean = () => true): CatalogModel[] {
+  const isFree = (m: CatalogModel) => modelAvailability(m, env).kind === "free" && can(m);
   const out: CatalogModel[] = [];
   const taken = new Set<string>();
 

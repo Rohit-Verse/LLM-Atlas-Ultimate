@@ -2,9 +2,13 @@ import { describe, it, expect } from "vitest";
 import {
   admitFiles,
   attachmentsToPromptText,
+  beginning,
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
+  MAX_CHARS,
+  parseAttachment,
   rejectionAttachment,
+  withOwnName,
 } from "./attachments";
 import type { Attachment } from "./types";
 
@@ -93,5 +97,72 @@ describe("attachmentsToPromptText", () => {
 
   it("returns nothing for an empty list", () => {
     expect(attachmentsToPromptText([])).toBe("");
+  });
+
+  it("says what is missing, and where it is when Python is there", () => {
+    const long = att({ name: "log.txt", text: "first", more: "90 more lines" });
+    expect(attachmentsToPromptText([long])).toContain("first\n\n[90 more lines not shown here.]");
+    expect(attachmentsToPromptText([long], true)).toContain("[90 more lines not shown here. Python has the whole file.]");
+  });
+
+  it("mentions a file that is not text", () => {
+    const zip = att({ name: "photos.zip", kind: "file" });
+    expect(attachmentsToPromptText([zip])).toContain("It cannot be read here.");
+    expect(attachmentsToPromptText([zip], true)).toContain("Python can open it.");
+  });
+});
+
+describe("parseAttachment", () => {
+  const read = (name: string, content: BlobPart, type = "") => parseAttachment(new File([content], name, { type }));
+
+  it("keeps the file as it is beside what it says", async () => {
+    const csv = 'city;"sold, all"\nOslo;9\n';
+    const a = await read("sales.csv", csv, "text/csv");
+    expect(a).toMatchObject({ name: "sales.csv", kind: "csv", mime: "text/csv", text: csv });
+    expect(await a.file!.text()).toBe(csv);
+  });
+
+  it("shows the beginning of a long table, up to the end of a line", async () => {
+    const rows = Array.from({ length: 5_000 }, (_, i) => `${i},some words here`);
+    const a = await read("big.csv", `${rows.join("\n")}\n`);
+    const shown = a.text!.split("\n");
+    expect(a.text!.length).toBeLessThanOrEqual(MAX_CHARS);
+    expect(shown.at(-1)).toBe(rows[shown.length - 1]);
+    expect(a.more).toBe(`${(5_000 - shown.length).toLocaleString("en-US")} more lines`);
+    expect(a.file!.size).toBeGreaterThan(MAX_CHARS);
+  });
+
+  it("does not read out what is not text", async () => {
+    const a = await read("photos.zip", new Uint8Array([0x50, 0x4b, 3, 4, 0, 0, 0, 0]));
+    expect(a.kind).toBe("file");
+    expect(a.text).toBeUndefined();
+    expect(a.file!.size).toBe(8);
+  });
+
+  it("takes a drawing in SVG as text, which every model can read", async () => {
+    expect(await read("logo.svg", "<svg/>", "image/svg+xml")).toMatchObject({ kind: "code", text: "<svg/>" });
+  });
+
+  it("says why a file could not be read", async () => {
+    const a = await read("notes.docx", "no zip");
+    expect(a.failed).toBe(true);
+    expect(a.text).toContain("notes.docx could not be read");
+  });
+});
+
+describe("beginning", () => {
+  it("cuts a text without lines where it has to", () => {
+    expect(beginning("x".repeat(MAX_CHARS + 1))).toMatchObject({ more: "1 more character" });
+    expect(beginning("short")).toEqual({ text: "short" });
+  });
+});
+
+describe("withOwnName", () => {
+  it("tells pasted pictures apart", () => {
+    const named = (name: string) => ({ id: name, name, kind: "image", mime: "image/png", size: 1 }) as Attachment;
+    const held = [named("image.png"), named("image-2.png")];
+    expect(withOwnName(named("image.png"), held).name).toBe("image-3.png");
+    expect(withOwnName(named("Makefile"), [named("Makefile")]).name).toBe("Makefile-2");
+    expect(withOwnName(named("other.png"), held).name).toBe("other.png");
   });
 });

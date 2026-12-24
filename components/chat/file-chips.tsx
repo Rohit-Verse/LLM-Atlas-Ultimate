@@ -27,7 +27,7 @@ export function fileIcon(path: string): LucideIcon {
 
 /**
  * Saving a file a tool made. Its bytes are read when it is asked for, not
- * held: a conversation can hold sixteen megabytes of them.
+ * held: a conversation can hold a hundred megabytes of them.
  */
 export function useSaveProduced(conversationId: string, path: string) {
   const [state, setState] = React.useState<"idle" | "busy" | "gone">("idle");

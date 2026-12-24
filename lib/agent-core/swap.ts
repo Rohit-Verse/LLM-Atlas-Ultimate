@@ -28,10 +28,12 @@ export function followSwaps(model: RecoveryState, on: SwapListener = {}): (ev: A
   return (ev) => {
     const from = model.modelId;
     if (ev.type === "asking") {
-      because = ev.because;
       const to = modelName(ev.model);
+      if (ev.because !== "again") because = ev.because;
       on.onWaiting?.(
-        isAutoFreeModel(from)
+        ev.because === "again"
+          ? `No free model has answered yet, so ${to} was asked again`
+          : isAutoFreeModel(from)
           ? `Still waiting, so ${to} was asked too`
           : because === "slow"
             ? `${modelName(from)} is slow, so ${to} was asked too`

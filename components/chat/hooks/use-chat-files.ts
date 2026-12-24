@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useShallow } from "zustand/react/shallow";
 import { announce } from "@/lib/atlas-events";
 import { listArtifactsForConversation, listVersions, pathOf } from "@/lib/chat/artifact-repo";
 import type { Artifact } from "@/lib/chat/artifact-sandbox";
@@ -12,6 +13,7 @@ import { titleIn } from "@/lib/chat/artifact-extract";
 import { toRelativePath } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import { adoptFiles, filesFromMessages, keepFile, restoreVersion } from "@/lib/chat/workspace/sync";
+import type { Attachment } from "@/lib/chat/types";
 import { useChatStore } from "@/lib/store/chat-store";
 
 export interface FileVersion extends Artifact {
@@ -268,4 +270,18 @@ export function useGrowing(conversationId: string | null, files: MadeFile[], rea
     for (const [path, { file }] of hold) if (!files.some((f) => f.path === path)) out.push({ path, versions: [file] });
     return out;
   }, [conversationId, message, files, reads]);
+}
+
+/** What the person attached on the way to here, newest first. Of two files with one name, the later. */
+export function useAttached(): Attachment[] {
+  return useChatStore(
+    useShallow((s) => {
+      const newest = new Map<string, Attachment>();
+      for (const a of s.messages.flatMap((m) => (m.role === "user" ? (m.attachments ?? []) : []))) {
+        newest.delete(a.name);
+        if (!a.failed) newest.set(a.name, a);
+      }
+      return [...newest.values()].reverse();
+    }),
+  );
 }

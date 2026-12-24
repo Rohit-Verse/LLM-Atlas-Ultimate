@@ -1,18 +1,15 @@
 /**
- * Attachment bytes kept as files, not as base64 inside message rows.
+ * Attached files kept as files, not inside the messages.
  *
- * An image used to be stored as a data URL in the message row itself. Every
- * read of the conversation list's search, every past-chat index pass, every
- * fold and every edit of that row then carried megabytes of base64 it did not
- * need — and a dozen screenshots made a conversation slow to open.
+ * A message row is read by the search, the past-chat index, every fold and
+ * every edit. With the bytes in it each of them would carry megabytes it does
+ * not need. The row keeps a `fileRef`; the file is in `atlas-agent`.
  *
- * Now the row keeps `fileRef`, and the bytes live in `atlas-agent`. The
- * swap happens at the storage boundary, in a wrapper around the chat
- * repository, so everything above it — the transcript, the request builder,
- * export, fork — still sees an ordinary `dataUrl` and needs no change.
+ * It happens in a wrapper around the chat's storage, so everything above it
+ * sees a picture as an ordinary `dataUrl`. Any other file is only read when
+ * somebody asks for it (`attachedFile`).
  *
- * Failure keeps data rather than losing it: if a file cannot be written, the
- * image stays inline in the row, exactly as before.
+ * A picture that cannot be written stays in its row rather than being lost.
  */
 import { ATTACHMENTS, BY_CONVERSATION, complete, openAgentDb, request } from "@/lib/agent-db";
 import type { ChatRepo } from "./repo";
@@ -24,7 +21,7 @@ export interface AttachmentFileStore {
   deleteConversation(conversationId: string): Promise<void>;
 }
 
-/** Inline images smaller than this stay in the row: a file costs more than it saves. */
+/** Pictures smaller than this stay in the row: a file costs more than it saves. */
 export const OFFLOAD_MIN_CHARS = 2_048;
 
 interface FileRecord {
@@ -103,44 +100,64 @@ export async function blobToDataUrl(blob: Blob, mime?: string): Promise<string> 
   return `data:${mime || blob.type || "application/octet-stream"};base64,${btoa(bin)}`;
 }
 
-// ── the repository wrapper ──────────────────────────────────────────────────
+/** What was attached, whole. Nothing on another device, or for a file from before they were kept that was not plain text. */
+export async function attachedFile(a: Attachment, store: AttachmentFileStore = idbAttachmentStore()): Promise<Blob | undefined> {
+  if (a.file) return a.file;
+  const stored = a.fileRef && (await store.get(a.fileRef).catch(() => undefined));
+  if (stored) return stored;
+  if (a.dataUrl) return dataUrlToBlob(a.dataUrl) ?? undefined;
+  return !a.failed && !a.more && a.text && (a.kind === "text" || a.kind === "code") ? new Blob([a.text], { type: a.mime }) : undefined;
+}
 
-const offloadable = (a: Attachment) =>
-  a.kind === "image" && !!a.dataUrl?.startsWith("data:") && a.dataUrl.length >= OFFLOAD_MIN_CHARS;
+// ── The wrapper around the storage ──────────────────────────────────────────
 
-/** Attachments with their bytes moved to files. Leaves a failed write inline. */
-async function offload(
-  store: AttachmentFileStore,
-  conversationId: string,
-  messageId: string,
-  attachments: Attachment[],
-): Promise<Attachment[]> {
+/** The smaller copy of a large picture, which is the one that is shown and sent. */
+const SMALLER = "/small";
+
+const inTheWay = (a: Attachment) => !!a.dataUrl?.startsWith("data:") && a.dataUrl.length >= OFFLOAD_MIN_CHARS;
+
+/**
+ * The attachments as their row keeps them, with the files put away.
+ *
+ * `picturesInRow`: a signed-in person's pictures ride in their synced rows, so
+ * that another device can show them.
+ */
+async function offload(store: AttachmentFileStore, conversationId: string, messageId: string, attachments: Attachment[], picturesInRow: boolean): Promise<Attachment[]> {
   return Promise.all(
-    attachments.map(async (a) => {
-      if (!offloadable(a)) return a;
-      const blob = dataUrlToBlob(a.dataUrl!);
-      if (!blob) return a;
-      // By message as well as attachment: generated images are numbered from
-      // zero within each message, so an attachment id alone is not unique.
+    attachments.map(async ({ file, ...a }): Promise<Attachment> => {
+      // By message as well: generated pictures are numbered from zero in each.
       const ref = `${conversationId}/${messageId}/${a.id}`;
+      const put = (to: string, bytes: Blob) => store.put(to, conversationId, a.mime, bytes);
+      const lighter = ({ dataUrl, ...rest }: Attachment): Attachment => (picturesInRow || !dataUrl || dataUrl.length < OFFLOAD_MIN_CHARS ? { ...rest, ...(dataUrl ? { dataUrl } : {}) } : rest);
       try {
-        await store.put(ref, conversationId, a.mime, blob);
+        if (a.fileRef?.startsWith(`${conversationId}/`)) return lighter(a);
+        if (a.fileRef) {
+          // Copied from another chat, which may be deleted before this one is.
+          for (const part of ["", SMALLER]) {
+            const bytes = await store.get(a.fileRef + part);
+            if (bytes) await put(ref + part, bytes);
+          }
+          return lighter({ ...a, fileRef: ref });
+        }
+        const picture = !picturesInRow && a.kind === "image" && inTheWay(a) ? dataUrlToBlob(a.dataUrl!) : null;
+        if (!file && !picture) return a;
+        if (file) await put(ref, file);
+        if (picture) await put(file ? ref + SMALLER : ref, picture);
+        return lighter({ ...a, fileRef: ref });
       } catch {
-        return a; // keep it inline rather than lose it
+        return a;
       }
-      const { dataUrl: _inline, ...rest } = a;
-      return { ...rest, fileRef: ref };
     }),
   );
 }
 
-/** Attachments with their bytes read back. A missing file leaves the chip, without the picture. */
+/** The pictures read back. One that is gone leaves its name. */
 async function hydrate(store: AttachmentFileStore, attachments: Attachment[]): Promise<Attachment[]> {
   return Promise.all(
     attachments.map(async (a) => {
-      if (!a.fileRef || a.dataUrl) return a;
+      if (a.kind !== "image" || !a.fileRef || a.dataUrl) return a;
       try {
-        const blob = await store.get(a.fileRef);
+        const blob = (await store.get(a.fileRef + SMALLER)) ?? (await store.get(a.fileRef));
         return blob ? { ...a, dataUrl: await blobToDataUrl(blob, a.mime) } : a;
       } catch {
         return a;
@@ -150,25 +167,26 @@ async function hydrate(store: AttachmentFileStore, attachments: Attachment[]): P
 }
 
 export interface ListOptions {
-  /** Read attachment files back into `dataUrl`. Off for search, which needs only text. */
+  /** Read pictures back into `dataUrl`. Off for search, which needs only text. */
   withFiles?: boolean;
 }
 
 /**
- * The chat repository, with image bytes stored as files.
+ * The chat's storage, with attached files beside it.
  *
- * Conversations saved before this existed still have inline images. They are
- * moved to files in the background the first time they are read, one row at a
- * time, and read normally meanwhile.
+ * Rows from before still have their pictures inside. They are moved out in the
+ * background the first time they are read, one row at a time.
  */
 export function withAttachmentFiles(base: ChatRepo, store: AttachmentFileStore): ChatRepo {
   const migrating = new Set<string>();
+  const putAway = (conversationId: string, messageId: string, attachments: Attachment[]) => offload(store, conversationId, messageId, attachments, base.remote);
 
   const migrate = (conversationId: string, rows: ChatMessage[]) => {
+    if (base.remote) return;
     for (const m of rows) {
-      if (!m.attachments?.some(offloadable) || migrating.has(m.id)) continue;
+      if (!m.attachments?.some((a) => a.kind === "image" && inTheWay(a)) || migrating.has(m.id)) continue;
       migrating.add(m.id);
-      void offload(store, conversationId, m.id, m.attachments)
+      void putAway(conversationId, m.id, m.attachments)
         .then((attachments) =>
           attachments.some((a) => a.fileRef)
             ? base.updateMessage(conversationId, m.id, { attachments })
@@ -181,10 +199,8 @@ export function withAttachmentFiles(base: ChatRepo, store: AttachmentFileStore):
     }
   };
 
-  const prepare = async (conversationId: string, msg: ChatMessage): Promise<ChatMessage> =>
-    msg.attachments?.some(offloadable)
-      ? { ...msg, attachments: await offload(store, conversationId, msg.id, msg.attachments) }
-      : msg;
+  const light = async <T extends Pick<Partial<ChatMessage>, "attachments">>(conversationId: string, id: string, row: T): Promise<T> =>
+    row.attachments?.length ? { ...row, attachments: await putAway(conversationId, id, row.attachments) } : row;
 
   return {
     remote: base.remote,
@@ -195,7 +211,7 @@ export function withAttachmentFiles(base: ChatRepo, store: AttachmentFileStore):
     async deleteConversation(id) {
       await base.deleteConversation(id);
       // After the rows: a failure here leaves unreachable bytes, never a
-      // conversation whose images are gone.
+      // conversation whose files are gone.
       await store.deleteConversation(id).catch(() => {});
     },
 
@@ -205,33 +221,16 @@ export function withAttachmentFiles(base: ChatRepo, store: AttachmentFileStore):
       if (opts?.withFiles === false) return rows;
       return Promise.all(
         rows.map(async (m) =>
-          m.attachments?.some((a) => a.fileRef && !a.dataUrl)
+          m.attachments?.some((a) => a.kind === "image" && a.fileRef && !a.dataUrl)
             ? { ...m, attachments: await hydrate(store, m.attachments) }
             : m,
         ),
       );
     },
 
-    async addMessage(conversationId, msg) {
-      await base.addMessage(conversationId, await prepare(conversationId, msg));
-    },
-
-    async updateMessage(conversationId, id, patch) {
-      const attachments = patch.attachments?.some(offloadable)
-        ? await offload(store, conversationId, id, patch.attachments)
-        : patch.attachments;
-      await base.updateMessage(conversationId, id, attachments ? { ...patch, attachments } : patch);
-    },
-
-    async updateMessages(conversationId, patches) {
-      const prepared = await Promise.all(
-        patches.map(async ({ id, patch }) =>
-          patch.attachments?.some(offloadable)
-            ? { id, patch: { ...patch, attachments: await offload(store, conversationId, id, patch.attachments) } }
-            : { id, patch },
-        ),
-      );
-      await base.updateMessages(conversationId, prepared);
-    },
+    addMessage: async (conversationId, msg) => base.addMessage(conversationId, await light(conversationId, msg.id, msg)),
+    updateMessage: async (conversationId, id, patch) => base.updateMessage(conversationId, id, await light(conversationId, id, patch)),
+    updateMessages: async (conversationId, patches) =>
+      base.updateMessages(conversationId, await Promise.all(patches.map(async ({ id, patch }) => ({ id, patch: await light(conversationId, id, patch) })))),
   };
 }

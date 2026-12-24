@@ -334,21 +334,20 @@ export function chatRepo(): Promise<ChatRepo> {
 function baseChatRepo(): Promise<ChatRepo> {
   if (!cached) {
     cached = (async (): Promise<ChatRepo> => {
-      if (await remotePersistenceReady()) return makeSupabaseRepo();
+      const files = idbAttachmentStore();
+      if (await remotePersistenceReady()) return withAttachmentFiles(makeSupabaseRepo(), files);
       if (idbAvailable()) {
         try {
           const idb = makeIdbRepo();
           // Force the connection open now so a failure (blocked upgrade, denied
           // storage) surfaces here and falls back, rather than at first write.
           await idb.listConversations();
-          // Image bytes as files. Local drivers only: a signed-in user's images
-          // ride in their synced rows, so another device can still show them.
-          return withAttachmentFiles(idb, idbAttachmentStore());
+          return withAttachmentFiles(idb, files);
         } catch {
-          return localRepo;
+          return withAttachmentFiles(localRepo, files);
         }
       }
-      return localRepo;
+      return withAttachmentFiles(localRepo, files);
     })();
   }
   return cached;

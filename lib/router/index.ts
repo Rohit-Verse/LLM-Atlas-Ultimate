@@ -28,7 +28,7 @@ import {
   type ParsedChunk,
 } from "@/lib/agent-core/protocol/text-tools";
 import { dropExhausted, recordSpend as recordLaneSpend } from "@/lib/quota";
-import { byPace, noteAnswer, noteTrouble, troubleFrom, troubleWith } from "./pace";
+import { askAgain, busyFrom, byPace, noteAnswer, noteTrouble, troubleFrom, troubleWith, type AskedRoute, type Busy } from "./pace";
 
 /** A single part of a multimodal message (vision). */
 export type ChatContentPart =
@@ -128,7 +128,7 @@ export type RouterEvent =
    * The model being waited for has gone quiet or failed, so this one has been
    * asked as well. Before the first token, and only for `freeSwap` requests.
    */
-  | { type: "asking"; model: string; because: "slow" | "failed" }
+  | { type: "asking"; model: string; because: "slow" | "failed" | "again" }
   /**
    * Tools were delivered to this route through the prompt rather than the
    * provider's native `tools` field, and calls are being read back out of the
@@ -213,7 +213,9 @@ export class RouterError extends Error {
     /** Every route hung. */
     | "all_routes_timed_out"
     /** Mixed failures across every route. */
-    | "all_routes_failed";
+    | "all_routes_failed"
+    /** Every free model that could do it was asked. They were busy, or stayed silent. */
+    | "nobody_answered";
   status: number;
   /** Populated when the failure happened after routing, one entry per try. */
   attempts?: RouteAttempt[];
@@ -356,6 +358,17 @@ function runtimeFor(
  * a `free` verdict yields *only* zero-cost routes, which is what makes the
  * "advance on every failure" policy in `streamChatEvents` safe.
  */
+/** The routes of several models, one model after the other. One that cannot be dialled right now is left out. */
+function routesOf(models: readonly CatalogModel[], userKeys?: UserKeys): ResolvedRoute[] {
+  return models.flatMap((m) => {
+    try {
+      return resolveCandidates(m.id, userKeys);
+    } catch {
+      return [];
+    }
+  });
+}
+
 export function resolveCandidates(
   modelId: string,
   userKeys?: UserKeys,
@@ -365,14 +378,7 @@ export function resolveCandidates(
   // model's routes — and each candidate still carries the model it belongs to,
   // which is how the caller learns who actually answered.
   if (modelId === AUTO_FREE_MODEL_ID) {
-    const expanded: ResolvedRoute[] = [];
-    for (const member of agentGradeFreeModels(routeEnv(userKeys))) {
-      try {
-        expanded.push(...resolveCandidates(member.id, userKeys));
-      } catch {
-        // A member that cannot be dialled right now is skipped, not fatal.
-      }
-    }
+    const expanded = routesOf(agentGradeFreeModels(routeEnv(userKeys)), userKeys);
     if (expanded.length === 0) {
       throw new RouterError(
         "no_provider_configured",
@@ -525,7 +531,7 @@ export async function resolveServableCandidates(
 }
 
 /** Free models asked besides the chosen one. Each costs a request from a daily allowance. */
-const MAX_STAND_INS = 3;
+const MAX_STAND_INS = 5;
 
 /** Characters of text in a request. Images are left out: they are not sized in characters. */
 function textLength(messages: readonly ChatMessage[]): number {
@@ -539,11 +545,15 @@ function textLength(messages: readonly ChatMessage[]): number {
   return n;
 }
 
+const holdsPictures = (messages: readonly ChatMessage[]): boolean =>
+  messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image_url"));
+
+/** Few models see, and a host often stops taking pictures for a while, so all of them are asked. */
+const MOST_THAT_SEE = 12;
+
 /** Whether a model can take this request: it fits the conversation, and sees when there are pictures. */
 function suitsRequest(params: Pick<StreamParams, "messages" | "maxTokens">): (m: CatalogModel) => boolean {
-  const sees = params.messages.some(
-    (m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image_url"),
-  );
+  const sees = holdsPictures(params.messages);
   const needs = textLength(params.messages) / 3.5 + Math.min(params.maxTokens ?? 1_000, 4_000);
   return (m) => m.contextWindow >= needs && (!sees || m.modalities.includes("vision"));
 }
@@ -560,19 +570,8 @@ function standIns(modelId: string, params: Pick<StreamParams, "messages" | "user
   const env = routeEnv(params.userKeys);
   if (!model || modelAvailability(model, env).kind !== "free") return [];
   const suits = suitsRequest(params);
-  const out: ResolvedRoute[] = [];
-  let models = 0;
-  for (const m of agentGradeFreeModels(env)) {
-    if (models >= MAX_STAND_INS) break;
-    if (m.id === model.id || m.id === params.except || !suits(m)) continue;
-    try {
-      out.push(...resolveCandidates(m.id, params.userKeys));
-      models++;
-    } catch {
-      // Cannot be dialled right now. The next one may.
-    }
-  }
-  return out;
+  const others = agentGradeFreeModels(env, holdsPictures(params.messages) ? MOST_THAT_SEE : MAX_STAND_INS, (m) => m.id !== model.id && m.id !== params.except && suits(m));
+  return routesOf(others, params.userKeys);
 }
 
 /**
@@ -585,16 +584,15 @@ export async function candidatesFor(
   params: Pick<StreamParams, "modelId" | "messages" | "userKeys" | "maxTokens" | "freeSwap" | "except">,
 ): Promise<ResolvedRoute[]> {
   const auto = params.modelId === AUTO_FREE_MODEL_ID;
-  let own = resolveCandidates(params.modelId, params.userKeys);
-  if (auto) {
-    const suits = suitsRequest(params);
-    const able = own.filter((c) => suits(c.model) && c.model.id !== params.except);
-    if (able.length) own = able;
-  }
+  const pictures = holdsPictures(params.messages);
+  const suits = suitsRequest(params);
+  const able = auto ? routesOf(agentGradeFreeModels(routeEnv(params.userKeys), pictures ? MOST_THAT_SEE : undefined, (m) => suits(m) && m.id !== params.except), params.userKeys) : [];
+  const own = able.length ? able : resolveCandidates(params.modelId, params.userKeys);
   const others = params.freeSwap && !auto ? standIns(params.modelId, params) : [];
   const servable = await dropExhaustedCandidates([...own, ...others], params.userKeys);
+  const asked = (r: ModelRoute): AskedRoute => (pictures ? { ...r, pictures } : r);
   // The alias has no chosen model, so a slow member simply goes to the back.
-  return byPace(servable.map((c) => ({ ...c, chosen: !auto && c.model.id === own[0].model.id })));
+  return byPace(servable.map((c) => ({ ...c, route: asked(c.route), chosen: !auto && c.model.id === own[0].model.id })));
 }
 
 export interface StreamParams {
@@ -830,6 +828,37 @@ export const FREE_PATIENCE_MS = 10_000;
 
 /** The same, for a route that kept somebody waiting in the last few minutes. */
 export const FREE_PATIENCE_AFTER_TROUBLE_MS = 3_000;
+
+/**
+ * When several free models were asked and none has said a word, this ends it:
+ * a minute and a half in all, and long enough for the last one asked. Somebody
+ * is sitting in front of it. A model that is alone gets its patient deadline.
+ */
+export const ALL_SILENT_MS = 90_000;
+const LAST_ASKED_MS = 45_000;
+
+/** Requests spent on asking busy models again. */
+const MOST_AGAIN = 6;
+
+/** Rings after `ms`, or as soon as the caller goes away. */
+function alarm(ms: number, signal?: AbortSignal): { rings: Promise<void>; stop: () => void } {
+  let ring = () => {};
+  const rings = new Promise<void>((resolve) => {
+    ring = resolve;
+  });
+  const timer = setTimeout(ring, Math.max(0, ms));
+  signal?.addEventListener("abort", ring, { once: true });
+  return {
+    rings,
+    stop: () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", ring);
+    },
+  };
+}
+
+/** Something about the request itself was refused, so it is not a matter of who is busy. */
+const aboutTheRequest = (status?: number) => status === 400 || status === 413 || status === 422;
 
 /**
  * A frame that carries something: words, thinking, a tool call or a picture.
@@ -1077,10 +1106,12 @@ export async function* streamChatEvents(
   type Outcome =
     | { kind: "committed"; value: Committed }
     | { kind: "requeue"; item: QueueItem }
-    | { kind: "failed" };
+    /** `busy`: it refused for the moment. */
+    | { kind: "failed"; busy?: Busy };
   /** One request in flight. */
   interface Asked {
     cand: ResolvedRoute;
+    item: QueueItem;
     outcome: Promise<Outcome>;
     /** Resolves when its patience runs out. The request itself goes on. */
     quiet: Promise<void>;
@@ -1107,6 +1138,8 @@ export async function* streamChatEvents(
     textTools: startInText,
   }));
   const asked = new Set<Asked>();
+  /** Several free models stand ready, so a busy one can be asked again and silence has an end. */
+  const several = freeHere && new Set(candidates.map((c) => c.model.id)).size > 1;
   /** An error a provider sent inside a stream that had said nothing else. */
   let refusal: RouterError | null = null;
 
@@ -1215,7 +1248,7 @@ export async function* streamChatEvents(
         const trouble = troubleFrom(res.status);
         if (trouble) noteTrouble(cand.route, trouble);
         record({ status: res.status, detail: scrubSecrets(text).slice(0, 200) });
-        return { kind: "failed" };
+        return { kind: "failed", busy: busyFrom(cand.route, res.status, text, res.headers.get("retry-after")) };
       }
 
       // Headers are not enough — read until it says something before committing,
@@ -1245,7 +1278,7 @@ export async function* streamChatEvents(
         const message = scrubSecrets(read.refused.message);
         refusal ??= new RouterError("upstream_error", message, 502, attempts);
         record({ status: res.status, detail: message.slice(0, 200) });
-        return { kind: "failed" };
+        return { kind: "failed", busy: busyFrom(cand.route, read.refused.status, message) };
       }
       rememberQuirks(cand.route, quirks);
       return {
@@ -1274,6 +1307,7 @@ export async function* streamChatEvents(
 
     return {
       cand,
+      item,
       outcome,
       quiet,
       fresh: true,
@@ -1304,27 +1338,47 @@ export async function* streamChatEvents(
    * is not cancelled: it goes on in the background, the next is asked as well,
    * and whoever speaks first wins. So a dead route costs seconds, and a model
    * that really needs a minute is still waited for when nobody else answers.
+   *
+   * Free models cap requests per minute, and a host refuses for a while now and
+   * then. So when several were asked in vain, the busy ones are asked again
+   * while the silent ones are waited for, up to an end.
    */
   const race = async function* (): AsyncGenerator<RouterEvent, Committed | null, unknown> {
     let because: "slow" | "failed" = "failed";
+    const again = askAgain<QueueItem>(MOST_AGAIN);
+    const began = Date.now();
+    let lastNew = began;
     for (;;) {
       if (params.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-      if (queue.length > 0 && ![...asked].some((a) => a.fresh)) {
-        const next = ask(queue.shift()!);
-        asked.add(next);
-        const known = attempts.length > 0 || asked.size > 1;
-        if (params.freeSwap && known && next.cand.model.id !== model.id) {
-          yield { type: "asking", model: next.cand.model.id, because };
+      const now = Date.now();
+      if (![...asked].some((a) => a.fresh)) {
+        const item = queue.shift() ?? again.due(now);
+        if (item) {
+          const second = again.wasRefused(item);
+          const known = attempts.length > 0 || asked.size > 0;
+          asked.add(ask(item));
+          if (!second) lastNew = now;
+          if (params.freeSwap && known && (second || item.cand.model.id !== model.id)) {
+            yield { type: "asking", model: item.cand.model.id, because: second ? "again" : because };
+          }
         }
       }
-      if (asked.size === 0) return null;
+      const soonest = again.at();
+      if (asked.size === 0 && soonest === undefined) return null;
+      const end = several ? Math.max(began + ALL_SILENT_MS, lastNew + LAST_ASKED_MS) : Infinity;
+      if (now >= end) return null;
 
-      const { a, out } = await Promise.race(
-        [...asked].flatMap((a) => {
+      const next = soonest !== undefined && ![...asked].some((a) => a.fresh) ? Math.min(end, soonest) : end;
+      const clock = next < Infinity ? alarm(next - now, params.signal) : null;
+      const first = await Promise.race([
+        ...[...asked].flatMap((a) => {
           const settled = a.outcome.then((out): { a: Asked; out: Outcome | null } => ({ a, out }));
           return a.fresh ? [settled, a.quiet.then(() => ({ a, out: null }))] : [settled];
         }),
-      );
+        ...(clock ? [clock.rings.then(() => null)] : []),
+      ]).finally(() => clock?.stop());
+      if (!first) continue;
+      const { a, out } = first;
       if (!out) {
         a.fresh = false;
         because = "slow";
@@ -1337,12 +1391,26 @@ export async function* streamChatEvents(
         if (Date.now() - a.askedAt <= FREE_PATIENCE_MS) noteAnswer(a.cand.route);
         return out.value;
       }
-      if (out.kind === "requeue") queue.unshift(out.item);
-      else because = "failed";
+      if (out.kind === "requeue") {
+        queue.unshift(out.item);
+        continue;
+      }
+      because = "failed";
+      if (several && out.busy) again.refused(a.item, out.busy);
     }
   };
 
-  const nobody = () => refusal ?? aggregateFailure(model, attempts, params.userKeys);
+  const nobody = (): RouterError => {
+    const verdict = refusal ?? aggregateFailure(model, attempts, params.userKeys);
+    // What only the person can put right, or what is wrong with the request, is said as it is.
+    if (!several || verdict.code === "provider_key_invalid" || verdict.code === "no_credit" || attempts.some((a) => aboutTheRequest(a.status))) return verdict;
+    return new RouterError(
+      "nobody_answered",
+      `None of the free models${holdsPictures(params.messages) ? " that can see pictures" : ""} is answering right now. Try again in a few minutes, or pick a model on your own key.`,
+      503,
+      attempts,
+    );
+  };
 
   let committed: Committed;
   try {

@@ -6,6 +6,9 @@ export type AttachmentKind =
   | "image"
   | "pdf"
   | "docx"
+  | "pptx"
+  /** Something that is not text, such as an archive or a sound. */
+  | "file"
   | "text"
   | "csv"
   | "xlsx"
@@ -17,15 +20,16 @@ export interface Attachment {
   kind: AttachmentKind;
   mime: string;
   size: number;
-  /** Images: a data URL passed to vision models. */
+  /** Pictures: as they are shown, and sent to a model that can see. */
   dataUrl?: string;
-  /**
-   * Where the bytes are stored when they are not inline (`atlas-agent`).
-   * Set by the storage layer; the app above it always sees `dataUrl`.
-   */
+  /** The file itself, for as long as the page that read it is open. */
+  file?: Blob;
+  /** Where the file is stored (`attachment-files.ts`). Set by the storage. */
   fileRef?: string;
-  /** Extracted text (non-image types) injected into the prompt. */
+  /** What it says, or the beginning of it. */
   text?: string;
+  /** What comes after `text`, such as "36 more pages". */
+  more?: string;
   /** Set when parsing failed; text holds the reason. */
   failed?: boolean;
   /**

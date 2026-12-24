@@ -1,139 +1,134 @@
 "use client";
 
-import { uuid, type Attachment, type AttachmentKind } from "./types";
+/**
+ * What a person attaches to a message.
+ *
+ * The model reads the beginning of it in the message. The file itself is kept
+ * whole beside it (`attachment-files.ts`), for Python and for taking it back.
+ */
+
 import { parseOffThread } from "./files/parse-client";
+import { textOf } from "./files/parse-core";
+import { uuid, type Attachment, type AttachmentKind } from "./types";
 
-/** Max extracted characters injected per attachment (keeps prompts sane). */
-const MAX_CHARS = 24_000;
+/** As much of one file as goes into the message. */
+export const MAX_CHARS = 24_000;
 
-const CODE_EXT = new Set([
-  "js", "jsx", "ts", "tsx", "py", "rb", "go", "rs", "java", "c", "h", "cpp",
-  "cs", "php", "swift", "kt", "sh", "sql", "json", "yaml", "yml", "toml",
-  "html", "css", "scss", "vue", "svelte", "dart", "lua", "r",
-]);
+const KINDS: Record<string, AttachmentKind> = {
+  pdf: "pdf",
+  docx: "docx",
+  pptx: "pptx",
+  csv: "csv",
+  tsv: "csv",
+  xlsx: "xlsx",
+  xlsm: "xlsx",
+  xls: "xlsx",
+  ods: "xlsx",
+};
+const CODE = new Set(
+  "js jsx mjs ts tsx py rb go rs java c h cpp cs php swift kt sh sql json yaml yml toml html css scss vue svelte svg xml dart lua r ipynb".split(" "),
+);
 
-function ext(name: string): string {
-  return name.split(".").pop()?.toLowerCase() ?? "";
-}
-
-function detectKind(file: File): AttachmentKind {
-  const e = ext(file.name);
+function kindOf(file: File): AttachmentKind {
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  if (KINDS[ext]) return KINDS[ext];
+  // A drawing in SVG is text to a model. As a picture no host takes it.
+  if (CODE.has(ext)) return "code";
   if (file.type.startsWith("image/")) return "image";
-  if (file.type === "application/pdf" || e === "pdf") return "pdf";
-  if (
-    e === "docx" ||
-    file.type ===
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-  )
-    return "docx";
-  if (e === "csv" || file.type === "text/csv") return "csv";
-  if (e === "xlsx" || e === "xls" || file.type.includes("spreadsheetml")) return "xlsx";
-  if (CODE_EXT.has(e)) return "code";
-  return "text";
+  return file.type === "application/pdf" ? "pdf" : "text";
 }
 
-function truncate(text: string): string {
-  if (text.length <= MAX_CHARS) return text;
-  return `${text.slice(0, MAX_CHARS)}\n\n…[truncated ${text.length - MAX_CHARS} chars]`;
+// ── Reading ─────────────────────────────────────────────────────────────────
+
+const count = (n: number, what: string) => `${n.toLocaleString("en-US")} more ${what}${n === 1 ? "" : "s"}`;
+
+/** The beginning of a long text, up to the end of a line, and how much more there is. */
+export function beginning(text: string): Pick<Attachment, "text" | "more"> {
+  if (text.length <= MAX_CHARS) return { text };
+  const line = text.lastIndexOf("\n", MAX_CHARS);
+  if (line < MAX_CHARS / 2) return { text: text.slice(0, MAX_CHARS), more: count(text.length - MAX_CHARS, "character") };
+  return { text: text.slice(0, line), more: count(text.slice(line + 1).trimEnd().split("\n").length, "line") };
 }
 
-function readDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
+async function readPdf(bytes: ArrayBuffer): Promise<Pick<Attachment, "text" | "more">> {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+  // It takes what it is given for itself, so it gets a copy.
+  const doc = await pdfjs.getDocument({ data: bytes.slice(0) }).promise;
+  let text = "";
+  let words = false;
+  for (let n = 1; n <= doc.numPages; n++) {
+    const { items } = await (await doc.getPage(n)).getTextContent();
+    const said = items
+      .map((it) => ("str" in it ? it.str + (it.hasEOL ? "\n" : "") : ""))
+      .join("")
+      .trim();
+    words ||= !!said;
+    const page = `[Page ${n}]\n${said}\n\n`;
+    if (text && text.length + page.length > MAX_CHARS) return { text: text.trimEnd(), more: count(doc.numPages - n + 1, "page") };
+    text += page;
+  }
+  return words ? beginning(text.trimEnd()) : { text: "This PDF has no text in it: its pages are pictures." };
+}
+
+const dataUrlOf = (file: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(r.result as string);
     r.onerror = () => reject(r.error);
     r.readAsDataURL(file);
   });
+
+/** What a model looks at. More is only slower to send, and some hosts turn it away. */
+const MOST_EDGE = 2_048;
+const MOST_PICTURE_BYTES = 1_000_000;
+const SEEN = /^image\/(png|jpeg|webp|gif)$/;
+
+/** A picture as a model can take it, or null when this browser cannot open it. */
+async function pictureOf(file: File): Promise<{ dataUrl: string; smaller: boolean } | null> {
+  const image = typeof createImageBitmap === "function" ? await createImageBitmap(file).catch(() => null) : null;
+  if (!image) return SEEN.test(file.type) ? { dataUrl: await dataUrlOf(file), smaller: false } : null;
+  const scale = Math.min(1, MOST_EDGE / Math.max(image.width, image.height));
+  if (SEEN.test(file.type) && scale === 1 && file.size <= MOST_PICTURE_BYTES) return { dataUrl: await dataUrlOf(file), smaller: false };
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
+  // A screenshot is small as it is and stays sharp; a photo is not.
+  const sharp = canvas.toDataURL("image/png");
+  return { dataUrl: sharp.length * 0.75 <= MOST_PICTURE_BYTES ? sharp : canvas.toDataURL("image/jpeg", 0.9), smaller: true };
 }
 
-async function parsePdf(file: File): Promise<string> {
-  const pdfjs = await import("pdfjs-dist");
-  // Bundle the worker as a static asset and point pdf.js at it.
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/build/pdf.worker.min.mjs",
-    import.meta.url,
-  ).toString();
-  const buf = await file.arrayBuffer();
-  const doc = await pdfjs.getDocument({ data: buf }).promise;
-  let out = "";
-  for (let i = 1; i <= doc.numPages; i++) {
-    const page = await doc.getPage(i);
-    const content = await page.getTextContent();
-    out += content.items.map((it: any) => it.str).join(" ") + "\n\n";
-    if (out.length > MAX_CHARS) break;
-  }
-  return out.trim();
-}
-
-// Word, CSV and Excel parse in a worker (`lib/chat/files/parse-client.ts`):
-// unzipping and walking a large workbook took seconds of the main thread.
-async function parseDocx(file: File): Promise<string> {
-  return parseOffThread("docx", await file.arrayBuffer());
-}
-
-async function parseCsv(file: File): Promise<string> {
-  return parseOffThread("csv", await file.arrayBuffer());
-}
-
-async function parseXlsx(file: File): Promise<string> {
-  return parseOffThread("xlsx", await file.arrayBuffer());
-}
-
-/**
- * Parse a dropped/picked file into an {@link Attachment}: images become data
- * URLs for vision models; everything else is parsed client-side to text that's
- * injected into the prompt. Failures never throw — they attach a note instead.
- */
+/** Never throws: what cannot be read is attached with the reason. */
 export async function parseAttachment(file: File): Promise<Attachment> {
-  const kind = detectKind(file);
-  const base = {
-    id: uuid(),
-    name: file.name,
-    kind,
-    mime: file.type || kind,
-    size: file.size,
-  };
-
+  const kind = kindOf(file);
+  const base = { id: uuid(), name: file.name, kind, mime: file.type || "application/octet-stream", size: file.size };
   try {
+    // From here on it no longer matters what becomes of it on the person's disk.
+    const bytes = await file.arrayBuffer();
+    const whole = new Blob([bytes], { type: base.mime });
+    const kept = { ...base, file: whole };
     if (kind === "image") {
-      return { ...base, dataUrl: await readDataUrl(file) };
+      const picture = await pictureOf(file);
+      if (!picture) return { ...kept, kind: "file" };
+      return { ...(picture.smaller ? kept : base), dataUrl: picture.dataUrl };
     }
-    let text: string;
-    switch (kind) {
-      case "pdf":
-        text = await parsePdf(file);
-        break;
-      case "docx":
-        text = await parseDocx(file);
-        break;
-      case "csv":
-        text = await parseCsv(file);
-        break;
-      case "xlsx":
-        text = await parseXlsx(file);
-        break;
-      default:
-        text = await file.text();
-    }
-    return { ...base, text: truncate(text || "(empty file)") };
+    if (kind === "pdf") return { ...kept, ...(await readPdf(bytes)) };
+    const text = kind === "docx" || kind === "xlsx" || kind === "pptx" ? await parseOffThread(kind, bytes) : textOf(bytes);
+    if (text === null) return { ...kept, kind: "file" };
+    return { ...kept, ...beginning(text || "(empty file)") };
   } catch (e) {
-    return {
-      ...base,
-      failed: true,
-      text: `Couldn't read ${file.name}: ${(e as Error).message}`,
-    };
+    return { ...base, failed: true, text: `${file.name} could not be read: ${(e as Error).message}` };
   }
 }
 
-/**
- * Attachment limits, matched to what the major assistants accept.
- *
- * There were none. `handleFiles` parsed whatever it was handed, so dropping a
- * folder of a hundred images read every one into a data URL on the main thread
- * and then tried to put them all in one request — a tab that stops responding
- * and then a provider error, when the honest answer was available before any of
- * it started.
- */
+// ── What is taken ───────────────────────────────────────────────────────────
+
+/** What the other assistants accept. */
 export const MAX_ATTACHMENTS = 20;
 export const MAX_ATTACHMENT_BYTES = 30 * 1024 * 1024;
 
@@ -144,11 +139,9 @@ export interface AdmissionResult<T> {
 }
 
 /**
- * Decide which of a dropped batch may be attached.
- *
- * Pure over `{ name, size }` rather than over `File`, so the rules are testable
- * without a DOM. Rejections are returned rather than dropped: a file that
- * silently failed to attach is one the user believes the model can see.
+ * Which files of a batch may be attached, decided before any of them is read.
+ * What is turned away is named: a file that silently failed to attach is one
+ * the person believes the model can see.
  */
 export function admitFiles<T extends { name: string; size: number }>(
   existingCount: number,
@@ -193,11 +186,27 @@ export function rejectionAttachment(name: string, reason: string): Attachment {
   };
 }
 
-/** Render attachments as a prompt-injectable text block (non-image content). */
-export function attachmentsToPromptText(atts: Attachment[]): string {
-  const textual = atts.filter((a) => a.kind !== "image" && a.text);
-  if (textual.length === 0) return "";
-  return textual
-    .map((a) => `<attachment name="${a.name}" type="${a.kind}">\n${a.text}\n</attachment>`)
+/** The same file under a name no other has. Pasted pictures are all called "image.png". */
+export function withOwnName(att: Attachment, others: readonly Attachment[]): Attachment {
+  const taken = new Set(others.map((o) => o.name));
+  const [, stem, ext] = /^(.*?)(\.[^.]*)?$/s.exec(att.name)!;
+  let name = att.name;
+  for (let n = 2; taken.has(name); n++) name = `${stem}-${n}${ext ?? ""}`;
+  return name === att.name ? att : { ...att, name };
+}
+
+// ── What the model gets ─────────────────────────────────────────────────────
+
+/** The files of a message as text. Pictures travel beside it. */
+export function attachmentsToPromptText(atts: readonly Attachment[], python = false): string {
+  return atts
+    .filter((a) => a.kind !== "image" && (a.text || a.kind === "file"))
+    .map((a) => {
+      const note =
+        a.kind === "file"
+          ? `[This is not text.${python ? " Python can open it." : " It cannot be read here."}]`
+          : a.more && `[${a.more} not shown here.${python ? ` Python has the whole file${a.kind === "pdf" ? ": read it with pypdf" : ""}.` : ""}]`;
+      return `<attachment name="${a.name}" type="${a.kind}">\n${[a.text, note].filter(Boolean).join("\n\n")}\n</attachment>`;
+    })
     .join("\n\n");
 }

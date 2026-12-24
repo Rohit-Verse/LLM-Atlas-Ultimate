@@ -3,196 +3,117 @@
 /**
  * `ExecRuntime` over the Python worker.
  *
- * The whole point is `terminate()`. Nothing else can stop synchronous WASM — see
- * the header of `worker/pyodide.worker.ts` — so Stop, which previously left a
- * `while True:` running while the UI claimed it had cancelled, is implemented by
- * killing the worker outright and booting a fresh one on the next call.
- *
- * That loses the interpreter's globals, which is a real cost and is therefore
- * *reported*: `RESTART_NOTE` goes into the tool result rather than being left
- * for the model to discover two rounds later when its dataframe is gone.
+ * The whole point is `terminate()`. Nothing else can stop synchronous WASM (see
+ * `worker/pyodide.worker.ts`), so Stop kills the worker and the next call boots
+ * a new one. That loses the variables, which is said in the result: a model
+ * that believes its table is still loaded writes the next script against
+ * nothing, and it fails two rounds later as something inexplicable.
  */
 
-import { UNAVAILABLE_RUNTIME, type ExecFile, type ExecRuntime, type PythonRun } from "./runtime";
-import {
-  acceptsResponse,
-  isTerminal,
-  isWorkerResponse,
-  RESTART_NOTE,
-  type WorkerFile,
-  type WorkerResponse,
-} from "./worker/protocol";
+import { UNAVAILABLE_RUNTIME, type ExecRuntime, type PythonRun } from "./runtime";
+import { acceptsResponse, isWorkerResponse, NEW_NOTE, RESTART_NOTE, type WorkerRequest } from "./worker/protocol";
 
-/** Chat's own directory. `/code` keeps `/home/pyodide`; the two never meet. */
-const CWD = "/atlas-chat";
+/** A download of ten megabytes, on a slow line. */
+const LOADING_MS = 120_000;
+/** A script that takes longer has gone wrong, or is work for another place. */
+const RUNNING_MS = 300_000;
 
-/** How long a worker may take to boot before we give up and fall back. */
-const BOOT_TIMEOUT_MS = 60_000;
+const newRunId = () => Math.random().toString(36).slice(2, 10);
 
-function newRunId(): string {
-  return Math.random().toString(36).slice(2, 10);
-}
-
-function toWorkerFiles(files: ExecFile[]): WorkerFile[] {
-  return files.map((f) => ({ path: f.path, text: f.text, bytes: f.bytes }));
-}
-
-function fromWorkerFiles(files: WorkerFile[]): ExecFile[] {
-  return files.map((f) => ({
-    path: f.path,
-    text: f.text,
-    // Structured clone can hand back a plain ArrayBuffer view; normalise so the
-    // caller always sees a Uint8Array.
-    bytes: f.bytes ? new Uint8Array(f.bytes) : undefined,
-  }));
-}
+const nothing = (error: string): PythonRun => ({ output: "", error, files: [], skippedNote: "", installed: [] });
 
 export function createWorkerRuntime(): ExecRuntime {
   if (typeof Worker === "undefined") return UNAVAILABLE_RUNTIME;
 
   let worker: Worker | null = null;
-  /** Set when the previous run was killed, so the next result says so. */
-  let restarted = false;
+  /** The last run was killed, and with it everything it had loaded. */
+  let killed = false;
+  /** A run has ended in this worker, so its variables are what a script can count on. */
+  let used = false;
 
-  const spawn = (): Worker => {
-    if (worker) return worker;
-    worker = new Worker(new URL("./worker/pyodide.worker.ts", import.meta.url), {
-      type: "module",
-    });
-    return worker;
-  };
+  const spawn = (): Worker => (worker ??= new Worker(new URL("./worker/pyodide.worker.ts", import.meta.url), { type: "module" }));
+  const send = (to: Worker, msg: WorkerRequest) => to.postMessage(msg);
 
   const kill = () => {
     worker?.terminate();
     worker = null;
-    restarted = true;
+    killed = true;
+    used = false;
   };
 
   return {
     kind: "pyodide",
+
+    warm() {
+      if (worker) return;
+      try {
+        send(spawn(), { type: "boot", runId: newRunId() });
+      } catch {
+        /* the run says so */
+      }
+    },
 
     async runPython(code, mount, opts) {
       let w: Worker;
       try {
         w = spawn();
       } catch {
-        // Bundling or a CSP can stop a worker from being constructed at all.
-        // The caller falls back to the main-thread runtime.
+        // Bundling or a policy can keep a worker from being constructed at all.
         return UNAVAILABLE_RUNTIME.runPython(code, mount, opts);
       }
-
       const runId = newRunId();
-      const wasRestarted = restarted;
-      restarted = false;
+      const wasKilled = killed;
+      killed = false;
 
       return new Promise<PythonRun>((resolve, reject) => {
-        let settled = false;
-        const finish = (fn: () => void) => {
-          if (settled) return;
-          settled = true;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const end = (say: () => void) => {
           w.removeEventListener("message", onMessage);
           w.removeEventListener("error", onError);
           opts?.signal?.removeEventListener("abort", onAbort);
           clearTimeout(timer);
-          fn();
+          say();
+        };
+        const giveUp = (ms: number, why: string) => {
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            kill();
+            end(() => resolve(nothing(why)));
+          }, ms);
         };
 
         const onMessage = (e: MessageEvent) => {
-          if (!isWorkerResponse(e.data)) return;
-          const msg = e.data as WorkerResponse;
-          // A frame from a terminated run, or from a worker we have replaced.
-          if (!acceptsResponse(runId, msg)) return;
-
-          if (msg.type === "chunk") {
-            opts?.onChunk?.(msg.text);
-            return;
+          // What comes late from a run that was stopped belongs to nobody.
+          if (!isWorkerResponse(e.data) || !acceptsResponse(runId, e.data)) return;
+          const msg = e.data;
+          if (msg.type === "ready") giveUp(RUNNING_MS, "The script ran for five minutes and was stopped. Python was restarted.");
+          else if (msg.type === "chunk") opts?.onChunk?.(msg.text);
+          else if (msg.type === "failed") end(() => resolve(nothing(`Python could not run this: ${msg.message}`)));
+          else {
+            const lost = wasKilled ? RESTART_NOTE : !used && msg.error?.includes("NameError") ? NEW_NOTE : "";
+            used = true;
+            end(() => resolve({ output: msg.output, error: msg.error, files: msg.files, installed: msg.installed, skippedNote: [msg.skippedNote, lost].filter(Boolean).join(" ") }));
           }
-          if (!isTerminal(msg)) return;
-
-          if (msg.type === "failed") {
-            finish(() =>
-              resolve({
-                output: "",
-                error: `The Python sandbox could not run this: ${msg.message}`,
-                files: [],
-                skippedNote: "",
-                installed: [],
-              }),
-            );
-            return;
-          }
-
-          const notes = [msg.skippedNote, wasRestarted ? RESTART_NOTE : ""]
-            .filter(Boolean)
-            .join(" ");
-          finish(() =>
-            resolve({
-              output: msg.output,
-              error: msg.error,
-              files: fromWorkerFiles(msg.files),
-              skippedNote: notes,
-              installed: msg.installed,
-            }),
-          );
         };
-
         const onError = () => {
           kill();
-          finish(() =>
-            resolve({
-              output: "",
-              error:
-                "The Python sandbox crashed. It has been restarted; variables from earlier calls are gone.",
-              files: [],
-              skippedNote: "",
-              installed: [],
-            }),
-          );
+          end(() => resolve(nothing("Python crashed and was restarted. Variables from earlier calls are gone.")));
         };
-
-        // Stop. The only mechanism that actually interrupts a running script.
         const onAbort = () => {
           kill();
-          finish(() => reject(new DOMException("Aborted", "AbortError")));
+          end(() => reject(new DOMException("Aborted", "AbortError")));
         };
-
-        // The boot download is ~10MB; a run cannot outlast it silently.
-        const timer = setTimeout(() => {
-          kill();
-          finish(() =>
-            resolve({
-              output: "",
-              error: "The Python sandbox did not start in time. It has been restarted.",
-              files: [],
-              skippedNote: "",
-              installed: [],
-            }),
-          );
-        }, BOOT_TIMEOUT_MS);
 
         w.addEventListener("message", onMessage);
         w.addEventListener("error", onError);
         opts?.signal?.addEventListener("abort", onAbort, { once: true });
-
-        if (opts?.signal?.aborted) {
-          onAbort();
-          return;
-        }
-
-        w.postMessage({
-          type: "run",
-          runId,
-          code,
-          mount: toWorkerFiles(mount),
-          install: opts?.install,
-          cwd: CWD,
-        });
+        if (opts?.signal?.aborted) return onAbort();
+        giveUp(LOADING_MS, "Python did not load in time. Try again.");
+        send(w, { type: "run", runId, code, mount, install: opts?.install });
       });
     },
 
     dispose() {
-      // Unlike the main-thread runtime, this one owns its interpreter outright,
-      // so disposing is both safe and correct.
       worker?.terminate();
       worker = null;
     },

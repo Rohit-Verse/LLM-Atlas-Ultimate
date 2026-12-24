@@ -52,7 +52,7 @@ function ports(over: Partial<PrepareTurnPorts> = {}, flags: Partial<Record<TurnF
     listMemoryFiles: async () => [],
     listEnabledSkills: async () => [],
     resolveProjectContext: async () => ({ context: "", retrieved: false }),
-    createExecRuntime: vi.fn(async () => ({ kind: "pyodide" }) as never),
+    pythonFor: vi.fn(async () => ({ kind: "pyodide" }) as never),
     ...over,
   };
 }
@@ -188,10 +188,10 @@ describe("prepareTurn", () => {
   it("starts the interpreter only when code execution is on", async () => {
     const create = vi.fn(async () => ({ kind: "pyodide" }) as never);
     const off = { ...input().settings, codeExecution: false };
-    await prepareTurn(input({ settings: off }), ports({ createExecRuntime: create }));
+    await prepareTurn(input({ settings: off }), ports({ pythonFor: create }));
     expect(create).not.toHaveBeenCalled();
     const on = { ...input().settings, codeExecution: true };
-    const t = await prepareTurn(input({ settings: on }), ports({ createExecRuntime: create }));
+    const t = await prepareTurn(input({ settings: on }), ports({ pythonFor: create }));
     expect(create).toHaveBeenCalled();
     expect(t.exec).toBeDefined();
     expect(t.offeredDefs.map((d) => d.function.name)).toContain("run_python");

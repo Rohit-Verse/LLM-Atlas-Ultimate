@@ -23,6 +23,12 @@ const HOPELESS = new Set(["bad_origin", "forbidden", "unauthorized", "invalid_re
 const TRIES_WITH_FALLBACK = 2;
 /** Tries at the only model there is. */
 const TRIES_ALONE = 5;
+/**
+ * When the router has asked every free model in vain. Going through them again
+ * from here would only ask the same ones, so there is nothing to move to: a
+ * task under way waits a little and goes on, a new question is told at once.
+ */
+const PAUSES_MS = [20_000, 45_000];
 /** Longest a provider may ask us to wait before another model is the better answer. */
 const MAX_WAIT_MS = 20_000;
 const MAX_WAIT_ALONE_MS = 60_000;
@@ -45,7 +51,8 @@ export interface RecoveryOptions {
 export interface RecoveryState {
   /** The model the next request should go to. */
   readonly modelId: string;
-  recover(failure: StreamFailure, attempt: number): Promise<Recovery>;
+  /** `begun`: the run has finished steps already. */
+  recover(failure: StreamFailure, attempt: number, begun?: boolean): Promise<Recovery>;
   /**
    * Another free model answered in its place. The run stays with that one: going
    * back would pay for the slow one's silence again at every step.
@@ -77,10 +84,17 @@ export function createRecovery(o: RecoveryOptions): RecoveryState {
       modelId = id;
       failures = 0;
     },
-    async recover(failure, attempt) {
+    async recover(failure, attempt, begun = false) {
       if (attempt === 1) failures = 0;
       failures++;
       if (o.signal.aborted || (failure.code && HOPELESS.has(failure.code))) return "give_up";
+      if (failure.code === "nobody_answered") {
+        const delayMs = begun ? PAUSES_MS[failures - 1] : undefined;
+        if (!delayMs) return "give_up";
+        o.onWait?.({ modelId, delayMs, failure, attempt: failures });
+        await sleep(delayMs, o.signal);
+        return "retry";
+      }
 
       // Our own connection dropped. It may come back; another model is no nearer.
       const offline = failure.code === "network_unreachable";
@@ -111,6 +125,10 @@ export function createRecovery(o: RecoveryOptions): RecoveryState {
     },
   };
 }
+
+/** What a run is waiting for, as a status line. */
+export const heldUpBy = (f: StreamFailure, name: string): string =>
+  f.code === "nobody_answered" ? "None of the free models is answering right now" : `${name}: ${failureReason(f)}`;
 
 /** Why a request failed, in a few words for a status line. */
 export function failureReason(f: StreamFailure): string {

@@ -41,7 +41,7 @@ import { AskCard, answerInWords, ChatChecklist, useOpenAsk } from "@/components/
 import type { ChatDialog } from "@/components/chat/chat-dialogs";
 import { ChatComposer } from "@/components/chat/composer";
 import { useAtlasPorts } from "@/components/chat/hooks/use-atlas-ports";
-import { newestOf, useChatFiles } from "@/components/chat/hooks/use-chat-files";
+import { newestOf, useAttached, useChatFiles } from "@/components/chat/hooks/use-chat-files";
 import { useChatPanes } from "@/components/chat/hooks/use-chat-panes";
 import { needsKeyFor, useChatTurns } from "@/components/chat/hooks/use-chat-turns";
 import { useExtensions } from "@/components/chat/hooks/use-extensions";
@@ -82,7 +82,7 @@ import { getModelById } from "@/lib/catalog";
 import { resolveModelId } from "@/lib/catalog/resolve";
 import { askToFix } from "@/lib/chat/artifact-bridge";
 import { describeGiveUp } from "@/lib/chat/artifact-repair";
-import { admitFiles, parseAttachment, rejectionAttachment } from "@/lib/chat/attachments";
+import { admitFiles, parseAttachment, rejectionAttachment, withOwnName } from "@/lib/chat/attachments";
 import { applyFold, keepRecentFor, planCompaction } from "@/lib/chat/compact";
 import { formatUsd, sessionCostUsd } from "@/lib/chat/cost";
 import { downloadText, slugify, toJSON, toMarkdown } from "@/lib/chat/export";
@@ -241,7 +241,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
     try {
       for (const file of accepted) {
         const read = await parseAttachment(file);
-        hold(key, (f) => [...f, read]);
+        hold(key, (f) => [...f, withOwnName(read, f)]);
       }
     } finally {
       setBeingRead((b) => b.toSpliced(b.indexOf(key), 1));
@@ -512,7 +512,8 @@ export function ChatClient({ children }: { /** The page of the address, which dr
   );
 
   const texts = React.useMemo(() => kept.map((f) => ({ path: f.path, text: newestOf(f).code })), [kept]);
-  const fileCount = texts.length + work.produced.length;
+  const attached = useAttached();
+  const fileCount = texts.length + work.produced.length + attached.length;
 
   const list = React.useMemo<Pane[]>(
     () => [
@@ -536,6 +537,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
             conversationId={activeId}
             texts={texts}
             produced={work.produced}
+            attached={attached}
             open={openPath}
             onOpen={setOpenPath}
             onPreview={openWork}
@@ -543,7 +545,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
         ),
       },
     ],
-    [preview, page, origin, activeId, texts, fileCount, work.produced, openPath, openWork],
+    [preview, page, origin, activeId, texts, fileCount, work.produced, attached, openPath, openWork],
   );
   usePaneKeys(panes.layoutKey, list);
 

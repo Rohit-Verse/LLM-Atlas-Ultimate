@@ -1,10 +1,11 @@
 "use client";
 
-/** Everything this chat has made that can be opened or taken away. */
+/** Everything this chat has that can be opened or taken away: what Atlas made, and what was attached. */
 
 import * as React from "react";
-import { ArrowLeft, Download, Files, Loader2, Table2 } from "lucide-react";
+import { ArrowLeft, Download, Files, Loader2, Table2, type LucideIcon } from "lucide-react";
 import { SortTable, numberIn, type SortColumn, type SortRow } from "@/components/charts/sort-table";
+import { AttachmentViewer, attachmentIcon, takeBack } from "@/components/chat/attachments";
 import { fileIcon, isPicture, useProducedUrl, useSaveProduced, type ProducedFile } from "@/components/chat/file-chips";
 import { CopyButton } from "@/components/conversation/message";
 import { Empty } from "@/components/page/states";
@@ -13,6 +14,7 @@ import { toast } from "@/components/ui/toast";
 import { isTable } from "@/lib/chat/file-kinds";
 import { fileName, saveFile, sizeText } from "@/lib/chat/files/save";
 import { csvToXlsx, parseDelimited } from "@/lib/chat/files/xlsx";
+import type { Attachment } from "@/lib/chat/types";
 
 /** A text file of the chat. */
 export interface ChatFile {
@@ -24,6 +26,7 @@ export function ChatFilesPane({
   conversationId,
   texts,
   produced,
+  attached,
   onPreview,
   open,
   onOpen,
@@ -32,6 +35,8 @@ export function ChatFilesPane({
   texts: ChatFile[];
   /** What tools made that is not text. */
   produced: ProducedFile[];
+  /** What the person sent along. */
+  attached: Attachment[];
   /** Look at one in the Preview pane. */
   onPreview: (path: string) => void;
   /** The table or picture that is open here. */
@@ -43,11 +48,11 @@ export function ChatFilesPane({
   const picture = conversationId ? produced.find((f) => f.path === open && isPicture(f)) : undefined;
   if (picture) return <PictureFile conversationId={conversationId!} file={picture} onBack={() => onOpen(null)} />;
 
-  if (!texts.length && !produced.length) {
+  if (!texts.length && !produced.length && !attached.length) {
     return (
       <div className="grid h-full place-items-center">
         <Empty icon={Files} title="No files yet">
-          What Atlas makes in this chat is kept here: pages, scripts, tables, documents. Ask for one, such as “put this in a spreadsheet”.
+          What Atlas makes in this chat is kept here, and so are the files you attach. Ask for one, such as “put this in a spreadsheet”.
         </Empty>
       </div>
     );
@@ -74,7 +79,27 @@ export function ChatFilesPane({
             <ProducedRow conversationId={conversationId} file={f} onOpen={isPicture(f) ? () => onOpen(f.path) : undefined} />
           </li>
         ))}
+      {attached.length > 0 && <li className="px-2.5 pb-1 pt-4 text-xs text-muted-foreground first:pt-1">You attached</li>}
+      {attached.map((a) => (
+        <li key={a.id}>
+          <AttachedRow att={a} />
+        </li>
+      ))}
     </ul>
+  );
+}
+
+function AttachedRow({ att }: { att: Attachment }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <>
+      <FileRow path={att.name} icon={attachmentIcon(att)} size={att.size} onOpen={() => setOpen(true)}>
+        <IconButton label="Download" onClick={() => takeBack(att)}>
+          <Download />
+        </IconButton>
+      </FileRow>
+      <AttachmentViewer att={att} open={open} onOpenChange={setOpen} />
+    </>
   );
 }
 
@@ -87,8 +112,8 @@ async function saveAsExcel(path: string, text: string) {
   }
 }
 
-function FileRow({ path, size, onOpen, children }: { path: string; size: number; /** Missing when there is nothing here that can show it. */ onOpen?: () => void; children: React.ReactNode }) {
-  const Icon = fileIcon(path);
+function FileRow({ path, icon, size, onOpen, children }: { path: string; icon?: LucideIcon; size: number; /** Missing when there is nothing here that can show it. */ onOpen?: () => void; children: React.ReactNode }) {
+  const Icon = icon ?? fileIcon(path);
   const dir = path.slice(0, path.length - fileName(path).length);
   const name = (
     <>

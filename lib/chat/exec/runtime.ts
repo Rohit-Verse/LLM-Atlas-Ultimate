@@ -23,6 +23,8 @@ export interface ExecFile {
   /** Text content. Mutually exclusive with `bytes`. */
   text?: string;
   bytes?: Uint8Array;
+  /** The same as a file, read where it is needed: a large one is not copied on the way to a worker. */
+  blob?: Blob;
 }
 
 export interface PythonRun {
@@ -60,6 +62,8 @@ export interface ExecRuntime {
     mount: ExecFile[],
     opts?: { install?: string[]; onChunk?: (text: string) => void; signal?: AbortSignal },
   ): Promise<PythonRun>;
+  /** Get it ready ahead of time. It is a download of ten megabytes the first time. */
+  warm?(): void;
   /** Release the interpreter. Safe to call when nothing was ever started. */
   dispose(): void;
 }
@@ -83,16 +87,33 @@ export const UNAVAILABLE_RUNTIME: ExecRuntime = {
 /** Shared with `mount.ts`; re-exported so callers need one import. */
 export type { MountEntry };
 
+/** What was worked with last stays loaded, for as many chats as this. Each takes a hundred megabytes and more. */
+const MOST_ALIVE = 2;
+const alive = new Map<string, ExecRuntime>();
+
+/** The Python of a chat. The same one in every turn, so what was loaded for one answer is there for the next. */
+export async function pythonFor(chat: string): Promise<ExecRuntime> {
+  const python = alive.get(chat) ?? (await createExecRuntime());
+  // Last used, last in line.
+  alive.delete(chat);
+  if (python.kind === "unavailable") return python;
+  alive.set(chat, python);
+  for (const [other, old] of alive) {
+    if (alive.size <= MOST_ALIVE) break;
+    alive.delete(other);
+    old.dispose();
+  }
+  return python;
+}
+
 /**
- * The runtime for this turn.
- *
  * Worker first, because it is the only one where Stop can actually stop a
  * running script and where a thirty-second analysis does not freeze the page.
  * Main thread second, unchanged, so a bundler or a CSP that refuses to construct
  * a worker leaves users with today's behaviour rather than none. `unavailable`
  * last, which `run_python` turns into an honest refusal.
  */
-export async function createExecRuntime(): Promise<ExecRuntime> {
+async function createExecRuntime(): Promise<ExecRuntime> {
   try {
     const { createWorkerRuntime } = await import("./worker-runtime");
     const runtime = createWorkerRuntime();

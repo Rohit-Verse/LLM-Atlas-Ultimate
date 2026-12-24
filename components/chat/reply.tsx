@@ -241,7 +241,7 @@ function Actions({ message: m, text, newest, index, count, failed }: { message: 
         </PopoverContent>
       </Popover>
       {m.pinned && <BookmarkPlus className="ml-1 size-3.5 shrink-0 text-action" aria-label="Bookmarked" />}
-      {m.model && !m.secondOpinionOf && <span className="ml-1.5 min-w-0 truncate text-2xs text-muted-foreground">Answered by {modelLabel(m.model)}</span>}
+      {m.model && !m.secondOpinionOf && !(m.error && !m.parts?.length) && <span className="ml-1.5 min-w-0 truncate text-2xs text-muted-foreground">Answered by {modelLabel(m.model)}</span>}
     </div>
   );
 }

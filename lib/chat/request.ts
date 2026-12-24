@@ -14,7 +14,7 @@
 
 import { attachmentsToPromptText } from "./attachments";
 import { budgetActions, type ActionsBudget } from "./turn-actions";
-import type { ChatMessage, WebSource } from "./types";
+import type { Attachment, ChatMessage, WebSource } from "./types";
 
 export interface RouterMsg {
   role: "system" | "user" | "assistant" | "tool";
@@ -30,6 +30,8 @@ export interface RequestOptions {
   system: string;
   /** Whether the model can take image parts. */
   vision: boolean;
+  /** Whether it can run Python, which has every file whole. */
+  python?: boolean;
   searchSources?: WebSource[];
   /** The number each has in the turn. In their own order without it. */
   cite?: (source: WebSource) => number;
@@ -88,15 +90,18 @@ export function imagesToSend(
 }
 
 /**
- * An image the model was shown earlier but is not being shown again.
- *
- * Past the re-send budget an image used to vanish with nothing in its place,
- * so the model would state that no image had ever been provided. One line
- * fixes that.
+ * The pictures of a message, by name. A picture that is not sent has to be
+ * mentioned, or the model states that there never was one; and one that is
+ * sent can only be opened, or put on a page, by whoever knows its name.
  */
-function imagePlaceholder(names: string[]): string {
-  const list = names.join(", ");
-  return `[image${names.length === 1 ? "" : "s"} attached earlier: ${list} — not re-sent]`;
+function pictureNote(sent: Attachment[], withheld: Attachment[], vision: boolean): string {
+  const names = (list: Attachment[]) => list.map((a) => a.name).join(", ");
+  return [
+    sent.length ? `[Attached: ${names(sent)}]` : "",
+    withheld.length ? (vision ? `[Attached earlier and not shown again: ${names(withheld)}]` : `[Attached, but you cannot see pictures: ${names(withheld)}]`) : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export function toRouterMessages(msgs: ChatMessage[], opts: RequestOptions): RouterMsg[] {
@@ -127,28 +132,14 @@ export function toRouterMessages(msgs: ChatMessage[], opts: RequestOptions): Rou
       return;
     }
 
-    const textual = m.attachments ? attachmentsToPromptText(m.attachments) : "";
+    const textual = m.attachments ? attachmentsToPromptText(m.attachments, opts.python) : "";
     const images = (m.attachments ?? []).filter((a) => a.kind === "image" && a.dataUrl);
     const sent = images.filter((a) => sendable.has(a.id));
     const withheld = images.filter((a) => !sendable.has(a.id));
-    // Not re-sent, but not silently gone either.
-    const note = withheld.length ? imagePlaceholder(withheld.map((a) => a.name)) : "";
-
-    if (sent.length) {
-      const baseText = [m.content, textual, note].filter(Boolean).join("\n\n");
-      out.push({
-        role: "user",
-        content: [
-          { type: "text", text: baseText || "(see attached image)" },
-          ...sent.map((im) => ({ type: "image_url", image_url: { url: im.dataUrl } })),
-        ],
-      });
-      return;
-    }
-
+    const text = [m.content, textual, pictureNote(sent, withheld, opts.vision)].filter(Boolean).join("\n\n");
     out.push({
       role: "user",
-      content: [m.content, textual, note].filter(Boolean).join("\n\n"),
+      content: sent.length ? [{ type: "text", text }, ...sent.map((im) => ({ type: "image_url", image_url: { url: im.dataUrl } }))] : text,
     });
   });
 

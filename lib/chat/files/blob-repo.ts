@@ -39,9 +39,9 @@ export type BlobInfo = Omit<BlobFile, "bytes"> & { size: number };
  * per iteration is an ordinary accident, and IndexedDB quota is shared with
  * every other thing this origin stores.
  */
-export const MAX_BLOB_BYTES = 4 * 1024 * 1024;
-export const MAX_BLOBS_PER_CONVERSATION = 32;
-export const MAX_BLOB_TOTAL_BYTES = 16 * 1024 * 1024;
+export const MAX_BLOB_BYTES = 30 * 1024 * 1024;
+export const MAX_BLOBS_PER_CONVERSATION = 64;
+export const MAX_BLOB_TOTAL_BYTES = 120 * 1024 * 1024;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -68,6 +68,13 @@ const unsaved = new Map<string, Map<string, BlobFile>>();
 
 /** Extension → MIME, for the download link and the preview decision. */
 const MIME: Record<string, string> = {
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  txt: "text/plain",
+  md: "text/markdown",
+  json: "application/json",
+  html: "text/html",
+  svg: "image/svg+xml",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   xls: "application/vnd.ms-excel",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -142,6 +149,14 @@ export async function writeBlob(
   return { ok: true };
 }
 
+/** Everything this conversation produced. */
+export async function allBlobs(conversationId: string): Promise<BlobFile[]> {
+  const rows = isPrivateChat(conversationId)
+    ? [...(unsaved.get(conversationId)?.values() ?? [])]
+    : await getAllByIndex<BlobFile>(await db(), BLOB_FILES, BY_CONVERSATION, conversationId);
+  return rows.sort((a, b) => a.path.localeCompare(b.path));
+}
+
 export async function readBlob(
   conversationId: string,
   path: string,
@@ -151,19 +166,14 @@ export async function readBlob(
 }
 
 /**
- * Everything this conversation produced, without the payloads.
+ * The same without the payloads.
  *
  * IndexedDB has no projection, so the rows are read in full and the buffers
- * dropped — which is still far better than holding sixteen megabytes of
- * ArrayBuffer in React state for a list of filenames.
+ * dropped — which is still far better than holding all of them in React state
+ * for a list of filenames.
  */
 export async function listBlobs(conversationId: string): Promise<BlobInfo[]> {
-  const rows = isPrivateChat(conversationId)
-    ? [...(unsaved.get(conversationId)?.values() ?? [])]
-    : await getAllByIndex<BlobFile>(await db(), BLOB_FILES, BY_CONVERSATION, conversationId);
-  return rows
-    .map(({ bytes, ...rest }) => ({ ...rest, size: bytes.byteLength }))
-    .sort((a, b) => a.path.localeCompare(b.path));
+  return (await allBlobs(conversationId)).map(({ bytes, ...rest }) => ({ ...rest, size: bytes.byteLength }));
 }
 
 export async function removeBlob(conversationId: string, path: string): Promise<void> {

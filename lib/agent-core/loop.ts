@@ -56,7 +56,7 @@ export type WireEvent =
   | { type: "error"; message: string; code?: string }
   | { type: "meta"; provider?: string; model?: string }
   /** The model asked for is quiet or down, so this one has been asked as well. */
-  | { type: "asking"; model: string; because: "slow" | "failed" }
+  | { type: "asking"; model: string; because: "slow" | "failed" | "again" }
   /** The route refused something and the request was retried without it. */
   | { type: "capability"; capability: "tools"; supported: false }
   | { type: "done"; finishReason?: string };
@@ -185,8 +185,9 @@ export interface AgentLoopDeps {
    * A request failed: wait, or switch model, and say so to make it again.
    * `attempt` counts failures in a row, from 1. The rounds already done are
    * kept, so a provider error at step 17 costs one request, not the task.
+   * `begun`: there are such rounds, so there is something to lose by giving up.
    */
-  recover?: (failure: StreamFailure, attempt: number) => Promise<Recovery>;
+  recover?: (failure: StreamFailure, attempt: number, begun: boolean) => Promise<Recovery>;
   /**
    * How many times to ask the model to carry on when it ends its turn with an
    * empty reply, or by announcing a step it did not take. 0 (the default) takes
@@ -779,7 +780,7 @@ async function run(
 
       if (failure) {
         failures++;
-        const next = deps.recover ? await deps.recover(failure, failures) : "give_up";
+        const next = deps.recover ? await deps.recover(failure, failures, rounds > 0) : "give_up";
         if (next !== "give_up") {
           throwIfAborted(deps.signal);
           if (next === "write" && offered && resumes === 0) {

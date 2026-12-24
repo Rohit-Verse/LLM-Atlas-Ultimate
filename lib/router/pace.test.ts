@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { byPace, forgetTrouble, noteAnswer, noteTrouble, troubleFrom, troubleWith } from "./pace";
+import { askAgain, busyFrom, byPace, forgetTrouble, noteAnswer, noteTrouble, troubleFrom, troubleWith } from "./pace";
 
 const route = (model: string) => ({ provider: "nvidia" as const, model });
 const order = (list: { route: { model: string } }[]) => list.map((r) => r.route.model).join(" ");
@@ -21,6 +21,45 @@ describe("pace", () => {
     expect(troubleFrom(429)).toBe("busy");
     expect(troubleFrom(503)).toBe("busy");
     expect(troubleFrom(400)).toBeUndefined();
+  });
+
+  it("knows a refusal for the moment from one for the day", () => {
+    const busy = (status: number, said: string, after?: string) => busyFrom(route("a"), status, said, after)?.ms;
+    expect(busy(429, "slow down", "1")).toBe(8_000);
+    expect(busy(429, "slow down", "25")).toBe(25_000);
+    expect(busy(503, "down")).toBe(20_000);
+    // Not worth waiting for in front of the screen.
+    expect(busy(429, "slow down", "600")).toBeUndefined();
+    expect(busy(429, "Rate limit exceeded: free-models-per-day")).toBeUndefined();
+    expect(busy(404, "gone")).toBeUndefined();
+  });
+
+  it("asks a full model twice more, and a host that is down once for all its models", () => {
+    const [full, down, too] = [{ id: "full" }, { id: "down" }, { id: "too" }];
+    const line = askAgain<{ id: string }>(6);
+    const limit = busyFrom(route("a"), 429, "full")!;
+    const outage = busyFrom(route("b"), 503, "no safety check")!;
+    line.refused(down, outage, 0);
+    line.refused(too, outage, 0);
+    line.refused(full, limit, 0);
+    expect(line.due(7_999)).toBeUndefined();
+    expect(line.due(8_000)).toBe(full);
+    line.refused(full, limit, 9_000);
+    expect(line.due(17_000)).toBe(full);
+    line.refused(full, limit, 18_000);
+    expect(line.due(20_000)).toBe(down);
+    line.refused(down, outage, 21_000);
+    expect(line.at()).toBeUndefined();
+  });
+
+  it("spends no more than it may", () => {
+    const line = askAgain<{ id: string }>(1);
+    const [a, b] = [{ id: "a" }, { id: "b" }];
+    line.refused(a, busyFrom(route("a"), 429, "full")!, 0);
+    line.refused(b, busyFrom(route("b"), 429, "full")!, 0);
+    expect(line.due(10_000)).toBe(a);
+    line.refused(a, busyFrom(route("a"), 429, "full")!, 11_000);
+    expect(line.due(60_000)).toBeUndefined();
   });
 
   it("asks the chosen model first, healthy stand-ins next, troubled routes last", () => {

@@ -5,6 +5,7 @@ import { resetLedgerMemory } from "@/lib/quota";
 import { forgetQuirks } from "./adapt";
 import { forgetTrouble } from "./pace";
 import {
+  ALL_SILENT_MS,
   CONNECT_TIMEOUT_MS,
   FREE_PATIENCE_AFTER_TROUBLE_MS,
   FREE_PATIENCE_MS,
@@ -18,6 +19,7 @@ import {
   streamChatEvents,
   type RouterEvent,
   candidatesFor,
+  type StreamParams,
 } from "./index";
 
 // Failover semantics, pinned against the measured production failures.
@@ -860,6 +862,9 @@ describe("freeSwap", () => {
     installSnapshot(makeSnapshot([lone, helper, meteredOnly]));
   });
 
+  const free = (id: string, modalities: string[] = ["text"]) => makeModel({ ...helper, id, name: id, modalities: modalities as never, routes: [{ provider: "openrouter", model: `x/${id}:free` }] });
+  const picture: StreamParams["messages"] = [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }] }];
+
   it("never lets a model check its own answer", async () => {
     const asked = async (p: { modelId: string; except?: string }) => [...new Set((await candidatesFor({ freeSwap: true, messages: [{ role: "user", content: "hi" }], ...p })).map((c) => c.model.id))];
     expect(await asked({ modelId: "lone" })).toEqual(["lone", "helper"]);
@@ -920,6 +925,77 @@ describe("freeSwap", () => {
     ];
     await expect(drain(stream("lone", { freeSwap: true, messages }))).rejects.toBeInstanceOf(RouterError);
     expect(seen).toHaveLength(1);
+  });
+
+  it("looks past the first few models for one that can see", async () => {
+    const blind = Array.from({ length: 8 }, (_, i) => free(`blind-${i}`));
+    resetSnapshot();
+    installSnapshot(makeSnapshot([lone, ...blind, free("sees", ["text", "vision"])]));
+    const asked = async (modelId: string) => [...new Set((await candidatesFor({ modelId, freeSwap: true, messages: picture })).map((c) => c.model.id))];
+    expect(await asked("lone")).toEqual(["lone", "sees"]);
+    expect(await asked("auto-free")).toEqual(["sees"]);
+  });
+
+  it("does not hold trouble with pictures against a model that is asked in words", async () => {
+    resetSnapshot();
+    installSnapshot(makeSnapshot([free("one", ["text", "vision"]), free("two", ["text", "vision"])]));
+    const order = async (messages: StreamParams["messages"]) => (await candidatesFor({ modelId: "auto-free", messages })).map((c) => c.model.id);
+    const words: StreamParams["messages"] = [{ role: "user", content: "hi" }];
+    const [first, second] = await order(words);
+    scriptFetch([fail(503), ok()]);
+    await drain(stream("auto-free", { messages: picture }));
+    expect(await order(picture)).toEqual([second, first]);
+    expect(await order(words)).toEqual([first, second]);
+  });
+
+  it("asks a busy model once more when everybody was busy", async () => {
+    vi.useFakeTimers();
+    const { seen } = scriptFetch([fail(429), fail(503), ok("second try")]);
+    const p = drain(stream("lone", { freeSwap: true }));
+    await vi.advanceTimersByTimeAsync(8_100);
+    const events = await p;
+    expect(seen).toHaveLength(3);
+    expect(events).toContainEqual({ type: "asking", model: "lone", because: "again" });
+    expect(events).toContainEqual({ type: "token", text: "second try" });
+  });
+
+  it("does not ask again where the day's allowance is used up", async () => {
+    const { seen } = scriptFetch([fail(429, "Rate limit exceeded: free-models-per-day"), fail(429, "free-models-per-day")]);
+    await expect(drain(stream("lone", { freeSwap: true }))).rejects.toMatchObject({ code: "nobody_answered" });
+    expect(seen).toHaveLength(2);
+  });
+
+  it("ends the wait when all of them stay silent, and says so", async () => {
+    vi.useFakeTimers();
+    scriptFetch(["hang-headers", "hang-headers"]);
+    const p = drain(stream("lone", { freeSwap: true }));
+    const said = expect(p).rejects.toMatchObject({ code: "nobody_answered", message: expect.stringMatching(/^None of the free models is answering/) });
+    await vi.advanceTimersByTimeAsync(ALL_SILENT_MS + 100);
+    await said;
+  });
+
+  it("says that it is about pictures when it is", async () => {
+    resetSnapshot();
+    installSnapshot(makeSnapshot([lone, free("sees", ["text", "vision"])]));
+    scriptFetch([fail(404), fail(410)]);
+    await expect(drain(stream("lone", { freeSwap: true, messages: picture }))).rejects.toMatchObject({ message: expect.stringContaining("that can see pictures") });
+  });
+
+  it("still says what is wrong with the request, so that it can be made shorter", async () => {
+    scriptFetch([fail(400, "maximum context length is 8192 tokens"), fail(410)]);
+    await expect(drain(stream("lone", { freeSwap: true }))).rejects.toMatchObject({ code: "all_routes_failed", message: expect.stringContaining("maximum context length") });
+  });
+
+  it("stops at once while it waits to ask again", async () => {
+    vi.useFakeTimers();
+    const ac = new AbortController();
+    const { seen } = scriptFetch([fail(429), fail(429), ok()]);
+    const p = drain(stream("lone", { freeSwap: true, signal: ac.signal }));
+    const over = expect(p).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    ac.abort();
+    await over;
+    expect(seen).toHaveLength(2);
   });
 
   it("does not hand a long conversation to a model it does not fit", async () => {

@@ -35,15 +35,13 @@ export interface MountDiff {
 /**
  * Per-run ceilings on what comes back.
  *
- * A script that writes a 40 MB array to disk is a plausible accident, and the
- * workspace is IndexedDB shared with everything else the origin stores. These
- * are deliberately tighter than `WS_MAX_*`: those bound what a user's build may
- * grow to over its life, this bounds what one unattended script may add to it in
- * one call.
+ * As large as what may be attached: a table of twenty megabytes that is to be
+ * cleaned comes back as one. A script that writes on and on is held by the
+ * number of files and by their sum.
  */
-export const MAX_EXPORT_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_EXPORT_FILE_BYTES = 30 * 1024 * 1024;
 export const MAX_EXPORT_FILES = 16;
-export const MAX_EXPORT_TOTAL_BYTES = 8 * 1024 * 1024;
+export const MAX_EXPORT_TOTAL_BYTES = 60 * 1024 * 1024;
 
 /**
  * A fast, order-stable content hash.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRecovery, failureReason, type RecoveryOptions } from "./recovery";
+import { createRecovery, failureReason, heldUpBy, type RecoveryOptions } from "./recovery";
 
 function make(over: Partial<RecoveryOptions> = {}) {
   const waits: number[] = [];
@@ -51,6 +51,19 @@ describe("createRecovery", () => {
     const offline = { message: "offline", status: 0, code: "network_unreachable" };
     for (let i = 1; i <= 4; i++) expect(await r.recover(offline, i)).toBe("retry");
     expect(switches).toEqual([]);
+  });
+
+  it("tells a new question at once that nobody is there, and lets a task under way wait", async () => {
+    const nobody = { message: "None of the free models is answering right now.", status: 503, code: "nobody_answered" };
+    const asked = make({ fallbacks: () => ["b"] });
+    expect(await asked.r.recover(nobody, 1)).toBe("give_up");
+    expect(asked.switches).toEqual([]);
+    const working = make({ fallbacks: () => ["b"] });
+    expect(await working.r.recover(nobody, 1, true)).toBe("retry");
+    expect(await working.r.recover(nobody, 2, true)).toBe("retry");
+    expect(await working.r.recover(nobody, 3, true)).toBe("give_up");
+    expect(working.waits).toEqual([20_000, 45_000]);
+    expect(heldUpBy(nobody, "Best free model")).not.toContain("Best free model");
   });
 
   it("does not retry what only the user can fix", async () => {

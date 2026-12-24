@@ -396,7 +396,7 @@ function describeRun(call: ToolCallLike): StepView {
       return {
         icon: "code",
         ...said("Running Python", "Ran Python"),
-        ...(status === "error" ? { label: "Ran Python, with an error" } : {}),
+        ...(status === "error" ? { label: "Ran Python with an error" } : {}),
         target: clip(code.split("\n").find((l) => l.trim() && !l.trim().startsWith("#")), 60),
         mono: true,
         detail: { kind: "code", lang: "python", code, output: result },
@@ -505,7 +505,7 @@ function browserStep(name: string, args: Record<string, unknown>, status: StepSt
  */
 export function summarizeCalls(calls: readonly { name: string; arguments?: string; status?: string; display?: string }[]): string {
   const order: Tally[] = [];
-  const seen = new Map<string, { calls: number; what: Set<string> }>();
+  const seen = new Map<string, { calls: number; what: Set<string>; worked: boolean }>();
   for (const c of calls) {
     if (wasRefused(c) || (c.status === "error" && !COMMANDS.has(c.name))) continue;
     const { tally } = describeToolCall({ name: c.name, arguments: c.arguments, status: "done" });
@@ -513,13 +513,16 @@ export function summarizeCalls(calls: readonly { name: string; arguments?: strin
     if (at) at.calls++;
     else {
       order.push(tally);
-      seen.set(tally.key, { calls: 1, what: new Set() });
+      seen.set(tally.key, { calls: 1, what: new Set(), worked: false });
     }
+    // A command that says no has still done its work, such as a test that fails. A script that breaks off has not.
+    if (c.name !== "run_python" || c.status !== "error") seen.get(tally.key)!.worked = true;
     if (tally.one) seen.get(tally.key)!.what.add(tally.one);
   }
   const line = order
     .map((t) => {
-      const { calls: n, what } = seen.get(t.key)!;
+      const { calls: n, what, worked } = seen.get(t.key)!;
+      if (!worked) return `${t.verb} with ${n === 1 ? "an error" : "errors"}`;
       // Three edits of one file are one file edited.
       if (t.many === "files" && what.size) return what.size === 1 ? `${t.verb} ${[...what][0]}` : `${t.verb} ${what.size} files`;
       if (t.many) return n === 1 ? `${t.verb} ${t.one ?? t.many}` : `${t.verb} ${n} ${t.many}`;

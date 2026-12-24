@@ -12,12 +12,7 @@
  * run would attribute one script's output to another.
  */
 
-export interface WorkerFile {
-  path: string;
-  text?: string;
-  /** Transferred as a plain array; structured clone handles it either way. */
-  bytes?: Uint8Array;
-}
+import type { ExecFile } from "../runtime";
 
 /** Client → worker. */
 export type WorkerRequest =
@@ -26,13 +21,13 @@ export type WorkerRequest =
       type: "run";
       runId: string;
       code: string;
-      mount: WorkerFile[];
+      mount: ExecFile[];
       install?: string[];
-      cwd: string;
     };
 
 /** Worker → client. */
 export type WorkerResponse =
+  /** Python is loaded; what was asked for begins. */
   | { type: "ready"; runId: string }
   | { type: "chunk"; runId: string; text: string }
   | {
@@ -40,7 +35,7 @@ export type WorkerResponse =
       runId: string;
       output: string;
       error?: string;
-      files: WorkerFile[];
+      files: ExecFile[];
       skippedNote: string;
       installed: string[];
     }
@@ -99,5 +94,7 @@ export function isTerminal(msg: WorkerResponse): msg is Extract<
  * state that no longer exists, and the failure surfaces two rounds later as
  * something inexplicable.
  */
+/** The same after the page was loaded again, which takes the interpreter with it too. */
+export const NEW_NOTE = "This is the first run since the page was opened, so variables from earlier calls are gone. Load the data again.";
 export const RESTART_NOTE =
   "The run was stopped and the Python interpreter was restarted, so variables from earlier calls are gone. Re-run any setup before continuing.";

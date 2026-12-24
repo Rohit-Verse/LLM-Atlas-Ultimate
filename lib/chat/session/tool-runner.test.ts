@@ -17,7 +17,9 @@ function options(over: Partial<ChatToolRunnerOptions> = {}): ChatToolRunnerOptio
       stores: null,
       budget: new BuildBudget(limitsFor(true)),
       exec: undefined,
-      foldedContext: false, cited: new SourceBook(),
+      foldedContext: false,
+      cited: new SourceBook(),
+      attached: [],
     },
     settings: { webSearch: true, memory: false, github: false },
     project: null,
@@ -29,8 +31,11 @@ function options(over: Partial<ChatToolRunnerOptions> = {}): ChatToolRunnerOptio
     toolPolicy: () => ({}),
     requestApproval: async () => true,
     ...over,
+    ports: { bindWorkspace: (async () => noFiles()) as never, removeBlob: async () => {}, ...over.ports },
   };
 }
+
+const noFiles = () => ({ files: { read: async () => undefined, write: async () => {}, remove: async () => {} }, ledger: {} });
 
 /** A fake `executeTool` that records the context each call was given. */
 function recorder() {
@@ -169,7 +174,7 @@ describe("makeChatToolRunner — what tools are given", () => {
         host: { onWorkspaceChanged },
         ports: {
           executeTool,
-          bindWorkspace: (async () => ({ files: { write }, ledger: {} })) as never,
+          bindWorkspace: (async () => ({ files: { ...noFiles().files, write }, ledger: {} })) as never,
         },
       }),
     );
@@ -179,14 +184,56 @@ describe("makeChatToolRunner — what tools are given", () => {
     expect(onWorkspaceChanged).toHaveBeenCalled();
   });
 
-  it("drops produced files when there is no conversation to keep them in", async () => {
+  it("keeps a table that is too long to be read as a file to take away", async () => {
+    const { calls, executeTool } = recorder();
+    const write = vi.fn(async () => {});
+    const remove = vi.fn(async () => {});
+    const writeBlob = vi.fn(async () => ({ ok: true as const }));
+    const r = makeChatToolRunner(
+      options({
+        ports: {
+          executeTool,
+          writeBlob: writeBlob as never,
+          // A shorter one of the same name was there before.
+          bindWorkspace: (async () => ({ files: { read: async () => ({ text: "a" }), write, remove }, ledger: {} })) as never,
+        },
+      }),
+    );
+    await r.runTool("run_python", "{}", "t1");
+    await calls[0].ctx.onExecFile?.({ path: "all.csv", text: "a,b\n".repeat(100_000) });
+    expect(write).not.toHaveBeenCalled();
+    expect(writeBlob).toHaveBeenCalledWith("c1", "all.csv", expect.any(ArrayBuffer));
+    expect(remove).toHaveBeenCalledWith("/workspace/all.csv");
+  });
+
+  it("keeps a text whose name the other files could not have", async () => {
+    const { calls, executeTool } = recorder();
+    const writeBlob = vi.fn(async () => ({ ok: true as const }));
+    const r = makeChatToolRunner(options({ ports: { executeTool, writeBlob: writeBlob as never } }));
+    await r.runTool("run_python", "{}", "t1");
+    await calls[0].ctx.onExecFile?.({ path: "Verkäufe 2026.csv", text: "a,b" });
+    expect(writeBlob).toHaveBeenCalledWith("c1", "Verkäufe 2026.csv", expect.any(ArrayBuffer));
+  });
+
+  it("puts what was attached where Python finds it", async () => {
+    const { calls, executeTool } = recorder();
+    const attached = [{ file: { id: "a", name: "sales.csv", kind: "csv" as const, mime: "text/csv", size: 1 }, at: 5 }];
+    const filesOfChat = vi.fn(async () => [{ path: "sales.csv", text: "a,b" }]);
+    const o = options();
+    const r = makeChatToolRunner({ ...o, turn: { ...o.turn, attached }, ports: { ...o.ports, executeTool, filesOfChat } });
+    await r.runTool("run_python", "{}", "t1");
+    expect(await calls[0].ctx.execMount?.()).toEqual([{ path: "sales.csv", text: "a,b" }]);
+    expect(filesOfChat).toHaveBeenCalledWith("c1", attached);
+  });
+
+  it("says so when there is no conversation to keep a produced file in", async () => {
     const { calls, executeTool } = recorder();
     const writeBlob = vi.fn();
     const r = makeChatToolRunner(
       options({ conversationId: "", ports: { executeTool, writeBlob: writeBlob as never } }),
     );
     await r.runTool("run_python", "{}", "t1");
-    await calls[0].ctx.onExecFile?.({ path: "a.bin", bytes: new Uint8Array(1) } as never);
+    await expect(calls[0].ctx.onExecFile?.({ path: "a.bin", bytes: new Uint8Array(1) } as never)).rejects.toThrow("no chat");
     expect(writeBlob).not.toHaveBeenCalled();
   });
 });

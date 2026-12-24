@@ -18,7 +18,7 @@
 import { isAccessCode } from "@/lib/billing/access-notice";
 import { roomFor, summarise } from "@/lib/agent-core/compact";
 import { pickUp } from "@/lib/agent-core/pick-up";
-import { createRecovery, failureReason } from "@/lib/agent-core/recovery";
+import { createRecovery, failureReason, heldUpBy } from "@/lib/agent-core/recovery";
 import type { MessagePart } from "@/lib/agent-core/types";
 import { getModelById } from "@/lib/catalog";
 import { messageCostUsd } from "@/lib/chat/cost";
@@ -208,7 +208,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     modelId,
     signal: ctrl.signal,
     fallbacks: () => o.fallbackModels?.(modelId) ?? [],
-    onWait: ({ modelId: id, delayMs, failure: f }) => wait(`${modelName(id)}: ${failureReason(f)}`, Date.now() + delayMs),
+    onWait: ({ modelId: id, delayMs, failure: f }) => wait(heldUpBy(f, modelName(id)), Date.now() + delayMs),
     onSwitch: ({ from, to, failure: f }) =>
       sink.patch({
         model: to,
@@ -328,7 +328,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           });
         },
         // The first silence of a build that has no file yet is mostly one being written where nobody sees it.
-        recover: (failed, attempt) => (buildMode && !hasFiles && failed.code === "stalled" && attempt === 1 ? Promise.resolve("write") : model.recover(failed, attempt)),
+        recover: (failed, attempt, begun) => (buildMode && !hasFiles && failed.code === "stalled" && attempt === 1 ? Promise.resolve("write") : model.recover(failed, attempt, begun)),
         // A model that says what it will do next and stops is asked to do it.
         maxNudges: 2,
         didChange: (name, args, result) => {

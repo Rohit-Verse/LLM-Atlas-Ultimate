@@ -19,7 +19,8 @@ import { BuildBudget } from "@/lib/chat/build-budget";
 import { outputBudget } from "@/lib/chat/continuation";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecFile } from "@/lib/chat/exec/runtime";
-import { mimeForPath, writeBlob } from "@/lib/chat/files/blob-repo";
+import { mimeForPath, removeBlob, writeBlob } from "@/lib/chat/files/blob-repo";
+import { filesOfChat } from "@/lib/chat/files/chat-files";
 import {
   encodeSubagentProgress,
   isSubagentTool,
@@ -32,8 +33,8 @@ import {
 } from "@/lib/chat/subagent";
 import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
 import { executeTool, toolDefsFor, type ToolContext, type ToolResult } from "@/lib/chat/tools";
-import { bindWorkspace, toRelativePath, toWorkspacePath } from "@/lib/chat/workspace/fs";
-import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
+import { bindWorkspace, toWorkspacePath } from "@/lib/chat/workspace/fs";
+import { WS_MAX_FILE_BYTES } from "@/lib/chat/workspace/types";
 import { runMcpTool } from "@/lib/mcp/bridge";
 import { callConnectorTool } from "@/lib/mcp/client";
 import { formatArgsForReview, type PendingApproval } from "@/lib/mcp/approval";
@@ -68,17 +69,19 @@ export interface ChatToolHost {
 /** The stores a tool reaches. Real ones by default; tests stand them in. */
 export interface ChatToolPorts {
   executeTool: typeof executeTool;
-  workspaceSnapshot: typeof workspaceSnapshot;
+  filesOfChat: typeof filesOfChat;
   bindWorkspace: typeof bindWorkspace;
   writeBlob: typeof writeBlob;
+  removeBlob: typeof removeBlob;
   callConnectorTool: typeof callConnectorTool;
 }
 
 const REAL_PORTS: ChatToolPorts = {
   executeTool,
-  workspaceSnapshot,
+  filesOfChat,
   bindWorkspace,
   writeBlob,
+  removeBlob,
   callConnectorTool,
 };
 
@@ -87,7 +90,7 @@ export interface ChatToolRunnerOptions {
   /** "" when there is no conversation. */
   conversationId: string;
   signal: AbortSignal;
-  turn: Pick<PreparedTurn, "buildMode" | "stores" | "budget" | "exec" | "foldedContext" | "cited">;
+  turn: Pick<PreparedTurn, "buildMode" | "stores" | "budget" | "exec" | "foldedContext" | "cited" | "attached">;
   settings: { webSearch: boolean; memory: boolean; github: boolean };
   project: ProjectSnapshot | null;
   githubToken?: string;
@@ -213,27 +216,26 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
 
   /** Where an interpreter's output file lands depends on what it is. */
   const onExecFile = async (file: ExecFile) => {
-    if (!conversationId) return;
-    if (file.bytes) {
-      const buf = file.bytes.buffer.slice(
-        file.bytes.byteOffset,
-        file.bytes.byteOffset + file.bytes.byteLength,
-      ) as ArrayBuffer;
-      // Bytes go to their own store: a .xlsx cannot survive a UTF-8 round trip.
-      const written = await ports.writeBlob(conversationId, file.path, buf);
-      // The store refuses rather than evicts; a file that quietly failed to save
-      // is the failure this path exists to prevent, so the tool reports it.
-      if (!written.ok) throw new Error(written.reason ?? "not saved");
-      host.onBlobWritten?.({ path: file.path, size: buf.byteLength, mime: mimeForPath(file.path) });
-      return;
-    }
-    // Text joins the other files, and with them the preview and the versions.
+    if (!conversationId) throw new Error("there is no chat to keep it in");
     const stores = turn.stores ?? (await ports.bindWorkspace(conversationId));
     const abs = toWorkspacePath(file.path);
-    if (abs) {
-      await stores.files.write(abs, file.text ?? "");
+    // Text joins the other files, and with them the preview and the versions.
+    if (file.text !== undefined && abs && file.text.length <= WS_MAX_FILE_BYTES) {
+      await stores.files.write(abs, file.text);
+      await ports.removeBlob(conversationId, file.path);
+      host.onWorkspaceChanged?.();
+      return;
+    }
+    // Everything else is a file to take away: what is not text, and tables too
+    // long to be read. One path is one file, so the shorter one before it goes.
+    const bytes = file.bytes ?? new TextEncoder().encode(file.text ?? "");
+    const written = await ports.writeBlob(conversationId, file.path, bytes.slice().buffer as ArrayBuffer);
+    if (!written.ok) throw new Error(written.reason ?? "there is no room for it");
+    if (abs && file.text !== undefined && (await stores.files.read(abs))) {
+      await stores.files.remove(abs);
       host.onWorkspaceChanged?.();
     }
+    host.onBlobWritten?.({ path: file.path, size: bytes.byteLength, mime: mimeForPath(file.path) });
   };
 
   const run = async (name: string, args: string, callId: string): Promise<AgentToolResult> =>
@@ -250,11 +252,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       exec: turn.exec,
       // Read at call time: a file written last round should be in the
       // interpreter's working directory this round.
-      execMount: async () => {
-        if (!conversationId) return [];
-        const snap = await ports.workspaceSnapshot(conversationId);
-        return snap.files.map((f) => ({ path: toRelativePath(f.path) ?? f.path, text: f.content }));
-      },
+      execMount: async () => (conversationId ? ports.filesOfChat(conversationId, turn.attached) : []),
       onExecFile,
       onToolProgress: (chunk) => host.onToolProgress?.(callId, chunk),
       subagentTurn,

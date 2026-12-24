@@ -4,7 +4,7 @@
  * Kept apart from `prepare-turn.ts` so that module stays importable in node
  * tests without dragging IndexedDB, Pyodide and the flags store along.
  */
-import { createExecRuntime } from "@/lib/chat/exec/runtime";
+import { pythonFor } from "@/lib/chat/exec/runtime";
 import { listMemoryFiles } from "@/lib/chat/memory-repo";
 import { resolveProjectContext } from "@/lib/chat/rag";
 import { bindWorkspace } from "@/lib/chat/workspace/fs";
@@ -24,5 +24,5 @@ export const browserTurnPorts: PrepareTurnPorts = {
   listMemoryFiles,
   listEnabledSkills,
   resolveProjectContext,
-  createExecRuntime,
+  pythonFor,
 };
