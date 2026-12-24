@@ -7,7 +7,7 @@ import { test, expect, expectNoErrors } from "./fixtures";
  */
 const PAGES: { path: string; heading?: RegExp }[] = [
   { path: "/", heading: /LLM universe/i },
-  { path: "/models", heading: /Leaderboard|Models/ },
+  { path: "/models", heading: /^Models$/ },
   { path: "/news", heading: /News/ },
   { path: "/learn", heading: /Learn/ },
   { path: "/cost", heading: /Cost/ },

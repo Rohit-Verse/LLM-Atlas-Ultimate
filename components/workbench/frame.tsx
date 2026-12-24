@@ -19,8 +19,9 @@ import { onNotice } from "@/lib/workbench/activity";
 
 const LeaveDialog = dynamic(() => import("@/components/code/leave-dialog").then((m) => m.LeaveDialog), { ssr: false });
 
+const WORKPLACE = /^\/(chat|code)(\/|$)/;
 /** Pages that bring their own bar. The others get one here until they are rebuilt. */
-const OWN_BAR = /^\/(chat|code)(\/|$)/;
+const OWN_BAR = /^\/(chat|code|models)(\/|$)/;
 
 /**
  * The window every page is in: the menu, and the page.
@@ -41,7 +42,7 @@ export function Frame({ beside, children }: { /** Stands next to the page: Ask A
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-background">
-      <aside className={cn("hidden w-[17rem] shrink-0 border-r border-border bg-surface/50", !hidden && "lg:block", asked && !OWN_BAR.test(pathname) && "max-[1979px]:min-[1700px]:hidden")}>
+      <aside className={cn("hidden w-[17rem] shrink-0 border-r border-border bg-surface/50", !hidden && "lg:block", asked && !WORKPLACE.test(pathname) && "max-[1979px]:min-[1700px]:hidden")}>
         <Menu />
       </aside>
       <Sheet open={open} onOpenChange={setOpen}>

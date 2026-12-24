@@ -1,18 +1,17 @@
 import type { Metadata } from "next";
-import { LeaderboardClient } from "@/components/leaderboard/leaderboard-client";
+import { ModelsClient } from "@/components/models/models-client";
+import { Root } from "@/components/page/root";
 
 export const metadata: Metadata = {
   title: "Models",
-  description:
-    "The most complete LLM catalog — capabilities, benchmarks, pricing, and rankings for existing and upcoming models.",
+  description: "Every language model by price and by independent score: a map, a list, and how the best score rose over time.",
 };
 
-export default async function LeaderboardPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ access?: string }>;
-}) {
-  const { access: raw } = await searchParams;
-  const access = raw === "free" || raw === "byok" ? raw : undefined;
-  return <LeaderboardClient initialAccess={access} />;
+export default async function ModelsPage({ searchParams }: { searchParams: Promise<{ access?: string }> }) {
+  const { access } = await searchParams;
+  return (
+    <Root>
+      <ModelsClient access={access === "free" || access === "byok" ? access : undefined} />
+    </Root>
+  );
 }

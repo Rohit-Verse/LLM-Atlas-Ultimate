@@ -71,10 +71,8 @@ test.describe("tablet layout", () => {
 
   // The compare tray used to slide in underneath the bar at the bottom, so its
   // Compare button could not be reached.
-  test("leaderboard compare tray can be reached", async ({ page, pageErrors }) => {
+  test("the tray of models to compare can be reached", async ({ page, pageErrors }) => {
     await page.goto("/models");
-    // exact: each row is itself role="button" and its name contains the
-    // toggle's, so a substring match would click the row and expand it.
     const toggles = page.getByRole("button", { name: "Add to compare", exact: true });
     await toggles.nth(0).click();
     await toggles.nth(1).click();

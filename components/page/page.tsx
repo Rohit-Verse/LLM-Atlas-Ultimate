@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { usePathname } from "next/navigation";
 import { Header } from "@/components/workbench/header";
+import { useScrollMemory } from "@/lib/hooks/use-page-scroll";
 import { cn } from "@/lib/utils";
 
 /** A page in the frame: the bar, then a column that scrolls under it. */
@@ -32,12 +34,13 @@ export function Page({
   children: React.ReactNode;
   className?: string;
 }) {
+  const scroll = useScrollMemory(usePathname());
   return (
     <>
       <Header title={title} hint={hint}>
         {bar}
       </Header>
-      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+      <div ref={scroll} data-page-scroll className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div className={cn("mx-auto w-full px-4 pb-16 pt-1 sm:px-8", narrow ? "max-w-[51.5rem]" : "max-w-[70.25rem]", className)}>
           {heading && <Heading about={about} tools={tools}>{heading}</Heading>}
           {children}

@@ -2,16 +2,31 @@ import { test, expect, expectNoErrors } from "./fixtures";
 
 /** The core journeys a user takes. Those of Chat are in chat.spec.ts. */
 
-test("leaderboard search narrows the model list", async ({ page, pageErrors }) => {
+test("models: the search narrows the list", async ({ page, pageErrors }) => {
   await page.goto("/models");
   const compareButtons = page.getByRole("button", { name: "Add to compare" });
   await expect(compareButtons.first()).toBeVisible();
   const before = await compareButtons.count();
-  await page.getByPlaceholder("Search models…").fill("llama");
-  await expect.poll(() => compareButtons.count()).toBeLessThan(before);
+  await page.getByLabel("Find a model").fill("llama");
+  await expect.poll(async () => page.getByRole("list", { name: "Models" }).innerText()).not.toMatch(/Claude/);
+  expect(await compareButtons.count()).toBeLessThanOrEqual(before);
   expect(await compareButtons.count()).toBeGreaterThan(0);
-  await page.getByPlaceholder("Search models…").fill("zzzz-no-such-model");
+  await page.getByLabel("Find a model").fill("zzzz-no-such-model");
   await expect.poll(() => compareButtons.count()).toBe(0);
+  expectNoErrors(pageErrors);
+});
+
+test("models: the map answers to the keyboard, and a model has its own page", async ({ page, pageErrors }) => {
+  await page.goto("/models");
+  const map = page.getByRole("group", { name: /^Map of \d+ rated models/ });
+  await map.focus();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.getByRole("link", { name: "Open", exact: true }).click();
+  await expect(page).toHaveURL(/\/models\/.+/);
+  await expect(page.getByRole("complementary", { name: "Facts" })).toContainText("Score, number");
+  await page.getByRole("link", { name: "Models", exact: true }).last().click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Models");
   expectNoErrors(pageErrors);
 });
 
