@@ -3,6 +3,7 @@
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { Content } from "@/components/page/root";
 import { Constellation } from "@/components/landing/constellation";
 import { CursorSpotlight } from "@/components/motion/cursor-spotlight";
 import { EASE } from "@/lib/motion";
@@ -114,7 +115,7 @@ export function AuthShell({
                 exit={reduce ? { opacity: 0 } : { opacity: 0, x: -16 }}
                 transition={{ duration: 0.28, ease: EASE }}
               >
-                {children}
+                <Content>{children}</Content>
               </motion.div>
             </AnimatePresence>
           </div>

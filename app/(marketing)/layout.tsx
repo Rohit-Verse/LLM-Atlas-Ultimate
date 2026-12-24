@@ -1,6 +1,7 @@
 import { LandingNav } from "@/components/landing/landing-nav";
 import { Footer } from "@/components/landing/footer";
 import { AgentDockMount } from "@/components/agent/agent-dock-mount";
+import { Content } from "@/components/page/root";
 
 export default function MarketingLayout({
   children,
@@ -10,7 +11,9 @@ export default function MarketingLayout({
   return (
     <div className="relative min-h-screen bg-background">
       <LandingNav />
-      <main>{children}</main>
+      <main>
+        <Content>{children}</Content>
+      </main>
       <Footer />
       {/*
         Here as well as in the workspace, so "anywhere" means anywhere.

@@ -25,6 +25,30 @@ beforeEach(() => {
   chat().newChat();
 });
 
+describe("the list of chats", () => {
+  it("keeps the one somebody began while it was being read", async () => {
+    await stored("earlier");
+    useChatStore.setState({ conversations: [], hydrated: false });
+    const reading = chat().init();
+    const begun = await chat().ensureConversation("Hello there", "a-model");
+    await reading;
+    const ids = chat().conversations.map((c) => c.id);
+    expect(ids).toContain("earlier");
+    expect(ids.filter((id) => id === begun)).toHaveLength(1);
+    expect(ids[0]).toBe(begun);
+  });
+
+  it("is read once, and not put back over what has happened since", async () => {
+    await stored("gone");
+    useChatStore.setState({ conversations: [], hydrated: false });
+    const twice = [chat().init(), chat().init()];
+    await twice[0];
+    useChatStore.setState({ conversations: [] });
+    await twice[1];
+    expect(chat().conversations).toEqual([]);
+  });
+});
+
 describe("opening a chat", () => {
   it("says which one is being read, until it is there", async () => {
     useChatStore.setState({ conversations: [await stored("one")] });

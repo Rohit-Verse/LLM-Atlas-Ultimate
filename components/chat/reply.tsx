@@ -82,7 +82,7 @@ export const Reply = React.memo(function Reply({
 }) {
   const act = useReplyActions();
   const detailed = useSettingsStore((s) => s.detailedActivity);
-  const view = React.useMemo(() => replyView(m, output), [m, output]);
+  const view = React.useMemo(() => replyView(m, output, live), [m, output, live]);
   const images = (m.attachments ?? []).filter((a) => a.generated && a.dataUrl);
   const answering = !!view.answer.trim();
   const carryOn = newest ? [{ label: "Carry on", onClick: () => act.carryOn(m.id), disabled: !act.canAct }] : [];

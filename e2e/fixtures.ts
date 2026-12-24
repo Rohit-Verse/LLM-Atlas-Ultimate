@@ -41,26 +41,6 @@ export function expectNoErrors(errors: string[]) {
 /** One SSE frame in the router's wire format. */
 const frame = (e: unknown) => `data: ${JSON.stringify(e)}\n\n`;
 
-/**
- * Answer every `/api/v1/router/chat` call with a scripted stream, so chat-style
- * surfaces can be exercised end to end with no provider key.
- */
-export async function mockChatStream(page: Page, text: string) {
-  await page.route("**/api/v1/router/chat", async (route) => {
-    const words = text.split(/(\s+)/);
-    const body =
-      frame({ type: "meta", provider: "e2e" }) +
-      words.map((w) => frame({ type: "delta", text: w })).join("") +
-      frame({ type: "usage", promptTokens: 12, completionTokens: words.length, totalTokens: 12 + words.length }) +
-      frame({ type: "done", finishReason: "stop" });
-    await route.fulfill({
-      status: 200,
-      headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
-      body,
-    });
-  });
-}
-
 export interface Asked {
   /** The newest message, without what was attached to it. */
   last: string;
@@ -72,16 +52,18 @@ export interface Asked {
   gone: AbortSignal;
 }
 
+/** What Chat asks a model for itself, beside the answer. Not what a test is about. */
+const ON_THE_SIDE = { "You name conversations": "A chat with a name", "You decide what is worth remembering": "[]" };
+
 const asText = (content: unknown): string =>
   typeof content === "string" ? content : Array.isArray(content) ? content.map((p: { text?: string }) => p.text ?? "").join("\n") : "";
 
 /**
  * A model that says what the test wants, when the test wants it.
  *
- * `mockChatStream` hands a whole answer over at once. Whether an answer can be
- * stopped, left or added to only shows while it is being written, and for that
- * it has to arrive piece by piece: from a server of the test's own, to which the
- * browser is sent on without the app noticing.
+ * Whether an answer can be stopped, left or added to only shows while it is
+ * being written, and for that it has to arrive piece by piece: from a server of
+ * the test's own, to which the browser is sent on without the app noticing.
  */
 export async function scriptedModel(page: Page, answer: (asked: Asked) => Iterable<WireEvent> | AsyncIterable<WireEvent>) {
   const server = createServer((req, res) => {
@@ -95,8 +77,8 @@ export async function scriptedModel(page: Page, answer: (asked: Asked) => Iterab
       const asked = { last: asText(messages.at(-1)?.content), all: messages.map((m) => asText(m.content)).join("\n\n"), system, tools: tools.map((t) => t.function.name), gone: gone.signal };
       res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
       res.write(frame({ type: "meta", provider: "e2e" }));
-      const said = system.startsWith("You name conversations") ? [{ type: "delta", text: "A chat with a name" } as const] : answer(asked);
-      for await (const event of said) {
+      const aside = Object.entries(ON_THE_SIDE).find(([begins]) => system.startsWith(begins));
+      for await (const event of aside ? [{ type: "delta", text: aside[1] } as const] : answer(asked)) {
         if (gone.signal.aborted) return;
         res.write(frame(event));
       }
@@ -105,6 +87,8 @@ export async function scriptedModel(page: Page, answer: (asked: Asked) => Iterab
   });
   await new Promise<void>((up) => server.listen(0, "127.0.0.1", up));
   page.on("close", () => server.close());
+  // Without a provider Chat asks for a key, and rightly so.
+  await page.route("**/api/v1/providers", (route) => route.fulfill({ json: { any: true, freeReady: true, servePaid: false, configured: ["nvidia"], freeCeilingPerM: 0, providers: [{ id: "nvidia", name: "NVIDIA NIM", configured: true }] } }));
   await page.route("**/api/v1/router/chat", (route) => route.continue({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/` }));
 }
 

@@ -84,6 +84,17 @@ describe("a reply", () => {
     expect(act.carryOn).toHaveBeenCalledWith("r1");
   });
 
+  it("does not say that something still runs once the page was closed on it", () => {
+    const { unmount } = show({ streamState: "streaming", parts: [{ type: "tool", id: "t1", name: "ask_user", arguments: '{"question":"Which colour?"}', status: "running" }] });
+    expect(screen.getByRole("button", { name: /Asked you/ })).toBeTruthy();
+    expect(screen.queryByText(/Asking you/)).toBeNull();
+    unmount();
+    show({ streamState: "streaming", parts: [{ type: "tool", id: "t1", name: "web_search", arguments: '{"query":"weather"}', status: "running" }] });
+    expect(screen.getByRole("button", { name: /Could not search/ })).toBeTruthy();
+    press("Carry on");
+    expect(act.carryOn).toHaveBeenCalledWith("r1");
+  });
+
   it("can be carried on after it was stopped by hand", () => {
     show({ content: "The first half", stopReason: "person" });
     expect(screen.getByText("You stopped this reply.")).toBeTruthy();

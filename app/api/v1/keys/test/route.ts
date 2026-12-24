@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
   if (meta.keyPrefix && !key.startsWith(meta.keyPrefix)) {
     return Response.json({
       ok: false,
-      error: `That does not look like a ${meta.name} key — they start with "${meta.keyPrefix}".`,
+      error: `This is not a ${meta.name} key. Those start with “${meta.keyPrefix}”.`,
     });
   }
 
@@ -58,6 +58,10 @@ export async function POST(req: NextRequest) {
     ? testOpenRouter(base, key)
     : testGeneric(provider, base, key);
 }
+
+const refused = (name: string) => `${name} did not accept this key. Copy it again, all of it.`;
+/** Nothing is known about the key then: `unreachable` says so to the page. */
+const notReached = (name: string, status?: number) => (status ? `${name} could not check it just now (${status}).` : `${name} could not be reached to check it.`);
 
 async function testOpenRouter(base: string, key: string) {
   let res: Response;
@@ -68,14 +72,14 @@ async function testOpenRouter(base: string, key: string) {
       signal: AbortSignal.timeout(12_000),
     });
   } catch {
-    return Response.json({ ok: false, error: "Could not reach OpenRouter" }, { status: 502 });
+    return Response.json({ ok: false, unreachable: true, error: notReached("OpenRouter") }, { status: 502 });
   }
 
   if (res.status === 401 || res.status === 403) {
-    return Response.json({ ok: false, error: "Key was rejected by OpenRouter" });
+    return Response.json({ ok: false, error: refused("OpenRouter") });
   }
   if (!res.ok) {
-    return Response.json({ ok: false, error: `OpenRouter responded ${res.status}` });
+    return Response.json({ ok: false, unreachable: true, error: notReached("OpenRouter", res.status) });
   }
 
   const json = (await res.json().catch(() => null)) as {
@@ -114,14 +118,14 @@ async function testGeneric(provider: ProviderId, base: string, key: string) {
       signal: AbortSignal.timeout(12_000),
     });
   } catch {
-    return Response.json({ ok: false, error: `Could not reach ${meta.name}` }, { status: 502 });
+    return Response.json({ ok: false, unreachable: true, error: notReached(meta.name) }, { status: 502 });
   }
 
   if (res.status === 401 || res.status === 403) {
-    return Response.json({ ok: false, error: `Key was rejected by ${meta.name}` });
+    return Response.json({ ok: false, error: refused(meta.name) });
   }
   if (!res.ok) {
-    return Response.json({ ok: false, error: `${meta.name} responded ${res.status}` });
+    return Response.json({ ok: false, unreachable: true, error: notReached(meta.name, res.status) });
   }
 
   // The model count is the only useful signal a bare listing carries, and it

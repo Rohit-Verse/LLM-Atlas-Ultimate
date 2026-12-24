@@ -30,71 +30,52 @@ export function tierLabel(meta: ProviderMeta): TierLabel {
   return "Your key";
 }
 
-/** `1000` → `"1,000"`; `1_000_000_000` → `"1B"`. Keeps limits readable. */
-function compact(n: number): string {
-  if (n >= 1_000_000_000) return `${trimZero(n / 1_000_000_000)}B`;
-  if (n >= 1_000_000) return `${trimZero(n / 1_000_000)}M`;
+/** `1000` → `"1,000"`; `1_000_000_000` → `"1B"`. */
+function amount(n: number): string {
+  const short = (v: number) => v.toFixed(1).replace(/\.0$/, "");
+  if (n >= 1_000_000_000) return `${short(n / 1_000_000_000)}B`;
+  if (n >= 1_000_000) return `${short(n / 1_000_000)}M`;
   return n.toLocaleString("en-US");
 }
 
-function trimZero(n: number): string {
-  return n.toFixed(1).replace(/\.0$/, "");
-}
-
 /**
- * The rate limits, as short phrases: `["30 req/min", "1,000 req/day"]`.
+ * What a free tier allows, in words: "20 requests a minute and 50 a day".
  *
- * Ordered tightest-window-first, because the per-minute ceiling is the one a
- * user actually notices, and a list that opened with a monthly figure would
- * bury it.
+ * The shortest time first, because that is the one somebody notices. Tokens a
+ * minute only where nothing else is known: next to requests it says little.
  */
-export function tierLimits(tier: FreeTier): string[] {
-  const q = tier.quota;
-  const out: string[] = [];
-  if (q.rpm) out.push(`${compact(q.rpm)} req/min`);
-  if (q.rpd) out.push(`${compact(q.rpd)} req/day`);
-  if (q.tpm) out.push(`${compact(q.tpm)} tok/min`);
-  if (q.tpd) out.push(`${compact(q.tpd)} tok/day`);
-  if (q.tpMonth) out.push(`${compact(q.tpMonth)} tok/month`);
-  if (q.creditsUsd) out.push(`$${compact(q.creditsUsd)} credit`);
-  return out;
+export function tierLimits({ quota: q }: Pick<FreeTier, "quota">): string {
+  const requests = [q.rpm && `${amount(q.rpm)} requests a minute`, q.rpd && `${amount(q.rpd)}${q.rpm ? "" : " requests"} a day`].filter(Boolean);
+  const tokens = q.tpMonth ? `${amount(q.tpMonth)} tokens a month` : q.tpd ? `${amount(q.tpd)} tokens a day` : q.tpm && !requests.length ? `${amount(q.tpm)} tokens a minute` : "";
+  const all = [...requests, tokens].filter(Boolean);
+  return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : (all[0] as string) ?? "";
 }
 
 /**
- * One line describing what a provider gives away, in plain words.
+ * What a provider gives away, in a sentence or two.
  *
- * Examples:
- *   Groq       → "Free forever · 30 req/min · 1,000 req/day · no card"
- *   Cerebras   → "Credits, then paid · $5 credit · card required"
- *   Anthropic  → "No free tier — runs on your own key"
+ *   OpenRouter → "Free, up to 20 requests a minute and 50 a day. No card is needed."
+ *   Cerebras   → "$5 of credit for new accounts, then paid by use. A card is needed."
+ *   Anthropic  → "Not free: what you use is charged to your own account there."
  *
- * The card requirement and any data-sharing condition are surfaced here rather
- * than buried in a tooltip: both are the actual price of a "free" tier, and a
- * user deciding which provider to connect is exactly who needs to know.
+ * The card and what happens to the messages are said here and not in a tooltip:
+ * they are the price of a free tier, and whoever is choosing one has to know.
  */
 export function tierSummary(meta: ProviderMeta): string {
-  // Local is not a hosted service: there is no tier, no key and no limit,
-  // which the generic branches below have no way to say.
-  if (meta.id === "local") return "Runs on your own machine — no key, no limits";
-
+  if (meta.id === "local") return "Runs on your own computer. No key and no limits.";
   const tier = meta.freeTier;
-  if (!tier) {
-    return meta.billing === "operator-funded"
-      ? "Runs on the operator's key"
-      : "No free tier — runs on your own key";
-  }
+  if (!tier) return meta.billing === "operator-funded" ? "Paid for by whoever runs this Atlas." : "Not free: what you use is charged to your own account there.";
 
-  const parts: string[] = [
-    tier.quota.kind === "recurring" ? "Free forever" : "Credits, then paid",
-    ...tierLimits(tier),
-    tier.cardRequired ? "card required" : "no card",
-  ];
-  // Only worth saying when it is a real condition. "none" is the default
-  // expectation, so stating it adds noise rather than reassurance.
-  if (tier.dataSharing === "required") parts.push("shares your prompts");
-  else if (tier.dataSharing === "optional") parts.push("opt-in data sharing");
-
-  return parts.join(" · ");
+  const { quota, dataSharing } = tier;
+  const most = tierLimits(tier);
+  const given = quota.creditsUsd ? `$${amount(quota.creditsUsd)} of credit` : quota.tpMonth ? `${amount(quota.tpMonth)} tokens` : "A free amount";
+  return [
+    quota.kind === "recurring" ? (most ? `Free, up to ${most}.` : "Free.") : `${given} for new accounts, then paid by use.`,
+    tier.cardRequired ? "A card is needed." : "No card is needed.",
+    dataSharing === "required" ? "What you send may be used for training." : dataSharing === "optional" ? "There is more for those who let it be used for training." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /**

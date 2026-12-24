@@ -7,6 +7,7 @@
  * when the step is opened, and what it adds to a summary of several steps
  * ("Read 3 files, edited app.js"). Pure, so every rule is testable.
  */
+import { CUT_OFF } from "@/lib/agent-core/pick-up";
 import { isMcpToolName } from "@/lib/mcp/protocol";
 import { classify } from "@/lib/tools/spec";
 
@@ -258,8 +259,12 @@ export function describeToolCall(call: ToolCallLike): StepView {
 const COMMANDS = new Set(["bash", "git", "run_python"]);
 const RAN: Pick<Tally, "key" | "verb" | "many"> = { key: "command", verb: "ran", many: "commands" };
 
+/** Its work is done once the person has it before them, whether or not they were there to answer. */
+const FOR_THE_PERSON = new Set(["ask_user", "exit_plan_mode"]);
+
 function describeRun(call: ToolCallLike): StepView {
-  const { name, status, result, display } = call;
+  const { name, result, display } = call;
+  const status = result === CUT_OFF && FOR_THE_PERSON.has(name) ? "done" : call.status;
   const args = readArgs(call.arguments);
   const json: StepDetail = { kind: "json", input: call.arguments ?? "", output: result };
   const textOr = (text: string | undefined): StepDetail => (text ? { kind: "text", text } : json);

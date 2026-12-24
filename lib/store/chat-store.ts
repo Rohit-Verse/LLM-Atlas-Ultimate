@@ -184,15 +184,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
   async init() {
     if (get().hydrated) return;
     try {
-      const conversations = await (await repo()).listConversations();
-      markSaved(conversations.map((c) => c.id));
+      const stored = await (await repo()).listConversations();
       const remote = (await repo()).remote;
-      set({
-        conversations: conversations.sort(
-          (a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt,
-        ),
-        hydrated: true,
-        remote,
+      // Read twice at once, the first one counts: a chat may be gone since.
+      if (get().hydrated) return;
+      markSaved(stored.map((c) => c.id));
+      // Somebody who writes at once has a chat before the list has been read, and
+      // the list as it was then does not have it.
+      set((s) => {
+        const begun = new Set(s.conversations.map((c) => c.id));
+        const all = [...s.conversations, ...stored.filter((c) => !begun.has(c.id))];
+        return {
+          conversations: all.sort((a, b) => Number(b.pinned ?? false) - Number(a.pinned ?? false) || b.updatedAt - a.updatedAt),
+          hydrated: true,
+          remote,
+        };
       });
       // Collect builds whose conversation is gone: the ones left by every delete
       // before the cascade existed, and by every temporary chat before P16 gated
@@ -207,7 +213,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       void import("@/lib/chat/artifact-gc")
         .then((m) =>
           m.sweepOrphanedBuilds(
-            conversations.map((c) => c.id),
+            get().conversations.map((c) => c.id),
             { authoritative: !remote && !isIncognito() },
           ),
         )

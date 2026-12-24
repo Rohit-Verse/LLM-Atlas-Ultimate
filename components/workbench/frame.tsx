@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { usePathname } from "next/navigation";
+import { Content } from "@/components/page/root";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { useUIStore } from "@/lib/store/ui-store";
 import { cn } from "@/lib/utils";
@@ -31,7 +32,9 @@ export function Frame({ nav, children }: { nav: React.ReactNode; children: React
           {nav}
         </SheetContent>
       </Sheet>
-      <main className="flex min-w-0 flex-1 flex-col">{children}</main>
+      <main className="flex min-w-0 flex-1 flex-col">
+        <Content>{children}</Content>
+      </main>
     </>
   );
 }

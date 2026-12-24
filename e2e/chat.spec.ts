@@ -79,7 +79,7 @@ test("an attached file can be seen, and is read", async ({ page, pageErrors }) =
   await expect(button(page, "Remove otters.txt")).toBeVisible();
   await say(page, "What is this about?");
   await expect(reply(page, "seven otters")).toBeVisible({ timeout: 20_000 });
-  await expect(button(page, "Open otters.txt")).toBeVisible();
+  await expect(page.locator("main").getByText("otters.txt")).toBeVisible();
   expect(asked).toContain("Seven otters live in the harbour.");
   expectNoErrors(pageErrors);
 });

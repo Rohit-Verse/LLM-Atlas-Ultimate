@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { usePathname } from "next/navigation";
+import { Content } from "@/components/page/root";
 
 /**
  * The route fade.
@@ -30,7 +31,7 @@ export function PageTransition({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   return (
     <div key={pathname} className="atlas-route-fade">
-      {children}
+      <Content>{children}</Content>
     </div>
   );
 }

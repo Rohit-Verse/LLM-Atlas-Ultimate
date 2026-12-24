@@ -8,7 +8,7 @@ import { blocksOf, type Block } from "@/lib/conversation/steps";
 import { withoutFiles } from "./artifact-extract";
 import { asCard, pickCards, type AnswerCard } from "./blocks";
 import { madeFiles } from "./made-files";
-import { answerText, partsOf, processParts } from "./parts";
+import { answerText, partsOf, processParts, settleParts } from "./parts";
 import type { ChatMessage } from "./types";
 
 export type ReplyBlock = Block | { kind: "cards"; id: string; cards: AnswerCard[] };
@@ -46,9 +46,12 @@ export function exchangesOf(messages: readonly ChatMessage[]): Exchange[] {
   return out;
 }
 
-/** `output` is what running tools have printed so far, by call id. */
-export function replyView(m: ChatMessage, output?: Record<string, string>): ReplyView {
-  const parts = partsOf(m);
+/**
+ * `output` is what running tools have printed so far, by call id. A reply nobody
+ * is writing any more has none: what a closed tab left running was cut off.
+ */
+export function replyView(m: ChatMessage, output?: Record<string, string>, live = true): ReplyView {
+  const parts = live ? partsOf(m) : settleParts(partsOf(m));
   // An error takes the answer's place, so what was being said stays with the work.
   const lead = blocksOf(m.error ? parts.filter((p) => p.type !== "image") : processParts(parts, m.content), output);
 

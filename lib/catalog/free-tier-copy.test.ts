@@ -32,84 +32,37 @@ describe("tierLabel", () => {
 });
 
 describe("tierLimits", () => {
-  it("orders tightest window first", () => {
-    const t = withTier({
-      scope: { kind: "all" },
-      quota: { kind: "recurring", rpm: 30, rpd: 1000, tpMonth: 1_000_000_000 },
-      signupUrl: "https://example.test",
-      cardRequired: false,
-    }).freeTier!;
-    expect(tierLimits(t)).toEqual(["30 req/min", "1,000 req/day", "1B tok/month"]);
-  });
+  const said = (q: Partial<NonNullable<ProviderMeta["freeTier"]>["quota"]>) => tierLimits({ quota: { kind: "recurring", ...q } });
 
-  it("compacts large numbers and keeps small ones exact", () => {
-    const t = (q: Partial<NonNullable<ProviderMeta["freeTier"]>["quota"]>) =>
-      tierLimits({
-        scope: { kind: "all" },
-        quota: { kind: "recurring", ...q },
-        signupUrl: "x",
-        cardRequired: false,
-      });
-    expect(t({ rpd: 1000 })).toEqual(["1,000 req/day"]);
-    expect(t({ tpd: 500_000 })).toEqual(["500,000 tok/day"]);
-    expect(t({ tpMonth: 1_000_000_000 })).toEqual(["1B tok/month"]);
-    expect(t({ tpMonth: 1_500_000 })).toEqual(["1.5M tok/month"]);
-  });
-
-  it("says nothing for a tier that states no numbers", () => {
-    expect(
-      tierLimits({
-        scope: { kind: "all" },
-        quota: { kind: "recurring" },
-        signupUrl: "x",
-        cardRequired: false,
-      }),
-    ).toEqual([]);
+  it.each([
+    [{ rpm: 20, rpd: 50 }, "20 requests a minute and 50 a day"],
+    [{ rpd: 1000 }, "1,000 requests a day"],
+    [{ rpm: 30, rpd: 1000, tpMonth: 1_000_000_000 }, "30 requests a minute, 1,000 a day and 1B tokens a month"],
+    [{ rpm: 30, tpm: 30_000 }, "30 requests a minute"],
+    [{ tpm: 30_000 }, "30,000 tokens a minute"],
+    [{ tpMonth: 1_500_000 }, "1.5M tokens a month"],
+    [{}, ""],
+  ])("%o is %j", (quota, words) => {
+    expect(said(quota)).toBe(words);
   });
 });
 
 describe("tierSummary", () => {
-  it("leads with the honest word and ends with the real price", () => {
-    expect(tierSummary(PROVIDERS.groq)).toMatch(/^Free forever/);
-    expect(tierSummary(PROVIDERS.groq)).toMatch(/no card$/);
+  it.each([
+    ["openrouter", "Free, up to 20 requests a minute and 50 a day. No card is needed."],
+    // A credit that runs out is never called free.
+    ["cerebras", "$5 of credit for new accounts, then paid by use. A card is needed."],
+    ["deepseek", "5M tokens for new accounts, then paid by use. No card is needed."],
+    ["mistral", "Free, up to 60 requests a minute and 1B tokens a month. No card is needed. What you send may be used for training."],
+    ["anthropic", "Not free: what you use is charged to your own account there."],
+    // Nobody's key is involved in a model on the person's own computer.
+    ["local", "Runs on your own computer. No key and no limits."],
+  ] as const)("%s", (id, words) => {
+    expect(tierSummary(PROVIDERS[id])).toBe(words);
   });
 
-  it("surfaces a card requirement rather than burying it", () => {
-    // Cerebras' tier is card-gated, which is the single most important thing
-    // to know before clicking "connect".
-    expect(tierSummary(PROVIDERS.cerebras)).toMatch(/^Credits, then paid/);
-    expect(tierSummary(PROVIDERS.cerebras)).toContain("card required");
-  });
-
-  it("surfaces data sharing, which is the actual price of some free tiers", () => {
-    const shares = meta({
-      freeTier: {
-        scope: { kind: "all" },
-        quota: { kind: "recurring", rpm: 1 },
-        signupUrl: "x",
-        cardRequired: false,
-        dataSharing: "required",
-      },
-    });
-    expect(tierSummary(shares)).toContain("shares your prompts");
-  });
-
-  it("does not mention data sharing when there is none", () => {
-    expect(tierSummary(PROVIDERS.groq)).not.toContain("sharing");
-    expect(tierSummary(PROVIDERS.groq)).not.toContain("prompts");
-  });
-
-  it("says plainly when a provider has no free tier", () => {
-    expect(tierSummary(PROVIDERS.anthropic)).toBe("No free tier — runs on your own key");
-  });
-
-  it("describes Local as the user's own machine, not somebody's key", () => {
-    // Local has no `freeTier` and is marked `operator-funded`, so the generic
-    // branches produced "Your key · Runs on the operator's key" — two claims
-    // that contradict each other and neither of which is true of a model
-    // running on localhost.
+  it("calls the user's own computer free", () => {
     expect(tierLabel(PROVIDERS.local)).toBe("Free");
-    expect(tierSummary(PROVIDERS.local)).toBe("Runs on your own machine — no key, no limits");
   });
 });
 
@@ -137,9 +90,10 @@ describe("every provider produces usable copy", () => {
     }
   });
 
-  it("never claims a card-required tier is free of charge", () => {
+  it("says so wherever a card is needed, and never calls a credit free", () => {
     for (const p of PROVIDER_LIST) {
-      if (p.freeTier?.cardRequired) expect(tierSummary(p)).toContain("card required");
+      if (p.freeTier?.cardRequired) expect(tierSummary(p)).toContain("A card is needed");
+      if (p.freeTier?.quota.kind === "grant") expect(tierSummary(p)).not.toMatch(/^Free/);
     }
   });
 });
