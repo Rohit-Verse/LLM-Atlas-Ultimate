@@ -2,8 +2,10 @@ import type { ToolDef } from "@/lib/router";
 import { normalizeImageUrl } from "@/lib/router/images";
 import { MAX_CONTINUATIONS, RESUME_INSTRUCTION, shouldContinue, stitch } from "@/lib/chat/continuation";
 import { repairCall, repairNote, resolveToolName } from "./call-repair";
-import { createLoopGuard, type LoopGuard, type LoopGuardOptions } from "./loop-guard";
+import { createLoopGuard, STUCK, type LoopGuard, type LoopGuardOptions } from "./loop-guard";
+import type { PickedUp } from "./pick-up";
 import { classifyReply, NUDGE } from "./replies";
+import { SourceBook } from "./sources";
 import type { AgentEvent, AgentToolResult, MessagePart, ToolPart } from "./types";
 
 /**
@@ -136,6 +138,19 @@ export interface AgentLoopDeps {
    * separately by `MAX_FREE_ROUNDS`, so they can never run unchecked.
    */
   isFreeCall?: (name: string) => boolean;
+  /**
+   * Tools that rest. After a round made only of these, the next request does
+   * not offer them. A small model that is unsure how to go on would otherwise
+   * save the same checklist and read the same notes until its rounds are gone.
+   */
+  restsAfterUse?: (name: string) => boolean;
+  /**
+   * What is asked for can be written without a tool. A model that only reaches
+   * for a tool that rests, or for the same thing once more, is then given a
+   * request without any, so that it has to write. Leave it off where the work
+   * itself is done with tools.
+   */
+  answersInWords?: boolean;
   /** Most calls to run at once within a safe batch. */
   maxParallel?: number;
   /**
@@ -152,6 +167,10 @@ export interface AgentLoopDeps {
    * a run that never returns because it was aborted. Copy before storing.
    */
   parts?: MessagePart[];
+  /** What an earlier attempt at this same turn had done, to go on from. See `pick-up.ts`. */
+  pickedUp?: PickedUp | null;
+  /** Where the sources of the turn get their numbers. Shared with the tools that hand them out. */
+  sources?: SourceBook;
   /**
    * A request failed: wait, or switch model, and say so to make it again.
    * `attempt` counts failures in a row, from 1. The rounds already done are
@@ -232,6 +251,17 @@ export const DEFAULT_MAX_TOOL_ROUNDS = 4;
 export const NO_MORE_TOOLS_NOTE =
   "You have no more tool calls available for this turn. Do not attempt another tool call. " +
   "Answer the user now, using what the tools have already returned, and say plainly if that is not enough.";
+
+/** Said with a request that offers no tool because the model kept reaching for one it had no use for. */
+export const WRITE_NOW =
+  "You already have what that would give you, and this step needs no tool. Write what was asked for now, in full, in your reply. " +
+  "If something could not be found or done, say so plainly.";
+
+/** Replies in a row that only reached for what they had already. After these the turn ends. */
+export const MAX_FALSE_STARTS = 3;
+
+/** A reply with a file or a listing in it did some work, whatever it called besides. */
+const HAS_WORK = /^\s*(?:```|~~~)/m;
 
 /** What a call cut off by the output limit is answered with, instead of being run. */
 export const TRUNCATED_CALL_NOTE =
@@ -361,8 +391,10 @@ async function run(
    * belongs to the caller and is never trimmed.
    */
   const boundary = convo.length;
+  const before = deps.pickedUp;
+  if (before) convo.push(...before.messages);
 
-  let content = "";
+  let content = before?.cut ?? "";
   let reasoning = "";
   let errored = false;
   let rounds = 0;
@@ -383,11 +415,13 @@ async function run(
   let aside: string | null = null;
   const guard: LoopGuard | null = deps.loopGuard === false ? null : createLoopGuard(deps.loopGuard);
   /** Some hosts restart their ids every request; results are matched and shown by id. */
-  const usedIds = new Set<string>();
-  const toolCalls: LoopCall[] = [];
-  const sources: { title: string; url: string; snippet: string }[] = [];
+  const toolCalls: LoopCall[] = [...(before?.calls ?? [])];
+  const usedIds = new Set<string>(toolCalls.map((c) => c.id));
+  const book = deps.sources ?? new SourceBook();
+  let sourcesTold = book.list.length;
   const images: { url: string; mime?: string }[] = [];
   const parts: MessagePart[] = deps.parts ?? [];
+  if (before) parts.push(...before.parts);
 
   live.record = () => {
     const made = convo.slice(boundary);
@@ -405,6 +439,11 @@ async function run(
   /** Rounds that did real work, and so count toward `maxRounds`. */
   let chargedRounds = 0;
   let freeRounds = 0;
+  /** The last round was made only of tools that rest. */
+  let resting = false;
+  /** The next request offers no tool, so that the model has to write. */
+  let justWrite = false;
+  let falseStarts = 0;
 
   for (let round = 0; ; round++) {
     throwIfAborted(deps.signal);
@@ -425,6 +464,9 @@ async function run(
       freeRounds < MAX_FREE_ROUNDS &&
       !stoppedBy &&
       !toolsRejected;
+    const awake: ToolDef[] = resting ? deps.toolDefs.filter((d) => !deps.restsAfterUse!(d.function.name)) : deps.toolDefs;
+    const offered: ToolDef[] | undefined = justWrite ? undefined : awake.length ? awake : deps.toolDefs;
+    justWrite = false;
     const roundCalls: LoopCall[] = [];
     /** Calls announced but not yet complete, by id. */
     const pending = new Map<string, ToolPart>();
@@ -449,17 +491,18 @@ async function run(
 
     // Text for this round, split into what earlier resume attempts already
     // produced and what the current stream is producing, so the seam between
-    // them can be de-duplicated by `stitch`.
-    let committed = "";
+    // them can be de-duplicated by `stitch`. The first round may go on from a
+    // text that was cut off.
+    let committed = round === 0 ? (before?.cut ?? "") : "";
     let segment = "";
-    let resumes = 0;
+    let resumes = committed ? 1 : 0;
     const merged = () => (resumes > 0 ? stitch(committed, segment) : committed + segment);
 
     // This round's own parts. Created on first use so an empty round leaves
     // nothing behind, and so thinking lands before the text it preceded.
     let thinkingPart: Extract<MessagePart, { type: "thinking" }> | null = null;
     let thinkingStarted = 0;
-    let textPart: Extract<MessagePart, { type: "text" }> | null = null;
+    let textPart = committed ? (parts.findLast((p) => p.type === "text") ?? null) : null;
     /** This round's own thinking, sent back with the calls it led to. */
     let roundReasoning = "";
     let roundDetails: unknown[] = [];
@@ -515,7 +558,10 @@ async function run(
           ? [...convo, { role: "user", content: say }]
           : convo;
     let roundBase = request();
-    let streamMessages = roundBase;
+    /** The request, and what stands of the reply when it is to be finished. */
+    const withReply = (): LoopMessage[] =>
+      committed ? [...roundBase, { role: "assistant", content: committed }, { role: "user", content: RESUME_INSTRUCTION }] : roundBase;
+    let streamMessages = withReply();
     let overflowed = false;
     let finishReason: string | undefined;
 
@@ -551,7 +597,7 @@ async function run(
       emit({ type: "round_start", round, resume: resumes });
 
       try {
-        for await (const ev of deps.stream(streamMessages, offerThisRound ? deps.toolDefs : undefined)) {
+        for await (const ev of deps.stream(streamMessages, offerThisRound ? offered : undefined)) {
           switch (ev.type) {
             case "delta":
               closeThinking();
@@ -701,7 +747,7 @@ async function run(
         if (await shorten(1)) {
           rewind();
           roundBase = request();
-          streamMessages = roundBase;
+          streamMessages = withReply();
           continue;
         }
       }
@@ -747,11 +793,7 @@ async function run(
       resumes++;
       continuations++;
       emit({ type: "continue", attempt: resumes, max: maxContinuations });
-      streamMessages = [
-        ...roundBase,
-        { role: "assistant", content: committed },
-        { role: "user", content: RESUME_INSTRUCTION },
-      ];
+      streamMessages = withReply();
     }
 
     emit({ type: "model_done", round, finishReason });
@@ -834,6 +876,25 @@ async function run(
       }
     }
 
+    // Unsure how to go on, a small model asks for its checklist, its notes or
+    // the same page once more, until its rounds are gone. Such a reply is a
+    // false start: it is taken back, and the next request leaves it nothing to
+    // reach for.
+    const given = new Set((offered ?? []).map((d) => d.function.name));
+    const leadsNowhere = (c: LoopCall) => (!!deps.restsAfterUse?.(c.name) && !given.has(c.name)) || !!guard?.repeats(c);
+    if (deps.answersInWords && resumes === 0 && !HAS_WORK.test(content) && roundCalls.every(leadsNowhere)) {
+      if (++falseStarts >= MAX_FALSE_STARTS) {
+        stoppedBy = STUCK;
+        stopReason = "loop";
+      }
+      rewind();
+      emit({ type: "nudge", kind: "stuck" });
+      aside = WRITE_NOW;
+      justWrite = true;
+      continue;
+    }
+    falseStarts = 0;
+
     // Echo the model's own request before the results, or providers reject the
     // tool messages as unsolicited.
     convo.push({
@@ -904,15 +965,10 @@ async function run(
     // Results go back in call order whatever order they finished in.
     roundCalls.forEach((call, i) => {
       const result = results[i];
-      if (result.sources?.length) {
-        let grew = false;
-        for (const s of result.sources) {
-          if (!sources.some((x) => x.url === s.url)) {
-            sources.push(s);
-            grew = true;
-          }
-        }
-        if (grew) emit({ type: "sources", sources: [...sources] });
+      for (const s of result.sources ?? []) book.number(s);
+      if (book.list.length > sourcesTold) {
+        sourcesTold = book.list.length;
+        emit({ type: "sources", sources: [...book.list] });
       }
       convo.push({ role: "tool", tool_call_id: call.id, content: result.note ? `${result.content}\n\n${result.note}` : result.content });
     });
@@ -920,6 +976,7 @@ async function run(
     rounds++;
     if (deps.isFreeCall && roundCalls.every((c) => deps.isFreeCall!(c.name))) freeRounds++;
     else chargedRounds++;
+    resting = !!deps.restsAfterUse && !HAS_WORK.test(content) && roundCalls.every((c) => deps.restsAfterUse!(c.name));
     emit({ type: "round_end", round, calls: roundCalls.map((c) => ({ ...c })) });
 
     const stuck = guard?.verdict();
@@ -946,7 +1003,7 @@ async function run(
     content,
     reasoning,
     toolCalls,
-    sources,
+    sources: [...book.list],
     errored,
     rounds,
     hitRoundCap,

@@ -11,8 +11,10 @@
  */
 
 import type { AgentToolResult } from "@/lib/agent-core/types";
-import { executeTool, toolDefsFor, type FetchedPage, type ToolContext } from "@/lib/chat/tools";
+import { executeTool, toolDefsFor, type ToolContext } from "@/lib/chat/tools";
 import type { WebSource } from "@/lib/chat/types";
+import { readPage } from "@/lib/research/client";
+import type { WebAnswer } from "@/lib/research/search";
 import { connectorsIndexBlock, connectorToolDefs, runMcpTool } from "@/lib/mcp/bridge";
 import { callConnectorTool } from "@/lib/mcp/client";
 import type { PendingApproval } from "@/lib/mcp/approval";
@@ -30,46 +32,9 @@ export interface ExternalTools {
 
 const WANTED = new Set(["web_search", "web_fetch", "skill"]);
 
-async function search(
-  query: string,
-  count: number,
-  opts: { searchKey: string; provider: string },
-): Promise<{ sources: WebSource[]; error?: string }> {
-  try {
-    const res = await fetch("/api/v1/search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...(opts.searchKey ? { "x-search-key": opts.searchKey } : {}) },
-      body: JSON.stringify({ query, count, provider: opts.provider }),
-    });
-    const j = await res.json();
-    return {
-      sources: Array.isArray(j.sources) ? (j.sources as WebSource[]) : [],
-      error: typeof j.error === "string" ? j.error : undefined,
-    };
-  } catch {
-    return { sources: [], error: "The search request did not complete." };
-  }
-}
-
-async function fetchPage(url: string): Promise<FetchedPage | { error: string }> {
-  try {
-    const res = await fetch("/api/v1/fetch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    });
-    const j = (await res.json()) as Partial<FetchedPage> & { error?: string };
-    if (!res.ok || j.error) return { error: j.error ?? `The fetch failed (${res.status}).` };
-    return { url: j.url ?? url, title: j.title ?? "", content: j.content ?? "", contentType: j.contentType, truncated: j.truncated };
-  } catch {
-    return { error: "The fetch request did not complete." };
-  }
-}
-
 export async function loadExternalTools(opts: {
   web: boolean;
-  searchKey: string;
-  searchProvider: string;
+  search: (query: string, count: number) => Promise<WebAnswer>;
   signal: AbortSignal;
   requestApproval: (pending: PendingApproval) => Promise<boolean>;
 }): Promise<ExternalTools> {
@@ -97,8 +62,8 @@ export async function loadExternalTools(opts: {
 
   const ctx: ToolContext = {
     signal: opts.signal,
-    search: (q, count) => search(q, count, { searchKey: opts.searchKey, provider: opts.searchProvider }),
-    fetchPage,
+    search: opts.search,
+    fetchPage: readPage,
     skills: { list: listEnabledSkills, get: getSkill },
     runMcpTool: (name, args) =>
       runMcpTool(name, args, {

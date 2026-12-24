@@ -14,7 +14,7 @@ export const THINKING = {
   building: 1_000,
   /** One step of a task. The next one thinks again, with more to go on. */
   step: 1_500,
-  answering: 2_500,
+  answering: 1_500,
   /** A word in passing: a title, a summary, a question beside a page. */
   aside: 500,
 } as const;
@@ -24,6 +24,6 @@ export type Effort = "low" | "medium" | "high";
 /** What somebody asked for goes before what suits the kind of work. No end is `undefined`. */
 export function thinkingTokens(kind: keyof typeof THINKING, effort?: Effort): number | undefined {
   if (effort === "high") return undefined;
-  if (effort === "medium") return Math.max(6_000, THINKING[kind]);
+  if (effort === "medium") return 6_000;
   return effort === "low" ? Math.min(600, THINKING[kind]) : THINKING[kind];
 }

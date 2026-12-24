@@ -31,6 +31,8 @@ export interface LoopGuardOptions {
 }
 
 export interface LoopGuard {
+  /** Whether `before` would refuse this call. Only looks; counts nothing. */
+  repeats(call: GuardCall): boolean;
   /** Before a call runs. A string means do not run it; answer with this instead. */
   before(call: GuardCall): string | null;
   /** After it ran. A string is added to its result. */
@@ -38,6 +40,9 @@ export interface LoopGuard {
   /** After a round. A value ends the run, with the reason in words for the user. */
   verdict(): string | null;
 }
+
+/** Why the run ended, for the person. */
+export const STUCK = "Atlas kept repeating the same step without getting anywhere, so it was stopped.";
 
 /** Arguments with their keys in a fixed order, so order alone never hides a repeat. */
 export function stableArgs(raw: string): string {
@@ -100,15 +105,20 @@ export function createLoopGuard(o: LoopGuardOptions = {}): LoopGuard {
     return { warn: warnAt * k, refuse: refuseAt * k };
   };
   const keyOf = (c: GuardCall) => `${c.name}:${stableArgs(c.arguments)}`;
+  /** The answer this exact call keeps getting, once it has had it too often. */
+  const worn = (c: GuardCall) => {
+    const hit = seen.get(keyOf(c));
+    return hit && hit.times >= limits(c.name).refuse ? hit : null;
+  };
 
   return {
+    repeats: (call) => !!worn(call),
+
     before(call) {
-      const hit = seen.get(keyOf(call));
-      if (!hit || hit.times < limits(call.name).refuse) return null;
+      const hit = worn(call);
+      if (!hit) return null;
       refusals++;
-      if (refusals >= maxRefusals) {
-        stop = `The agent kept repeating the same ${call.name} call without getting anywhere, so it was stopped.`;
-      }
+      if (refusals >= maxRefusals) stop = STUCK;
       return (
         `Not run: this exact ${call.name} call has already given the same answer ${hit.times} times, and nothing has changed since. ` +
         `Do something different: read another file, change the approach, or tell the user what is blocking you.`
@@ -148,7 +158,7 @@ export function createLoopGuard(o: LoopGuardOptions = {}): LoopGuard {
       const cycle = repeatedCycle(recent);
       if (cycle) {
         if (cycle.times >= refuseAt) {
-          stop = `The agent was repeating the same ${cycle.length} steps without changing anything, so it was stopped.`;
+          stop = STUCK;
         }
         return `(You have repeated the same ${cycle.length} calls ${cycle.times} times and nothing has changed. Stop and rethink: what do you know now, and what has not been tried?)`;
       }

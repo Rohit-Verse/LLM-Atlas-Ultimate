@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createLoopGuard, repeatedCycle, stableArgs } from "./loop-guard";
+import { createLoopGuard, repeatedCycle, stableArgs, STUCK } from "./loop-guard";
 
 const call = (name: string, args: unknown) => ({ name, arguments: JSON.stringify(args) });
 const same = { content: "same answer" };
@@ -15,11 +15,13 @@ describe("createLoopGuard", () => {
     expect(g.after(c, same, false)).toContain("3 times");
     g.after(c, same, false);
     g.after(c, same, false);
+    expect(g.repeats(c)).toBe(true);
+    expect(g.repeats(call("read_file", { path: "b" }))).toBe(false);
     expect(g.before(c)).toContain("Not run");
     expect(g.verdict()).toBeNull();
     g.before(c);
     g.before(c);
-    expect(g.verdict()).toContain("read_file");
+    expect(g.verdict()).toBe(STUCK);
   });
 
   it("does not count a repeat whose answer changed", () => {
@@ -68,7 +70,7 @@ describe("createLoopGuard", () => {
       g.after(a, { content: "A" }, false);
       g.after(b, { content: "B" }, false);
     }
-    expect(g.verdict()).toContain("same 2 steps");
+    expect(g.verdict()).toBe(STUCK);
   });
 
   it("gives polling more room", () => {

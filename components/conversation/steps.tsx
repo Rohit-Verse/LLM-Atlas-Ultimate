@@ -318,22 +318,25 @@ export function hostOf(url: string): string {
 export function StepDetailView({ detail, liveOutput }: { detail: StepDetail; liveOutput?: string }) {
   if (detail.kind === "sources") {
     return (
-      <ol>
-        {detail.sources.slice(0, 10).map((s, i) => (
-          <li key={s.url + i}>
-            <a
-              href={s.url}
-              target="_blank"
-              rel="noreferrer"
-              className="group flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-surface-2"
-            >
-              <span className="min-w-0 truncate text-foreground group-hover:text-action">{s.title}</span>
-              <span className="ml-auto shrink-0 text-muted-foreground">{hostOf(s.url)}</span>
-              <ExternalLink className="size-3 shrink-0 opacity-0 group-hover:opacity-100" aria-hidden />
-            </a>
-          </li>
-        ))}
-      </ol>
+      <>
+        {detail.note && <p className="px-1.5 pb-1 text-xs text-muted-foreground">{detail.note}</p>}
+        <ol>
+          {detail.sources.slice(0, 10).map((s, i) => (
+            <li key={s.url + i}>
+              <a
+                href={s.url}
+                target="_blank"
+                rel="noreferrer"
+                className="group flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-surface-2"
+              >
+                <span className="min-w-0 truncate text-foreground group-hover:text-action">{s.title}</span>
+                <span className="ml-auto shrink-0 text-muted-foreground">{hostOf(s.url)}</span>
+                <ExternalLink className="size-3 shrink-0 opacity-0 group-hover:opacity-100" aria-hidden />
+              </a>
+            </li>
+          ))}
+        </ol>
+      </>
     );
   }
   if (detail.kind === "edits") {

@@ -8,6 +8,14 @@ import { useThreadActions } from "@/components/conversation/actions";
 import { useChartColors } from "@/lib/charts/palette";
 import { ARTIFACT_SANDBOX } from "@/lib/chat/artifact-sandbox";
 import { readVisualMessage, visualDoc } from "@/lib/chat/visual-doc";
+import { useGeneration } from "@/lib/hooks/use-generation";
+
+/**
+ * Chrome now and then leaves a frame without a layout, and then it is blank for
+ * good. One that has not said how tall it is by now is put up anew.
+ */
+const SILENT_MS = 700;
+const TRIES = 3;
 
 const titleOf = (code: string) => /<(?:title|h[1-4])[^>]*>([^<]{2,80})</i.exec(code)?.[1]?.trim() || "Drawing";
 
@@ -15,8 +23,16 @@ export default function AnswerVisual({ code, fallback }: { code: string; fallbac
   const { resolvedTheme } = useTheme();
   const c = useChartColors();
   const { fill, keep } = useThreadActions();
-  const frame = React.useRef<HTMLIFrameElement>(null);
+  const frame = React.useRef<HTMLIFrameElement | null>(null);
   const [height, setHeight] = React.useState(180);
+  // The colours are read once this is on the page. A frame that is sent on to
+  // another document while it loads the first is how the blank ones come about.
+  const [ready, setReady] = React.useState(false);
+  React.useEffect(() => setReady(true), []);
+  const [attempt, setAttempt] = React.useState(0);
+  const heard = React.useRef(false);
+  const silence = React.useRef<ReturnType<typeof setTimeout>>();
+  React.useEffect(() => () => clearTimeout(silence.current), []);
   const [broke, setBroke] = React.useState<string | null>(null);
   const [source, setSource] = React.useState(false);
   const title = React.useMemo(() => titleOf(code), [code]);
@@ -34,6 +50,13 @@ export default function AnswerVisual({ code, fallback }: { code: string; fallbac
     [code, resolvedTheme, c],
   );
 
+  // Each document has a frame of its own: to send one on would add a step to the way back.
+  const id = `${useGeneration(doc)}.${attempt}`;
+  const bind = React.useCallback((el: HTMLIFrameElement | null) => {
+    frame.current = el;
+    if (el) heard.current = false;
+  }, []);
+
   const ask = React.useRef(fill);
   ask.current = fill;
   React.useEffect(() => {
@@ -41,8 +64,10 @@ export default function AnswerVisual({ code, fallback }: { code: string; fallbac
       if (e.source !== frame.current?.contentWindow) return;
       const m = readVisualMessage(e.data);
       if (!m) return;
-      if ("height" in m) setHeight(m.height);
-      else if ("broke" in m) setBroke(m.broke);
+      if ("height" in m) {
+        heard.current = true;
+        setHeight(m.height);
+      } else if ("broke" in m) setBroke(m.broke);
       // Only ever into the message box: code in an answer does not get to send.
       else ask.current?.(m.ask);
     };
@@ -60,14 +85,23 @@ export default function AnswerVisual({ code, fallback }: { code: string; fallbac
   }
   return (
     <section aria-label={title} className="not-prose my-3">
-      <iframe
-        ref={frame}
-        title={title}
-        sandbox={ARTIFACT_SANDBOX}
-        srcDoc={doc}
-        className="block w-full rounded-xl border border-border bg-surface transition-[height] duration-200 ease-atlas"
-        style={{ height, colorScheme: resolvedTheme === "light" ? "light" : "dark" }}
-      />
+      <div style={{ height }} className="overflow-hidden rounded-xl border border-border bg-surface transition-[height] duration-200 ease-atlas">
+        {ready && (
+          <iframe
+            key={id}
+            ref={bind}
+            title={title}
+            sandbox={ARTIFACT_SANDBOX}
+            srcDoc={doc}
+            onLoad={() => {
+              clearTimeout(silence.current);
+              silence.current = setTimeout(() => !heard.current && setAttempt((n) => Math.min(n + 1, TRIES)), SILENT_MS);
+            }}
+            className="block w-full border-0"
+            style={{ height, colorScheme: resolvedTheme === "light" ? "light" : "dark" }}
+          />
+        )}
+      </div>
       <Foot
         note={broke ? `Something in it does not work: ${broke}` : undefined}
         items={[

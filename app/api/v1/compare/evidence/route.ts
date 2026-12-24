@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { sse, SSE_HEADERS } from "@/lib/router/sse";
-import { providerById } from "@/lib/research/providers";
+import { searchTheWeb } from "@/lib/research/search";
 import { gatherEvidence } from "@/lib/compare/evidence";
 import { callerKey, compareLimiter } from "@/lib/compare/rate-limit";
 import { EMPTY_EVIDENCE, type Depth, type EvidenceEvent } from "@/lib/compare/types";
@@ -17,22 +17,14 @@ export const dynamic = "force-dynamic";
  */
 export const maxDuration = 300;
 
-const SEARCH_TIMEOUT_MS = 9_000;
 const SEARCH_COUNT = 8;
-
-/**
- * A scraped response larger than this that yielded no results is a page we
- * were served instead of results, not an empty result set. A genuine
- * no-results page is far smaller than an anti-bot interstitial.
- */
-const BLOCKED_PAGE_BYTES = 2_000;
 
 interface Body {
   question: string;
   briefQueries: string[];
   depth: Depth;
   documents?: { name: string; text: string }[];
-  /** Search backend id, per `lib/research/providers.ts`. Defaults to keyless DuckDuckGo. */
+  /** The search the person chose, per `lib/research/providers.ts`. The built-in one when absent. */
   provider?: string;
 }
 
@@ -70,50 +62,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const provider = providerById(body.provider);
   const searchKey = req.headers.get("x-search-key")?.trim() || undefined;
 
-  /**
-   * One search. Resolves with `[]` rather than throwing on any failure, which is
-   * the contract `runResearch` expects — a dead backend costs one angle, not the
-   * run.
-   */
+  // Thrown, not swallowed: `runResearch` counts one failure per query, and that
+  // count is what tells the person their answers lack sources because the search
+  // broke, not because there is little to find.
   const search = async (query: string): Promise<WebSource[]> => {
-    // A keyed backend without a key would 401 on every query; refusing here
-    // costs nothing and keeps the loop from burning its whole budget on it.
-    if (provider.needsKey && !searchKey) {
-      throw new Error(`${provider.label} needs an API key`);
-    }
-    try {
-      const spec = provider.request(query, SEARCH_COUNT, searchKey);
-      const res = await fetch(spec.url, {
-        method: spec.method,
-        headers: spec.headers,
-        body: spec.body,
-        signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`${provider.label} returned HTTP ${res.status}`);
-      // Scraped backends hand back HTML; the rest hand back JSON.
-      const raw = spec.html ? await res.text() : await res.json();
-      const sources = provider.parse(raw, SEARCH_COUNT);
-
-      // A scrape that parses to nothing out of a full page of HTML is a backend
-      // serving something other than results — DuckDuckGo answers a blocked
-      // client with HTTP 202 and an anti-bot page, which `res.ok` accepts and
-      // the parser silently reduces to []. Returning [] here would report a
-      // clean research stage that found nothing, and every lane would then
-      // answer ungrounded with no indication why.
-      if (spec.html && sources.length === 0 && typeof raw === "string" && raw.length > BLOCKED_PAGE_BYTES) {
-        throw new Error(`${provider.label} returned a page with no results in it`);
-      }
-      return sources;
-    } catch (e) {
-      // Rethrown rather than swallowed: `runResearch` records one failure per
-      // query, and that count is what tells the user their answers are
-      // ungrounded because search broke, not because the topic is obscure.
-      throw e instanceof Error ? e : new Error("search failed");
-    }
+    const found = await searchTheWeb(query, SEARCH_COUNT, { provider: body.provider, key: searchKey });
+    if (found.error && !found.sources.length) throw new Error(found.error);
+    return found.sources;
   };
 
   const encoder = new TextEncoder();

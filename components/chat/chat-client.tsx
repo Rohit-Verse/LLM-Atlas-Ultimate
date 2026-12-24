@@ -48,7 +48,7 @@ import { useExtensions } from "@/components/chat/hooks/use-extensions";
 import { useFold } from "@/components/chat/hooks/use-fold";
 import { MadeFilesProvider } from "@/components/chat/made-card";
 import { ChatNav, deleteChat, DELETE_NOTE } from "@/components/chat/nav";
-import { ChatFilesPane, isTable } from "@/components/chat/panes/files";
+import { ChatFilesPane } from "@/components/chat/panes/files";
 import { Queue } from "@/components/chat/queue";
 import { ReplyActionsProvider, type ReplyActions } from "@/components/chat/reply";
 import { Greeting, Ideas } from "@/components/chat/start";
@@ -86,11 +86,12 @@ import { admitFiles, parseAttachment, rejectionAttachment } from "@/lib/chat/att
 import { applyFold, keepRecentFor, planCompaction } from "@/lib/chat/compact";
 import { formatUsd, sessionCostUsd } from "@/lib/chat/cost";
 import { downloadText, slugify, toJSON, toMarkdown } from "@/lib/chat/export";
+import { isTable } from "@/lib/chat/file-kinds";
 import { measureHealth } from "@/lib/chat/health";
 import { dequeue, enqueue, releaseQueue, useQueueStore } from "@/lib/chat/queue";
 import { useChatRunStore, waitForRunEnd } from "@/lib/chat/session/run-store";
 import { siblingsOf } from "@/lib/chat/tree";
-import type { Attachment, WebSource } from "@/lib/chat/types";
+import type { Attachment } from "@/lib/chat/types";
 import { visualPage } from "@/lib/chat/visual-doc";
 import { toRelativePath, toWorkspacePath } from "@/lib/chat/workspace/fs";
 import { useDraft } from "@/lib/hooks/use-draft";
@@ -98,6 +99,7 @@ import { useOnline } from "@/lib/hooks/use-online";
 import { useProviders } from "@/lib/hooks/use-providers";
 import { useTTS } from "@/lib/hooks/use-speech";
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
+import { searchFromHere } from "@/lib/research/client";
 import { useChatStore } from "@/lib/store/chat-store";
 import { useIncognitoStore } from "@/lib/store/incognito-store";
 import { useKeysStore } from "@/lib/store/keys-store";
@@ -117,23 +119,7 @@ const VoiceMode = dynamic(() => import("@/components/voice/voice-mode").then((m)
 const NO_FILES: Attachment[] = [];
 const BLANK_PAGE: BrowserPage = { kind: "search", query: "" };
 
-/** One search with the provider that is set. It never throws, and says why when nothing came back. */
-async function searchWeb(query: string, count = 5): Promise<{ sources: WebSource[]; error?: string }> {
-  const key = useKeysStore.getState().searchKey;
-  try {
-    const res = await fetch("/api/v1/search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...(key ? { "x-search-key": key } : {}) },
-      body: JSON.stringify({ query, count, provider: useSettingsStore.getState().searchProvider }),
-    });
-    const j = await res.json();
-    return { sources: Array.isArray(j.sources) ? j.sources : [], error: typeof j.error === "string" ? j.error : undefined };
-  } catch {
-    return { sources: [], error: "The search request did not complete." };
-  }
-}
-
-export function ChatClient() {
+export function ChatClient({ children }: { /** The page of the address, which draws nothing. */ children?: React.ReactNode }) {
   const providers = useProviders();
   const keyHeaders = useUserKeyHeaders();
   const hasKey = useKeysStore((s) => s.keysPresent.length > 0);
@@ -221,7 +207,7 @@ export function ChatClient() {
     clearFoldNotice: () => fold.setNotice(null),
     contextUsage,
     atlasPorts,
-    search: searchWeb,
+    search: searchFromHere,
     tts,
   });
   systemChars.current = turns.systemChars;
@@ -434,8 +420,7 @@ export function ChatClient() {
       edit: (id, t) => void latest.current.turns.editUser(id, t),
       regenerate: (id, model) => void latest.current.turns.regenerate(id, model),
       secondOpinion: (id, model) => void latest.current.turns.secondOpinion(id, model),
-      resume: (id) => void latest.current.turns.resumeInterrupted(id),
-      carryOn: (id) => void latest.current.turns.continueTurn(id),
+      carryOn: (id) => void latest.current.turns.carryOn(id),
       pin: (id, pinned) => void useChatStore.getState().setPinned(id, pinned),
       version: (id, dir) => {
         const s = useChatStore.getState();
@@ -857,6 +842,7 @@ export function ChatClient() {
           </>,
           document.body,
         )}
+      {children}
     </Frame>
   );
 }

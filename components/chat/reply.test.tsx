@@ -9,7 +9,6 @@ const act = {
   edit: vi.fn(),
   regenerate: vi.fn(),
   secondOpinion: vi.fn(),
-  resume: vi.fn(),
   carryOn: vi.fn(),
   pin: vi.fn(),
   fork: vi.fn(),
@@ -82,7 +81,7 @@ describe("a reply", () => {
     show({ content: "The first half", cutShort: "The connection was lost." });
     expect(screen.getByText(/The connection was lost/)).toBeTruthy();
     press("Carry on");
-    expect(act.resume).toHaveBeenCalledWith("r1");
+    expect(act.carryOn).toHaveBeenCalledWith("r1");
   });
 
   it("offers a higher limit only where a limit stopped it", () => {
@@ -95,6 +94,9 @@ describe("a reply", () => {
     show({ content: "Half", stoppedBy: "It went round in circles.", stopReason: "looping" });
     expect(screen.queryByRole("button", { name: "Carry on" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Change the limit" })).toBeNull();
+    // Never a line without a way on.
+    fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]);
+    expect(act.regenerate).toHaveBeenCalledWith("r1");
   });
 
   it("steps through its versions, and waits while something runs", () => {

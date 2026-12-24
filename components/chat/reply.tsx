@@ -37,9 +37,7 @@ export interface ReplyActions {
   edit: (id: string, text: string) => void;
   regenerate: (id: string, modelId?: string) => void;
   secondOpinion: (id: string, modelId: string) => void;
-  /** Carry on a reply that was cut off. */
-  resume: (id: string) => void;
-  /** Carry on work that stopped at a limit. */
+  /** Carry on a reply that was cut off, or that stopped at a limit. */
   carryOn: (id: string) => void;
   pin: (id: string, pinned: boolean) => void;
   /** Into a new chat, with everything up to here. */
@@ -86,9 +84,8 @@ export const Reply = React.memo(function Reply({
   const view = React.useMemo(() => replyView(m, output), [m, output]);
   const images = (m.attachments ?? []).filter((a) => a.generated && a.dataUrl);
   const answering = !!view.answer.trim();
-  /** Words, or a file: the work before them is done. */
-  const begun = !!m.content.trim();
-  const carryOn = newest ? [{ label: "Carry on", onClick: () => act.resume(m.id), disabled: !act.canAct }] : [];
+  const carryOn = newest ? [{ label: "Carry on", onClick: () => act.carryOn(m.id), disabled: !act.canAct }] : [];
+  const tryAgain = newest ? [{ label: "Try again", onClick: () => act.regenerate(m.id), disabled: !act.canAct }] : [];
   const stopped = m.stoppedBy ? stoppedAt(m.stopReason ?? "") : null;
   const nothing = !view.blocks.length && !answering && !view.made.length && !images.length && !m.producedFiles?.length;
 
@@ -106,7 +103,7 @@ export const Reply = React.memo(function Reply({
         b.kind === "cards" ? (
           <AnswerCards key={b.id} cards={b.cards} />
         ) : b.kind === "steps" ? (
-          <Steps key={b.id} steps={b.steps} live={live && !begun && i === view.blocks.length - 1} startOpen={detailed} />
+          <Steps key={b.id} steps={b.steps} live={live && !view.begun && i === view.blocks.length - 1} startOpen={detailed} />
         ) : (
           <div key={b.id} className="prose-atlas my-2 text-body">
             <Markdown citations={m.sources}>{b.text}</Markdown>
@@ -128,7 +125,7 @@ export const Reply = React.memo(function Reply({
       {!live && (
         <>
           {view.failure !== undefined ? (
-            <Unfinished bad actions={newest ? [{ label: "Try again", onClick: () => act.regenerate(m.id), disabled: !act.canAct }] : []}>
+            <Unfinished bad actions={tryAgain}>
               {view.failure}
             </Unfinished>
           ) : m.cutShort ? (
@@ -142,7 +139,7 @@ export const Reply = React.memo(function Reply({
           ) : stopped ? (
             <Unfinished
               actions={[
-                ...(stopped.canCarryOn && newest ? [{ label: "Carry on", onClick: () => act.carryOn(m.id), disabled: !act.canAct }] : []),
+                ...(stopped.canCarryOn ? carryOn : tryAgain),
                 ...(stopped.isLimit ? [{ label: "Change the limit", onClick: act.openSettings }] : []),
               ]}
             >

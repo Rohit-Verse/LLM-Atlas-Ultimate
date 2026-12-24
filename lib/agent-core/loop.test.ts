@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ToolDef } from "@/lib/router";
 import {
+  MAX_FALSE_STARTS,
   MAX_FINISH_BLOCKS,
   MAX_FREE_ROUNDS,
+  NO_MORE_TOOLS_NOTE,
   runAgentLoop,
   TRUNCATED_CALL_NOTE,
+  WRITE_NOW,
   type AgentLoopDeps,
   type LoopMessage,
   type WireEvent,
@@ -45,6 +48,91 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 function deps(over: Partial<AgentLoopDeps> & Pick<AgentLoopDeps, "stream">): AgentLoopDeps {
   return { runTool: async () => ok("r"), toolDefs: DEFS, ...over };
 }
+
+describe("tools that rest", () => {
+  const offered: string[][] = [];
+  const run = (rounds: WireEvent[][], over: Partial<AgentLoopDeps> = {}) => {
+    offered.length = 0;
+    const s = scripted(rounds);
+    return runAgentLoop(
+      START,
+      deps({
+        stream: (m, defs) => {
+          offered.push((defs ?? []).map((d) => d.function.name));
+          return s.stream(m);
+        },
+        toolDefs: [...DEFS, NOTE],
+        restsAfterUse: (n) => n === "note",
+        ...over,
+      }),
+    );
+  };
+
+  it("are not offered right after a round made only of them", async () => {
+    await run([[call("a", "note")], [call("b", "read")], [call("c", "note"), call("d", "read")], [{ type: "delta", text: "Done." }]]);
+    expect(offered).toEqual([["read", "write", "note"], ["read", "write"], ["read", "write", "note"], ["read", "write", "note"]]);
+  });
+
+  it("do not count as all that was done beside a file in the text", async () => {
+    await run([[{ type: "delta", text: "```html path=\"a.html\"\n<p>\n```\n" }, call("a", "note")], [{ type: "delta", text: "Done." }]]);
+    expect(offered[1]).toEqual(["read", "write", "note"]);
+  });
+
+  describe("where the answer can be written without a tool", () => {
+    const WORDS = { answersInWords: true, loopGuard: { warnAt: 2, refuseAt: 2 } } as const;
+    const say = (text: string): WireEvent => ({ type: "delta", text });
+
+    it("make way for the answer when they are asked for again", async () => {
+      const seen: LoopMessage[][] = [];
+      const runTool = vi.fn(async () => ok("noted"));
+      const r = await run([[call("a", "note")], [say("Now I'll write it."), call("b", "note")], [say("Here it is.")]], { ...WORDS, runTool, trimTranscript: (c) => (seen.push([...c]), c) });
+      expect(offered).toEqual([["read", "write", "note"], ["read", "write"], []]);
+      expect(runTool).toHaveBeenCalledTimes(1);
+      // The false start is gone: from the screen, from the record and from what the model reads.
+      expect(r.content).toBe("Here it is.");
+      expect(r.parts.map((p) => (p.type === "tool" ? p.id : p.type === "text" ? p.text : p.type))).toEqual(["a", "Here it is."]);
+      expect(r.toolCalls.map((c) => c.id)).toEqual(["a"]);
+      expect(JSON.stringify(r.transcript)).not.toContain("Now I'll write it.");
+      expect(r.stoppedBy).toBeUndefined();
+    });
+
+    it("does the same with a call that keeps giving the same answer", async () => {
+      const s = scripted([[call("a", "read")], [call("b", "read")], [call("c", "read")], [say("Nothing more to find.")]]);
+      const tools: number[] = [];
+      const r = await runAgentLoop(START, deps({ ...WORDS, stream: (m, defs) => (tools.push(defs?.length ?? 0), s.stream(m)) }));
+      expect(tools).toEqual([2, 2, 2, 0]);
+      expect(s.seen[3].at(-1)).toEqual({ role: "user", content: WRITE_NOW });
+      expect(r.content).toBe("Nothing more to find.");
+      expect(r.toolCalls).toHaveLength(2);
+    });
+
+    it("still runs a call that does some work, and one beside a file in the text", async () => {
+      const runTool = vi.fn(async (name: string) => ok(name));
+      const file = say("```css path=\"a.css\"\nbody{}\n```\n");
+      await run([[call("a", "note")], [call("b", "note")], [call("c", "write", '{"n":1}')], [file, call("d", "note")], [say("Done.")]], { ...WORDS, runTool });
+      expect(offered[2]).toEqual([]);
+      expect(runTool.mock.calls.map((c) => c[0])).toEqual(["note", "write", "note"]);
+    });
+
+    it("ends when it will not write", async () => {
+      const again = [say("One moment."), call("x", "note")];
+      const r = await run([[call("a", "note")], ...Array.from({ length: MAX_FALSE_STARTS }, () => again), [say("That is all I have.")]], WORDS);
+      expect(r).toMatchObject({ content: "That is all I have.", stopReason: "loop", stoppedBy: expect.stringContaining("repeating") });
+      expect(offered).toHaveLength(MAX_FALSE_STARTS + 2);
+    });
+
+    it("tells it that there are no more tools once the turn is over", async () => {
+      const s = scripted([[call("a", "read")], [call("b", "read")], ...Array.from({ length: MAX_FALSE_STARTS }, (_, i) => [call(`r${i}`, "read")]), [say("Done.")]]);
+      await runAgentLoop(START, deps({ ...WORDS, stream: s.stream }));
+      expect(s.seen.at(-1)?.at(-1)).toEqual({ role: "user", content: NO_MORE_TOOLS_NOTE });
+    });
+  });
+
+  it("are offered all the same when there is nothing else", async () => {
+    await run([[call("a", "note")], [{ type: "delta", text: "Done." }]], { toolDefs: [NOTE] });
+    expect(offered).toEqual([["note"], ["note"]]);
+  });
+});
 
 describe("ordered parts", () => {
   it("records thinking, preamble, tool and answer in the order they happened", async () => {

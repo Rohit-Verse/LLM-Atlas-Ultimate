@@ -40,11 +40,17 @@ function fileCall(raw: string): FileCall {
   return call;
 }
 
-/** The ones its tool wrote. A file that it moved counts under its new name, one that it removed does not count. */
+/** What a script wrote, as its result lists it. */
+const savedBy = (p: Extract<MessagePart, { type: "tool" }>): string[] =>
+  p.name === "run_python" ? (/^Saved: (.+)$/m.exec(p.result ?? "")?.[1].split(", ") ?? []).flatMap((f) => nameOf(f) ?? []) : [];
+
+/** The ones its tools wrote. A file that they moved counts under its new name, one that they removed does not count. */
 export function toolFiles(parts: readonly MessagePart[]): string[] {
   const made = new Set<string>();
   for (const p of parts) {
-    if (p.type !== "tool" || p.name !== "workspace" || p.status !== "done") continue;
+    if (p.type !== "tool") continue;
+    for (const f of savedBy(p)) made.add(f);
+    if (p.name !== "workspace" || p.status !== "done") continue;
     const { command, path, from, to } = fileCall(p.arguments);
     if (command === "rename") {
       const was = from ?? path;
@@ -70,6 +76,8 @@ export function textFiles(parts: readonly MessagePart[]): ArtifactMatch[] {
         files.delete(f.path);
         files.set(f.path, f);
       }
+    } else if (p.type === "tool" && p.name === "run_python") {
+      for (const f of savedBy(p)) files.delete(f);
     } else if (p.type === "tool" && p.name === "workspace" && p.status === "done") {
       const { command, path, from, to } = fileCall(p.arguments);
       if (command && command !== "view") for (const x of [path, from, to]) if (x) files.delete(x);
@@ -88,18 +96,21 @@ export const filesInText = (m: ChatMessage) =>
 /** Whether there is anything to look for in it, cheaply. */
 export function mayHoldFiles(m: ChatMessage | undefined): m is ChatMessage {
   if (m?.role !== "assistant" || m.error) return false;
-  return m.content.includes("```") || !!m.parts?.some((p) => (p.type === "text" && p.text.includes("```")) || (p.type === "tool" && p.name === "workspace"));
+  return m.content.includes("```") || !!m.parts?.some((p) => (p.type === "text" && p.text.includes("```")) || (p.type === "tool" && (p.name === "workspace" || p.name === "run_python")));
 }
 
 const NONE: string[] = [];
 // Asked again for every reply on each redraw. The answer only changes with the message.
 const known = new WeakMap<ChatMessage, string[]>();
 
-/** All of them, in the order they were first written. */
+/** All of them, in the order they were first written. Spreadsheets, pictures and the like have their own list, `producedFiles`. */
 export function madeFiles(m: ChatMessage): string[] {
   const had = known.get(m);
   if (had) return had;
-  const made = mayHoldFiles(m) ? [...new Set([...toolFiles(partsOf(m)), ...filesIn(writtenText(m)).flatMap((f) => (m.excerpts?.includes(blockKey(f)) ? [] : [f.path]))])] : NONE;
+  const apart = new Set(m.producedFiles?.map((f) => f.path));
+  const made = mayHoldFiles(m)
+    ? [...new Set([...toolFiles(partsOf(m)), ...filesIn(writtenText(m)).flatMap((f) => (m.excerpts?.includes(blockKey(f)) ? [] : [f.path]))])].filter((p) => !apart.has(p))
+    : NONE;
   known.set(m, made);
   return made;
 }

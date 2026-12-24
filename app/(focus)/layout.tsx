@@ -3,6 +3,7 @@ import { CatalogHeal } from "@/components/catalog/catalog-heal-mount";
 import { CatalogScope } from "@/components/catalog/catalog-scope";
 import { CommandPalette } from "@/components/command-palette";
 import { ConnectKeyDialog } from "@/components/keys/connect-key-dialog";
+import { Root } from "@/components/page/root";
 import { Shortcuts } from "@/components/shortcuts";
 import { getCatalogSnapshot } from "@/lib/catalog/store";
 
@@ -13,13 +14,15 @@ import { getCatalogSnapshot } from "@/lib/catalog/store";
 export default async function FocusLayout({ children }: { children: React.ReactNode }) {
   const snapshot = await getCatalogSnapshot();
   return (
-    <CatalogScope snapshot={snapshot}>
-      <div className="flex h-dvh w-full overflow-hidden bg-background">{children}</div>
-      <CommandPalette />
-      <Shortcuts />
-      <CatalogHeal />
-      <ConnectKeyDialog />
-      <AccessNoticeMount />
-    </CatalogScope>
+    <Root>
+      <CatalogScope snapshot={snapshot}>
+        <div className="flex h-dvh w-full overflow-hidden bg-background">{children}</div>
+        <CommandPalette />
+        <Shortcuts />
+        <CatalogHeal />
+        <ConnectKeyDialog />
+        <AccessNoticeMount />
+      </CatalogScope>
+    </Root>
   );
 }

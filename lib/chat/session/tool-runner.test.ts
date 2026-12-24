@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { SourceBook } from "@/lib/agent-core/sources";
 import { BuildBudget, limitsFor } from "@/lib/chat/build-budget";
 import type { WireEvent } from "@/lib/agent-core/loop";
 import type { ToolContext } from "@/lib/chat/tools";
@@ -16,7 +17,7 @@ function options(over: Partial<ChatToolRunnerOptions> = {}): ChatToolRunnerOptio
       stores: null,
       budget: new BuildBudget(limitsFor(true)),
       exec: undefined,
-      foldedContext: false,
+      foldedContext: false, cited: new SourceBook(),
     },
     settings: { webSearch: true, memory: false, github: false },
     project: null,

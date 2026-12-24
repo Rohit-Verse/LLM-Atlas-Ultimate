@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { WireEvent } from "@/lib/agent-core/loop";
+import type { MessagePart } from "@/lib/agent-core/types";
+import { RESUME_INSTRUCTION } from "@/lib/chat/continuation";
 import type { ChatMessage } from "@/lib/chat/types";
 import { EMPTY_SNAPSHOT } from "@/lib/chat/workspace/types";
 import { SSEHttpError } from "@/lib/sse-client";
@@ -7,7 +9,6 @@ import { prepareTurn, type PrepareTurnInput } from "./prepare-turn";
 import { createPlanGate } from "./plan-first";
 import { EMPTY_RUN_METERS, type RunMeters } from "./run-store";
 import {
-  INTERRUPTED_INSTRUCTION,
   runChatTurn,
   type TurnCallbacks,
   type TurnSink,
@@ -372,7 +373,7 @@ describe("runChatTurn when a request fails", () => {
 });
 
 describe("runChatTurn continuing a cut-off reply", () => {
-  it("asks for the rest and stitches it onto what was there", async () => {
+  it("asks for the rest of a text and stitches it onto what was there", async () => {
     const { post, bodies } = scripted([
       { type: "delta", text: "and that is the answer." },
       { type: "done", finishReason: "stop" },
@@ -390,12 +391,98 @@ describe("runChatTurn continuing a cut-off reply", () => {
       trimTranscript: false,
       sink: s.sink,
       callbacks: callbacks().cb,
-      continueFrom: "The first half, ",
+      carryOn: { parts: [{ type: "text", text: "The first half, " }] },
     });
     const sent = bodies[0].messages as { role: string; content: string }[];
     expect(sent.at(-2)).toEqual({ role: "assistant", content: "The first half, " });
-    expect(sent.at(-1)?.content).toBe(INTERRUPTED_INSTRUCTION);
+    expect(sent.at(-1)?.content).toBe(RESUME_INSTRUCTION);
     expect(s.node().content).toBe("The first half, and that is the answer.");
+    expect(s.node().parts).toEqual([{ type: "text", text: "The first half, and that is the answer." }]);
+  });
+
+  const SEARCH: MessagePart = { type: "tool", id: "s1", name: "web_search", arguments: '{"search_query":"kimi"}', status: "done", result: "[1] Kimi\nhttps://kimi.example\nNew." };
+
+  it("does not do again what was done before it was cut off", async () => {
+    const { post, bodies } = scripted([{ type: "delta", text: "Kimi is new [1]." }, { type: "done", finishReason: "stop" }]);
+    const s = recordingSink();
+    const runTool = vi.fn(async () => ({ content: "" }));
+    const turn = await preparedTurn();
+    turn.cited.number({ title: "Kimi", url: "https://kimi.example", snippet: "New." });
+    await runChatTurn({
+      asstId: "a1",
+      modelId: MODEL,
+      conversationId: "c1",
+      turn,
+      resumeCount: 0,
+      ctrl: new AbortController(),
+      post,
+      runTool,
+      trimTranscript: false,
+      sink: s.sink,
+      callbacks: callbacks().cb,
+      carryOn: { parts: [{ type: "text", text: "Let me look." }, SEARCH, { type: "tool", id: "w1", name: "web_fetch", arguments: "{", status: "writing" }] },
+    });
+    const sent = bodies[0].messages as { role: string; content: string; tool_call_id?: string }[];
+    expect(sent.at(-1)).toMatchObject({ role: "tool", tool_call_id: "s1" });
+    expect(runTool).not.toHaveBeenCalled();
+    expect(s.node().content).toBe("Kimi is new [1].");
+    expect(s.node().sources?.map((x) => x.url)).toEqual(["https://kimi.example"]);
+    // The steps are still there, once each.
+    expect(s.node().parts?.map((p) => (p.type === "tool" ? p.id : p.type))).toEqual(["text", "s1", "text"]);
+    expect(s.node().toolCalls?.map((c) => c.id) ?? ["s1"]).toEqual(["s1"]);
+  });
+
+  it("goes on after the closing words of a reply a limit had ended", async () => {
+    const { post, bodies } = scripted([{ type: "delta", text: "Now it is finished." }, { type: "done", finishReason: "stop" }]);
+    const s = recordingSink();
+    s.sink.patch({ stoppedBy: "It used up its rounds.", stopReason: "rounds" });
+    await runChatTurn({
+      asstId: "a1",
+      modelId: MODEL,
+      conversationId: "c1",
+      turn: await preparedTurn(),
+      resumeCount: 1,
+      ctrl: new AbortController(),
+      post,
+      runTool: async () => ({ content: "" }),
+      trimTranscript: false,
+      sink: s.sink,
+      callbacks: callbacks().cb,
+      carryOn: { parts: [SEARCH, { type: "text", text: "I got this far." }], more: "Go on where you stopped." },
+    });
+    expect((bodies[0].messages as { content: string }[]).at(-1)?.content).toBe("Go on where you stopped.");
+    expect(s.node()).toMatchObject({ content: "Now it is finished.", stoppedBy: undefined, stopReason: undefined, resumeCount: 1 });
+    expect(s.node().parts?.filter((p) => p.type === "text").map((p) => p.text)).toEqual(["I got this far.", "Now it is finished."]);
+  });
+});
+
+describe("the sources of a reply", () => {
+  it("are one list for all of it, in the order they are cited, also before the answer", async () => {
+    const page = (n: number) => ({ title: `Page ${n}`, url: `https://${n}.example`, snippet: "" });
+    const { post } = scripted(
+      [{ type: "tool_call", id: "s1", name: "web_search", arguments: '{"search_query":"a"}' }, { type: "done", finishReason: "tool_calls" }],
+      [{ type: "delta", text: "The second page says so [2]." }, { type: "tool_call", id: "s2", name: "web_search", arguments: '{"search_query":"b"}' }, { type: "done", finishReason: "tool_calls" }],
+      [{ type: "delta", text: "Another agrees [3], a made-up one too [9]." }, { type: "done", finishReason: "stop" }],
+    );
+    const found = [[page(1), page(2)], [page(2), page(3)]];
+    const s = recordingSink();
+    const c = callbacks();
+    await runChatTurn({
+      asstId: "a1",
+      modelId: MODEL,
+      conversationId: "c1",
+      turn: await preparedTurn(),
+      resumeCount: 0,
+      ctrl: new AbortController(),
+      post,
+      runTool: async () => ({ content: "results", sources: found.shift() }),
+      trimTranscript: false,
+      sink: s.sink,
+      callbacks: c.cb,
+    });
+    expect(s.node().sources?.map((x) => x.title)).toEqual(["Page 2", "Page 3"]);
+    expect(s.node().content).toBe("Another agrees [2], a made-up one too.");
+    expect(s.node().parts?.filter((p) => p.type === "text").map((p) => p.text)).toEqual(["The second page says so [1].", "Another agrees [2], a made-up one too."]);
   });
 });
 

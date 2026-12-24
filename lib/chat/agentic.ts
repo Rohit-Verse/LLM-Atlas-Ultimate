@@ -157,5 +157,37 @@ export function detectBuildIntent(input: BuildIntentInput): BuildSignal {
   };
 }
 
+/** This many lines or words of wishes is more than one sitting. */
+const MANY_WORDS = 90;
+
+/** Whether making this has so many parts that a list of them helps. For a page or two it is only another thing to keep. */
+export const takesSteps = (text: string): boolean =>
+  MULTIPLICITY.test(text) || /\b((several|many|multiple|all) (pages|files|screens|sections|components)|(app|site|project) with\b.*,.*,.*(,|\band\b))/i.test(text) || text.trim().split(/\s+/).length > MANY_WORDS;
+
+/** Kinds of things, which say nothing about what this one is for. */
+const GENERIC =
+  /\b(web ?apps?|apps?|applications?|web ?sites?|sites?|web ?pages?|pages?|landing|dashboards?|tools?|programs?|software|projects?|games?|things?|something|anything|stuff|documents?|reports?|presentations?|decks?|slides?|spreadsheets?|sheets?|files?|scripts?|components?|ui|interfaces?|prototypes?|mock-?ups?)\b/gi;
+const AROUND_IT =
+  /\b(me|us|my|our|i|we|a|an|the|some|one|new|nice|cool|good|great|simple|small|quick|little|beautiful|modern|please|can|could|would|you|want|need|like|to|for|of|and|it|up|out|set|put|together|help|with|hi|hey|hello|thanks)\b/gi;
+
+/**
+ * Whether a wish leaves open what the thing is about, as "make me a website"
+ * does. Only then is a question worth the wait. Given the choice, a model asks
+ * whether the page should be light or dark instead of making it.
+ */
+export const leavesOpen = (text: string): boolean =>
+  !/[\p{L}\p{N}]{2,}/u.test(text.replace(new RegExp(`\\b(${BUILD_VERBS})\\b`, "gi"), " ").replace(GENERIC, " ").replace(AROUND_IT, " "));
+
+const COMPUTED =
+  /\b(excel|xlsx?|csv|tsv|(spread|google )sheets?|workbooks?|pdfs?|docx?|word (document|file)s?|pptx?|power\s?point|python|pandas|numpy|matplotlib|data\s?sets?|(my|the|this|these|attached) (data|logs?|numbers|figures)|statistics|average|median|calculat(e|es|ing|ions?)|comput(e|es|ing|ations?)|analy[sz](e|es|ing|is)|histogram|regression|simulat(e|es|ing|ions?))\b/i;
+const DATA_FILE = /\.(csv|tsv|xlsx?|parquet|docx?|pptx?|pdf)$/i;
+
+/**
+ * Whether making this takes Python: something has to be computed, or it comes
+ * out as a file that is not text. For a page it only stands in the way. With it
+ * at hand a model writes the page inside a program, where nobody sees it grow.
+ */
+export const wantsPython = (text: string, files: readonly string[] = []): boolean => COMPUTED.test(text) || files.some((f) => DATA_FILE.test(f));
+
 /** What the person set decides; left to Atlas, the message does. */
 export const isBuild = (mode: AgenticMode, signal: BuildSignal): boolean => mode === "always" || (mode === "auto" && signal.verdict === "build");

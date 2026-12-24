@@ -58,18 +58,21 @@ export interface NewsToolResult {
 const NO_CORPUS =
   "Atlas News is not loaded in this session, so recent news cannot be checked. Say that rather than answering from memory - anything you recall about recent releases may be out of date.";
 
+type Cite = (source: { title: string; url: string; snippet: string }) => number;
+
 export function runNewsTool(
   input: NewsToolInput,
   corpus: NewsCorpus | null,
   now = Date.now(),
+  cite?: Cite,
 ): NewsToolResult {
   if (!corpus || corpus.articles.length === 0) return { content: NO_CORPUS, isError: true };
 
-  if (input.command === "story") return story(input, corpus, now);
-  return search(input, corpus, now);
+  if (input.command === "story") return story(input, corpus, now, cite);
+  return search(input, corpus, now, cite);
 }
 
-function search(input: NewsToolInput, corpus: NewsCorpus, now: number): NewsToolResult {
+function search(input: NewsToolInput, corpus: NewsCorpus, now: number, cite?: Cite): NewsToolResult {
   const topic = validTopic(input.topic);
   if (input.topic && !topic) {
     return {
@@ -98,13 +101,13 @@ function search(input: NewsToolInput, corpus: NewsCorpus, now: number): NewsTool
   }
 
   return {
-    content: top.map((a) => line(a, now)).join("\n"),
+    content: top.map((a) => line(a, now, cite)).join("\n"),
     sources: top.map(toSource),
     card: { kind: "news", stories: top.slice(0, 3).map(storyOf) },
   };
 }
 
-function story(input: NewsToolInput, corpus: NewsCorpus, now: number): NewsToolResult {
+function story(input: NewsToolInput, corpus: NewsCorpus, now: number, cite?: Cite): NewsToolResult {
   const id = input.article_id?.trim();
   const lead = id ? corpus.articles.find((a) => a.id === id) : undefined;
   if (!lead) {
@@ -124,14 +127,15 @@ function story(input: NewsToolInput, corpus: NewsCorpus, now: number): NewsToolR
     // can say who reported something and cannot say whether it is true.
     `Reported by ${new Set(all.map((a) => a.host)).size} publisher(s) - ${lead.verification.level}.`,
     "",
-    ...all.map((a) => line(a, now)),
+    ...all.map((a) => line(a, now, cite)),
   ];
   return { content: lines.join("\n"), sources: all.map(toSource) };
 }
 
-function line(a: NewsArticle, now: number): string {
+function line(a: NewsArticle, now: number, cite?: Cite): string {
   const models = a.models.length ? ` - about: ${a.models.join(", ")}` : "";
-  return `- ${a.title} (${a.host}, ${relativeTime(a.publishedAt, now)}, ${a.verification.level}) [${a.id}]${models}\n  ${a.summary}`;
+  const n = cite ? `[${cite(toSource(a))}] ` : "";
+  return `- ${n}${a.title} (${a.host}, ${relativeTime(a.publishedAt, now)}, ${a.verification.level}; id ${a.id})${models}\n  ${a.summary}`;
 }
 
 function toSource(a: NewsArticle) {

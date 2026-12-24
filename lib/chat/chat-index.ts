@@ -12,7 +12,7 @@ import {
 import { chunkText } from "./chunk";
 import { cosine, type Embedder, type Embedding } from "./embed";
 import { isPrivateChat } from "./incognito";
-import { uuid, type ChatMessage } from "./types";
+import { uuid, type ChatMessage, type WebSource } from "./types";
 
 /**
  * Past-chat search (spec §4.7): "what did we discuss about X" should find the
@@ -242,20 +242,23 @@ export async function searchPastChats(
   return out;
 }
 
+/** An earlier chat as something an answer can point to. */
+export const pastChatSource = (h: PastChatHit): WebSource => ({ title: h.title, url: `/chat/${h.conversationId}`, snippet: h.text.slice(0, 200) });
+
 /**
  * Format hits for the model, carrying the citation with the text.
  *
  * The title and id travel with each excerpt so the model can attribute a claim
  * to a specific past conversation rather than to "we talked about this before".
  */
-export function formatPastChats(hits: PastChatHit[]): string {
+export function formatPastChats(hits: PastChatHit[], cite?: (source: WebSource) => number): string {
   if (hits.length === 0) {
     return "No past conversations matched that. Say so rather than guessing at what was discussed.";
   }
   return hits
     .map(
       (h, i) =>
-        `[${i + 1}] from "${h.title}" (conversation ${h.conversationId}, ` +
+        `${cite ? `[${cite(pastChatSource(h))}]` : `${i + 1}.`} from "${h.title}" (conversation ${h.conversationId}, ` +
         `last updated ${new Date(h.updatedAt).toISOString().slice(0, 10)})\n${h.text}`,
     )
     .join("\n\n");

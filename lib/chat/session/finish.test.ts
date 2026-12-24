@@ -11,6 +11,13 @@ describe("createBuildFinishCheck", () => {
     expect(check("I've created the landing page.", { changed: false, tasks: [] })).toBeNull();
   });
 
+  it("questions one that hands over what is not there", () => {
+    const hands = (text: string) => createBuildFinishCheck()(text, { changed: false, tasks: [] });
+    expect(hands("I have the details. Here is your one-page summary card, a single HTML file with a chart.")).toContain("nothing was written");
+    expect(hands("Here's how the page would work: it loads the list first.")).toBeNull();
+    expect(hands("Which colours should the page have?")).toBeNull();
+  });
+
   it("counts code in the reply, and a real write, as delivered", () => {
     expect(createBuildFinishCheck()("I've created it:\n```html\n<p>\n```", { changed: false, tasks: [] })).toBeNull();
     expect(createBuildFinishCheck()("I've created it.", { changed: true, tasks: [] })).toBeNull();

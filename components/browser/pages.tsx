@@ -27,8 +27,9 @@ import { attachArtifactBridge, attachArtifactErrorListener, savedLocalStorage } 
 import { attachArtifactNavListener, navClientScript, sendFrameHash } from "@/lib/chat/artifact-nav";
 import { ARTIFACT_ALLOW, ARTIFACT_SANDBOX } from "@/lib/chat/artifact-sandbox";
 import { isShown } from "@/lib/chat/file-kinds";
-import type { WebSource } from "@/lib/chat/types";
-import { useKeysStore } from "@/lib/store/keys-store";
+import { useGeneration } from "@/lib/hooks/use-generation";
+import { searchFromHere } from "@/lib/research/client";
+import type { WebAnswer } from "@/lib/research/search";
 import { useSettingsStore } from "@/lib/store/settings-store";
 import { cn } from "@/lib/utils";
 
@@ -106,6 +107,8 @@ function ProjectPage({
     now.current.onBuild?.({ errors, warnings });
   }, [errors, warnings]);
 
+  // Every build has a frame of its own: to send one on adds a step to the way back, and that would lead to what the page was.
+  const build = useGeneration(frameDoc);
   const [frame, setFrame] = React.useState<HTMLIFrameElement | null>(null);
   const { frame: known } = view;
   const bindFrame = React.useCallback(
@@ -172,6 +175,7 @@ function ProjectPage({
   if (!frameDoc) return <div className="h-full w-full bg-code" />;
   return (
     <iframe
+      key={build}
       ref={bindFrame}
       title={project.title}
       srcDoc={frameDoc}
@@ -332,29 +336,16 @@ function ReaderPage({ url, reason, onGo }: { url: string; reason: string; onGo: 
 
 function SearchPage({ query, onGo }: { query: string; onGo: (p: BrowserPage) => void }) {
   const provider = useSettingsStore((s) => s.searchProvider);
-  const searchKey = useKeysStore((s) => s.searchKey);
-  const [result, setResult] = React.useState<{ sources: WebSource[]; error?: string } | null>(null);
+  const [result, setResult] = React.useState<WebAnswer | null>(null);
   React.useEffect(() => {
     if (!query) return;
     let alive = true;
     setResult(null);
-    void (async () => {
-      try {
-        const res = await fetch("/api/v1/search", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...(searchKey ? { "x-search-key": searchKey } : {}) },
-          body: JSON.stringify({ query, count: 10, provider }),
-        });
-        const j = (await res.json()) as { sources?: WebSource[]; error?: string };
-        if (alive) setResult({ sources: Array.isArray(j.sources) ? j.sources : [], error: j.error });
-      } catch {
-        if (alive) setResult({ sources: [], error: "The search did not come through." });
-      }
-    })();
+    void searchFromHere(query, 10).then((r) => alive && setResult(r));
     return () => {
       alive = false;
     };
-  }, [query, provider, searchKey]);
+  }, [query, provider]);
 
   if (!query) {
     return (
@@ -365,14 +356,14 @@ function SearchPage({ query, onGo }: { query: string; onGo: (p: BrowserPage) => 
   }
   if (!result) return <Opening>Searching</Opening>;
 
-  // The search that needs no key is a page read by the server, which search
-  // engines refuse more and more often, so "nothing" mostly means "refused".
-  // Bing lets its results be framed, and then it is the person's own browser
-  // that asks: real results, and nothing read behind anyone's back.
-  if (!result.sources.length) {
+  // Without a key the server's search is often refused, and what stands in for
+  // it is not the whole web. Bing lets its results be framed, and then it is the
+  // person's own browser that asks: real results, and nothing read behind
+  // anyone's back.
+  if (!result.sources.length || result.note) {
     return (
       <div className="flex h-full flex-col">
-        <Above>{result.error ?? "Atlas’s own search found nothing for this."} These are Bing’s results. A search key in Settings gives Atlas its own.</Above>
+        <Above>{result.error || result.note ? "Atlas’s own search is not answering right now." : "Atlas’s own search found nothing for this."} These are Bing’s results. With a search key in Settings, Atlas has its own.</Above>
         <div className="min-h-0 flex-1">
           <WebPage url={fallbackSearchUrl(query)} onGo={onGo} onTitle={noop} onRedirect={noop} />
         </div>

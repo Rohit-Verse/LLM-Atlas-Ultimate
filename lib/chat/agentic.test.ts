@@ -3,11 +3,45 @@ import {
   BUILD_THRESHOLD,
   detectBuildIntent,
   isBuild,
+  leavesOpen,
+  takesSteps,
+  wantsPython,
   WEIGHTS,
   type BuildSignal,
 } from "./agentic";
 
 const verdict = (text: string, extra = {}) => detectBuildIntent({ text, ...extra }).verdict;
+
+describe("takesSteps", () => {
+  it.each([
+    "Build a complete booking system",
+    "Build an app with accounts, a calendar, reminders and an export",
+    "Make a site with several pages",
+    "1. a login page\n2. a dashboard\n3. settings",
+  ])("for %j", (t) => expect(takesSteps(t)).toBe(true));
+  it.each(["Build a tip calculator", "Look up what is new about Kimi, then build me a one-page summary card of it", "Make a landing page with a menu and a sign-up form"])("not for %j", (t) => expect(takesSteps(t)).toBe(false));
+});
+
+describe("leavesOpen", () => {
+  it.each(["Build me an app", "make a website please", "Can you create a nice game for me?", "I want you to build something"])("sees that %j does not say what about", (t) => expect(leavesOpen(t)).toBe(true));
+  it.each(["Build a tip calculator", "Make a landing page for a coffee shop", "Build a snake game", "Create an app for tracking expenses", "Make the header blue", "Erstelle eine Seite über Kaffee"])("sees that %j does", (t) => expect(leavesOpen(t)).toBe(false));
+});
+
+describe("wantsPython", () => {
+  it.each([
+    "Make an Excel file with my budget",
+    "Turn this into a PDF",
+    "Analyse the data and plot it",
+    "Write a Python script that parses these logs",
+    "Calculate the monthly payments and put them in a table",
+    "Design a spreadsheet that tracks invoices",
+  ])("for %j", (t) => expect(wantsPython(t)).toBe(true));
+  it.each(["Build a tip calculator", "Make a landing page for a coffee shop", "Build a computer shop page", "Build a flight simulator in the browser", "Make the header blue"])("not for %j", (t) => expect(wantsPython(t)).toBe(false));
+  it("when there is a file only it can read or make", () => {
+    expect(wantsPython("Make the header bold", ["budget.xlsx"])).toBe(true);
+    expect(wantsPython("Make the header bold", ["index.html", "styles.css"])).toBe(false);
+  });
+});
 
 describe("detectBuildIntent — builds", () => {
   it("recognises an instruction to produce something", () => {

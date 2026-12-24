@@ -32,8 +32,8 @@ import { getRouteEnv } from "@/lib/hooks/use-route-env";
 import { makeChatToolRunner, type ChatPost } from "@/lib/chat/session/tool-runner";
 import { createTurnSink } from "@/lib/chat/session/turn-sink";
 import { shouldOfferTools, toolSupportFor } from "@/lib/chat/tool-support";
-import type { FetchedPage } from "@/lib/chat/tools";
 import type { WireEvent } from "@/lib/agent-core/loop";
+import type { MessagePart } from "@/lib/agent-core/types";
 import { uuid, type Attachment, type ChatMessage, type WebSource } from "@/lib/chat/types";
 import { toRelativePath } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
@@ -43,6 +43,8 @@ import type { Connector } from "@/lib/mcp/registry";
 import { featureAllowed } from "@/lib/store/entitlements-store";
 import { runResearch, type RoundReport } from "@/lib/research/run";
 import { localPlanner } from "@/lib/research/planner";
+import { readPage } from "@/lib/research/client";
+import type { WebAnswer } from "@/lib/research/search";
 import { announce } from "@/lib/atlas-events";
 import { postSSE } from "@/lib/sse-client";
 import { useChatStore } from "@/lib/store/chat-store";
@@ -90,7 +92,7 @@ export interface TurnContext {
   /** How full the model's memory of this conversation is, 0 to 1. */
   contextUsage: () => number;
   atlasPorts: React.MutableRefObject<AtlasToolPorts>;
-  search: (query: string, count?: number) => Promise<{ sources: WebSource[]; error?: string }>;
+  search: (query: string, count?: number) => Promise<WebAnswer>;
   tts: ReturnType<typeof useTTS>;
 }
 
@@ -158,7 +160,12 @@ export function useChatTurns(ctx: TurnContext) {
       setResearch({ rounds: [], done: false });
       const result = await runResearch(text, {
         plan: localPlanner(),
-        search: async (q) => (await c.search(q, 5)).sources,
+        search: async (q) => {
+          const found = await c.search(q, 5);
+          // Counted as a search that failed, not as one that found nothing.
+          if (found.error && !found.sources.length) throw new Error(found.error);
+          return found.sources;
+        },
         signal,
         onProgress: (report) =>
           setResearch((p) => ({ rounds: [...(p?.rounds ?? []), report], done: false })),
@@ -210,7 +217,7 @@ export function useChatTurns(ctx: TurnContext) {
   /**
    * Stream a completion into an existing assistant node. History, prompt,
    * memory and search context come from the active path, so this powers
-   * first-send, regenerate, edit, continue and resume alike.
+   * first-send, regenerate, edit and carrying on alike.
    */
   async function streamInto(
     asstId: string,
@@ -221,10 +228,8 @@ export function useChatTurns(ctx: TurnContext) {
       run?: AbortController;
       /** Try out what it made. On unless told otherwise. */
       verify?: boolean;
-      /** Picking up a build that ran out of rounds; `count` spans the chain. */
-      resume?: { count: number; instruction: string };
-      /** The text of a cut-off attempt at this same reply, to carry on from. */
-      continueFrom?: string;
+      /** What this same reply had done, to go on from; `count` is how often a limit had ended it. */
+      carryOn?: { parts: MessagePart[]; more?: string; sources?: WebSource[]; count: number };
       /** A closing instruction sent but never shown; see `PrepareTurnInput`. */
       followUp?: string;
       /** The answer will be read aloud. */
@@ -232,12 +237,12 @@ export function useChatTurns(ctx: TurnContext) {
     },
   ) {
     const verify = opts?.verify ?? true;
-    const resumeCount = opts?.resume?.count ?? 0;
+    const resumeCount = opts?.carryOn?.count ?? 0;
     // Named once, here: everything after an await may run after the user has
     // switched conversation, and must file its results under this one.
     const conversationId = useChatStore.getState().activeId ?? "";
-    // A reply that carries something on is part of work already agreed to.
-    const planFirst = live().planMode && !opts?.resume && !opts?.continueFrom && !opts?.followUp && !opts?.voice;
+    // The yes to a plan ends plan mode, so one that is carried on in it has none yet.
+    const planFirst = live().planMode && !opts?.followUp && !opts?.voice;
     const titleAtStart = useChatStore
       .getState()
       .conversations.find((x) => x.id === conversationId)?.title;
@@ -255,7 +260,7 @@ export function useChatTurns(ctx: TurnContext) {
         foldSummary: c.foldSummary.current,
         searchSources,
         planFirst,
-        resumeInstruction: opts?.resume?.instruction,
+        carriedSources: opts?.carryOn?.sources,
         followUp: opts?.followUp,
         voice: opts?.voice,
         conversationId,
@@ -315,7 +320,7 @@ export function useChatTurns(ctx: TurnContext) {
       // Read at call time, so availability that resolves mid-turn is used.
       atlas: () => c.atlasPorts.current,
       search: c.search,
-      fetchPage,
+      fetchPage: readPage,
       post: send,
       costOf: (u) => paidUsd(modelId, u.promptTokens, u.completionTokens, u.imageTokens),
       fallbackModels,
@@ -356,7 +361,7 @@ export function useChatTurns(ctx: TurnContext) {
         sink,
         fallbackModels,
         costOf: paidUsd,
-        continueFrom: opts?.continueFrom,
+        carryOn: opts?.carryOn,
         callbacks: {
           onMeters: (update) => runs.setMeters(key, update),
           onClock: (update) => runs.setClock(key, update),
@@ -490,62 +495,35 @@ export function useChatTurns(ctx: TurnContext) {
       ended?.stopReason &&
       shouldAutoResume(ended.stopReason as StopReason, resumeCount, live().autoContinueRounds)
     ) {
-      await continueTurn(asstId, modelId);
+      await carryOn(asstId, modelId);
     }
   }
 
   /**
-   * Resume a build that ran out of rounds: a new turn parented to the stopped
-   * one, because two turns genuinely happened and the first one's work is real.
+   * Carry a reply on: one that was cut off when the page closed, the connection
+   * went or the model could write no more, or one that a limit ended. It goes on
+   * in the same place with everything it had done, so nothing is looked up or
+   * written twice.
    */
-  async function continueTurn(stoppedId: string, modelId?: string) {
-    if (busy()) return;
-    const node = useChatStore.getState().tree.nodes[stoppedId];
-    const convId = useChatStore.getState().activeId;
-    if (!node || !convId) return;
-    const newId = uuid();
-    const run = take(newId);
-    // The ledger says where the build got to; it survives compaction.
-    let instruction = "Continue the build from where it stopped.";
-    try {
-      instruction = resumeInstruction(await workspaceSnapshot(convId));
-    } catch {
-      /* fall back to the plain instruction; never block a resume on a read */
-    }
-    const model = modelId ?? node.model ?? c.activeModelId;
-    await useChatStore.getState().addMessage(
-      { id: newId, role: "assistant", content: "", model, parentId: stoppedId, createdAt: Date.now() },
-      false,
-    );
-    await streamInto(newId, model, undefined, { run, resume: { count: (node.resumeCount ?? 0) + 1, instruction } });
-  }
-
-  /**
-   * Pick up a reply that was cut off — the tab closed or the page reloaded
-   * while it was being written.
-   *
-   * Plain text carries on in the same bubble, stitched onto what is there. One
-   * that had written files carries on from those as a new turn. Anything else
-   * (cut off in the middle of a tool) runs again, because a half-finished tool
-   * round cannot be continued honestly.
-   */
-  async function resumeInterrupted(id: string) {
+  async function carryOn(id: string, modelId?: string) {
     if (busy()) return;
     const node = useChatStore.getState().tree.nodes[id];
     const convId = useChatStore.getState().activeId;
     if (!node || node.role !== "assistant" || !convId) return;
-    const model = node.model ?? c.activeModelId;
-    const ranTools = (node.toolCalls?.length ?? 0) > 0;
-    if (!ranTools && node.content.trim() && !node.error) {
-      await streamInto(id, model, undefined, { continueFrom: node.content });
-      return;
+    const model = modelId ?? node.model ?? c.activeModelId;
+    // An error stands where the answer would be; it is not something that was said.
+    const parts = partsOf(node.error ? { ...node, content: "" } : node);
+    if (!parts.some((p) => p.type === "text" || p.type === "tool")) return regenerate(id, model);
+    const run = take(id);
+    // A limit ends a reply in whole sentences. Where the work got to is in its checklist.
+    let more: string | undefined;
+    if (node.stoppedBy) {
+      more = resumeInstruction((await workspaceSnapshot(convId).catch(() => null)) ?? { files: [], tasks: [] });
     }
-    if (toolFiles(partsOf(node)).length) {
-      useChatStore.getState().patchMessage(id, { streamState: undefined });
-      await continueTurn(id, model);
-    } else {
-      await regenerate(id, model);
-    }
+    await streamInto(id, model, undefined, {
+      run,
+      carryOn: { parts, more, sources: node.sources, count: (node.resumeCount ?? 0) + (node.stoppedBy ? 1 : 0) },
+    });
   }
 
   /**
@@ -814,8 +792,7 @@ export function useChatTurns(ctx: TurnContext) {
     regenerate,
     secondOpinion,
     editUser,
-    continueTurn,
-    resumeInterrupted,
+    carryOn,
     stop,
   };
 }
@@ -826,28 +803,6 @@ export const SECOND_OPINION_INSTRUCTION =
   "Check it for factual errors, missing considerations and weak reasoning. Say plainly " +
   "where you agree and where you disagree, and why. Where you disagree, give the corrected " +
   "or better answer. Be concise, and do not repeat the parts that are right.";
-
-/** Read one page through the guarded server route. Never throws. */
-async function fetchPage(url: string): Promise<FetchedPage | { error: string }> {
-  try {
-    const res = await fetch("/api/v1/fetch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    });
-    const j = (await res.json()) as Partial<FetchedPage> & { error?: string };
-    if (!res.ok || j.error) return { error: j.error ?? `The fetch failed (${res.status}).` };
-    return {
-      url: j.url ?? url,
-      title: j.title ?? "",
-      content: j.content ?? "",
-      contentType: j.contentType,
-      truncated: j.truncated,
-    };
-  } catch {
-    return { error: "The fetch request did not complete." };
-  }
-}
 
 /** Whether `modelId` would need a key the user has not given. */
 export function needsKeyFor(modelId: string, hasKey: boolean, servePaid: boolean): boolean {

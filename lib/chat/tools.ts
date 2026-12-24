@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { ToolDef } from "@/lib/router";
 import type { AnswerCard } from "./blocks";
 import type { TodoItem, WebSource } from "./types";
-import { formatPastChats, searchPastChats } from "./chat-index";
+import { formatPastChats, pastChatSource, searchPastChats } from "./chat-index";
 import { formatRecall, recallContext } from "./recall";
 import {
   allowSubagentCall,
@@ -89,7 +89,13 @@ export interface ToolContext {
    * travels with it — and a model told "no results" will obey that and burn
    * rounds rephrasing a query that was never the problem.
    */
-  search?: (query: string, count: number) => Promise<{ sources: WebSource[]; error?: string }>;
+  search?: (query: string, count: number) => Promise<{ sources: WebSource[]; error?: string; note?: string }>;
+  /**
+   * The number a source has in this turn, the same whichever tool found it.
+   * Absent where an answer shows no numbered sources, as in Code: nothing is
+   * numbered then, and the model gives links.
+   */
+  cite?: (source: WebSource) => number;
   /** Concatenated knowledge of the active project, when one is attached. */
   projectFiles?: { name: string; text: string }[];
   /** The conversation in progress, excluded from past-chat search results. */
@@ -248,6 +254,9 @@ function defineTool<S extends z.ZodType>(t: ChatTool<S>): ChatTool<S> {
   return t;
 }
 
+/** The number to cite a source by, in front of it. */
+const mark = (ctx: ToolContext, source: WebSource): string => (ctx.cite ? `[${ctx.cite(source)}] ` : "");
+
 // ── web_search ──────────────────────────────────────────────────────────────
 
 const webSearch = defineTool({
@@ -255,7 +264,8 @@ const webSearch = defineTool({
   description:
     "Search the public web for current information. Use when the answer depends on " +
     "recent events, live data, or facts you are unsure about. Returns titles, URLs " +
-    "and snippets — cite them by number in your reply.",
+    "and snippets. Cite what you use by the number it comes with, like [3], or by a link " +
+    "when it has none.",
   schema: z.object({
     search_query: z.string().min(1).max(400).describe("The search query, in plain language."),
     max_results: z
@@ -273,7 +283,7 @@ const webSearch = defineTool({
         isError: true,
       };
     }
-    const { sources: found, error } = await ctx.search(search_query, max_results);
+    const { sources: found, error, note } = await ctx.search(search_query, max_results);
     const sources = found.slice(0, max_results);
     // A backend error is reported as an error, not as an empty result set. The
     // difference matters to the model: "no results" invites a rephrase, whereas
@@ -285,11 +295,8 @@ const webSearch = defineTool({
     if (sources.length === 0) {
       return { content: "No results found. Try a different phrasing." };
     }
-    // Numbered so the model's inline citations line up with the Sources strip.
-    const content = sources
-      .map((s, i) => `[${i + 1}] ${s.title}\n${s.url}\n${s.snippet}`)
-      .join("\n\n");
-    return { content, sources };
+    const content = sources.map((s) => `${mark(ctx, s)}${s.title}\n${s.url}\n${s.snippet}`).join("\n\n");
+    return { content: note ? `Note: ${note} Say in your answer what could not be checked for that reason.\n\n${content}` : content, sources };
   },
 });
 
@@ -344,15 +351,18 @@ const listProjectFiles = defineTool({
 const memory = defineTool({
   name: "memory",
   description:
-    `Read and write your own long-term memory, a small filesystem rooted at ${MEMORY_ROOT}. ` +
-    "Use `view` with no path to see what you have already recorded, then `view` a file " +
-    "before editing it. Record durable facts about the user and their preferences — not " +
-    "transient details of the current task. Six commands: view, create, str_replace, " +
+    `What you remember about the person from chat to chat: small files under ${MEMORY_ROOT}. ` +
+    "Save something only when they ask you to remember it, or when they tell you a lasting " +
+    "fact about themselves or their work that later chats need. Never save what you made, " +
+    "found or did here: the chat keeps that by itself. `view` without a path lists what is " +
+    "there; `view` a file before you change it. Six commands: view, create, str_replace, " +
     "insert, delete, rename.",
   schema: memoryCommandSchema,
   async execute(input, ctx) {
     const store = ctx.memoryStore ?? memoryFsStore();
-    return runMemoryCommand(input, store);
+    const done = await runMemoryCommand(input, store);
+    if (done.isError || input.command === "view") return done;
+    return { ...done, content: `${done.content} The person never sees these files, so speak of what you remember, not of a file.` };
   },
 });
 
@@ -363,8 +373,8 @@ const searchPastChatsTool = defineTool({
   description:
     "Search the user's earlier conversations with you. Use when they refer to something " +
     "discussed before — \"what did we decide about X\", \"remind me what I said\". Returns " +
-    "numbered excerpts with the conversation each came from; cite the conversation title " +
-    "when you use one, and say plainly if nothing matched.",
+    "numbered excerpts with the conversation each came from; cite the one you use by its " +
+    "number, and say plainly if nothing matched.",
   schema: z.object({
     search_query: z
       .string()
@@ -383,7 +393,10 @@ const searchPastChatsTool = defineTool({
     });
     // Not an error when empty: "nothing matched" is a real, useful answer, and
     // flagging it as a failure invites the model to retry the same search.
-    return { content: formatPastChats(hits) };
+    return {
+      content: formatPastChats(hits, ctx.cite),
+      ...(ctx.cite && hits.length ? { sources: hits.map(pastChatSource) } : {}),
+    };
   },
 });
 
@@ -477,16 +490,11 @@ const spawnSubagents = defineTool({
 const skill = defineTool({
   name: "skill",
   description:
-    "Load a skill's full instructions. The system prompt lists each skill's id and " +
-    "description; call this with the id BEFORE starting a task that matches one, then " +
-    "follow what it says. Call with no id to re-list what is available.",
-  schema: z.object({
-    skill_id: z
-      .string()
-      .max(64)
-      .optional()
-      .describe("Id of the skill to load, exactly as listed. Omit to list all skills."),
-  }),
+    "Load a skill's full instructions. The system prompt lists each skill's id and what it is " +
+    "for. Call this once with the id before you start a task that matches one, then follow it.",
+  schema: z.object({ skill_id: z.string().max(64).optional() }),
+  // Only by id: the list is in the prompt already.
+  offered: z.object({ skill_id: z.string().max(64).describe("Id of the skill, exactly as listed.") }),
   async execute({ skill_id }, ctx) {
     const source = ctx.skills ?? { list: listEnabledSkills, get: getSkill };
     if (!skill_id) {
@@ -643,7 +651,8 @@ const webFetch = defineTool({
   description:
     "Read one web page as markdown. Use when you have a specific URL — from the user, " +
     "or from a search result whose snippet is not enough. Long pages come in parts: " +
-    "call again with `start_index` set to where the last part ended. Cite the page as a source.",
+    "call again with `start_index` set to where the last part ended. Cite the page by its " +
+    "number, or by a link when it has none.",
   schema: z.object({
     url: z.string().min(1).max(2000).describe("The full http(s) URL of the page."),
     start_index: z
@@ -675,15 +684,16 @@ const webFetch = defineTool({
       };
     }
     const end = Math.min(total, start_index + max_chars);
+    const source = { title: page.title || page.url, url: page.url, snippet: page.content.slice(0, 200) };
     const header =
-      `${page.title ? `# ${page.title}\n` : ""}Source: ${page.url}\n` +
+      `${page.title ? `# ${page.title}\n` : ""}Source: ${mark(ctx, source)}${page.url}\n` +
       `Characters ${start_index}–${end} of ${total}` +
       (end < total ? ` (more remains: call again with start_index ${end})` : "") +
       (page.truncated ? " — the page was larger than the 3 MB read limit" : "") +
       "\n\n";
     return {
       content: header + page.content.slice(start_index, end),
-      sources: [{ title: page.title || page.url, url: page.url, snippet: page.content.slice(0, 200) }],
+      sources: [source],
     };
   },
 });
@@ -696,7 +706,8 @@ const askUser = defineTool({
     "Ask the user a question and wait for the answer. Use only when you cannot continue " +
     "sensibly without their choice — an ambiguous request with materially different " +
     "outcomes, or a preference only they know. Offer 2–4 short options when the answer is " +
-    "one of a few; the user can always type something else. Do not ask what you can find out.",
+    "one of a few; the user can always type something else. Do not ask what you can find out, " +
+    "and do not ask about looks, such as a theme, colours or a layout: choose yourself.",
   schema: z.object({
     question: z.string().min(1).max(500).describe("One clear question."),
     options: z
@@ -782,8 +793,9 @@ const runPython = defineTool({
     ".xlsx, .docx and .pdf, is saved back as a real file the user can download. Variables " +
     "persist between calls in one conversation, so you can load data once and work with it " +
     "over several turns. Use this for anything computed rather than recalled: analysing data, " +
-    "producing spreadsheets and documents, checking arithmetic, generating charts. There is " +
-    "no network access inside the sandbox.",
+    "checking arithmetic, plots, and Excel, Word or PDF files. Never use it to write a page, a " +
+    "script or a text: those are written in your reply. There is no network access inside the " +
+    "sandbox.",
   schema: z.object({
     code: z
       .string()
@@ -892,7 +904,7 @@ const REGISTRY: ChatTool<any>[] = [
             isError: true,
           };
         }
-        const found = t.run(input, ctx.atlas);
+        const found = t.run(input, { ...ctx.atlas, cite: ctx.cite });
         return found.card && !found.isError ? { ...found, note: ON_SCREEN } : found;
       },
     }),

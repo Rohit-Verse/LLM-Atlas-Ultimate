@@ -31,6 +31,17 @@ describe("replyView", () => {
     expect(v.failure).toBeUndefined();
   });
 
+  it("does not say twice what was said before a tool that is still running, or was stopped there", () => {
+    const parts = [text("Here is the page."), tool("a", "ask_user", { status: "running", result: undefined })];
+    const v = replyView(reply({ content: "Here is the page.", parts }));
+    expect(v.blocks.map((b) => b.kind)).toEqual(["text", "steps"]);
+    expect(v.answer).toBe("");
+    expect(v.begun).toBe(false);
+    // A reply that is being carried on keeps the text it already had.
+    expect(replyView(reply({ content: "First half. Here is the page.", parts })).answer.trim()).toBe("First half.");
+    expect(replyView(reply({ content: "Done.", parts: [...parts, text("Done.")] }))).toMatchObject({ answer: "Done.", begun: true });
+  });
+
   it("puts a card under the work that filled it", () => {
     const v = replyView(
       reply({

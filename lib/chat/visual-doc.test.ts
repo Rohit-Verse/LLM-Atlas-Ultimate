@@ -25,6 +25,8 @@ describe("what a drawing may say", () => {
     expect(say({ height: 320 })).toEqual({ height: 320 });
     expect(say({ height: 99_999 })).toEqual({ height: 900 });
     expect(say({ height: Number.NaN })).toBeNull();
+    // It has not been laid out yet.
+    expect(say({ height: 0 })).toBeNull();
   });
   it("is a question, cut to a length a question has", () => {
     expect(say({ ask: "  What if it rains?  " })).toEqual({ ask: "What if it rains?" });

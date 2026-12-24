@@ -21,7 +21,23 @@ export type ReplyKind =
   | "announced";
 
 const FIRST_PERSON =
-  /(?:^\s*|[.!?:\n]\s*|\b(?:now|next|first|then|so|okay|ok|alright|great|good|perfect)[,.!]?\s+)(?:let me|let's|i['’]ll|i will|i am going to|i['’]m going to|i['’]m now going to|i need to|we need to|i should|we should)\s+(?!know\b|be (?:happy|glad|here|able)\b|wait\b|leave\b|stop\b|help you\b|assume\b|let you\b)[a-z]/i;
+  /(?:^\s*|[.!?:\n]\s*|\b(?:now|next|first|then|so|sure|okay|ok|alright|great|good|perfect)[,.!]?\s+)(?:let me|let's|i['’]ll|i will|i am going to|i['’]m going to|i['’]m now going to|i need to|we need to|i should|we should)\s+(?!know\b|be (?:happy|glad|here|able)\b|wait\b|leave\b|stop\b|help you\b|assume\b|let you\b)[a-z]/i;
+
+/** How it will go about things, as against a step it is about to take. */
+const MANNER =
+  /\b(?:i['’]ll|i will)\s+(?:also |always |be sure to |make sure to )?(?:use|keep|stick|remember|answer|reply|respond|avoid|follow|give|call|refer|address|stay|default|prefer|convert|write|speak)\b/i;
+const STEP =
+  /\b(?:now|next|first|then|update|create|add|fix|change|implement|modify|edit|run|check|read|open|look|search|build|start|begin|install|test|refactor|move|rename|delete|remove|replace|generate)\b/i;
+const FROM_NOW_ON = /\b(?:from now on|going forward|from here on|in (?:the )?future|always|whenever|every time|in mind)\b/i;
+const ACKNOWLEDGED = /^(?:saved|noted|got it|understood|remembered|done|all set|will do|okay|ok|sure|thanks|thank you)\b/i;
+const ABOUT_REPLIES = /\b(?:answers?|repl(?:y|ies)|responses?|units?|tone|explanations?)\b/i;
+
+/** "Saved. I'll use metric units and keep answers short." has nothing left to do. */
+function promisesManner(end: string, paragraph: string): boolean {
+  if (/[:…]$/.test(end)) return false;
+  if (FROM_NOW_ON.test(end)) return true;
+  return MANNER.test(end) && !STEP.test(end) && (ACKNOWLEDGED.test(paragraph) || ABOUT_REPLIES.test(end));
+}
 
 const SIGN_OFF = /\b(let me know|feel free|happy to help|if you(?:['’]d| would) like|would you like|do you want|shall i|should i)\b/i;
 
@@ -39,7 +55,7 @@ export function announcesAction(content: string): boolean {
   // The final sentence decides: "I will add tests. Done, all pass." is done.
   const sentences = last.split(/(?<=[.!…:])\s+/).filter(Boolean);
   const end = sentences[sentences.length - 1] ?? last;
-  if (FIRST_PERSON.test(end)) return true;
+  if (FIRST_PERSON.test(end)) return !promisesManner(end, last);
   // "Now updating the component:" — a heading for a call that never came.
   return /:$/.test(end) && /\b(now|next|first|let me|i['’]ll|updating|creating|adding|running|writing|fixing|checking)\b/i.test(end);
 }
@@ -58,7 +74,7 @@ export const NUDGE: Record<Exclude<ReplyKind, "answer">, string> = {
   reasoning_only:
     "Your last reply had no visible text and no tool call, so nothing happened. Carry on with the task: call a tool, or give your answer.",
   announced:
-    "You said what you would do next but did not call a tool, so it has not happened. Do it now. If the task is already finished, say so and stop.",
+    "You said what you would do next and then stopped, so it has not happened. Do it now: call the tool it needs, or write it out in your reply. If the task is already finished, say so and stop.",
 };
 
 /** Text that is a plan: steps, and enough of it to act on. */

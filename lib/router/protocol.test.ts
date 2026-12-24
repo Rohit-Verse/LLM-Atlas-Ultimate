@@ -206,6 +206,21 @@ describe("toAnthropicMessages", () => {
 });
 
 describe("buildAnthropicBody", () => {
+  it("declares the tools a conversation has used, also when no more calls are wanted", () => {
+    const used = params({
+      messages: [
+        { role: "user", content: "hi" },
+        { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "web_search", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "c1", content: "found" },
+        { role: "user", content: "answer now" },
+      ],
+    } as unknown as Partial<StreamParams>);
+    expect(buildAnthropicBody(route, used)).toMatchObject({ tools: [{ name: "web_search" }], tool_choice: { type: "none" } });
+    expect((buildAnthropicBody(route, used).messages as { content: unknown[] }[])[1].content).toEqual([{ type: "tool_use", id: "c1", name: "web_search", input: {} }]);
+    expect(buildAnthropicBody(route, params())).not.toHaveProperty("tools");
+    expect(buildAnthropicBody(route, params())).not.toHaveProperty("tool_choice");
+  });
+
   it("always sends max_tokens, which the API requires", () => {
     // OpenAI treats it as optional, so a body built from the same params would
     // otherwise be rejected outright.

@@ -192,6 +192,13 @@ export function isBookkeepingTool(name: string): boolean {
   return BOOKKEEPING.has(name);
 }
 
+/** Upkeep that is worth one round at a time: see `restsAfterUse` in `lib/agent-core/loop.ts`. */
+const UPKEEP = new Set(["todo_write", "memory", "skill"]);
+
+export function isUpkeepTool(name: string): boolean {
+  return UPKEEP.has(name);
+}
+
 /**
  * Whether a call may run at the same time as the calls next to it.
  *

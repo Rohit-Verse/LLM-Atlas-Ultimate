@@ -86,8 +86,10 @@ function imageSource(url: string): Record<string, unknown> {
   return { type: "url", url };
 }
 
-function toAnthropicParts(content: string | ChatContentPart[]): AnthropicPart[] {
-  if (typeof content === "string") return content ? [{ type: "text", text: content }] : [];
+/** A reply that is nothing but calls has no text at all: `null` on the wire. */
+function toAnthropicParts(content: string | ChatContentPart[] | null | undefined): AnthropicPart[] {
+  if (!content) return [];
+  if (typeof content === "string") return [{ type: "text", text: content }];
   const parts: AnthropicPart[] = [];
   for (const p of content) {
     if (p.type === "text" && p.text) parts.push({ type: "text", text: p.text });
@@ -196,6 +198,14 @@ export function buildAnthropicBody(
       description: t.function.description,
       input_schema: t.function.parameters ?? { type: "object", properties: {} },
     }));
+  } else if (!omitTools) {
+    // Calls that stand in the conversation have to be declared, also in a
+    // request that is not to make any more of them.
+    const made = new Set(messages.flatMap((m) => m.content.flatMap((b) => (b.type === "tool_use" ? [b.name] : []))));
+    if (made.size) {
+      body.tools = [...made].map((name) => ({ name, input_schema: { type: "object", properties: {} } }));
+      body.tool_choice = { type: "none" };
+    }
   }
   return body;
 }

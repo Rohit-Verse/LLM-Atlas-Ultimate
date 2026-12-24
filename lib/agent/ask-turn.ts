@@ -4,6 +4,7 @@ import { postSSE } from "@/lib/sse-client";
 import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
 import { withGate, type RunTool } from "@/lib/agent-core/gate";
 import { createRecovery } from "@/lib/agent-core/recovery";
+import { SourceBook } from "@/lib/agent-core/sources";
 import type { MessagePart } from "@/lib/agent-core/types";
 import { settleParts, snapshotParts } from "@/lib/chat/parts";
 import { executeTool, toolDefsFor, type ToolAvailability } from "@/lib/chat/tools";
@@ -157,7 +158,9 @@ function gated(run: RunTool, cb: AskCallbacks, signal?: AbortSignal): RunTool {
 export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promise<AskResult> {
   // Retrieval before the first token, as chat does it: the model should never
   // have to ask for facts that were already available.
-  const context = retrieveGraph(atlasGraph(), req.question);
+  const book = new SourceBook();
+  const cite = (s: WebSource) => book.number(s);
+  const context = retrieveGraph(atlasGraph(), req.question, { cite });
   cb.onGraph?.(context);
 
   const availability: ToolAvailability = { ...DEFAULT_AVAILABILITY, ...req.availability };
@@ -200,7 +203,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
     const runTool = gated(
       (name, args) => {
         onEvent?.("tool_call", name);
-        return executeTool(name, args, { signal, atlas: req.atlas });
+        return executeTool(name, args, { signal, cite, atlas: req.atlas });
       },
       cb,
       signal,
@@ -268,7 +271,6 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
     { role: "user", content: req.question },
   ];
 
-  const sources: WebSource[] = [...(context?.sources ?? [])];
   const parts: MessagePart[] = [];
   let paintedLength = -1;
   const paintParts = () => {
@@ -291,6 +293,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
           (name, args) =>
             executeTool(name, args, {
               signal: req.signal,
+              cite,
               atlas: req.atlas,
               spawnSubagents,
               subagentTurn,
@@ -301,6 +304,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
         ),
         isConcurrencySafe: (name) => isConcurrencySafeTool(name),
         signal: req.signal,
+        sources: book,
         parts,
       },
       (ev) => {
@@ -322,7 +326,6 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
             paintParts();
             break;
           case "sources":
-            sources.push(...ev.sources);
             cb.onSources?.(ev.sources);
             break;
           case "error":
@@ -342,7 +345,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
   return {
     content: result.content,
     parts: snapshotParts(result.parts),
-    sources,
+    sources: [...book.list],
     graph: context,
     rounds: result.rounds,
     errored: result.errored,

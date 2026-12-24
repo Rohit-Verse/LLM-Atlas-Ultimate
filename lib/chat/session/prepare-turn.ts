@@ -15,12 +15,12 @@ import { VOICE_PROMPT } from "@/lib/voice/speech-plan";
 import { thinkingTokens } from "@/lib/agent-core/thinking";
 import { getModelById } from "@/lib/catalog";
 import { applyFold, hasFoldedContext, type FoldSummary } from "@/lib/chat/compact";
-import { detectBuildIntent, isBuild, type AgenticMode } from "@/lib/chat/agentic";
+import { detectBuildIntent, isBuild, leavesOpen, takesSteps, wantsPython, type AgenticMode } from "@/lib/chat/agentic";
 import { BuildBudget, limitsFor, maxMsFor } from "@/lib/chat/build-budget";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecRuntime } from "@/lib/chat/exec/runtime";
-import { recallMemories, type MemoryItem } from "@/lib/chat/memory";
-import { memoryDirectoryBlock, type MemoryFile } from "@/lib/chat/memory-fs";
+import { asksAboutMemory, extractMemory, recallMemories, type MemoryItem } from "@/lib/chat/memory";
+import { memoryNotes, type MemoryFile } from "@/lib/chat/memory-fs";
 import type { resolveProjectContext } from "@/lib/chat/rag";
 import { toRouterMessages, type RouterMsg } from "@/lib/chat/request";
 import { toolProtocolFor, toolSupportFor } from "@/lib/chat/tool-support";
@@ -34,6 +34,8 @@ import { connectorToolDefs, connectorsIndexBlock, type BridgeConnector } from "@
 import { isMcpToolName } from "@/lib/mcp/protocol";
 import type { Skill } from "@/lib/skills/parse";
 import { skillsIndexBlock } from "@/lib/skills/disclosure";
+import { SourceBook } from "@/lib/agent-core/sources";
+import { recallSources } from "@/lib/chat/earlier-sources";
 import { buildSystemPrompt, type ReasoningEffort, type StyleId } from "@/lib/store/settings-store";
 import { toolIndexBlock } from "@/lib/tools/spec";
 import type { ToolDef } from "@/lib/router";
@@ -75,8 +77,8 @@ export interface PrepareTurnInput {
   searchSources?: WebSource[];
   /** Show a plan and wait for a yes before anything changes. */
   planFirst?: boolean;
-  /** Instruction for a turn that resumes a build that ran out of rounds. */
-  resumeInstruction?: string;
+  /** What the reply had found before it was cut off, when it is carried on. */
+  carriedSources?: WebSource[];
   /**
    * A closing user message sent with the request and never shown or saved.
    * For a turn that answers an assistant message rather than a user one (a
@@ -120,7 +122,8 @@ export interface PreparedTurn {
   history: ChatMessage[];
   lastUser: ChatMessage | undefined;
   /** Sources the answer may cite, as handed to the request. */
-  sources: WebSource[] | undefined;
+  /** The sources of the turn, each with its number. The tools add what they find. */
+  cited: SourceBook;
   /** Whether turns were folded away, which offers `recall_context`. */
   foldedContext: boolean;
   /** The turn makes something: more rounds, more room, a checklist that is kept. */
@@ -149,11 +152,13 @@ export function buildRequest(
   system: string,
   searchSources: WebSource[] | undefined,
   turnActions: boolean,
+  cite?: (source: WebSource) => number,
 ): RouterMsg[] {
   return toRouterMessages(msgs, {
     system,
     vision: !!getModelById(modelId)?.modalities.includes("vision"),
     searchSources,
+    cite,
     actions: turnActions ? ACTIONS_BUDGET : false,
   });
 }
@@ -182,12 +187,18 @@ export async function prepareTurn(
   // as a plain message, so by that point nothing is marked folded any more.
   const foldedContext = hasFoldedContext(input.path);
   const lastUser = [...history].reverse().find((m) => m.role === "user");
-  const sources = input.searchSources ?? lastUser?.sources;
+  const searched = input.searchSources ?? lastUser?.sources;
+  // A reply that is carried on keeps the numbers it has given.
+  const cited = new SourceBook([...(input.carriedSources ?? []), ...(searched ?? [])]);
+  const recalled = recallSources(history, cited);
+  history = recalled.history;
   const query = lastUser?.content ?? "";
 
   const memories = settings.memory
     ? recallMemories(input.memItems, query, 4).map((m) => m.content)
     : [];
+  // Kept word for word the moment it was sent (`use-chat-turns.ts`).
+  const justSaved = settings.memory && !input.incognito ? extractMemory(query) : null;
 
   // Project knowledge: stuffed whole below the RAG threshold, retrieved above it.
   let projectInstructions: string | undefined;
@@ -204,11 +215,11 @@ export async function prepareTurn(
     projectInstructions = context || undefined;
   }
 
-  // Memory file PATHS only; the `memory` tool pulls a file when a turn needs it.
-  const memoryDirectory = settings.memory
-    ? (await optional(async () => memoryDirectoryBlock(await ports.listMemoryFiles()))) ||
-      undefined
-    : undefined;
+  // Few notes are read out; of many, only the names, and the tool gets a file.
+  const notes = settings.memory ? await optional(async () => memoryNotes(await ports.listMemoryFiles())) : undefined;
+  // Otherwise nothing is there to look up, and what the person tells about
+  // themselves along the way is offered to them for keeping after the answer.
+  const memoryTool = settings.memory && (notes?.whole === false || (asksAboutMemory(query) && (!justSaved || /\bforget\b/i.test(query))));
   // Skills: names and descriptions only; the `skill` tool fetches a body.
   const skillsIndex = settings.skills
     ? (await optional(async () => skillsIndexBlock(await ports.listEnabledSkills()))) ||
@@ -232,6 +243,11 @@ export async function prepareTurn(
     workspaceFileCount: files.files.length,
   });
   const buildMode = isBuild(settings.agenticMode, intent) && !!conversationId;
+  // A checklist is for work with parts, or with parts left over from last time.
+  // For a page or two, and in front of a question, a small model kept the list
+  // instead of doing the work.
+  const steps =
+    !!input.planFirst || (buildMode && (settings.agenticMode === "always" || takesSteps(query) || files.tasks.some((t) => t.status !== "done")));
   const stores =
     (buildMode || hasFiles) && conversationId
       ? ((await optional(() => ports.bindWorkspace(conversationId))) ?? null)
@@ -246,26 +262,33 @@ export async function prepareTurn(
     projectInstructions,
     memories,
     memorySummary: settings.memory ? input.memorySummary : undefined,
-    memoryDirectory,
+    justSaved: justSaved ?? undefined,
+    memoryDirectory: notes?.text || undefined,
     skillsIndex,
     connectorsIndex: connectorsIndexBlock(input.connectors) || undefined,
     incognito: input.incognito,
     buildMode,
+    steps,
     files: !!stores && hasFiles,
     workspaceContext: buildWorkspaceContext(files, input.openFile) || undefined,
     openFile: openFileContext(files.files, input.openFile, history) || undefined,
     hasFoldedContext: foldedContext,
   });
 
+  const atHand = [
+    ...files.files.map((f) => f.path),
+    ...(lastUser?.attachments?.map((a) => a.name) ?? []),
+    ...input.path.flatMap((m) => m.producedFiles?.map((f) => f.path) ?? []),
+  ];
   const toolAvailability: ToolAvailability = {
     webSearch: settings.webSearch,
     hasProject: !!input.project,
-    memory: settings.memory,
+    memory: memoryTool,
     hasSkills: settings.skills && input.skillCount > 0,
     github: settings.github,
     hasFiles: !!stores,
     buildMode,
-    codeExecution: settings.codeExecution && !!conversationId,
+    codeExecution: settings.codeExecution && !!conversationId && (!buildMode || wantsPython(query, atHand)),
     hasFoldedContext: foldedContext,
     // Three parallel model runs is the most expensive thing one call can do, so
     // it is offered only where a dollar ceiling and its meter are already shown.
@@ -280,14 +303,15 @@ export async function prepareTurn(
     : undefined;
   // Derived from the registry, never restated: a hand-kept list of which
   // switches imply tools had already drifted from what the registry offers.
-  // Asking the user and keeping a checklist ride along with a turn that is
-  // already using tools: a turn with every switch off stays tool-free, which is
-  // what a model without tool support needs.
+  // Asking the person and the checklist ride along with a turn that is already
+  // using tools: one with every switch off stays tool-free, which is what a
+  // model without tool support needs.
   const usesTools =
     toolDefsFor(toolAvailability).length > 0 || connectorToolDefs(input.connectors).length > 0;
   if (usesTools) {
-    toolAvailability.askUser = true;
-    toolAvailability.todos = true;
+    // To make something it has to decide, not ask, unless nobody said what.
+    toolAvailability.askUser = !buildMode || !!input.planFirst || leavesOpen(query);
+    toolAvailability.todos = steps;
   }
   const offeredDefs = [...toolDefsFor(toolAvailability), ...connectorToolDefs(input.connectors)];
   // The learned state only picks which protocol to try first; the router
@@ -305,15 +329,16 @@ export async function prepareTurn(
     ? toolIndexBlock(offeredDefs.map((d) => d.function.name).filter((n) => !isMcpToolName(n) && (hasFiles || n !== "workspace")))
     : "";
   // Riders go on the system prompt, not into the thread: they are machinery.
-  const system = [base, toolIndex, input.resumeInstruction, input.planFirst ? PLAN_FIRST_NOTE : "", input.voice ? VOICE_PROMPT : ""]
+  const system = [base, toolIndex, recalled.block, input.planFirst ? PLAN_FIRST_NOTE : "", input.voice ? VOICE_PROMPT : ""]
     .filter(Boolean)
     .join("\n\n");
   const routerMessages = buildRequest(
     history,
     modelId,
     system,
-    sources,
+    searched,
     ports.flag("turnActions"),
+    (s) => cited.number(s),
   );
   if (input.followUp) routerMessages.push({ role: "user", content: input.followUp });
 
@@ -327,7 +352,7 @@ export async function prepareTurn(
   return {
     history,
     lastUser,
-    sources,
+    cited,
     foldedContext,
     buildMode,
     hasFiles,

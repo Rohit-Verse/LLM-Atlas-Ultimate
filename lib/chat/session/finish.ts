@@ -20,6 +20,10 @@ export interface BuildFinishState {
   files?: readonly string[];
 }
 
+/** "Here is your page." It hands something over, so it has to be there. */
+const HANDS_OVER =
+  /\b(?:here(?:['’]s| is| are)|below is)\s+(?!how\b|why\b|what\b)[^.!?\n]{0,120}\b(?:page|site|website|file|app|card|component|document|report|deck|slides|script|stylesheet|game|dashboard|form|tool|version|code|html|svg)\b/i;
+
 /**
  * The steps that are left.
  *
@@ -43,10 +47,10 @@ export function createBuildFinishCheck(): (content: string, state: BuildFinishSt
       return once("parts", `You showed a part of ${parts.join(" and ")}, so ${parts.length > 1 ? "these files have" : "the file has"} not changed. Make the change with str_replace in the workspace tool, or write the whole file.`);
     }
     // Code in the reply becomes a file, so it counts as delivered.
-    if (!changed && !content.includes("```") && claimsChange(content)) {
+    if (!changed && !content.includes("```") && (claimsChange(content) || HANDS_OVER.test(content))) {
       return once(
         "claim",
-        "You say you made or changed something, but nothing was written in this turn. Write it now, or say plainly that it was not done and why.",
+        "You say it is there, but nothing was written in this turn. Write it now, in full, or say plainly that it was not done and why.",
       );
     }
     const open = openSteps(tasks, files);

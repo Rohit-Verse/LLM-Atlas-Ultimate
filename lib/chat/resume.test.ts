@@ -74,10 +74,7 @@ describe("nextTask", () => {
 });
 
 describe("resumeInstruction", () => {
-  // The whole point. A model handed "continue" spends the first rounds of the
-  // new budget re-reading its own files to work out where it was, and sometimes
-  // rewrites a file it had already finished.
-  it("names the next step and what is already done", () => {
+  it("lifts the limit and names the next step and what is done", () => {
     const text = resumeInstruction(
       snapshot({
         tasks: [
@@ -87,48 +84,22 @@ describe("resumeInstruction", () => {
         ],
       }),
     );
-    expect(text).toContain("Add the chart");
-    expect(text).toContain("recharts");
-    expect(text).toContain("1 of 3");
-    expect(text).toContain("do not redo them");
-  });
-
-  it("warns about existing files so they are read before being rewritten", () => {
-    const text = resumeInstruction(
-      snapshot({
-        files: [
-          { conversationId: "c", path: "/workspace/a.html", content: "x", updatedAt: 0 },
-          { conversationId: "c", path: "/workspace/b.css", content: "y", updatedAt: 0 },
-        ],
-      }),
-    );
-    expect(text).toContain("2 files are already there; read one before you rewrite it.");
-  });
-
-  it("uses the singular for one file", () => {
-    const text = resumeInstruction(
-      snapshot({
-        files: [{ conversationId: "c", path: "/workspace/a.html", content: "x", updatedAt: 0 }],
-      }),
-    );
-    expect(text).toContain("One file is already there; read it before you rewrite it.");
+    expect(text).toContain("your tools are back");
+    expect(text).toContain("The next step is: Add the chart (recharts)");
+    expect(text).toContain("1 of 3 steps are done.");
   });
 
   // Inventing a next step would be worse than saying there is none: the model
   // can close the build out or explain the block, and cannot do either if it is
   // told to keep going.
   it("says so when nothing is pending rather than inventing a step", () => {
-    const text = resumeInstruction(
-      snapshot({
-        tasks: [task({ status: "done" }), task({ status: "blocked", order: 1 })],
-      }),
-    );
-    expect(text).toContain("No step remains pending");
+    const text = resumeInstruction(snapshot({ tasks: [task({ status: "done" }), task({ status: "blocked", order: 1 })] }));
+    expect(text).toContain("No step is left open");
   });
 
   it("still produces a usable instruction with an empty workspace", () => {
     const text = resumeInstruction(snapshot());
-    expect(text).toContain("Continue the build");
+    expect(text).toContain("go on where you stopped");
     expect(text).not.toContain("undefined");
   });
 });

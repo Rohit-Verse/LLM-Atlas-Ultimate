@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import * as Babel from "@babel/standalone";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { call, filesNow, freshStores, historyNow, openChat, text, write } from "./__fixtures__/chat-harness";
+import { WRITE_NOW } from "@/lib/agent-core/loop";
 import type { Transform } from "./artifact-bundle";
 import { buildArtifactDoc, verifyEntryOf } from "./artifact-doc";
 import { listArtifactsForConversation, pathOf } from "./artifact-repo";
@@ -20,7 +21,7 @@ const PLAN = (...done: string[]) => call("todo_write", { todos: ["Write the page
 describe("asking for a page and then for a change", () => {
   it("writes the files, keeps the list, and knows both the next time", async () => {
     const chat = openChat();
-    const first = await chat.say("Build me a landing page for a coffee shop", [
+    const first = await chat.say("Build me a complete landing page for a coffee shop, step by step", [
       [PLAN(), write("index.html", PAGE)],
       [write("/workspace/styles.css", "body { background: white }"), PLAN("Write the page", "Write the styles")],
       [text("Built the page and its stylesheet.")],
@@ -83,7 +84,7 @@ describe("asking for a page and then for a change", () => {
 
   it("knows its files and its list when the messages about them are folded away", async () => {
     const chat = openChat();
-    await chat.say("Build a habit tracker app", [[PLAN("Write the page"), write("App.jsx", "export default function App() { return null }")], [text("shell done")]]);
+    await chat.say("Build a complete habit tracker app", [[PLAN("Write the page"), write("App.jsx", "export default function App() { return null }")], [text("shell done")]]);
     for (let i = 0; i < 14; i++) await chat.say(`turn ${i} about the tracker`, [[text(`answer ${i}`)]]);
     const plan = planCompaction(chat.thread())!;
     const folded = chat.thread().map((m) => (plan.foldIds.includes(m.id) ? { ...m, folded: true } : m));
@@ -126,6 +127,22 @@ describe("what comes out of it", () => {
 });
 
 describe("a model that gets nowhere", () => {
+  it("is made to write when it only ticks its list again", async () => {
+    const chat = openChat();
+    const { bodies, changed, reply } = await chat.say("Build me a complete landing page for a coffee shop, step by step", [
+      [PLAN()],
+      [text("Now I'll write the page."), PLAN()],
+      [write("index.html", PAGE)],
+      [text("The page is there."), PLAN("Write the page", "Write the styles")],
+      [text("Both steps are done.")],
+    ]);
+    expect(bodies[2].tools).toBeUndefined();
+    expect(bodies[2].messages.at(-1)).toMatchObject({ role: "user", content: WRITE_NOW });
+    expect(changed).toEqual(["index.html"]);
+    expect(JSON.stringify(reply.parts)).not.toContain("Now I'll write the page.");
+    expect(reply.stopReason).toBeUndefined();
+  });
+
   it("is told, then refused, then stopped", async () => {
     const chat = openChat();
     // The same look at the same file, again and again. It is the repetition that says so, not that nothing is written.

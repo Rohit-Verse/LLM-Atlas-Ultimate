@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "@/lib/chat/types";
-import { EMPTY_SNAPSHOT } from "@/lib/chat/workspace/types";
+import { EMPTY_SNAPSHOT, type WorkspaceTask } from "@/lib/chat/workspace/types";
 import { prepareTurn, type PrepareTurnInput, type PrepareTurnPorts, type TurnFlag } from "./prepare-turn";
 
 const MODEL = "nemotron-3-ultra-550b";
@@ -103,10 +103,45 @@ describe("prepareTurn", () => {
     expect(learned.toolProtocol).toBe("text");
   });
 
-  it("puts a plan step on the system prompt, not into the thread", async () => {
-    const t = await prepareTurn(input({ resumeInstruction: "Now write styles.css only." }), ports());
-    expect(t.system.endsWith("Now write styles.css only.")).toBe(true);
-    expect(t.routerMessages.filter((m) => m.role === "user")).toHaveLength(1);
+  it("gives the sources of earlier answers numbers that hold in this turn", async () => {
+    const page = (n: number) => ({ title: `Page ${n}`, url: `https://${n}.example`, snippet: "s" });
+    const t = await prepareTurn(
+      input({
+        path: [
+          { id: "u1", role: "user" as const, content: "What is new?", createdAt: 1 },
+          { id: "r1", role: "assistant" as const, content: "This [1] and that [2].", sources: [page(1), page(2)], createdAt: 2 },
+          { id: "u2", role: "user" as const, content: "And elsewhere?", createdAt: 3 },
+          { id: "r2", role: "assistant" as const, content: "Also this [1].", sources: [page(3)], createdAt: 4 },
+          { id: "u3", role: "user" as const, content: "Thanks. Which was the best?", createdAt: 5 },
+        ],
+        searchSources: [page(2), page(9)],
+      }),
+      ports(),
+    );
+    const said = t.routerMessages.filter((m) => m.role === "assistant").map((m) => m.content);
+    // What was searched for this turn comes first: page 2 is [1], page 9 is [2].
+    expect(said).toEqual(["This [3] and that [1].", "Also this [4]."]);
+    expect(t.system).toContain("[3] Page 1 — https://1.example");
+    expect(t.system).toContain("[4] Page 3 — https://3.example");
+    expect(JSON.stringify(t.routerMessages)).toContain("[2] Page 9 — https://9.example");
+    expect(t.cited.list.map((s) => s.title)).toEqual(["Page 2", "Page 9", "Page 1", "Page 3"]);
+    expect(t.cited.found.map((s) => s.title)).toEqual(["Page 2", "Page 9"]);
+  });
+
+  it("keeps the numbers a reply has given when it is carried on", async () => {
+    const page = (n: number) => ({ title: `Page ${n}`, url: `https://${n}.example`, snippet: "s" });
+    const t = await prepareTurn(input({ carriedSources: [page(7), page(8)], searchSources: [page(8), page(9)] }), ports());
+    expect(t.cited.list.map((s) => s.title)).toEqual(["Page 7", "Page 8", "Page 9"]);
+    expect(JSON.stringify(t.routerMessages)).toContain("[2] Page 8 — https://8.example");
+  });
+
+  it("lets a build ask only when nobody said what it is about", async () => {
+    const settings = { ...input().settings, webSearch: true };
+    const asks = async (content: string) =>
+      (await prepareTurn(input({ settings, path: [{ id: "u1", role: "user" as const, content, createdAt: 1 }] }), ports())).offeredDefs.some((d) => d.function.name === "ask_user");
+    expect(await asks("Build me a landing page for a coffee shop")).toBe(false);
+    expect(await asks("Build me a website")).toBe(true);
+    expect(await asks("Plan a trip to Lisbon with me")).toBe(true);
   });
 
   it("detects a build, binds the workspace and widens the budget", async () => {
@@ -159,6 +194,17 @@ describe("prepareTurn", () => {
     expect(t.offeredDefs.map((d) => d.function.name)).toContain("run_python");
   });
 
+  it("offers Python for making something only when that takes it", async () => {
+    const on = { ...input().settings, codeExecution: true, webSearch: true };
+    const offers = async (content: string, over: object = {}) =>
+      (await prepareTurn(input({ settings: on, path: [{ id: "u1", role: "user" as const, content, createdAt: 1, ...over }] }), ports())).offeredDefs.some((d) => d.function.name === "run_python");
+    expect(await offers("Build me a landing page for a coffee shop")).toBe(false);
+    expect(await offers("Create an Excel spreadsheet of my monthly budget")).toBe(true);
+    expect(await offers("Build a page from this", { attachments: [{ id: "a", kind: "csv", name: "sales.csv" }] })).toBe(true);
+    // Not making anything: a sum is a sum.
+    expect(await offers("What is 17 to the power of 9?")).toBe(true);
+  });
+
   it("does not fail the turn when a context store throws", async () => {
     const t = await prepareTurn(
       input({ settings: { ...input().settings, memory: true, skills: true } }),
@@ -177,7 +223,28 @@ describe("prepareTurn", () => {
     expect(t.system.length).toBeGreaterThan(0);
   });
 
+  it("offers the memory tool only when that is what the message is about, or notes were left out", async () => {
+    const on = { ...input().settings, memory: true, webSearch: true };
+    const ask = async (content: string, notes: string[] = []) =>
+      (await prepareTurn(input({ settings: on, path: [{ id: "u1", role: "user" as const, content, createdAt: 1 }] }), ports({ listMemoryFiles: async () => notes.map((text, i) => ({ path: `/memories/${i}.md`, text, updatedAt: 1 })) }))) ;
+    const has = (t: Awaited<ReturnType<typeof prepareTurn>>) => t.offeredDefs.some((d) => d.function.name === "memory");
+    const plain = await ask("How tall is Mount Everest?", ["Prefers metric units."]);
+    expect(has(plain)).toBe(false);
+    expect(plain.system).toContain("Prefers metric units.");
+    expect(has(await ask("How tall is Mount Everest?", ["x".repeat(5_000)]))).toBe(true);
+    expect(has(await ask("What do you know about me?"))).toBe(true);
+    // It is saved already, word for word.
+    expect(has(await ask("Remember that I prefer metric units"))).toBe(false);
+    expect(has(await ask("Remember that I moved, and forget my old address"))).toBe(true);
+  });
+
   it("recalls memories into the prompt only when memory is on", async () => {
+    const path = [{ id: "u1", role: "user" as const, content: "Remember that I prefer metric units.", createdAt: 1 }];
+    const saved = async (o: object) => (await prepareTurn(input({ path, ...o }), ports())).system.includes('saved already: "I prefer metric units."');
+    expect(await saved({ settings: { ...input().settings, memory: true } })).toBe(true);
+    expect(await saved({ settings: { ...input().settings, memory: true }, incognito: true })).toBe(false);
+    expect(await saved({})).toBe(false);
+
     const memItems = [{ id: "m1", content: "Lives in Paris and loves France trivia", createdAt: 0 }] as never;
     const off = await prepareTurn(input({ memItems }), ports());
     expect(off.system).not.toContain("loves France trivia");
@@ -212,6 +279,37 @@ describe("prepareTurn", () => {
     expect(t.buildMode).toBe(false);
     expect(t.stores).not.toBeNull();
     expect(t.toolAvailability.hasFiles).toBe(true);
+  });
+
+  it("keeps a checklist for work with steps, not for a question", async () => {
+    const offered = (t: Awaited<ReturnType<typeof prepareTurn>>) => t.offeredDefs.map((d) => d.function.name);
+    const web = { ...input().settings, webSearch: true };
+    const question = offered(await prepareTurn(input({ settings: web }), ports()));
+    expect(question).toContain("ask_user");
+    expect(question).not.toContain("todo_write");
+    expect(offered(await prepareTurn(input({ settings: { ...web, agenticMode: "always" } }), ports()))).toContain("todo_write");
+
+    const build = async (content: string, tasks: WorkspaceTask[] = []) => {
+      const t = await prepareTurn(
+        input({ settings: web, path: [{ id: "u1", role: "user" as const, content, createdAt: 1 }] }),
+        ports({ workspaceSnapshot: async () => ({ files: [], tasks }) }),
+      );
+      expect(t.buildMode).toBe(true);
+      // The prompt never speaks of a tool that is not there.
+      expect(t.system.includes("list the steps first with `todo_write`")).toBe(offered(t).includes("todo_write"));
+      return offered(t).includes("todo_write");
+    };
+    expect(await build("Build me a landing page for a coffee shop")).toBe(false);
+    expect(await build("Build a complete booking app with accounts, a calendar, reminders and an export")).toBe(true);
+    const task = (status: WorkspaceTask["status"]): WorkspaceTask => ({ id: "t1", conversationId: "c1", title: "Add the menu", status, order: 0 });
+    expect(await build("Build the rest of the landing page", [task("pending")])).toBe(true);
+    expect(await build("Build the rest of the landing page", [task("done")])).toBe(false);
+  });
+
+  it("lets a free model think for as long as the work or the person asks for", async () => {
+    const tokens = async (settings: Partial<ReturnType<typeof input>["settings"]>) => (await prepareTurn(input({ settings: { ...input().settings, ...settings } }), ports())).thinkingTokens;
+    expect(await tokens({ agenticMode: "always" })).toBeLessThan((await tokens({}))!);
+    expect(await tokens({ reasoningEffort: "high" })).toBeUndefined();
   });
 
   it("passes reasoning effort through unless it is off", async () => {

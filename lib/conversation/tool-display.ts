@@ -32,7 +32,7 @@ export type StepIcon =
 export type StepStatus = "writing" | "running" | "done" | "error";
 
 export type StepDetail =
-  | { kind: "sources"; sources: { title: string; url: string; snippet: string }[] }
+  | { kind: "sources"; sources: { title: string; url: string; snippet: string }[]; /** Where they come from, when that is less than the whole web. */ note?: string }
   | { kind: "code"; lang: string; code: string; output?: string }
   | { kind: "edits"; edits: { before: string; after: string }[]; output?: string }
   | { kind: "text"; text: string }
@@ -137,9 +137,11 @@ export function parseSearchResult(text: string | undefined) {
 const IRREGULAR: Record<string, string> = {
   Choosing: "choose",
   Deleting: "delete",
+  Forgetting: "forget",
   Renaming: "rename",
   Rewriting: "rewrite",
   Running: "run",
+  Saving: "save",
   Stopping: "stop",
   Typing: "type",
   Updating: "update",
@@ -344,7 +346,7 @@ function describeRun(call: ToolCallLike): StepView {
         icon: "search",
         ...said("Searching the web", "Searched the web"),
         target: clip(str(args.search_query) ?? str(args.query)),
-        detail: sources.length ? { kind: "sources", sources } : json,
+        detail: sources.length ? { kind: "sources", sources, note: /^Note: (.+?\.) Say in/.exec(result ?? "")?.[1] } : json,
       };
     }
     case "web_fetch": {
@@ -405,8 +407,12 @@ function describeRun(call: ToolCallLike): StepView {
     // From before a chat had one tool for its files. Old replies still show it.
     case "artifact":
       return fsStep("edit", "the page", args, status, call.arguments, result);
-    case "memory":
-      return fsStep("memory", "memory", args, status, call.arguments, result);
+    case "memory": {
+      // Its notes are files to the model. To the person they are what it remembers.
+      const command = str(args.command) ?? "view";
+      const [running, done] = command === "view" ? ["Checking what it remembers", "Checked what it remembers"] : command === "delete" ? ["Forgetting something", "Forgot something"] : ["Saving to memory", "Saved to memory"];
+      return { ...fsStep("memory", "memory", args, status, call.arguments, result), label: tense(status, running, done), target: undefined, mono: false, tally: { key: `memory:${done}`, verb: done.charAt(0).toLowerCase() + done.slice(1) } };
+    }
     case "search_past_chats":
       return { icon: "history", ...said("Searching past chats", "Searched past chats"), target: clip(str(args.search_query)), detail: textOr(result) };
     case "recall_context":

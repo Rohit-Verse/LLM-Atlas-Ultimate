@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SourceBook } from "@/lib/agent-core/sources";
 import { emptyGraph, nodeId } from "./types";
 import {
   DEFAULT_MAX_CITED,
@@ -170,11 +171,13 @@ describe("retrieveGraph", () => {
 });
 
 describe("formatGraphContext", () => {
-  it("numbers from startIndex so graph nodes can follow web sources", () => {
-    const ctx = retrieveGraph(g, "Summit Pro", { startIndex: 6, maxCited: 2 })!;
+  it("takes its numbers from the turn, so that they follow web sources", () => {
+    const book = new SourceBook([1, 2, 3, 4, 5].map((n) => ({ title: "", url: `https://${n}.example`, snippet: "" })));
+    const ctx = retrieveGraph(g, "Summit Pro", { cite: (s) => book.number(s), maxCited: 2 })!;
     expect(ctx.text).toContain("[6] Model");
     expect(ctx.text).toContain("[7] ");
     expect(ctx.text).not.toContain("[1] ");
+    expect(book.list[5].title).toContain("Summit Pro");
   });
 
   it("only prints relations whose both ends were cited", () => {

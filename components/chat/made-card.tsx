@@ -1,11 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { Code2, FileText, Image as ImageIcon, PanelsTopLeft, Presentation, Workflow, type LucideIcon } from "lucide-react";
+import { Code2, FileText, Image as ImageIcon, PanelsTopLeft, Presentation, Table2, Workflow, type LucideIcon } from "lucide-react";
 import { newestOf, versionFrom, type MadeFile } from "@/components/chat/hooks/use-chat-files";
 import { filesIn } from "@/lib/chat/artifact-extract";
 import type { ArtifactType } from "@/lib/chat/artifact-sandbox";
-import { entryPathOf, fileKind, isShown } from "@/lib/chat/file-kinds";
+import { entryPathOf, fileKind, isShown, isTable } from "@/lib/chat/file-kinds";
 import { fileName } from "@/lib/chat/files/save";
 import { writtenText } from "@/lib/chat/parts";
 import type { ChatMessage } from "@/lib/chat/types";
@@ -21,6 +21,7 @@ const KINDS: Record<ArtifactType, { icon: LucideIcon; name: string }> = {
   slides: { icon: Presentation, name: "Slides" },
   code: { icon: Code2, name: "Code" },
 };
+const TABLE = { icon: Table2, name: "Table" };
 
 // Apart from what can be done with a reply: this changes with every file, and then only these cards are drawn again.
 const Context = React.createContext<readonly MadeFile[]>([]);
@@ -41,7 +42,7 @@ export function MadeCard({ message: m, paths, live, onOpen }: { message: ChatMes
   const text = live || !kept ? filesIn(writtenText(m)) : [];
   /** In its own text, and maybe not finished. */
   const here = kept ? undefined : text.find((f) => f.path === path);
-  const { icon: Icon, name } = KINDS[fileKind(path).kind];
+  const { icon: Icon, name } = isTable(path) ? TABLE : KINDS[fileKind(path).kind];
   const writing = live ? text.find((f) => f.complete === false) : undefined;
 
   // Changed by a tool a moment ago, it is no version of this reply yet, but it has its name.

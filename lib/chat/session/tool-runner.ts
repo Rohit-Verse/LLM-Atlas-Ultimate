@@ -39,6 +39,7 @@ import { callConnectorTool } from "@/lib/mcp/client";
 import { formatArgsForReview, type PendingApproval } from "@/lib/mcp/approval";
 import type { Connector } from "@/lib/mcp/registry";
 import type { ToolDef } from "@/lib/router";
+import type { WebSource } from "@/lib/chat/types";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
 import {
   decideToolApproval,
@@ -86,7 +87,7 @@ export interface ChatToolRunnerOptions {
   /** "" when there is no conversation. */
   conversationId: string;
   signal: AbortSignal;
-  turn: Pick<PreparedTurn, "buildMode" | "stores" | "budget" | "exec" | "foldedContext">;
+  turn: Pick<PreparedTurn, "buildMode" | "stores" | "budget" | "exec" | "foldedContext" | "cited">;
   settings: { webSearch: boolean; memory: boolean; github: boolean };
   project: ProjectSnapshot | null;
   githubToken?: string;
@@ -118,6 +119,8 @@ export interface ChatToolRunner {
 export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner {
   const ports = { ...REAL_PORTS, ...opts.ports };
   const { turn, signal, conversationId, host = {}, plan } = opts;
+  // One count for the turn and the sub-agents in it: a report's "[4]" is the answer's "[4]".
+  const cite = (s: WebSource) => turn.cited.number(s);
   const projectFiles = opts.project?.files;
   // What a person takes to answer is not charged to the turn's clock.
   const askUser = host.askUser && ((q: Parameters<NonNullable<ToolContext["askUser"]>>[0]) => turn.budget.outside(() => host.askUser!(q)));
@@ -162,6 +165,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
         runTool: (name, rawArgs) =>
           ports.executeTool(name, rawArgs, {
             signal,
+            cite,
             search: opts.search,
             fetchPage: opts.fetchPage,
             projectFiles,
@@ -188,6 +192,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
         maxContinuations: 0,
         recover: model.recover,
         maxNudges: 1,
+        sources: turn.cited,
         signal,
         shouldStop: () => agentBudget.stop(),
       },
@@ -234,6 +239,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
   const run = async (name: string, args: string, callId: string): Promise<AgentToolResult> =>
     ports.executeTool(name, args, {
       signal,
+      cite,
       atlas: opts.atlas(),
       search: opts.search,
       fetchPage: opts.fetchPage,

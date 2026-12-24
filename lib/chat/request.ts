@@ -31,6 +31,8 @@ export interface RequestOptions {
   /** Whether the model can take image parts. */
   vision: boolean;
   searchSources?: WebSource[];
+  /** The number each has in the turn. In their own order without it. */
+  cite?: (source: WebSource) => number;
   /**
    * Append a one-line record of what each recent turn did.
    *
@@ -39,9 +41,9 @@ export interface RequestOptions {
   actions?: ActionsBudget | false;
 }
 
-export function searchContextBlock(sources: WebSource[]): string {
+export function searchContextBlock(sources: WebSource[], cite?: (source: WebSource) => number): string {
   const body = sources
-    .map((s, i) => `[${i + 1}] ${s.title} — ${s.url}\n${s.snippet}`)
+    .map((s, i) => `[${cite?.(s) ?? i + 1}] ${s.title} — ${s.url}\n${s.snippet}`)
     .join("\n\n");
   return (
     "Web search results for the user's latest message. Use them to answer with current " +
@@ -100,7 +102,7 @@ function imagePlaceholder(names: string[]): string {
 export function toRouterMessages(msgs: ChatMessage[], opts: RequestOptions): RouterMsg[] {
   const out: RouterMsg[] = [{ role: "system", content: opts.system }];
   if (opts.searchSources?.length) {
-    out.push({ role: "system", content: searchContextBlock(opts.searchSources) });
+    out.push({ role: "system", content: searchContextBlock(opts.searchSources, opts.cite) });
   }
 
   const actions =

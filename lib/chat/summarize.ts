@@ -1,3 +1,4 @@
+import { withoutCitations } from "./citation-links";
 import type { ChatMessage } from "./types";
 
 /**
@@ -82,7 +83,7 @@ export function buildSummaryRequest(folded: ChatMessage[]): SummaryRequest | nul
   const lines: string[] = [];
   let replacedChars = 0;
   for (const m of folded) {
-    const text = m.content.replace(/\s+/g, " ").trim();
+    const text = withoutCitations(m.content).replace(/\s+/g, " ").trim();
     if (!text) continue;
     replacedChars += text.length;
     const clip = m.role === "user" ? USER_CLIP : ASSISTANT_CLIP;

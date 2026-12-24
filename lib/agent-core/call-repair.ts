@@ -82,6 +82,25 @@ const TOOL_ALIASES: Record<string, readonly string[]> = {
   web_fetch: ["webfetch", "fetch", "fetchurl", "readurl", "openurl", "fetchwebpage", "readwebpage", "visitpage"],
 };
 
+/**
+ * Names that mean one command of a tool that has several. A chat has a single
+ * tool for its files, and a model that has worked with an editor asks for
+ * `write_file` all the same.
+ */
+const AS_COMMAND: Record<string, Record<string, string>> = {
+  workspace: { write_file: "create", edit_file: "str_replace", multi_edit: "str_replace", read_file: "view", list_files: "view", delete_file: "delete" },
+};
+
+function asCommand(name: string, offered: readonly string[]): { tool: string; command: string } | null {
+  const key = canon(name);
+  for (const [tool, commands] of Object.entries(AS_COMMAND)) {
+    if (!offered.includes(tool)) continue;
+    const means = Object.entries(commands).find(([n]) => canon(n) === key || TOOL_ALIASES[n]?.includes(key));
+    if (means) return { tool, command: means[1] };
+  }
+  return null;
+}
+
 /** The same, for parameters. Applied only when the real one is missing and the alias is not itself a parameter. */
 const PARAM_ALIASES: Record<string, readonly string[]> = {
   path: [
@@ -296,6 +315,20 @@ export function repairCall(
   const resolved = resolveToolName(name, offered);
   if (!resolved) {
     const parsed = parseLossless(rawArgs);
+    const as = parsed.value ? asCommand(name, offered) : null;
+    if (as) {
+      const args: Record<string, unknown> = { ...parsed.value, command: as.command };
+      const makes = as.command === "create";
+      if (makes && args.file_text === undefined) {
+        const key = ["content", ...PARAM_ALIASES.content].find((k) => typeof args[k] === "string");
+        if (key) {
+          args.file_text = args[key];
+          delete args[key];
+        }
+      }
+      const done = repairCall(as.tool, JSON.stringify(args), defs, opts);
+      return { ...done, notes: [makes ? "a new file is written in your reply, as a fenced block with its path" : `that is the command "${as.command}" of "${as.tool}"`, ...done.notes] };
+    }
     return {
       name,
       arguments: JSON.stringify(parsed.value ?? {}),

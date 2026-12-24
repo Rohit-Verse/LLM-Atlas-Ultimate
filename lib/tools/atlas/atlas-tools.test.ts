@@ -9,6 +9,7 @@ import { runGraphTool } from "./graph-tool";
 import { runCatalogTool } from "./catalog-tool";
 import { runCostTool } from "./cost-tool";
 import { runNewsTool, type NewsCorpus } from "./news-tool";
+import { SourceBook } from "@/lib/agent-core/sources";
 
 const g = miniGraph();
 
@@ -47,6 +48,15 @@ describe("atlas_graph", () => {
     expect(r.isError).toBeUndefined();
     expect(r.content).toContain("<atlas_graph>");
     expect(r.content).toContain("Summit Pro");
+  });
+
+  it("gives what stands behind its marks, by the numbers of the turn", () => {
+    const book = new SourceBook([{ title: "A page", url: "https://a.example", snippet: "" }]);
+    const r = runGraphTool(g, { command: "query", search_query: "Summit Pro", max_results: 3 }, (s) => book.number(s));
+    expect(r.content).toContain("[2] Model");
+    expect(r.content).not.toContain("[1]");
+    // Two facts that stand on the same page have the same number.
+    expect([...new Set(r.sources?.map((s) => s.url))]).toEqual(book.list.slice(1).map((s) => s.url));
   });
 
   it("tells the model not to guess when nothing matched", () => {

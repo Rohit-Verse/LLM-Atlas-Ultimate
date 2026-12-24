@@ -66,7 +66,7 @@ export type AgentEvent =
    */
   | { type: "text_rewind"; content: string }
   /** The model ended its turn with work left, and was told so. See `replies.ts`. */
-  | { type: "nudge"; kind: "empty" | "reasoning_only" | "announced" | "unfinished" }
+  | { type: "nudge"; kind: "empty" | "reasoning_only" | "announced" | "unfinished" | "stuck" }
   /** Older rounds were replaced by a summary, to stay inside the model's window. */
   | { type: "compacted"; before: number; after: number }
   | { type: "thinking"; delta: string }

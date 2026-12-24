@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { ChatClient } from "@/components/chat/chat-client";
+import { Root } from "@/components/page/root";
 
 export const metadata: Metadata = {
   title: "Chat",
@@ -14,12 +15,12 @@ export const metadata: Metadata = {
  * route changes. Held here, the chat component survives moving between
  * conversations by URL, so a reply that is still streaming is not torn down by
  * a change of address. Both pages render nothing.
+ * They go inside it, not beside it: see `Root`.
  */
 export default function ChatLayout({ children }: { children: React.ReactNode }) {
   return (
-    <>
-      <ChatClient />
-      {children}
-    </>
+    <Root>
+      <ChatClient>{children}</ChatClient>
+    </Root>
   );
 }

@@ -10,11 +10,9 @@ import { CopyButton } from "@/components/conversation/message";
 import { Empty } from "@/components/page/states";
 import { IconButton } from "@/components/ui/icon-button";
 import { toast } from "@/components/ui/toast";
+import { isTable } from "@/lib/chat/file-kinds";
 import { fileName, saveFile, sizeText } from "@/lib/chat/files/save";
 import { csvToXlsx, parseDelimited } from "@/lib/chat/files/xlsx";
-
-/** A table is read as one, here. Anything else is shown beside the chat with its versions. */
-export const isTable = (path: string): boolean => /\.(csv|tsv)$/i.test(path);
 
 /** A text file of the chat. */
 export interface ChatFile {

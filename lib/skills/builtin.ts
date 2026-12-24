@@ -58,7 +58,7 @@ plainly rather than manufacturing a finding.`,
 
   `---
 name: Data visualisation
-description: Use when the user asks for a chart, graph, dashboard, or any visual presentation of data. Produces a small interactive page that needs nothing else.
+description: Use when what is asked for is a chart, a graph or a dashboard of data. Not for an ordinary page that happens to hold a few numbers.
 version: 1.0
 ---
 

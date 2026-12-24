@@ -1,3 +1,4 @@
+import { CUT_OFF } from "@/lib/agent-core/pick-up";
 import type { MessagePart } from "@/lib/agent-core/types";
 import type { ChatMessage } from "./types";
 
@@ -41,10 +42,11 @@ export function partsOf(m: Pick<ChatMessage, "content" | "reasoning" | "toolCall
  *
  * The final text part is left out because it is the answer, and the answer is
  * rendered from `content` — which a retry, a repair or a prose fallback may
- * have rewritten after the loop finished. Images are left out too; they are
- * attachments of the message, shown at size.
+ * have rewritten after the loop finished. While `content` is empty there is no
+ * answer yet, and what was said last is part of the work. Images are left out
+ * too; they are attachments of the message, shown at size.
  */
-export function processParts(parts: readonly MessagePart[]): MessagePart[] {
+export function processParts(parts: readonly MessagePart[], content?: string): MessagePart[] {
   let lastText = -1;
   for (let i = parts.length - 1; i >= 0; i--) {
     if (parts[i].type === "text") {
@@ -54,8 +56,25 @@ export function processParts(parts: readonly MessagePart[]): MessagePart[] {
   }
   // Text that is followed by a tool call is preamble, not the answer.
   const trailingTool = parts.findLastIndex((p) => p.type === "tool");
-  const answerAt = lastText > trailingTool ? lastText : -1;
+  const answerAt = lastText > trailingTool && content?.trim() !== "" ? lastText : -1;
   return parts.filter((p, i) => i !== answerAt && p.type !== "image");
+}
+
+type Written = Pick<ChatMessage, "content" | "reasoning" | "toolCalls" | "parts">;
+
+/**
+ * The answer itself.
+ *
+ * While a tool runs, and for good when the reply was stopped there, `content`
+ * still holds what was said before the call. That stands with the work already,
+ * so it is not the answer as well.
+ */
+export function answerText(m: Written): string {
+  const last = (m.parts ?? []).findLast((p) => p.type === "text" || p.type === "tool");
+  if (last?.type !== "tool") return m.content;
+  const said = (m.parts ?? []).findLast((p) => p.type === "text")?.text.trim();
+  const text = m.content.trimEnd();
+  return said && text.endsWith(said) ? text.slice(0, -said.length) : m.content;
 }
 
 /**
@@ -63,9 +82,9 @@ export function processParts(parts: readonly MessagePart[]): MessagePart[] {
  * answer. A page can be in either, because a model may write it and only then
  * reach for a tool.
  */
-export function writtenText(m: Pick<ChatMessage, "content" | "reasoning" | "toolCalls" | "parts">): string {
-  const before = processParts(partsOf(m)).flatMap((p) => (p.type === "text" ? [p.text] : []));
-  return [...before, m.content].filter((t) => t.trim()).join("\n\n");
+export function writtenText(m: Written): string {
+  const before = processParts(partsOf(m), m.content).flatMap((p) => (p.type === "text" ? [p.text] : []));
+  return [...before, answerText(m)].filter((t) => t.trim()).join("\n\n");
 }
 
 /**
@@ -87,5 +106,5 @@ export function snapshotParts(parts: readonly MessagePart[]): MessagePart[] {
 export function settleParts(parts: readonly MessagePart[]): MessagePart[] {
   return parts
     .filter((p) => !(p.type === "tool" && p.status === "writing"))
-    .map((p) => (p.type === "tool" && p.status === "running" ? { ...p, status: "error" as const, result: p.result ?? "Interrupted before it finished." } : { ...p }));
+    .map((p) => (p.type === "tool" && p.status === "running" ? { ...p, status: "error" as const, result: p.result ?? CUT_OFF } : { ...p }));
 }

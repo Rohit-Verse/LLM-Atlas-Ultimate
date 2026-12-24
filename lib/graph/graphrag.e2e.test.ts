@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SourceBook } from "@/lib/agent-core/sources";
 import { reconcileCitations } from "@/lib/research/citations";
 import { miniGraph } from "./__fixtures__/mini-catalog";
 import { retrieveGraph } from "./retrieve";
@@ -133,10 +134,11 @@ describe("citation integrity end to end", () => {
     expect(reconcileCitations("It is a good model.", ctx.sources).uncited).toBe(true);
   });
 
-  it("offsetting the start index keeps web and graph citations in one sequence", () => {
+  it("keeps web and graph citations in one sequence", () => {
     const web = [{ title: "A post", url: "https://x.dev", snippet: "..." }];
-    const ctx = retrieveGraph(g, "Summit Pro", { ...OPTS, startIndex: web.length + 1 })!;
-    const merged = [...web, ...ctx.sources];
+    const book = new SourceBook(web);
+    retrieveGraph(g, "Summit Pro", { ...OPTS, cite: (s) => book.number(s) });
+    const merged = book.list;
     const answer = `Per the post [1], and per the catalog [2].`;
     const reconciled = reconcileCitations(answer, merged);
     expect(reconciled.invalid).toEqual([]);

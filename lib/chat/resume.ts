@@ -52,12 +52,12 @@ export function nextTask(tasks: WorkspaceTask[]): WorkspaceTask | undefined {
 }
 
 /**
- * What to tell the model when the turn resumes.
+ * What to tell the model when a turn that a limit ended goes on.
  *
- * Names the next step explicitly rather than saying "continue". A model handed
- * "continue" re-reads its own files to work out where it was, which costs the
- * first two rounds of the new budget doing what the ledger already recorded —
- * and sometimes rewrites a file it had already finished.
+ * It has everything it had done in front of it. What it cannot know is that the
+ * limit is over: it was told there were no more tool calls, and wrote its
+ * closing words. The next step is named, because the oldest steps of a long
+ * build may have been summarised by now.
  *
  * Written as an instruction to the model, never shown to the user.
  */
@@ -65,29 +65,18 @@ export function resumeInstruction(snapshot: WorkspaceSnapshot): string {
   const step = nextTask(snapshot.tasks);
   const done = snapshot.tasks.filter((t) => t.status === "done").length;
   const lines: string[] = [
-    "Continue the build from where it stopped. It ran out of tool rounds, not out of work.",
+    "That was the limit for one turn, not the end of the work. It is lifted and your tools are back, so go on where you stopped, without repeating what is done.",
   ];
 
   if (snapshot.tasks.length) {
-    lines.push(
-      `${done} of ${snapshot.tasks.length} steps are already done — do not redo them.`,
-    );
+    lines.push(`${done} of ${snapshot.tasks.length} steps are done.`);
   }
   if (step) {
     lines.push(`The next step is: ${step.title}${step.note ? ` (${step.note})` : ""}`);
   } else if (snapshot.tasks.length) {
     // Every step is done or blocked. Saying so is more useful than inventing a
     // next step, and it lets the model close the build out or explain the block.
-    lines.push(
-      "No step remains pending. Finish anything unresolved, then say the build is complete.",
-    );
+    lines.push("No step is left open. Finish anything unresolved, then say that it is complete.");
   }
-  if (snapshot.files.length) {
-    lines.push(
-      snapshot.files.length === 1 ? "One file is already there; read it before you rewrite it." : `${snapshot.files.length} files are already there; read one before you rewrite it.`,
-    );
-  }
-
-  lines.push("Do not restate the plan. Carry on.");
   return lines.join(" ");
 }

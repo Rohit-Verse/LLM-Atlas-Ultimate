@@ -6,6 +6,7 @@ import type { ExecRuntime, PythonRun } from "./exec/runtime";
 import { makeModel, makeSnapshot } from "@/lib/catalog/__fixtures__/snapshots";
 import { installSnapshot, resetSnapshot } from "@/lib/catalog/snapshot";
 import { lexicalEmbedder } from "./embed";
+import { SourceBook } from "@/lib/agent-core/sources";
 
 const PROJECT = [
   { name: "spec.md", text: "the specification body" },
@@ -355,13 +356,16 @@ describe("web_search", () => {
       { title: "First", url: "https://a.test", snippet: "one" },
       { title: "Second", url: "https://b.test", snippet: "two" },
     ]);
-    const r = await executeTool("web_search", JSON.stringify({ search_query: "atlas" }), {
-      search,
-    });
+    const book = new SourceBook([{ title: "Second", url: "https://b.test", snippet: "" }]);
+    const ctx = { search, cite: (s: WebSource) => book.number(s) };
+    const r = await executeTool("web_search", JSON.stringify({ search_query: "atlas" }), ctx);
     expect(r.isError).toBeUndefined();
-    expect(r.content).toContain("[1] First");
-    expect(r.content).toContain("[2] Second");
+    // Found before, so it keeps the number it has.
+    expect(r.content).toContain("[2] First");
+    expect(r.content).toContain("[1] Second");
     expect(r.sources).toHaveLength(2);
+    // Where an answer shows no list of sources there is nothing to number.
+    expect((await executeTool("web_search", JSON.stringify({ search_query: "atlas" }), { search })).content).toMatch(/^First\nhttps/);
   });
 
   // The count reaches the backend, not just the slice. A provider billed per

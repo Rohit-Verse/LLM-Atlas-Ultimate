@@ -1,5 +1,6 @@
 import type { RouteEnv } from "@/lib/catalog/availability";
 import type { AnswerCard } from "@/lib/chat/blocks";
+import type { WebSource } from "@/lib/chat/types";
 import type { AtlasGraph } from "@/lib/graph/types";
 import { catalogToolSchema, runCatalogTool } from "./catalog-tool";
 import { costToolSchema, runCostTool } from "./cost-tool";
@@ -40,6 +41,8 @@ export interface AtlasToolPorts {
   navigate?: NavigatePort;
   /** The prompt library. Absent means this surface has none. */
   prompts?: PromptPort;
+  /** The number a source has in this turn. Absent where an answer shows no numbered sources. */
+  cite?: (source: WebSource) => number;
 }
 
 export interface AtlasToolResult {
@@ -71,7 +74,7 @@ export const ATLAS_TOOLS: AtlasTool[] = [
       "Use it to answer questions about how things relate - which models share a benchmark, what a " +
       "brand makes, how two models are connected. Free, local and instant.",
     schema: graphToolSchema,
-    run: (input, ports) => runGraphTool(ports.graph?.() ?? null, input),
+    run: (input, ports) => runGraphTool(ports.graph?.() ?? null, input, ports.cite),
   },
   {
     name: "atlas_catalog",
@@ -102,7 +105,7 @@ export const ATLAS_TOOLS: AtlasTool[] = [
       "about recent releases; every result links to the original. The person sees the first stories " +
       "as cards, so say what matters about them instead of listing them again.",
     schema: newsToolSchema,
-    run: (input, ports) => runNewsTool(input, ports.news?.() ?? null, ports.now?.()),
+    run: (input, ports) => runNewsTool(input, ports.news?.() ?? null, ports.now?.(), ports.cite),
   },
   // The two that act. Both are classed `write` in `lib/tools/spec.ts`, so both
   // reach the person before they run - the read tools above never do.

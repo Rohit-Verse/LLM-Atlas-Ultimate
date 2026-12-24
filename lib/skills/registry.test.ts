@@ -15,6 +15,7 @@ import {
 import { BUILTIN_SKILL_SOURCES } from "./builtin";
 import { isParseError, parseSkillMd } from "./parse";
 import { skillsIndexBlock, renderSkill, disclosureRatio } from "./disclosure";
+import { SKILLS, openChatDb, putMany } from "@/lib/chat/idb";
 import { resetIncognito, setIncognito } from "@/lib/chat/incognito";
 
 beforeEach(() => {
@@ -94,6 +95,19 @@ describe("registry", () => {
     await setSkillEnabled(id, false);
     resetSkillDb(); // simulate a page reload
     expect((await getSkill(id))?.enabled).toBe(false);
+  });
+
+  it("a shipped text nobody touched follows the app, and stays off if it was off", async () => {
+    const [first, second] = builtinSkills();
+    await listSkills();
+    const d = await openChatDb();
+    await putMany(d, SKILLS, [
+      { ...first, body: "How it was on the first visit." },
+      { ...second, body: "Also old.", enabled: false },
+    ]);
+    resetSkillDb();
+    expect((await getSkill(first.id))?.body).toBe(first.body);
+    expect(await getSkill(second.id)).toMatchObject({ body: second.body, enabled: false });
   });
 
   it("re-seeding does not overwrite an edited built-in", async () => {

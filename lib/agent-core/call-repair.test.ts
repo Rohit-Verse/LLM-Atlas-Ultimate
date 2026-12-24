@@ -90,6 +90,14 @@ describe("arguments", () => {
     expect(args(repairCall("workspace", '{"command":"str_replace","file":"a.ts","old_string":"a","new_string":"b"}', defs))).toEqual({ command: "str_replace", path: "a.ts", old_str: "a", new_str: "b" });
     expect(args(repairCall("workspace", '{"command":"str_replace","path":"a","edits":[{"old_string":"a","new_string":"b"}]}', defs)).edits).toEqual([{ old_str: "a", new_str: "b" }]);
     expect(args(repairCall("workspace", '{"command":"rename","from":"a","to":"b"}', defs))).toEqual({ command: "rename", old_path: "a", new_path: "b" });
+    // The names of an editor's tools, where a chat has one tool for its files.
+    const made = repairCall("write_file", '{"file_path":"a.html","content":"<p>"}', defs);
+    expect(made.name).toBe("workspace");
+    expect(made.error).toBeUndefined();
+    expect(args(made)).toEqual({ command: "create", path: "a.html", file_text: "<p>" });
+    expect(made.notes[0]).toContain("in your reply");
+    expect(args(repairCall("edit_file", '{"path":"a","old_string":"a","new_string":"b"}', defs))).toMatchObject({ command: "str_replace", old_str: "a", new_str: "b" });
+    expect(args(repairCall("Read", '{"file_path":"a"}', defs))).toEqual({ command: "view", path: "a" });
   });
 
   it("converts types where only one reading exists", () => {

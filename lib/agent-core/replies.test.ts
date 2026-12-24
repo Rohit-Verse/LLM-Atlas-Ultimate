@@ -10,6 +10,9 @@ describe("announcesAction", () => {
     "I found the problem.\n\nNow updating the styles:",
     "Okay, I'm going to create the page.",
     "I need to check how the router is set up.",
+    "Got it. I'll update the header.",
+    "I'll use the fetch API for this.",
+    "Sure, I'll keep the styles and change the title.",
   ])("sees a promise in %j", (s) => expect(announcesAction(s)).toBe(true));
 
   it.each([
@@ -21,6 +24,11 @@ describe("announcesAction", () => {
     "Here is the code:\n\n```js\nlet a = 1;\n```",
     "You can now run `npm run dev`.",
     "I'll be happy to help with anything else.",
+    "Saved. I'll use metric units and keep answers short.",
+    "I'll use metric units and keep my answers short.",
+    "Understood. I'll use TypeScript.",
+    "I'll write comments in German from now on.",
+    "I'll keep that in mind.",
     "",
   ])("sees an answer in %j", (s) => expect(announcesAction(s)).toBe(false));
 });

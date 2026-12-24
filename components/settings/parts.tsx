@@ -98,6 +98,7 @@ export function TextRow({
   onChange,
   placeholder,
   lines,
+  secret,
 }: {
   label: string;
   note?: React.ReactNode;
@@ -106,6 +107,8 @@ export function TextRow({
   placeholder?: string;
   /** More than one line of room. */
   lines?: number;
+  /** A key or a password: not to be read over a shoulder. */
+  secret?: boolean;
 }) {
   const id = React.useId();
   return (
@@ -117,7 +120,16 @@ export function TextRow({
       {lines ? (
         <textarea id={id} value={value} rows={lines} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className={cn(FIELD, "resize-y py-2 leading-relaxed")} />
       ) : (
-        <input id={id} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className={cn(FIELD, "h-9")} />
+        <input
+          id={id}
+          type={secret ? "password" : "text"}
+          autoComplete={secret ? "off" : undefined}
+          spellCheck={secret ? false : undefined}
+          value={value}
+          placeholder={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          className={cn(FIELD, "h-9")}
+        />
       )}
     </div>
   );

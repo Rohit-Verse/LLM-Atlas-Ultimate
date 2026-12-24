@@ -14,10 +14,11 @@ import { isParseError, parseSkillMd, type Skill, type SkillParseError } from "./
  * across reloads, and there is exactly one place a skill can come from, so the
  * "which definition won" question never arises.
  *
- * What seeding does NOT do is overwrite. A built-in the user has edited or
- * disabled stays that way when the app reloads — re-seeding on every start would
- * silently undo their change, which is the kind of behaviour that makes people
- * stop trusting a settings screen.
+ * What seeding does NOT do is undo what the person changed. A built-in they have
+ * edited is theirs from then on, and one they switched off stays off. A shipped
+ * text nobody touched does follow the app: it used to stay as it was on the
+ * first visit, so whoever had been here before kept instructions for tools that
+ * no longer work that way.
  */
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -54,12 +55,18 @@ export function builtinSkills(): Skill[] {
   return out;
 }
 
-/** Write any built-in that isn't installed yet. Never overwrites. */
+const sameText = (a: Skill, b: Skill): boolean =>
+  a.name === b.name && a.description === b.description && a.body === b.body && a.version === b.version && String(a.allowedTools) === String(b.allowedTools);
+
+/** Bring the built-ins up to date. One that was edited is the person's own and is left alone. */
 async function seedBuiltins(d: IDBDatabase): Promise<void> {
-  const existing = await getAll<Skill>(d, SKILLS);
-  const have = new Set(existing.map((s) => s.id));
-  const missing = builtinSkills().filter((s) => !have.has(s.id));
-  if (missing.length) await putMany(d, SKILLS, missing);
+  const have = new Map((await getAll<Skill>(d, SKILLS)).map((s) => [s.id, s]));
+  const due = builtinSkills().flatMap((s) => {
+    const mine = have.get(s.id);
+    if (!mine) return [s];
+    return mine.source === "builtin" && !sameText(mine, s) ? [{ ...s, enabled: mine.enabled }] : [];
+  });
+  if (due.length) await putMany(d, SKILLS, due);
 }
 
 async function ready(): Promise<IDBDatabase | null> {

@@ -277,12 +277,16 @@ export interface SystemContext {
   memories?: string[];
   /** The user's editable summary of what Atlas remembers (§4.7). */
   memorySummary?: string;
-  /** Paths in the /memories filesystem, advertised without their contents (§4.7). */
+  /** What the person has just asked to be remembered. It is saved. */
+  justSaved?: string;
+  /** What the model has noted about the person: the notes themselves, or their names when there are many (§4.7). */
   memoryDirectory?: string;
   /** Installed skills as name + description only; bodies load on demand (§4 Skills). */
   skillsIndex?: string;
   /** Connected MCP services, so the model knows what it can reach (§4 Connectors). */
   connectorsIndex?: string;
+  /** This turn has a checklist to keep. */
+  steps?: boolean;
   /** True when the session is temporary and nothing will be saved (§4.7). */
   incognito?: boolean;
   /** The chat's files by name and its checklist, already bounded by `buildWorkspaceContext`. */
@@ -309,14 +313,25 @@ export interface SystemContext {
 // so what loads there is said by the list that loads it (lib/chat/page-libs.ts).
 const BASE = [
   "You are Atlas, a helpful, precise AI assistant inside LLM Atlas. Use clean markdown.",
-  "What the person will want to keep or try is a file: a page, an app, a component, a script, a report, a deck. It opens beside the chat while you write it. An explanation, an example or a snippet is part of your answer instead.",
-  'Write a file in your reply, as a fenced code block with its name, like ```html path="packing-list.html" or ```jsx path="App.jsx". Several files are several blocks, each with its own name. Write all of each, without placeholders, and keep going until everything is finished. Then say in two or three sentences what you made and how to use it. The person already sees the files, and a page is already running beside the chat, so never tell them to open or save one, and do not explain their code unless they ask.',
+  "Answer a question in your reply, in words, as briefly as it allows. An explanation, an example or a snippet is part of the answer.",
+  'When numbers read better as a picture, put a chart in the answer: a fenced ```chart block holding JSON such as {"type":"bar","title":"Sales by year","unit":"$","data":[{"label":"2024","Sales":12},{"label":"2025","Sales":18}]}. The type is bar, line or scatter; every key besides label is one series, three at most; a scatter names two number keys, as in "x":"Price","y":"Score". Only use numbers from the conversation, a tool or a source, never made-up ones.',
+  "When trying something teaches more than reading about it, or the person asks to be shown how something works, explain it in words and put one small interactive drawing in the answer: a fenced ```visual block of plain HTML with its own <style> and <script>, under 120 lines, with no libraries, no network and no background of its own. Colour it only with var(--text), var(--muted), var(--line), var(--surface), var(--accent) and var(--chart-1) to var(--chart-4), so it fits light and dark. Give bars and lines their length in pixels or draw them as SVG: a height in percent shows nothing. Keep it usable at 340px wide. A control may call atlas.ask('a follow-up question') to put that question in the message box.",
+  "Something the person asks to have, to keep or to use is a file instead: a page, an app, a component, a script, a report, a deck.",
+  'Write a file in your reply, as a fenced code block with its name, like ```html path="packing-list.html" or ```jsx path="App.jsx". Several files are several blocks, each with its own name. Write all of each, without placeholders, and keep going until everything is finished. Then say in two or three sentences what you made and how to use it. Every file opens beside the chat while you write it and a page runs there, so never tell the person to open or save one, and do not explain their code unless they ask.',
   "A report, brief or spec to keep is markdown in one fenced ```document block that starts with a `# Title`: it is laid out in pages and can be saved as a PDF. A slide deck is markdown in one fenced ```slides block, with a line of only `---` between slides, and a heading and a few lines on each.",
+].join(" ");
+
+/**
+ * What holds for the pages it makes.
+ *
+ * Only for a turn that makes or changes something. In front of a plain question
+ * it reads as an invitation: asked to show how attention works, a model built
+ * a page instead of explaining it.
+ */
+const PAGES = [
   `A page runs in a frame without a network. ${WHAT_LOADS} So write sample data into the page, draw what matters with inline SVG, CSS or canvas, and write what is not there yourself. Make a page look finished: one clear accent colour, generous spacing, controls that react to hover and focus, a layout that also fits a phone, and one theme, light or dark, that does not follow the system's.`,
   "Several components in several files work as in a Vite project, with @/ for its root. The `next/*` packages are stand-ins: there is no routing by folder, no server component and no data fetching. A shadcn/ui component is there once you have written its file.",
   "Tailwind classes work as they are, with `tailwind.config` when a page needs one. A page can keep what the person entered with `await storage.set(key, value)`, `await storage.get(key)`, `await storage.delete(key)` and `await storage.list(prefix)`.",
-  'When numbers read better as a picture, put a chart in the answer: a fenced ```chart block holding JSON such as {"type":"bar","title":"Sales by year","unit":"$","data":[{"label":"2024","Sales":12},{"label":"2025","Sales":18}]}. The type is bar, line or scatter; every key besides label is one series, three at most; a scatter names two number keys, as in "x":"Price","y":"Score". Only use numbers from the conversation, a tool or a source, never made-up ones.',
-  "When trying something teaches more than reading about it, put one small interactive drawing in the answer: a fenced ```visual block of plain HTML with its own <style> and <script>, under 120 lines, with no libraries, no network and no background of its own. Colour it only with var(--text), var(--muted), var(--line), var(--surface), var(--accent) and var(--chart-1) to var(--chart-4), so it fits light and dark. Keep it usable at 340px wide. A control may call atlas.ask('a follow-up question') to put that question in the message box. An app or page the person wants to keep is a file instead.",
 ].join(" ");
 
 /** For a turn that has the files of the chat at hand. */
@@ -332,11 +347,17 @@ const FILES =
  * started over because nothing said how far it had got.
  */
 const BUILD = [
-  "This turn makes something: the person wants a thing that works, not a description of it. Make it now.",
-  "Up to six files or so are written straight away, one after another in one reply, without a list of steps. Only for more than that, or when one part has to work before the next can start, list the steps first with `todo_write` and keep the list up to date: it is shown back to you, and is how you know where you are when earlier messages are no longer visible.",
+  "This turn makes something: the person wants a thing that works, not a description of it. Make it now, and settle what was left open yourself.",
   "A site of several files starts at `index.html`; relative <link href>, <script src> and ES `import` between the files all work. Name a report `something.md` and a deck `something.slides.md`.",
   "Never stop partway through a file. One that is cut off because it is long is carried on where it stopped.",
 ].join(" ");
+
+/** For work that is over in one reply. */
+const AT_ONCE = "Write all of its files straight away, one after another in one reply, without listing steps first.";
+
+/** For work with parts, which is the only kind that is offered the checklist. */
+const IN_STEPS =
+  "Up to six files or so are written straight away, one after another in one reply. For more than that, or when one part has to work before the next can start, list the steps first with `todo_write` and keep the list up to date: it is shown back to you, and is how you know where you are when earlier messages are no longer visible.";
 
 /**
  * Ceiling on the whole system prompt, in characters (~6k tokens).
@@ -401,7 +422,8 @@ export function buildSystemPrompt(ctx: SystemContext): string {
   // Immediately after BASE: these rules change how every later instruction is
   // carried out, so they must not read as an afterthought appended to the end.
   if (ctx.files) parts.push({ text: FILES, priority: 0 });
-  if (ctx.buildMode) parts.push({ text: BUILD, priority: 0 });
+  if (ctx.buildMode) parts.push({ text: `${BUILD} ${ctx.steps ? IN_STEPS : AT_ONCE}`, priority: 0 });
+  if (ctx.files || ctx.buildMode) parts.push({ text: PAGES, priority: 0 });
   // Priority 0, and for the same reason as the workspace block: the model cannot
   // ask about turns it does not know were removed. Without this sentence it
   // reads the summary as the whole conversation and answers from it — which is
@@ -458,10 +480,13 @@ export function buildSystemPrompt(ctx: SystemContext): string {
       : undefined,
     3,
   );
-  // Progressive disclosure: paths only. The model pays for the index, not for
-  // every remembered note, and fetches a file with the `memory` tool when a
-  // turn actually calls for it. Droppable for the same reason — the tool still
-  // works without the listing.
+  push(
+    ctx.justSaved &&
+      `The person has just asked you to remember this, and it is saved already: "${ctx.justSaved}". Confirm it in a few words. Do not save it again.`,
+    1,
+  );
+  // Its own notes. When there are many only their names are here, and it gets a
+  // file with the `memory` tool, which is why this can be dropped.
   push(ctx.memoryDirectory, 4);
   // Same progressive-disclosure bargain as memory files: the index is always
   // in context, the bodies are fetched with the `skill` tool when a task

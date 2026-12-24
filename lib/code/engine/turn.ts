@@ -31,6 +31,7 @@ import { debugProtocol } from "@/lib/engine/debug";
 import { describeFailures, detectChecks, runChecks, type CheckDef } from "@/lib/engine/verify";
 import type { AgentRole } from "@/lib/engine/orchestrator";
 import type { Verdict } from "@/lib/engine/types";
+import { isUpkeepTool } from "@/lib/tools/spec";
 import type { FileContent } from "../project/files";
 import { CODE_READ_TOOLS, CODE_TOOL_DEFS, CODE_TOOL_NAMES, GIT_TOOL_DEF, SeenFiles, runCodeTool, type ChangeRecord } from "../tools";
 import { parsePackage } from "../tools/commands";
@@ -737,6 +738,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
           maxRounds: o.maxRounds ?? MAX_ROUNDS,
           isConcurrencySafe: concurrencySafe,
           isFreeCall: (name) => BOOKKEEPING.has(name),
+          restsAfterUse: isUpkeepTool,
           maxParallel: MAX_PARALLEL,
           drainSteering: o.drainSteering,
           shouldStop: overBudget,

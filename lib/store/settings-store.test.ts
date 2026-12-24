@@ -138,7 +138,20 @@ describe("build mode", () => {
     const out = buildSystemPrompt({ ...base, buildMode: true });
     expect(out).toContain(BUILD);
     expect(out).toContain("Never stop partway");
-    expect(out).toContain("todo_write");
+  });
+
+  it("speaks of a checklist only where one is offered", () => {
+    expect(buildSystemPrompt({ ...base, buildMode: true })).not.toContain("todo_write");
+    expect(buildSystemPrompt({ ...base, buildMode: true, steps: true })).toContain("todo_write");
+  });
+
+  it("keeps what is known about pages out of a question", () => {
+    const plain = buildSystemPrompt(base);
+    expect(plain).toContain("```visual");
+    expect(plain).toContain('path="');
+    expect(plain).not.toContain("Recharts");
+    expect(plain).not.toContain("todo_write");
+    for (const ctx of [{ buildMode: true }, { files: true }]) expect(buildSystemPrompt({ ...base, ...ctx })).toContain("Recharts");
   });
 
   it("says how to change a file only when there are some", () => {

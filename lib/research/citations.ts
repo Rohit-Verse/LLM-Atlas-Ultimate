@@ -1,4 +1,4 @@
-import { replaceCitations } from "@/lib/chat/citation-links";
+import { closeGaps, GONE, replaceCitations } from "@/lib/chat/citation-links";
 import type { WebSource } from "@/lib/chat/types";
 
 /**
@@ -27,6 +27,8 @@ import type { WebSource } from "@/lib/chat/types";
 export interface ReconciledAnswer {
   /** The answer with markers renumbered and invalid ones removed. */
   text: string;
+  /** What was said before it, treated the same. */
+  before: string[];
   /** Only the sources actually cited, in order of first citation. */
   sources: WebSource[];
   /** Numbers the model used that did not exist. Reported, not hidden. */
@@ -45,26 +47,25 @@ export function citedNumbers(text: string): number[] {
   return [...seen];
 }
 
-/** Stands where a marker was, until the space around it is closed. */
-const GONE = "\u0000";
-
 /**
  * Reconcile an answer with the sources it was given.
  *
  * Renumbering is deliberate rather than cosmetic: after dropping uncited sources
  * the original numbers no longer index the displayed list, so leaving them would
  * point every marker at the wrong entry — a worse outcome than not renumbering at
- * all.
+ * all. `before` is what the reply said between its steps: that is on screen too,
+ * with the same list under it.
  */
 export function reconcileCitations(
   answer: string,
   available: WebSource[],
+  before: readonly string[] = [],
 ): ReconciledAnswer {
   const invalid = new Set<number>();
   /** Its number in the answer -> its number in the list, in order of first citation. */
   const renumber = new Map<number, number>();
 
-  const text = replaceCitations(answer, (ns, { word }) => {
+  const settle = (part: string) => closeGaps(replaceCitations(part, (ns, { word }) => {
     // 1-indexed, as the context block presents them.
     const real = ns.filter((n) => n >= 1 && n <= available.length);
     // `items[0]` in a sentence is an index.
@@ -76,12 +77,14 @@ export function reconcileCitations(
     // One that points at nothing is removed outright. Rewriting it to a real
     // number would invent a citation the model never made.
     return real.length ? real.map((n) => `[${renumber.get(n)}]`).join("") : GONE;
-  });
+  }));
+  const led = before.map(settle);
+  const text = settle(answer).trim();
   const keep = [...renumber.keys()];
 
   return {
-    // eslint-disable-next-line no-control-regex -- the stand-in above
-    text: text.replace(/[ \t]*\(\u0000+\)|[ \t]*\u0000(?:[ \t]+(?=[.,;:!?)]))?/g, "").trim(),
+    text,
+    before: led,
     sources: keep.map((n) => available[n - 1]),
     invalid: [...invalid],
     uncited: keep.length === 0,

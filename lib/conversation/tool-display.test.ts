@@ -62,9 +62,17 @@ describe("describeToolCall", () => {
     expect(v.label).toBe("Wrote");
     expect(v.target).toBe("index.html");
     expect(v.detail).toMatchObject({ kind: "code", lang: "html", code: "<h1>Hi</h1>" });
-    expect(describeToolCall({ name: "memory", arguments: '{"command":"view"}', status: "done" }).label).toBe(
-      "Read memory",
-    );
+  });
+
+  it("says what happened to its memory, and not which note it is kept in", () => {
+    const step = (command: string, status: "done" | "error" | "running" = "done") => describeToolCall({ name: "memory", arguments: JSON.stringify({ command, path: "/memories/units.md", file_text: "Prefers metric" }), status });
+    expect(step("view").label).toBe("Checked what it remembers");
+    expect(step("create").label).toBe("Saved to memory");
+    expect(step("create").target).toBeUndefined();
+    expect(step("create").detail).toMatchObject({ code: "Prefers metric" });
+    expect(step("str_replace", "running").label).toBe("Saving to memory");
+    expect(step("insert", "error").label).toBe("Could not save to memory");
+    expect(step("delete", "error").label).toBe("Could not forget something");
   });
 
   it("shows an edit of a chat's file as what went and what came", () => {
@@ -90,6 +98,22 @@ describe("describeToolCall", () => {
     const odd = describeToolCall({ name: "mystery", arguments: "{not json", status: "done" });
     expect(odd.label).toBe("Ran mystery");
     expect(odd.detail).toEqual({ kind: "json", input: "{not json", output: undefined });
+  });
+});
+
+describe("a search that found less than the web", () => {
+  it("says where its results come from", () => {
+    const v = describeToolCall({
+      name: "web_search",
+      arguments: '{"search_query":"everest"}',
+      status: "done",
+      result: "Note: The general web search is not answering right now. These come from Wikipedia only. Say in your answer what could not be checked for that reason.\n\n[1] Mount Everest\nhttps://en.wikipedia.org/wiki/Mount_Everest\n8,848.86 m",
+    });
+    expect(v.detail).toEqual({
+      kind: "sources",
+      note: "The general web search is not answering right now. These come from Wikipedia only.",
+      sources: [{ title: "Mount Everest", url: "https://en.wikipedia.org/wiki/Mount_Everest", snippet: "8,848.86 m" }],
+    });
   });
 });
 

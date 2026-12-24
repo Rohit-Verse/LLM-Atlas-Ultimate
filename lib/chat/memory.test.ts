@@ -6,6 +6,7 @@ import {
   composeMemorySummary,
   extractMemory,
   recallMemories,
+  asksAboutMemory,
   type MemoryItem,
 } from "./memory";
 
@@ -40,19 +41,30 @@ describe("extractMemory", () => {
   });
 });
 
+describe("asksAboutMemory", () => {
+  it.each(["What do you know about me?", "Forget my old address", "Please keep in mind that I am left-handed", "from now on answer in French", "do you remember my dog?"])("sees it in %j", (t) => expect(asksAboutMemory(t)).toBe(true));
+  it.each(["How tall is Mount Everest?", "Build me a page about coffee", "Explain memoisation in React"])("does not see it in %j", (t) => expect(asksAboutMemory(t)).toBe(false));
+});
+
 describe("recallMemories", () => {
-  it("surfaces the overlapping fact", () => {
-    const items = [
-      item("prefers metric units"),
-      item("the deployment target is Oracle Cloud"),
-      item("allergic to shellfish"),
-    ];
-    const hits = recallMemories(items, "what units should the deployment report use", 2);
-    expect(hits.map((h) => h.content)).toContain("prefers metric units");
+  const filler = (n: number) => Array.from({ length: n }, (_, i) => item(`fact ${i} about the town archive, shelf ${i * 7}, box ${i * 3}`));
+
+  it("sends every fact while there are few", () => {
+    expect(recallMemories([item("prefers metric units")], "How tall is Mount Everest?").map((h) => h.content)).toEqual(["prefers metric units"]);
   });
 
-  it("returns nothing when nothing overlaps", () => {
-    expect(recallMemories([item("prefers tea")], "quantum chromodynamics")).toEqual([]);
+  it("with many, sends what always holds and what is about the same thing", () => {
+    const items = [...filler(60), item("the deployment target is Oracle Cloud"), item("prefers metric units", { category: "preference" }), item("is a nurse", { category: "identity" })];
+    const hits = recallMemories(items, "where does the deployment go", 4).map((h) => h.content);
+    expect(hits).toEqual(expect.arrayContaining(["prefers metric units", "is a nurse", "the deployment target is Oracle Cloud"]));
+    expect(hits).toHaveLength(3);
+  });
+
+  it("does not let what always holds grow without end", () => {
+    const items = Array.from({ length: 200 }, (_, i) => item(`prefers dish ${i} on every ${i % 7}. day of the week`, { category: "preference", createdAt: i }));
+    const hits = recallMemories(items, "hello");
+    expect(hits.length).toBeLessThan(50);
+    expect(hits[0].content).toContain("dish 199");
   });
 
   it("returns nothing for an empty store", () => {

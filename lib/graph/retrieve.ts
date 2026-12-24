@@ -76,8 +76,8 @@ export interface RetrieveOptions extends ExpandOptions {
   seedRatio?: number;
   /** Hard character cap on the rendered block. */
   maxChars?: number;
-  /** 1-based number of the first citation, so graph nodes can follow web sources. */
-  startIndex?: number;
+  /** The number a source has in the turn. Without it they are counted from 1. */
+  cite?: (source: WebSource) => number;
 }
 
 export const DEFAULT_MAX_CITED = 24;
@@ -253,7 +253,7 @@ export function retrieveGraph(
     cited,
     sources,
     text: formatGraphContext(cited, citedEdges, {
-      startIndex: opts.startIndex ?? 1,
+      cite: opts.cite,
       maxChars: opts.maxChars ?? DEFAULT_MAX_CHARS,
     }),
     scope: { nodes: all, edges: expansion.edges, truncated: expansion.truncated },
@@ -338,7 +338,7 @@ function toSource(n: GraphNode): WebSource {
 }
 
 export interface FormatOptions {
-  startIndex?: number;
+  cite?: (source: WebSource) => number;
   maxChars?: number;
 }
 
@@ -355,10 +355,9 @@ export function formatGraphContext(
   edges: GraphEdge[],
   opts: FormatOptions = {},
 ): string {
-  const start = opts.startIndex ?? 1;
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
   const marker = new Map<string, number>();
-  nodes.forEach((r, i) => marker.set(r.node.id, start + i));
+  nodes.forEach((r, i) => marker.set(r.node.id, opts.cite ? opts.cite(toSource(r.node)) : i + 1));
 
   const lines: string[] = [
     "<atlas_graph>",

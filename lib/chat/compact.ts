@@ -1,3 +1,4 @@
+import { withoutCitations } from "./citation-links";
 import type { ChatMessage } from "./types";
 
 /**
@@ -222,7 +223,7 @@ export function foldedSummary(messages: ChatMessage[]): string {
 
   for (const m of folded) {
     const who = m.role === "user" ? "User" : "Atlas";
-    const text = m.content.replace(/\s+/g, " ").trim();
+    const text = withoutCitations(m.content).replace(/\s+/g, " ").trim();
     if (!text) continue;
     lines.push(
       `${who}: ${text.length > SUMMARY_EXCERPT ? `${text.slice(0, SUMMARY_EXCERPT)}…` : text}`,

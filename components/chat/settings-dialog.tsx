@@ -4,6 +4,7 @@
 
 import * as React from "react";
 import { Choice, Group, Row, SwitchRow, TextRow } from "@/components/settings/parts";
+import { WebSearchSettings } from "@/components/settings/web-search";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { AgenticMode } from "@/lib/chat/agentic";
@@ -95,6 +96,8 @@ export function ChatSettings() {
         />
         <SwitchRow label="Models, prices and news from Atlas" note="So answers about models come from the live list." on={s.atlasTools} onChange={() => s.toggle("atlasTools")} />
       </Group>
+
+      <WebSearchSettings />
 
       <Group title="Building apps">
         <Row label="Work on it in many steps" note="It keeps a checklist, and may take much longer than an answer." stacked>

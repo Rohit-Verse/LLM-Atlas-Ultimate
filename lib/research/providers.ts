@@ -3,19 +3,13 @@ import type { WebSource } from "@/lib/chat/types";
 /**
  * Search backends behind one interface (spec §4.6, Research).
  *
- * Atlas had exactly one: a keyless scrape of DuckDuckGo's HTML endpoint. That is
- * a fine default — no account, no key, nothing to leak — but it is fragile
- * (markup changes break it), rate-limited, and returns snippets rather than
- * content. Research that fans out over several queries needs something sturdier,
- * and the sturdy options all want an API key.
- *
- * So: the keyless scrape stays the default and the only zero-configuration path,
- * and a user who has a key for a real search API can supply it. Same BYOK rule as
- * everywhere else (§1.3) — the key is held in the browser and forwarded once per
- * request by the route, never stored on a server.
+ * The built-in one reads DuckDuckGo's result page and needs no account. It is
+ * fragile for that: the page changes, and it often asks whether it is talking to
+ * a person. It is then left alone (`search.ts`). The others are made for
+ * programs and want a key, from the person or from the owner of this Atlas.
  *
  * This module is pure: it says how to build a request and how to read a response
- * for each backend. The fetching lives in the route, so provider quirks are
+ * for each backend. The fetching lives in `search.ts`, so provider quirks are
  * testable without a network.
  */
 
@@ -61,6 +55,11 @@ export function decodeHtml(s: string): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&nbsp;/g, " ")
+    .replace(/&hellip;/g, "…")
+    .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (all, hex, dec) => {
+      const code = hex ? parseInt(hex, 16) : Number(dec);
+      return code > 31 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    })
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -130,7 +129,7 @@ function usable(s: WebSource): boolean {
 export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
   duckduckgo: {
     id: "duckduckgo",
-    label: "DuckDuckGo (no key)",
+    label: "The built-in search",
     needsKey: false,
     keyUrl: "",
     request: (query) => ({

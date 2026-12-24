@@ -1,7 +1,6 @@
 // Lightweight memory recall. The shipped implementation is local and keyless:
-// facts are scored by token overlap with the current message plus a mild
-// recency prior — enough to surface "you're vegetarian" / "you use pnpm" style
-// context without an embedding provider. When Supabase + an embedding model are
+// past a certain number, facts are scored by token overlap with the current
+// message plus a mild recency prior, which needs no embedding provider. When Supabase + an embedding model are
 // configured, the same MemoryItem[] can be mirrored to the `embeddings` table
 // and recalled via the match_embeddings() RPC for true semantic recall (§4.7).
 
@@ -55,13 +54,34 @@ function tokenize(s: string): string[] {
   );
 }
 
-/** Recall the top-k memories most relevant to `query`. */
-export function recallMemories(
-  items: MemoryItem[],
-  query: string,
-  k = 4,
-): MemoryItem[] {
-  if (!items.length) return [];
+/** Facts that take no more room than this all go with every message. */
+const ALL_FIT = 1_600;
+
+/**
+ * The facts that go with a message.
+ *
+ * All of them while they are few. "I prefer metric units" belongs to "How tall
+ * is Mount Everest?" and shares no word with it, so with many, how somebody
+ * wants to be answered and who they are still go with everything, newest first.
+ * The rest have to be about the same thing.
+ */
+export function recallMemories(items: MemoryItem[], query: string, k = 4): MemoryItem[] {
+  const size = (i: MemoryItem) => i.content.length + 3;
+  if (items.reduce((n, i) => n + size(i), 0) <= ALL_FIT) return items;
+  let room = ALL_FIT;
+  const standing = [...items]
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .filter((i) => {
+      const c = categoryOf(i);
+      if ((c !== "preference" && c !== "identity") || size(i) > room) return false;
+      room -= size(i);
+      return true;
+    });
+  return [...standing, ...related(items.filter((i) => !standing.includes(i)), query, k)];
+}
+
+/** The k that say most about the same things as `query`. */
+function related(items: MemoryItem[], query: string, k: number): MemoryItem[] {
   const q = new Set(tokenize(query));
   if (q.size === 0) return [];
   const now = Date.now();
@@ -96,6 +116,12 @@ export function extractMemory(userText: string): string | null {
   const fact = m[1].trim().replace(/\s+/g, " ");
   return fact.length > 3 && fact.length < 500 ? fact : null;
 }
+
+const ABOUT_MEMORY =
+  /\b(remember(ed|s)?|remind me|memor(y|ies|i[sz]e)|forget|forgot|note (that|down)|keep in mind|from now on|for (the )?(future|next time)|(know|learned) about me|my (name|preferences?|profile|details))\b/i;
+
+/** Whether a message is about what Atlas remembers, which is when it needs the tool for that. */
+export const asksAboutMemory = (text: string): boolean => ABOUT_MEMORY.test(text);
 
 /**
  * Guess a category from the wording of a fact.

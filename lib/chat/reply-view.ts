@@ -8,7 +8,7 @@ import { blocksOf, type Block } from "@/lib/conversation/steps";
 import { withoutFiles } from "./artifact-extract";
 import { asCard, pickCards, type AnswerCard } from "./blocks";
 import { madeFiles } from "./made-files";
-import { partsOf, processParts } from "./parts";
+import { answerText, partsOf, processParts } from "./parts";
 import type { ChatMessage } from "./types";
 
 export type ReplyBlock = Block | { kind: "cards"; id: string; cards: AnswerCard[] };
@@ -18,6 +18,8 @@ export interface ReplyView {
   blocks: ReplyBlock[];
   /** The answer, with the files it holds taken out: those are shown as themselves. */
   answer: string;
+  /** The answer has started, be it words or a file: the work before it is done. */
+  begun: boolean;
   /** The files it made or changed. */
   made: string[];
   cards: AnswerCard[];
@@ -48,7 +50,7 @@ export function exchangesOf(messages: readonly ChatMessage[]): Exchange[] {
 export function replyView(m: ChatMessage, output?: Record<string, string>): ReplyView {
   const parts = partsOf(m);
   // An error takes the answer's place, so what was being said stays with the work.
-  const lead = blocksOf(m.error ? parts.filter((p) => p.type !== "image") : processParts(parts), output);
+  const lead = blocksOf(m.error ? parts.filter((p) => p.type !== "image") : processParts(parts, m.content), output);
 
   const cards = pickCards(
     parts.flatMap((p) => {
@@ -70,9 +72,11 @@ export function replyView(m: ChatMessage, output?: Record<string, string>): Repl
     if (here.length) blocks.push({ kind: "cards", id: `cards:${b.id}`, cards: here.map((c) => c.card) });
   }
 
+  const answer = m.error ? "" : answerText(m);
   return {
     blocks,
-    answer: m.error ? "" : withoutFiles(m.content, m.excerpts),
+    answer: withoutFiles(answer, m.excerpts),
+    begun: !!answer.trim(),
     made: madeFiles(m),
     cards: cards.map((c) => c.card),
     ...(m.error ? { failure: m.content } : {}),

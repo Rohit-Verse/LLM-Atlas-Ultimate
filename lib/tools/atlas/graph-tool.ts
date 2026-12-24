@@ -2,6 +2,7 @@ import { z } from "zod";
 import { neighbors, other, paths, rank } from "@/lib/graph/query";
 import { hrefFor, retrieveGraph } from "@/lib/graph/retrieve";
 import type { AtlasGraph, GraphEdge } from "@/lib/graph/types";
+import type { WebSource } from "@/lib/chat/types";
 
 /**
  * The graph, as a tool the model can steer.
@@ -44,18 +45,22 @@ export type GraphToolInput = z.output<typeof graphToolSchema>;
 
 export interface GraphToolResult {
   content: string;
+  /** What its marks stand for, in a turn that numbers its sources. */
+  sources?: WebSource[];
   isError?: boolean;
 }
 
 const NO_GRAPH =
   "The Atlas graph is not available in this session. Answer from the catalog tools or from what you already know, and say the graph was unavailable.";
 
-export function runGraphTool(g: AtlasGraph | null, input: GraphToolInput): GraphToolResult {
+type Cite = (source: WebSource) => number;
+
+export function runGraphTool(g: AtlasGraph | null, input: GraphToolInput, cite?: Cite): GraphToolResult {
   if (!g || g.nodes.size === 0) return { content: NO_GRAPH, isError: true };
 
   switch (input.command) {
     case "query":
-      return queryCommand(g, input);
+      return queryCommand(g, input, cite);
     case "neighbors":
       return neighborsCommand(g, input);
     case "path":
@@ -65,17 +70,17 @@ export function runGraphTool(g: AtlasGraph | null, input: GraphToolInput): Graph
   }
 }
 
-function queryCommand(g: AtlasGraph, input: GraphToolInput): GraphToolResult {
+function queryCommand(g: AtlasGraph, input: GraphToolInput, cite?: Cite): GraphToolResult {
   if (!input.search_query?.trim()) {
     return { content: "`query` needs a search_query.", isError: true };
   }
-  const ctx = retrieveGraph(g, input.search_query, { maxCited: input.max_results });
+  const ctx = retrieveGraph(g, input.search_query, { maxCited: input.max_results, cite });
   if (!ctx) {
     return {
       content: `Nothing in the Atlas graph matches "${input.search_query}". Do not guess an answer from it.`,
     };
   }
-  return { content: ctx.text };
+  return { content: ctx.text, ...(cite ? { sources: ctx.sources } : {}) };
 }
 
 function neighborsCommand(g: AtlasGraph, input: GraphToolInput): GraphToolResult {

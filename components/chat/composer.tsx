@@ -283,7 +283,7 @@ export function ChatComposer(p: ChatComposerProps) {
             </DropdownMenuContent>
           </DropdownMenu>
         }
-        right={<ModelPicker quiet value={modelId} placeholder="Model" onChange={setModel} align="end" className="max-w-[9rem] sm:max-w-[13rem]" />}
+        right={<ModelPicker quiet value={modelId} placeholder="Model" onChange={setModel} align="end" className="max-w-[13rem]" />}
       />
     </>
   );

@@ -73,6 +73,25 @@ export async function runMemoryCommand(
   return runFsCommand(input, store, MEMORY_LIMITS);
 }
 
+/** Notes that together are no longer than this are read to the model at once. */
+const READ_OUT = 2_000;
+
+/**
+ * What the model is told of its own notes. They are short, as a rule, so it
+ * gets the text: with only a list of names it reads the same file over and over
+ * where it should be answering. `whole` says nothing was left out.
+ */
+export function memoryNotes(files: MemoryFile[]): { text: string; whole: boolean } {
+  const kept = files.filter((f) => f.text.trim());
+  if (kept.reduce((n, f) => n + f.path.length + f.text.length, 0) > READ_OUT) return { text: memoryDirectoryBlock(files), whole: false };
+  if (!kept.length) return { text: "", whole: true };
+  const notes = kept
+    .slice()
+    .sort((a, b) => a.path.localeCompare(b.path))
+    .map((f) => `${f.path}:\n${f.text.trim()}`);
+  return { text: `Your own notes about the person, from earlier chats (they never see these files):\n${notes.join("\n\n")}`, whole: true };
+}
+
 /**
  * Compose the model-visible index of what is in memory.
  *

@@ -85,8 +85,7 @@ import { paidUsd } from "@/lib/chat/paid";
 import { diffAgainstOrigin, fingerprintAll, type FileChange } from "@/lib/github/push";
 import { postSSE } from "@/lib/sse-client";
 import { outputBudget } from "@/lib/chat/continuation";
-import { useKeysStore } from "@/lib/store/keys-store";
-import { useSettingsStore } from "@/lib/store/settings-store";
+import { searchFromHere } from "@/lib/research/client";
 import { featureAllowed } from "@/lib/store/entitlements-store";
 import { formatArgsForReview } from "@/lib/mcp/approval";
 
@@ -1359,8 +1358,7 @@ export const useCodeStore = create<CodeState>()(
 
             const external = await loadExternalTools({
               web: true,
-              searchKey: useKeysStore.getState().searchKey,
-              searchProvider: useSettingsStore.getState().searchProvider,
+              search: searchFromHere,
               signal,
               requestApproval: (p) => askApproval(p.toolName, formatArgsForReview(p.args)),
             }).catch(() => null);

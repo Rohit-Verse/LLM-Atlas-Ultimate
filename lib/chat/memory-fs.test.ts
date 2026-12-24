@@ -7,6 +7,7 @@ import {
   MEMORY_COMMANDS,
   memoryCommandSchema,
   memoryDirectoryBlock,
+  memoryNotes,
   resolveMemoryPath,
   runMemoryCommand,
   type MemoryFile,
@@ -390,6 +391,28 @@ describe("runMemoryCommand", () => {
       new_path: "/memories/./a.md",
     });
     expect(r.isError).toBe(true);
+  });
+});
+
+describe("memoryNotes", () => {
+  it("reads short notes out, in a steady order", () => {
+    const { text, whole } = memoryNotes([
+      { path: "/memories/z.md", text: "Works nights.", updatedAt: 1 },
+      { path: "/memories/a.md", text: "Prefers metric units.\n", updatedAt: 2 },
+      { path: "/memories/empty.md", text: " ", updatedAt: 3 },
+    ]);
+    expect(whole).toBe(true);
+    expect(text.indexOf("Prefers metric units.")).toBeLessThan(text.indexOf("Works nights."));
+    expect(text).not.toContain("empty.md");
+  });
+  it("names them when there are too many to read out", () => {
+    const { text, whole } = memoryNotes([{ path: "/memories/long.md", text: "x".repeat(5_000), updatedAt: 1 }]);
+    expect(whole).toBe(false);
+    expect(text).toContain("/memories/long.md");
+    expect(text.length).toBeLessThan(400);
+  });
+  it("says nothing when there is nothing", () => {
+    expect(memoryNotes([])).toEqual({ text: "", whole: true });
   });
 });
 

@@ -12,6 +12,8 @@ import { withCsp } from "./artifact-sandbox";
 import { frameShims } from "./page-shims";
 
 export const VISUAL_CHANNEL = "atlas-visual";
+/** Taller than this, it scrolls within itself. */
+const TALLEST = 900;
 
 export interface VisualTheme {
   dark: boolean;
@@ -36,7 +38,8 @@ input[type=range],input[type=checkbox],input[type=radio]{accent-color:var(--acce
 const css = (t: VisualTheme) => `
 :root{color-scheme:${t.dark ? "dark" : "light"};--text:${t.text};--muted:${t.muted};--line:${t.line};--surface:${t.surface};--accent:${t.accent};${t.series.map((c, i) => `--chart-${i + 1}:${c}`).join(";")}}
 ${BASE}
-html,body{background:transparent}`;
+html,body{background:transparent;height:auto!important;min-height:0!important}
+html{overflow:hidden}`;
 
 const SCRIPT = `
 (() => {
@@ -45,8 +48,19 @@ const SCRIPT = `
   addEventListener("error", (e) => say({ broke: String(e.message || "Something in it failed") }));
   addEventListener("unhandledrejection", (e) => say({ broke: String((e.reason && e.reason.message) || e.reason) }));
   addEventListener("DOMContentLoaded", () => {
-    const tell = () => say({ height: Math.ceil(document.body.getBoundingClientRect().height) });
-    new ResizeObserver(tell).observe(document.body);
+    const page = document.documentElement;
+    let said = 0, sized = 0, grew = 0;
+    addEventListener("resize", () => { sized = performance.now(); });
+    const tell = () => {
+      const h = Math.ceil(page.getBoundingClientRect().height);
+      if (!h || h === said) return;
+      // One that is as tall as its window and a little more would grow with it for ever.
+      if (said && h > said && performance.now() - sized < 300) { if (++grew > 2) return; } else grew = 0;
+      said = h;
+      page.style.overflowY = h > ${TALLEST} ? "auto" : "hidden";
+      say({ height: h });
+    };
+    new ResizeObserver(tell).observe(page);
     tell();
   });
 })();`;
@@ -90,7 +104,6 @@ function bodyOf(code: string): string {
 
 export type VisualMessage = { height: number } | { broke: string } | { ask: string };
 
-const TALLEST = 900;
 const LONGEST_QUESTION = 600;
 
 /** What a drawing said, or null when it is not one of the three things it may say. */
@@ -98,7 +111,7 @@ export function readVisualMessage(data: unknown): VisualMessage | null {
   if (!data || typeof data !== "object") return null;
   const m = data as Record<string, unknown>;
   if (m.channel !== VISUAL_CHANNEL) return null;
-  if (typeof m.height === "number" && Number.isFinite(m.height)) return { height: Math.min(TALLEST, Math.max(40, m.height)) };
+  if (typeof m.height === "number" && Number.isFinite(m.height) && m.height > 0) return { height: Math.min(TALLEST, Math.max(40, m.height)) };
   if (typeof m.broke === "string") return { broke: m.broke.slice(0, 300) };
   if (typeof m.ask === "string" && m.ask.trim()) return { ask: m.ask.trim().slice(0, LONGEST_QUESTION) };
   return null;

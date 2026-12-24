@@ -85,6 +85,15 @@ describe("settleParts", () => {
   });
 });
 
+describe("processParts while there is no answer", () => {
+  it("counts what was said last as part of the work", () => {
+    const parts: MessagePart[] = [{ type: "text", text: "I got this far." }, { type: "thinking", text: "Go on." }];
+    expect(processParts(parts, "").map((p) => p.type)).toEqual(["text", "thinking"]);
+    expect(processParts(parts, "I got this far.").map((p) => p.type)).toEqual(["thinking"]);
+    expect(writtenText({ content: "", parts })).toBe("I got this far.");
+  });
+});
+
 describe("writtenText", () => {
   it("has the page a model wrote before it reached for a tool", () => {
     const parts: MessagePart[] = [{ type: "text", text: "```html\n<h1>Hi</h1>\n```" }, tool("c1"), { type: "text", text: "Done." }];
@@ -93,5 +102,7 @@ describe("writtenText", () => {
 
   it("is the answer alone when nothing came before it", () => {
     expect(writtenText({ content: "Just this." })).toBe("Just this.");
+    const parts: MessagePart[] = [{ type: "text", text: "Said once." }, { type: "tool", id: "t", name: "ask_user", arguments: "{}", status: "running" }];
+    expect(writtenText({ content: "Said once.", parts })).toBe("Said once.");
   });
 });

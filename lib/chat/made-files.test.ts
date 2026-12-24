@@ -25,6 +25,16 @@ describe("what a reply made", () => {
     expect(toolFiles(parts)).toEqual(["index.html", "app.js", "css/main.css"]);
   });
 
+  it("counts what a script wrote, whether or not it ended well", () => {
+    const ran = (result: string, status = "done") => ({ type: "tool", id: "p", name: "run_python", arguments: "{}", status, result }) as MessagePart;
+    expect(toolFiles([ran("total 5\n\nSaved: growth.csv, report/index.html"), ran("Ran with no output."), ran("Saved: late.txt\n\nTraceback", "error")])).toEqual(["growth.csv", "report/index.html", "late.txt"]);
+    // A workbook has a row of its own below the reply.
+    const m = reply({ parts: [ran("Saved: growth.csv, growth.xlsx")], producedFiles: [{ path: "growth.xlsx", size: 1, mime: "x" }] });
+    expect(madeFiles(m)).toEqual(["growth.csv"]);
+    // Its version of a file is newer than the one in the text before it.
+    expect(textFiles([said('```html path="report/index.html"\n<p>1</p>\n```'), ran("Saved: report/index.html")])).toEqual([]);
+  });
+
   it("adds what stands in its text, and names a file once", () => {
     const m = reply({
       content: '```css path="styles.css"\nbody{}\n```',

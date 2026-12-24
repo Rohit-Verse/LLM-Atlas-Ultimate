@@ -55,6 +55,14 @@ describe("the card for what a reply made", () => {
     expect(card([page(version(1, "r1"))], ["index.html"], reply({ artifactErrors: ["x is not defined"] })).text).toContain("1 error");
   });
 
+  it("calls rows and columns a table", () => {
+    const { text, onOpen } = card([], ["growth.csv"]);
+    expect(text).toContain("growth.csv");
+    expect(text).toContain("Table");
+    fireEvent.click(screen.getByRole("button"));
+    expect(onOpen).toHaveBeenCalledWith("growth.csv");
+  });
+
   it("goes by the file's name when it calls itself nothing", () => {
     expect(card([page(version(1, "r1", "index.html"))], ["index.html"]).text).toMatch(/^index\.html/);
   });

@@ -62,6 +62,9 @@ export function defaultPath(kind: ArtifactType, lang: string): string {
 /** The Preview pane shows it better than its source does. */
 export const isShown = (path: string): boolean => fileKind(path).kind !== "code";
 
+/** Rows and columns, which are read as a table and not as text. */
+export const isTable = (path: string): boolean => /\.(csv|tsv)$/i.test(path);
+
 /**
  * Which of several files to open: the one the others belong to, not the one
  * that comes first in the alphabet.

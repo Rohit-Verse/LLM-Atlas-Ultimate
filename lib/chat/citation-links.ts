@@ -64,6 +64,16 @@ export function replaceCitations(markdown: string, by: Rewrite): string {
     .join("\n");
 }
 
+/** Stands where a mark was, until the space around it is closed. */
+export const GONE = "\u0000";
+
+export const closeGaps = (text: string): string =>
+  // eslint-disable-next-line no-control-regex -- the stand-in above
+  text.replace(/[ \t]*\(\u0000+\)|[ \t]*\u0000(?:[ \t]+(?=[.,;:!?)]))?/g, "");
+
+/** A text without its citations, for where the numbers would mean nothing. `items[0]` in a sentence is an index. */
+export const withoutCitations = (markdown: string): string => closeGaps(replaceCitations(markdown, (_, { word }) => (word ? null : GONE)));
+
 export const linkCitations = (markdown: string, count: number): string =>
   count < 1 ? markdown : replaceCitations(markdown, (ns) => (ns.every((n) => n >= 1 && n <= count) ? ns.map((n) => `[${n}](${CITE_PREFIX}${n})`).join("") : null));
 

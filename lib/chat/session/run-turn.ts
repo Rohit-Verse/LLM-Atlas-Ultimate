@@ -18,6 +18,7 @@
  */
 import { isAccessCode } from "@/lib/billing/access-notice";
 import { roomFor, summarise } from "@/lib/agent-core/compact";
+import { pickUp } from "@/lib/agent-core/pick-up";
 import { createRecovery, failureReason } from "@/lib/agent-core/recovery";
 import type { MessagePart } from "@/lib/agent-core/types";
 import { getModelById } from "@/lib/catalog";
@@ -38,11 +39,12 @@ import { snapshotEvents } from "@/lib/agent-core/snapshots";
 import { followSwaps, modelName } from "@/lib/agent-core/swap";
 import { TOOL_DOWNGRADE_NOTE } from "@/lib/chat/tool-support";
 import { trimPolicyFor, trimToolTranscript } from "@/lib/chat/transcript-trim";
-import type { Attachment, ChatMessage, StoredToolCall, WebSource } from "@/lib/chat/types";
+import type { Attachment, ChatMessage, StoredToolCall } from "@/lib/chat/types";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import { reconcileCitations, groundingWarning } from "@/lib/research/citations";
 import { SSEHttpError } from "@/lib/sse-client";
-import { isBookkeepingTool, isConcurrencySafeTool } from "@/lib/tools/spec";
+import { isMcpToolName } from "@/lib/mcp/protocol";
+import { isBookkeepingTool, isConcurrencySafeTool, isUpkeepTool } from "@/lib/tools/spec";
 import { createBuildFinishCheck } from "./finish";
 import type { PlanGate } from "./plan-first";
 import type { PreparedTurn } from "./prepare-turn";
@@ -93,11 +95,12 @@ export interface RunChatTurnOptions {
   sink: TurnSink;
   callbacks: TurnCallbacks;
   /**
-   * Text of an earlier, interrupted attempt at this same reply. The model is
-   * asked to continue it, and what it writes is stitched on, so the bubble
-   * reads as one answer rather than two.
+   * What this same reply had done before it was cut off or a limit ended it. It
+   * goes on from there: the steps stand, and a text that broke off is finished
+   * in place, so it reads as one answer rather than two. `more` is for one that
+   * had ended in whole sentences with work left.
    */
-  continueFrom?: string;
+  carryOn?: { parts: readonly MessagePart[]; more?: string };
   /** Models the turn may move to when its own cannot answer, best first. */
   fallbackModels?: (modelId: string) => readonly string[];
   /** What a request cost the person. The list price unless told otherwise. */
@@ -138,21 +141,16 @@ export function toGeneratedAttachments(images: { url: string; mime?: string }[])
 /** A line with nothing but the marks that close a block of code, and the line after it begun. */
 const BLOCK_END = /(?:^|\n) {0,3}`{3,}[ \t]*\r?\n/;
 
-/** Sent after the text of a reply that was cut off, to have it carried on. */
-export const INTERRUPTED_INSTRUCTION =
-  "Your previous message was cut off before it finished. Continue it from exactly where it " +
-  "stopped. Output only the continuation: do not repeat text you already sent, do not re-open " +
-  "a code fence that is already open, and do not add any preamble or apology.";
-
 export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
   const { modelId, conversationId, ctrl, sink, post, resumeCount, callbacks: cb } = o;
-  const { buildMode, budget, routerMessages, toolProtocol, offeredDefs, sources } = o.turn;
+  const { buildMode, budget, routerMessages, toolProtocol, offeredDefs, cited } = o.turn;
   const thinking = { reasoningEffort: o.turn.reasoningEffort, thinkingTokens: o.turn.thinkingTokens };
   const toolsEnabled = offeredDefs.length > 0;
   const costOf = o.costOf ?? messageCostUsd;
 
-  const prefix = o.continueFrom ?? "";
-  let acc = prefix;
+  const before = o.carryOn ? pickUp(o.carryOn.parts, o.carryOn.more) : null;
+  const cut = before?.cut ?? "";
+  let acc = cut;
   let reasoning = "";
   let errored = false;
   let failure: TurnFailure | undefined;
@@ -162,8 +160,6 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
   // "Retrying without tools…" is not a thing to leave a user looking at.
   let errorMessage = "";
   const tools: StoredToolCall[] = [];
-  // Sources accumulate across tool rounds so every search in a turn is cited.
-  const collectedSources: WebSource[] = sources ? [...sources] : [];
   // The turn as it happened, filled in place by the loop. Rendered and saved
   // from here while the run is still going.
   const liveParts: MessagePart[] = [];
@@ -193,8 +189,15 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
       flushTimer = null;
     }
   };
-  // Whatever cut an earlier attempt at this reply short is over.
-  sink.patch({ streamState: "streaming", cutShort: undefined, truncated: undefined });
+  // Whatever ended an earlier attempt at this reply is over.
+  sink.patch({
+    streamState: "streaming",
+    cutShort: undefined,
+    truncated: undefined,
+    stoppedBy: undefined,
+    stopReason: undefined,
+    ...(before ? { content: cut, parts: snapshotParts(before.parts) } : {}),
+  });
   /** On screen while the run is held up; gone with the next sign of life. */
   let waiting = false;
   const wait = (text: string, until?: number) => {
@@ -302,18 +305,16 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
       });
     };
     const outcome = await runAgentLoop(
-      (prefix
-        ? [
-            ...routerMessages,
-            { role: "assistant", content: prefix },
-            { role: "user", content: INTERRUPTED_INSTRUCTION },
-          ]
-        : routerMessages) as LoopMessage[],
+      routerMessages as LoopMessage[],
       {
-        stream: (messages, all) => {
+        pickedUp: before,
+        sources: cited,
+        stream: async function* (messages, all) {
+          // What was just written may be the first file there is to change.
+          await keepSoFar();
           const some = hasFiles ? all : all?.filter((d) => d.function.name !== "workspace");
           const toolDefs = some?.length ? some : undefined;
-          return post({
+          yield* post({
             modelId: model.modelId,
             messages,
             ...thinking,
@@ -398,17 +399,24 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // Updating the checklist or asking a question is not work, and must not
         // use up the rounds the work needs.
         isFreeCall: isBookkeepingTool,
+        restsAfterUse: isUpkeepTool,
+        // Files and answers are both written in the reply. And nothing here
+        // changes on its own, so asking the same thing a third time is no use,
+        // except of a connector, which may be waiting for something.
+        answersInWords: true,
+        loopGuard: { warnAt: 2, refuseAt: 2, isPolling: isMcpToolName },
       },
       snapshotEvents({
         // A tool starting or finishing changes the parts without changing
         // the text, so it needs its own nudge to reach the screen.
         onEvent: (ev) => {
           follow(ev);
+          if (ev.type === "text_rewind") liveTools.pending.clear();
           if (ev.type === "tool_start" || ev.type === "tool_result") schedule();
           else if (ev.type === "round_start" || ev.type === "text" || ev.type === "thinking" || ev.type === "tool_writing") waitOver();
         },
         onText: (t) => {
-          acc = prefix ? stitch(prefix, t) : t;
+          acc = t;
           schedule();
           maybeFinished(t);
         },
@@ -417,7 +425,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           schedule();
         },
         onToolCalls: (calls) => {
-          liveTools.settled = calls;
+          liveTools.settled = [...(before?.calls ?? []), ...calls];
           for (const c of calls) liveTools.pending.delete(c.id);
           paintLiveTools(true);
         },
@@ -499,11 +507,8 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
       }),
     );
 
-    acc = prefix ? stitch(prefix, outcome.content) : outcome.content;
+    acc = outcome.content;
     reasoning = outcome.reasoning;
-    for (const s of outcome.sources) {
-      if (!collectedSources.some((x) => x.url === s.url)) collectedSources.push(s);
-    }
     tools.length = 0;
     tools.push(...outcome.toolCalls);
 
@@ -606,22 +611,27 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
       failure = undefined;
       // Citation integrity (§4.6): reconcile the answer against the sources it
       // was actually given, so a marker cannot point at a source that was never
-      // retrieved, and the list shown is exactly what the answer cites. Only
-      // applied when sources were supplied — otherwise there is nothing to
-      // reconcile against and stripping `[1]` would mangle ordinary prose.
+      // retrieved, and the list shown is exactly what the reply cites. Only
+      // applied when there are sources — otherwise there is nothing to
+      // reconcile against and stripping `[1]` would mangle ordinary prose. Nor
+      // to a reply a limit ended: carried on, it goes by the numbers it has.
       let finalText = acc;
-      let finalSources = collectedSources;
+      let finalSources = outcome.stoppedBy ? [...cited.list] : [];
       let warning: string | null = null;
-      if (collectedSources.length) {
-        const reconciled = reconcileCitations(acc, collectedSources);
-        warning = groundingWarning(reconciled, true);
-        // A model that cited nothing has produced an answer whose sources we
-        // cannot vouch for; keep its text and the full list rather than
-        // silently dropping every source it ignored.
-        if (!reconciled.uncited) {
-          finalText = reconciled.text;
-          finalSources = reconciled.sources;
+      if (cited.list.length && !outcome.stoppedBy) {
+        const last = liveParts.findLast((p) => p.type === "text" || p.type === "tool");
+        const own = last?.type === "text" && last.text.trim() === outcome.content.trim() ? last : null;
+        const led = liveParts.filter((p) => p.type === "text").filter((p) => p !== own);
+        const settled = reconcileCitations(acc, cited.list, led.map((p) => p.text));
+        if (cited.found.length) warning = groundingWarning(settled, true);
+        if (!settled.uncited || settled.invalid.length) {
+          finalText = settled.text;
+          led.forEach((p, i) => (p.text = settled.before[i]));
+          if (own) own.text = settled.text;
         }
+        // An answer that cites nothing still shows the pages it had looked at,
+        // rather than silently dropping every one it ignored.
+        finalSources = settled.uncited ? cited.found.filter((s) => /^https?:/i.test(s.url)) : settled.sources;
       }
 
       // A stall that produced nothing must say so. Observed on a 550B model:
@@ -647,7 +657,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           : {}),
         ...(resumeCount ? { resumeCount } : {}),
         reasoning: reasoning || undefined,
-        ...(finalSources.length ? { sources: [...finalSources] } : {}),
+        sources: finalSources.length ? finalSources : undefined,
         ...(outcome.continuations ? { continuations: outcome.continuations } : {}),
         ...(outcome.truncated ? { truncated: true } : {}),
         ...(outcome.images.length
@@ -694,9 +704,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     await sink.persist();
   }
 
-  const produced =
-    acc.trim().length > prefix.trim().length ||
-    tools.length > 0 ||
-    liveParts.some((p) => p.type === "tool");
+  const toolsRun = (parts: readonly MessagePart[]) => parts.filter((p) => p.type === "tool").length;
+  const produced = acc.trim().length > cut.trim().length || toolsRun(liveParts) > toolsRun(before?.parts ?? []);
   return { tools, failure: errored ? failure : undefined, produced };
 }

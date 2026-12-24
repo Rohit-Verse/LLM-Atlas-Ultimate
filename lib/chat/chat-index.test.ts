@@ -263,8 +263,9 @@ describe("formatPastChats", () => {
         score: 0.4,
         updatedAt: Date.UTC(2026, 0, 15),
       },
-    ]);
-    expect(block).toContain("[1]");
+    ], () => 4);
+    // The number it has in the turn, so that a mark in the answer leads to that chat.
+    expect(block).toContain("[4] from");
     expect(block).toContain("Hosting decision");
     expect(block).toContain("c1");
     expect(block).toContain("2026-01-15");
