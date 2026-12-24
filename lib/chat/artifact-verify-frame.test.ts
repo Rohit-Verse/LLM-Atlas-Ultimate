@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createDocRunner } from "./artifact-verify-frame";
 import { ERROR_PROTOCOL } from "./artifact-bridge";
+import { TRIED_PROTOCOL } from "./page-tryout";
 import { TRIAL_SANDBOX } from "./artifact-sandbox";
 
 /**
@@ -127,6 +128,13 @@ function harness() {
     return host?.children[0];
   };
 
+  const say = (data: unknown, from?: unknown) => {
+    const frame = frameOf() as unknown as { contentWindow?: unknown } | undefined;
+    if (frame) frame.contentWindow ??= {};
+    const source = from ?? frame?.contentWindow ?? {};
+    for (const fn of [...messageListeners]) fn({ data, source } as MessageEvent);
+  };
+
   return {
     doc,
     body,
@@ -143,14 +151,8 @@ function harness() {
      * the case one test needs: after teardown the listener is gone, so the
      * dispatch must be a no-op rather than an error.
      */
-    report: (message: string, kind = "error") => {
-      const frame = frameOf() as unknown as { contentWindow?: unknown } | undefined;
-      if (frame) frame.contentWindow ??= {};
-      const source = frame?.contentWindow ?? {};
-      for (const fn of [...messageListeners]) {
-        fn({ data: { protocol: ERROR_PROTOCOL, kind, message }, source } as MessageEvent);
-      }
-    },
+    report: (message: string, kind = "error") => say({ protocol: ERROR_PROTOCOL, kind, message }),
+    say,
   };
 }
 
@@ -174,7 +176,28 @@ describe("the verify frame", () => {
     // Loading starts at insertion, so a listener attached afterwards would miss
     // anything thrown by the first script.
     expect(h.log.indexOf("srcdoc")).toBeLessThan(h.log.indexOf("insert"));
-    expect(h.listenerCount()).toBe(1);
+    expect(h.listenerCount()).toBe(2);
+  });
+
+  it("ends as soon as the page says that it has been used, and only that page", async () => {
+    const h = harness();
+    const runner = createDocRunner({ document: h.doc, window: globalThis.window });
+    const p = runner("<html></html>", { settleMs: 60_000, timeoutMs: 60_000 });
+    h.load();
+    h.say({ protocol: TRIED_PROTOCOL }, {});
+    h.report("TypeError: boom");
+    h.say({ protocol: TRIED_PROTOCOL });
+    const r = await p;
+    expect(r.errors.map((e) => e.message)).toEqual(["TypeError: boom"]);
+    expect(h.listenerCount()).toBe(0);
+  });
+
+  it("is not hung once it has loaded, however long it is used", async () => {
+    const h = harness();
+    const runner = createDocRunner({ document: h.doc, window: globalThis.window });
+    const p = runner("<html></html>", { settleMs: 60, timeoutMs: 20 });
+    h.load();
+    expect((await p).timedOut).toBe(false);
   });
 
   it("is not hidden with display:none or a zero size", () => {

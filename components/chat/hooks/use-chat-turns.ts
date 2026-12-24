@@ -123,7 +123,6 @@ export function useChatTurns(ctx: TurnContext) {
   const repairStopRef = React.useRef(false);
   const repairAbortRef = React.useRef<AbortController | null>(null);
   // Whether the turn was a build: the repair after it has the same budgets.
-  const buildModeRef = React.useRef(false);
 
   // Everything here is per conversation.
   React.useEffect(() => {
@@ -286,7 +285,6 @@ export function useChatTurns(ctx: TurnContext) {
       return;
     }
     const { buildMode, budget } = turn;
-    buildModeRef.current = buildMode;
     setSystemChars(turn.system.length);
 
     runs.write(key, asstId, ctrl, {
@@ -562,7 +560,7 @@ export function useChatTurns(ctx: TurnContext) {
       if (repairStopRef.current || s.activeId !== convId) return true;
       return s.messages[s.messages.length - 1]?.id !== asstId;
     };
-    const limits = repairLimitsFor(buildModeRef.current, {
+    const limits = repairLimitsFor({
       maxAttempts: live().autoRepairAttempts,
       maxUsd: live().artifactRepairMaxUsd,
     });

@@ -61,7 +61,7 @@ export function AtlasBrowser({ start, alone = false, className, ...pages }: Atla
         )}
       </div>
       <div ref={screen} className="min-h-0 flex-1 bg-background">
-        <Pages view={view} {...pages} />
+        <Pages view={view} alone={alone} {...pages} />
       </div>
     </div>
   );

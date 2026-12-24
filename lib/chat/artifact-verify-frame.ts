@@ -3,6 +3,7 @@
 import { TRIAL_SANDBOX } from "./artifact-sandbox";
 import { attachArtifactErrorListener, type ArtifactRuntimeError } from "./artifact-bridge";
 import { VERIFY_SETTLE_MS, VERIFY_TIMEOUT_MS, type DocRun } from "./artifact-verify";
+import { TRIED_PROTOCOL } from "./page-tryout";
 
 /**
  * Running an artifact where nobody is looking.
@@ -27,7 +28,7 @@ export interface VerifyEnv {
 }
 
 export interface RunOptions {
-  /** Wait after `load` before concluding. Must exceed the blank detector's 600ms. */
+  /** The longest to wait after `load` for the page to have been used. */
   settleMs?: number;
   /** Ceiling from insertion, for a document that never fires `load`. */
   timeoutMs?: number;
@@ -54,14 +55,9 @@ const HOST_ATTR = "data-atlas-verify-host";
  *    a viewport that does not exist and either logs or throws, and the harness
  *    invents a failure the user would never have seen.
  *
- * Known limitation, also measured: `requestAnimationFrame` does **not** run in an
- * offscreen iframe under any of these styles. Animations therefore never
- * progress during a verify run. That is acceptable — the blank detector reads
- * `innerText` and separately exempts `svg,canvas,img,video,input,iframe`, so
- * neither an entrance animation nor a canvas render is mistaken for a blank
- * page. A page that paints its *only* content from inside a rAF callback, with
- * no text and no such element, would be misreported; that shape is rare enough
- * to accept rather than to hold the whole feature for.
+ * Also measured: `requestAnimationFrame` does **not** run in an offscreen iframe
+ * under any of these styles. `page-tryout.ts` puts a timer in its place, or a
+ * game that breaks in its first frame would count as whole.
  */
 const HOST_STYLE =
   "position:fixed;left:-10000px;top:0;width:1024px;height:768px;pointer-events:none;border:0;opacity:1;z-index:-1";
@@ -158,15 +154,22 @@ export function createDocRunner(env?: Partial<VerifyEnv>) {
 
       // Attached before the document is set, so an error thrown during the very
       // first script cannot land before anyone is listening.
-      detach = attachArtifactErrorListener(frame, (e) => errors.push(e));
+      const errorsOff = attachArtifactErrorListener(frame, (e) => errors.push(e));
+      const onTried = (event: MessageEvent) => {
+        if (event.source && event.source === frame?.contentWindow && event.data?.protocol === TRIED_PROTOCOL) finish({ errors });
+      };
+      w.addEventListener("message", onTried);
+      detach = () => {
+        errorsOff();
+        w.removeEventListener("message", onTried);
+      };
 
       frame.addEventListener("load", () => {
         if (done) return;
-        // Measured from `load`, not from insertion: the blank detector inside the
-        // frame starts its own 600ms at load, and React needs a commit after
-        // that. Starting the clock at insertion would make a slow parse look
-        // like a clean run.
-        settleTimer = setTimeout(() => finish({ errors }), settleMs);
+        // It loaded, so it is not hung. From here it is used, and says when that
+        // is over. A page that started itself again loads a second time.
+        if (hardTimer) clearTimeout(hardTimer);
+        settleTimer ??= setTimeout(() => finish({ errors }), settleMs);
       });
 
       hardTimer = setTimeout(() => finish({ errors, timedOut: true }), timeoutMs);

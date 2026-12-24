@@ -8,6 +8,7 @@ import {
   type RepairState,
   type RepairStrategy,
 } from "./artifact-repair";
+import { sayArtifactError } from "./artifact-bridge";
 import type { VerifyResult } from "./artifact-verify";
 
 /**
@@ -72,9 +73,7 @@ export async function runArtifactRepair(
         // Only fatal errors are worth showing as "could not fix": a host fault
         // is reported separately and a warning was never going to be repaired.
         surviving: latest
-          ? (reason === "unfixable" ? latest.host : latest.fatal).map((e) =>
-              e.line ? `${e.message} (line ${e.line})` : e.message,
-            )
+          ? (reason === "unfixable" ? latest.host : latest.fatal).map(sayArtifactError)
           : [],
       }),
     );

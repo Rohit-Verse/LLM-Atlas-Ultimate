@@ -54,15 +54,17 @@ export interface PagesProps {
   onBuild?: (r: { errors: string[]; warnings: string[] }) => void;
   /** What went wrong while it ran. */
   onRuntimeErrors?: (errors: string[]) => void;
+  /** The page is all there is in the window, so the keys are its from the start. */
+  alone?: boolean;
 }
 
-export function Pages({ view, project, origin, head, onBuild, onRuntimeErrors }: PagesProps) {
+export function Pages({ view, project, origin, head, onBuild, onRuntimeErrors, alone }: PagesProps) {
   const { page, size } = view;
   return (
     <div className={cn("relative h-full min-h-0", size !== "full" && "grid justify-center overflow-auto bg-code p-4")}>
       <div style={size === "full" ? undefined : { width: SCREEN_WIDTH[size] }} className={cn("h-full", size !== "full" && "min-h-[420px] overflow-hidden rounded-2xl border border-border-strong")}>
         {page.kind === "project" && project ? (
-          <ProjectPage key={`${page.path}:${view.loads}`} project={project} page={page} view={view} origin={origin} head={head} onBuild={onBuild} onRuntimeErrors={onRuntimeErrors} />
+          <ProjectPage key={`${page.path}:${view.loads}`} project={project} page={page} view={view} origin={origin} head={head} onBuild={onBuild} onRuntimeErrors={onRuntimeErrors} alone={alone} />
         ) : page.kind === "web" ? (
           <WebPage key={`${page.url}:${view.loads}`} url={page.url} onGo={view.go} onTitle={view.setTitle} onRedirect={(url) => view.replace({ kind: "web", url })} />
         ) : (
@@ -81,6 +83,7 @@ function ProjectPage({
   head,
   onBuild,
   onRuntimeErrors,
+  alone,
 }: {
   project: ArtifactProject;
   page: Extract<BrowserPage, { kind: "project" }>;
@@ -89,6 +92,7 @@ function ProjectPage({
   head: string;
   onBuild?: PagesProps["onBuild"];
   onRuntimeErrors?: PagesProps["onRuntimeErrors"];
+  alone?: boolean;
 }) {
   const fullHead = head + navClientScript();
   const { frameDoc, errors, warnings, missing } = useArtifactDoc({
@@ -179,6 +183,7 @@ function ProjectPage({
       ref={bindFrame}
       title={project.title}
       srcDoc={frameDoc}
+      onLoad={(e) => alone && document.activeElement === document.body && e.currentTarget.focus()}
       // Never with `allow-same-origin`: that would hand what a model wrote the storage of this page. See `ARTIFACT_SANDBOX`.
       sandbox={ARTIFACT_SANDBOX}
       allow={ARTIFACT_ALLOW}

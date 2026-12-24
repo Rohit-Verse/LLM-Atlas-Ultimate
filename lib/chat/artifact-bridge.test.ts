@@ -11,6 +11,7 @@ import {
   errorClientScript,
   formatArtifactErrors,
   sanitizeArtifactError,
+  sayArtifactError,
   type ArtifactRuntimeError,
   type BridgeReply,
 } from "./artifact-bridge";
@@ -319,6 +320,15 @@ describe("artifact error listener", () => {
     expect(seen).toEqual([
       { kind: "error", message: "ReferenceError: foo is not defined", line: 12 },
     ]);
+  });
+
+  it("carries what was done to the page just before", () => {
+    const h = harness();
+    const seen: string[] = [];
+    attachArtifactErrorListener(h.frame, (e) => seen.push(sayArtifactError(e)));
+    h.send(report({ message: "boom", line: 3, after: 'pressing "Go"' }));
+    h.send(report({ message: "bang", after: 7 }));
+    expect(seen).toEqual(['boom (line 3), after pressing "Go"', "bang"]);
   });
 
   it("ignores a report from any other window", () => {

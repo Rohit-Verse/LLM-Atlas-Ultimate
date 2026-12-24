@@ -26,7 +26,7 @@ const BUILDING: { value: AgenticMode; label: string }[] = [
 const FIXING = [
   { value: 0 as const, label: "Only tell me" },
   { value: 1 as const, label: "Try once" },
-  { value: 2 as const, label: "Try twice" },
+  { value: 3 as const, label: "Try three times" },
 ];
 const CARRYING_ON = [
   { value: 0 as const, label: "Ask me" },

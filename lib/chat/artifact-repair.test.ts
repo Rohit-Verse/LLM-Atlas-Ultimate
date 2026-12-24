@@ -44,18 +44,17 @@ const clean = (): Triage => triageArtifactErrors([]);
 const started = (path = "App.jsx") => initialRepairState(path, 0);
 
 describe("repairLimitsFor", () => {
-  it("gives chat one attempt and build mode two", () => {
-    expect(repairLimitsFor(false).maxAttempts).toBe(1);
-    expect(repairLimitsFor(true).maxAttempts).toBe(2);
+  it("leaves room for what only shows once the first fault is mended", () => {
+    expect(repairLimitsFor().maxAttempts).toBe(3);
   });
 
   it("takes an override, so 0 can disable repair without disabling verification", () => {
-    expect(repairLimitsFor(true, { maxAttempts: 0 }).maxAttempts).toBe(0);
+    expect(repairLimitsFor({ maxAttempts: 0 }).maxAttempts).toBe(0);
   });
 });
 
 describe("nextRepairStrategy", () => {
-  it("escalates by attempt number", () => {
+  it("escalates by the number of tries at one failure", () => {
     expect(nextRepairStrategy(0)).toBe("minimal_fix");
     expect(nextRepairStrategy(1)).toBe("isolate");
     expect(nextRepairStrategy(2)).toBe("simplify");
@@ -154,7 +153,7 @@ describe("planRepair", () => {
     if (d.kind === "repair") expect(d.strategy).toBe("minimal_fix");
   });
 
-  it("stops when the failure did not move", () => {
+  it("tries another way when the failure did not move, and stops when there is none left", () => {
     let s = started();
     const t = fatal();
     s = repairReducer(s, {
@@ -166,13 +165,20 @@ describe("planRepair", () => {
     });
     s = repairReducer(s, { type: "result", spentUsd: 0.01 });
     s = repairReducer(s, { type: "measured", fatalAfter: 1 });
-    expect(planRepair(s, t, limits({ maxAttempts: 5 }), 0)).toEqual({
-      kind: "stop",
-      reason: "repeat",
-    });
+    const strategies = ["minimal_fix"];
+    for (;;) {
+      const d = planRepair(s, t, limits({ maxAttempts: 9 }), 0);
+      if (d.kind !== "repair") {
+        expect(d).toEqual({ kind: "stop", reason: "repeat" });
+        break;
+      }
+      strategies.push(d.strategy);
+      s = repairReducer(s, { type: "attempt", signature: t.signature, strategy: d.strategy, fatalBefore: 1, at: 0 });
+    }
+    expect(strategies).toEqual(["minimal_fix", "isolate", "simplify"]);
   });
 
-  it("continues when the failure changed and attempts remain", () => {
+  it("starts afresh with a failure that only showed once the last one was mended", () => {
     let s = started();
     s = repairReducer(s, {
       type: "attempt",
@@ -185,7 +191,7 @@ describe("planRepair", () => {
     s = repairReducer(s, { type: "measured", fatalAfter: 1 });
     const d = planRepair(s, fatal("beta"), limits({ maxAttempts: 2 }), 0);
     expect(d.kind).toBe("repair");
-    if (d.kind === "repair") expect(d.strategy).toBe("isolate");
+    if (d.kind === "repair") expect(d.strategy).toBe("minimal_fix");
   });
 
   it("stops at the attempt cap", () => {
@@ -246,6 +252,13 @@ describe("repairInstruction", () => {
     const b = repairInstruction(t, "isolate", "App.jsx");
     const c = repairInstruction(t, "simplify", "App.jsx");
     expect(new Set([a, b, c]).size).toBe(3);
+  });
+
+  it("says what was done to the page just before", () => {
+    const t = triageArtifactErrors([{ kind: "error", message: "TypeError: x is undefined", line: 12, after: 'entering "12" in "Amount"' }]);
+    expect(repairInstruction(t, "minimal_fix", "index.html")).toContain('- TypeError: x is undefined (line 12), after entering "12" in "Amount"');
+    // The same fault after another step is the same fault.
+    expect(t.signature).toBe(triageArtifactErrors([{ kind: "error", message: "TypeError: x is undefined", line: 14, after: 'pressing "Go"' }]).signature);
   });
 
   it("caps how many errors it quotes", () => {

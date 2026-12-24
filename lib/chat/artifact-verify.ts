@@ -1,6 +1,6 @@
 import { buildArtifactDoc, type VerifyTarget } from "./artifact-doc";
 import type { Transform } from "./artifact-bundle";
-import type { ArtifactRuntimeError } from "./artifact-bridge";
+import { sayArtifactError, type ArtifactRuntimeError } from "./artifact-bridge";
 
 /**
  * Deciding what an artifact's errors mean, and who can fix them.
@@ -16,8 +16,8 @@ import type { ArtifactRuntimeError } from "./artifact-bridge";
  * every time and never ends, because there is nothing to change.
  */
 
-/** How long to wait after `load` before concluding. */
-export const VERIFY_SETTLE_MS = 1200;
+/** The longest a loaded page is used before concluding. It says itself when it is done, which is mostly much sooner. */
+export const VERIFY_SETTLE_MS = 5000;
 /** Ceiling from insertion to resolution, for a document that never fires `load`. */
 export const VERIFY_TIMEOUT_MS = 6000;
 /** Errors quoted into a repair prompt. Beyond this they stop adding information. */
@@ -216,6 +216,7 @@ export function triageArtifactErrors(
 
   const seen = new Set<string>();
   const unique = all.filter((e) => {
+    // Once is enough, with the first step that brought it about.
     const k = `${e.kind}:${e.message}`;
     if (seen.has(k)) return false;
     seen.add(k);
@@ -228,7 +229,7 @@ export function triageArtifactErrors(
     host: unique.filter((e) => e.severity === "host"),
     warnings: unique.filter((e) => e.severity === "warning"),
     signature: errorSignature(fatal),
-    messages: unique.map((e) => (e.line ? `${e.message} (line ${e.line})` : e.message)),
+    messages: unique.map(sayArtifactError),
   };
 }
 
@@ -243,7 +244,7 @@ export interface VerifyResult extends Triage {
 export interface VerifyInput {
   target: VerifyTarget;
   origin: string;
-  /** The error shim plus the storage stub. */
+  /** The error shim, the storage stub, and what uses the page. */
   head: string;
   transform?: Transform;
 }

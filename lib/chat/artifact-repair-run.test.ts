@@ -10,7 +10,7 @@ import { triageArtifactErrors, type VerifyResult } from "./artifact-verify";
  * Every case counts `repairTurn` calls, because that count is the bill.
  */
 const limits = (o: Partial<RepairLimits> = {}): RepairLimits =>
-  repairLimitsFor(false, { maxUsd: 1, ...o });
+  repairLimitsFor({ maxUsd: 1, ...o });
 
 const verified = (messages: string[]): VerifyResult => ({
   ...triageArtifactErrors(messages.map((m) => ({ kind: "error", message: m }))),
@@ -71,17 +71,17 @@ describe("runArtifactRepair", () => {
     expect(state.surviving).toHaveLength(1);
   });
 
-  it("stops after one attempt when the same failure comes back", async () => {
-    const repairTurn = vi.fn(async () => ok());
+  it("tries each way once when the same failure comes back", async () => {
+    const repairTurn = vi.fn<(instruction: string, strategy: string) => Promise<RepairTurnOutcome>>(async () => ok());
     const { state } = await run(
       { verify: scripted([BROKEN, BROKEN]), repairTurn },
       limits({ maxAttempts: 5 }),
     );
-    expect(repairTurn).toHaveBeenCalledTimes(1);
+    expect(repairTurn.mock.calls.map((c) => c[1])).toEqual(["minimal_fix", "isolate", "simplify"]);
     expect(state.gaveUpBecause).toBe("repeat");
   });
 
-  it("escalates to a second strategy when the failure changes", async () => {
+  it("mends one failure after the other", async () => {
     const repairTurn =
       vi.fn<(instruction: string, strategy: string) => Promise<RepairTurnOutcome>>(async () => ok());
     const { state } = await run(
@@ -90,7 +90,7 @@ describe("runArtifactRepair", () => {
     );
     expect(repairTurn).toHaveBeenCalledTimes(2);
     expect(repairTurn.mock.calls[0][1]).toBe("minimal_fix");
-    expect(repairTurn.mock.calls[1][1]).toBe("isolate");
+    expect(repairTurn.mock.calls[1][1]).toBe("minimal_fix");
     expect(state.status).toBe("clean");
   });
 

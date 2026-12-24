@@ -144,13 +144,11 @@ interface SettingsState {
    */
   autoVerifyArtifacts: boolean;
   /**
-   * Model turns Atlas may spend fixing its own broken artifact.
-   *
-   * 1 by default, and only ever spent when verification found a fatal error the
-   * model could actually have caused. 0 is a first-class choice, not a disabled
-   * state: it keeps the reporting and never spends unasked.
+   * How often Atlas may ask for something it made to be mended, once it has
+   * tried it out and it broke. Only a fault the model can have caused counts.
+   * With 0 it still tells, and never asks.
    */
-  autoRepairAttempts: 0 | 1 | 2;
+  autoRepairAttempts: 0 | 1 | 3;
   /** Spend ceiling for the whole repair phase of one turn, in USD. */
   artifactRepairMaxUsd: number;
   /**
@@ -225,7 +223,7 @@ export const useSettingsStore = create<SettingsState>()(
       codeExecution: true,
       detailedActivity: false,
       autoVerifyArtifacts: true,
-      autoRepairAttempts: 1,
+      autoRepairAttempts: 3,
       artifactRepairMaxUsd: 0.5,
       atlasTools: true,
       toolPolicy: {},
@@ -239,7 +237,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: "atlas-chat-settings",
-      version: 3,
+      version: 4,
       /**
        * `buildMode: boolean` became `agenticMode`.
        *
@@ -260,6 +258,9 @@ export const useSettingsStore = create<SettingsState>()(
         // Off was only ever the starting value, and it left a question about
         // today to be answered from memory. Switched on once, with the reasons.
         if (version < 3) s.webSearch = true;
+        // One try mended what a page breaks on first and left what it breaks on
+        // next. Whoever wanted none keeps none.
+        if (version < 4 && s.autoRepairAttempts) s.autoRepairAttempts = 3;
         return s as unknown as SettingsState;
       },
     },

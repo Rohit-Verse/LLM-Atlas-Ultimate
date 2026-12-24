@@ -41,7 +41,7 @@ async function targetNow(prefer?: string) {
 }
 
 /** Mend it, with a model that answers with these, one try after another. */
-async function mend(entry: string, frame: (doc: string) => Promise<DocRun>, tries: WireEvent[][], limits = repairLimitsFor(false), thread: ChatMessage[] = []) {
+async function mend(entry: string, frame: (doc: string) => Promise<DocRun>, tries: WireEvent[][], limits = repairLimitsFor(), thread: ChatMessage[] = []) {
   const asked: { messages: { role: string; content: string }[] }[] = [];
   const patched: Partial<ChatMessage>[] = [];
   const onFilesChanged = vi.fn();
@@ -114,12 +114,15 @@ describe("something that does not run", () => {
 
   it("is given up when the model changes nothing, or not what is wrong", async () => {
     await built(["App.jsx", BROKEN]);
-    const sorry = await mend("App.jsx", breaksOn("missingVar"), [[text("I cannot do that.")]], repairLimitsFor(true));
+    const sorry = await mend("App.jsx", breaksOn("missingVar"), [[text("I cannot do that.")]], repairLimitsFor());
     expect(sorry.state.gaveUpBecause).toBe("no-progress");
     expect((await historyNow())["App.jsx"]).toHaveLength(1);
 
-    const tweak = await mend("App.jsx", breaksOn("missingVar"), [[call("workspace", { command: "create", path: "App.jsx", file_text: `${BROKEN}\n// tweaked` })], [text("Fixed.")]], repairLimitsFor(true));
-    expect(tweak.state.gaveUpBecause).toBe("repeat");
+    const tweaked = (n: number) => [[call("workspace", { command: "create", path: "App.jsx", file_text: `${BROKEN}\n// tweaked ${n}` })], [text("Fixed.")]];
+    const tweak = await mend("App.jsx", breaksOn("missingVar"), [1, 2, 3].flatMap(tweaked), repairLimitsFor());
+    expect(tweak.state.gaveUpBecause).toBe("attempts");
+    // Asked for in another way each time.
+    expect(new Set(tweak.state.attempts.map((a) => a.strategy)).size).toBe(3);
     expect(tweak.state.surviving[0]).toContain("missingVar");
   });
 });

@@ -6,8 +6,9 @@ import { errorClientScript, storageStubScript } from "../lib/chat/artifact-bridg
 import type { Transform } from "../lib/chat/artifact-bundle";
 import { buildArtifactDoc, needsTransform } from "../lib/chat/artifact-doc";
 import { navClientScript } from "../lib/chat/artifact-nav";
-import { ARTIFACT_ALLOW, ARTIFACT_SANDBOX } from "../lib/chat/artifact-sandbox";
+import { ARTIFACT_ALLOW, ARTIFACT_SANDBOX, TRIAL_SANDBOX } from "../lib/chat/artifact-sandbox";
 import { LIBRARIES, libraryGlobal } from "../lib/chat/page-libs";
+import { TRIED_PROTOCOL, tryOutScript } from "../lib/chat/page-tryout";
 
 /**
  * Pages as models write them, in the frame they run in.
@@ -28,16 +29,18 @@ interface Sample {
   told?: RegExp;
 }
 
-async function open(page: Page, { files, told }: Sample) {
+function build(files: Record<string, string>, head: string) {
   const map = new Map(Object.entries(files));
   const [entry, code] = Object.entries(files)[0];
   const type = /\.html$/.test(entry) ? "html" : "react";
   const transform = needsTransform(entry, type, map) ? (Babel.transform as unknown as Transform) : undefined;
-  const { doc, errors, warnings } = buildArtifactDoc({ files: map, entry, artifact: { type, code }, origin: ORIGIN, head: errorClientScript() + navClientScript() + storageStubScript(), transform });
-  expect(errors).toEqual([]);
-  if (told) expect(warnings.join("\n")).toMatch(told);
-  else expect(warnings).toEqual([]);
+  const built = buildArtifactDoc({ files: map, entry, artifact: { type, code }, origin: ORIGIN, head, transform });
+  expect(built.errors).toEqual([]);
+  return built;
+}
 
+/** An empty page at Atlas's address, which has the runtime files. */
+async function home(page: Page) {
   await page.route(`${ORIGIN}/**`, (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/") return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>frame</title>" });
@@ -48,6 +51,14 @@ async function open(page: Page, { files, told }: Sample) {
     }
   });
   await page.goto(`${ORIGIN}/`);
+}
+
+async function open(page: Page, { files, told }: Sample) {
+  const { doc, warnings } = build(files, errorClientScript() + navClientScript() + storageStubScript());
+  if (told) expect(warnings.join("\n")).toMatch(told);
+  else expect(warnings).toEqual([]);
+
+  await home(page);
   await page.evaluate(
     ([srcdoc, sandbox, allow]) => {
       const w = window as unknown as { said: string[] };
@@ -181,4 +192,128 @@ test("every library on the list is there, by a script tag and by an import", asy
   await open(tab, page(tags, `<script>const gone=${JSON.stringify(globals)}.filter(g=>g.split(".").reduce((o,k)=>o&&o[k],window)==null);document.getElementById("out").textContent=gone.join()||"yes"</script>`));
   const imports = names.map((n, i) => `import * as m${i} from "${n}";`).join("\n");
   await open(tab, page("", `<script type="module" src="all.js"></script>`, { "all.js": `${imports}\nconst gone=[${names.map((n, i) => `[${JSON.stringify(n)},m${i}]`).join(",")}].filter(([,m])=>m.default==null&&Object.keys(m).length<2).map(([n])=>n);document.getElementById("out").textContent=gone.join()||"yes"` }));
+});
+
+test("a page takes the cursor only once somebody is in it", async ({ page: tab }) => {
+  const { doc } = build(page("", `<input id=i placeholder=Name><script>i.focus();setTimeout(()=>i.focus(),100)</script>`).files, errorClientScript());
+  await home(tab);
+  await tab.evaluate(
+    ([srcdoc, sandbox]) => {
+      const box = document.createElement("textarea");
+      document.body.append(box);
+      box.focus();
+      const f = document.createElement("iframe");
+      f.setAttribute("sandbox", sandbox);
+      f.srcdoc = srcdoc;
+      document.body.append(f);
+    },
+    [doc, ARTIFACT_SANDBOX] as const,
+  );
+  const field = tab.frameLocator("iframe").locator("#i");
+  await expect(field).toBeVisible();
+  await tab.waitForTimeout(300);
+  await tab.keyboard.type("to Atlas");
+  await expect(tab.locator("textarea")).toHaveValue("to Atlas");
+  // Entering the page brings it to the field it asked for.
+  await tab.evaluate(() => document.querySelector("iframe")!.focus());
+  await tab.keyboard.type("Ada");
+  await expect(field).toHaveValue("Ada");
+});
+
+// ── Trying a page out ──
+
+/** Uses the page as Atlas does, in a frame out of sight. What it reported, and what had the cursor in the end. */
+async function tryOut(page: Page, files: Record<string, string>) {
+  const { doc } = build(files, errorClientScript() + storageStubScript() + tryOutScript());
+  await home(page);
+  return page.evaluate(
+    ([srcdoc, sandbox, tried]) =>
+      new Promise<{ said: string[]; at: string; loads: number }>((resolve) => {
+        const said: string[] = [];
+        let loads = 0;
+        const box = document.createElement("textarea");
+        box.id = "message";
+        document.body.append(box);
+        box.focus();
+        const host = document.createElement("div");
+        host.style.cssText = "position:fixed;left:-10000px;top:0;width:1024px;height:768px;pointer-events:none";
+        const f = document.createElement("iframe");
+        f.setAttribute("sandbox", sandbox);
+        f.style.cssText = "width:100%;height:100%;border:0";
+        const end = () => resolve({ said, at: document.activeElement?.id ?? "", loads });
+        addEventListener("message", (e) => {
+          if (e.source !== f.contentWindow) return;
+          if (e.data?.protocol === tried) end();
+          else if (e.data?.message) said.push(e.data.message + (e.data.after ? ` | ${e.data.after}` : ""));
+        });
+        f.addEventListener("load", () => loads++);
+        setTimeout(end, 8_000);
+        f.srcdoc = srcdoc;
+        host.append(f);
+        document.body.append(host);
+      }),
+    [doc, TRIAL_SANDBOX, TRIED_PROTOCOL] as const,
+  );
+}
+
+/** Says something the way a page does that reports what it is doing. */
+const SAY = "const say=(...a)=>console.error(...a);";
+
+test.describe("a page is tried out by using it", () => {
+  test("what breaks once a number is typed is found, with the step that broke it", async ({ page: tab }) => {
+    const { said } = await tryOut(tab, page("", `<label>Amount <input type=number id=n></label><select id=u aria-label=Unit><option value=m>Metre<option value=km>Kilometre</select><p id=r></p>
+<script>n.addEventListener("input",()=>{r.textContent=n.options[n.selectedIndex].value})</script>`).files);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/Cannot read properties of undefined.* \| entering "12" in "Amount"$/);
+  });
+
+  test("a list in React is filled, ticked and emptied", async ({ page: tab }) => {
+    const { said, at } = await tryOut(tab, {
+      "App.jsx": `import { useEffect, useRef, useState } from "react";
+export default function App() {
+  const [items, setItems] = useState([]); const [text, setText] = useState(""); const box = useRef(null);
+  useEffect(() => { box.current.focus(); console.error("items " + items.map((i) => i.text + (i.done ? " done" : "")).join()); }, [items]);
+  const add = (e) => { e.preventDefault(); if (text) setItems([...items, { text, done: false }]); setText(""); };
+  return <main id="out"><form onSubmit={add}><input ref={box} value={text} onChange={(e) => setText(e.target.value)} placeholder="New task" /><button>Add</button></form>
+    {items.map((i, n) => <p key={n}><input type="checkbox" aria-label="Done" checked={i.done} onChange={() => setItems(items.map((x, k) => (k === n ? { ...x, done: !x.done } : x)))} /><button onClick={() => setItems(items.filter((_, k) => k !== n))}>Remove</button></p>)}</main>;
+}`,
+    });
+    expect(said).toEqual(["items ", 'items Test | pressing "Add"', 'items Test done | ticking "Done"', 'items  | pressing "Remove"']);
+    // It asked for the cursor each time, and never got it from the box somebody types in.
+    expect(at).toBe("message");
+  });
+
+  test("what a tab shows is used once the tab is open", async ({ page: tab }) => {
+    const { said } = await tryOut(tab, page("", `<button id=a>Weight</button><div id=p hidden><input id=k placeholder=Kilos><div id=d style="cursor:pointer">More</div></div>
+<script>${SAY}a.onclick=()=>p.hidden=false;k.oninput=()=>say("typed "+k.value);d.onclick=()=>say("opened")</script>`).files);
+    expect(said).toEqual(['typed Test | entering "Test" in "Kilos"', 'opened | pressing "More"']);
+  });
+
+  test("a game runs, takes its keys, and what breaks in a frame is found", async ({ page: tab }) => {
+    const { said } = await tryOut(tab, page("", `<canvas id=c width=200 height=100></canvas><script>${SAY}let f=0;function draw(){if(++f===3)missing();else requestAnimationFrame(draw)}
+c.addEventListener("pointerdown",e=>{c.setPointerCapture(e.pointerId);say("at "+Math.round(e.offsetX||e.clientX>0))});c.addEventListener("click",draw);
+addEventListener("keydown",e=>e.keyCode===39&&say("right "+e.key))</script>`).files);
+    expect(said.map((s) => s.split(" | ")[0])).toEqual(expect.arrayContaining([expect.stringMatching(/^at /), "Uncaught ReferenceError: missing is not defined", "right ArrowRight"]));
+  });
+
+  test("dialogs, full screen, the clipboard and links elsewhere do no harm", async ({ page: tab }) => {
+    const { said, loads } = await tryOut(tab, page("", `<a href="https://example.com/">Away</a><a href="about.html">About</a><button id=a>Go</button>
+<script>${SAY}a.onclick=async()=>{alert("x");if(!confirm("sure?"))say("no");await document.body.requestFullscreen();await navigator.clipboard?.writeText("x");open("https://example.com");say("name "+prompt("Name?"))}</script>`).files);
+    expect(said).toEqual([expect.stringMatching(/^name Test/)]);
+    expect(loads).toBe(1);
+  });
+
+  test("a page that starts itself again is used once", async ({ page: tab }) => {
+    const { said, loads } = await tryOut(tab, page("", `<button id=a>Again</button><script>${SAY}say("start");a.onclick=()=>location.reload()</script>`).files);
+    expect(said.map((s) => s.split(" | ")[0])).toEqual(["start", "start"]);
+    expect(loads).toBe(2);
+  });
+
+  test("a page with nothing wrong has nothing to report, and is done soon", async ({ page: tab }) => {
+    const from = Date.now();
+    const { said } = await tryOut(tab, page("<style>button{padding:8px}</style>", `<h1>Calculator</h1><output id=o>0</output>${["7", "8", "9", "+", "4", "5", "6", "=", "C"].map((k) => `<button class=key>${k}</button>`).join("")}
+<script>let s="";document.querySelectorAll(".key").forEach(b=>b.onclick=()=>{const k=b.textContent;if(k==="C")s="";else if(k==="="){s=String(s.split("+").reduce((a,x)=>a+Number(x),0))}else s+=k;o.textContent=s||"0"})</script>`).files);
+    expect(said).toEqual([]);
+    expect(Date.now() - from).toBeLessThan(5_000);
+  });
 });

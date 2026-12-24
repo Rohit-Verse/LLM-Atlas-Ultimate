@@ -96,6 +96,7 @@ export async function runRepairTurn(i: RepairTurnInput, ports: RepairTurnPorts):
         runTool: (name, args) => executeTool(name, args, { signal: i.signal, conversationId: convId, workspace: stores.files }),
         toolDefs: TOOLS,
         maxRounds: budget.limits.maxRounds,
+        maxNudges: 1,
         maxContinuations: budget.limits.maxContinuations,
         shouldStop: () => budget.stop(),
       },

@@ -157,6 +157,8 @@ export interface ArtifactRuntimeError {
   kind: string;
   message: string;
   line?: number;
+  /** What was done to the page just before, when it was tried out (`page-tryout.ts`). */
+  after?: string;
 }
 
 /**
@@ -181,7 +183,12 @@ export function sanitizeArtifactError(raw: unknown): string | null {
   return clean.length > MAX_ERROR_LENGTH ? `${clean.slice(0, MAX_ERROR_LENGTH)}…` : clean;
 }
 
-function isErrorReport(d: unknown): d is { protocol: string; kind?: unknown; message?: unknown; line?: unknown } {
+/** One fault in a line: what it was, where, and after which step. */
+export function sayArtifactError(e: ArtifactRuntimeError): string {
+  return `${e.message}${e.line ? ` (line ${e.line})` : ""}${e.after ? `, after ${e.after}` : ""}`;
+}
+
+function isErrorReport(d: unknown): d is { protocol: string; kind?: unknown; message?: unknown; line?: unknown; after?: unknown } {
   return typeof d === "object" && d !== null && (d as { protocol?: unknown }).protocol === ERROR_PROTOCOL;
 }
 
@@ -207,6 +214,7 @@ export function attachArtifactErrorListener(
       kind: typeof event.data.kind === "string" ? event.data.kind : "error",
       message,
       line: typeof event.data.line === "number" ? event.data.line : undefined,
+      after: sanitizeArtifactError(event.data.after)?.slice(0, 140),
     });
   };
   window.addEventListener("message", onMessage);
@@ -245,7 +253,7 @@ export function errorClientScript(): string {
   var P=${JSON.stringify(ERROR_PROTOCOL)},sent=0,MAX=${MAX_ERRORS_PER_FRAME};
   function report(kind,message,line){
     if(sent>=MAX)return;sent++;
-    try{parent.postMessage({protocol:P,kind:kind,message:String(message),line:line},'*')}catch(e){}
+    try{parent.postMessage({protocol:P,kind:kind,message:String(message),line:line,after:window.__atlasStep&&window.__atlasStep()||undefined},'*')}catch(e){}
   }
   function describe(a){
     // Nullish returns "" rather than "undefined": callers use || to fall through

@@ -63,6 +63,11 @@ if(/max-age=(0|-)|expires=thu, 01 jan 1970/i.test(v))delete jar[k];else jar[k]=k
 def(navigator,"serviceWorker",{configurable:true,value:{controller:null,ready:new Promise(function(){}),register:function(){return new Promise(function(){})},getRegistrations:function(){return Promise.resolve([])},addEventListener:function(){},removeEventListener:function(){}}});
 ["pushState","replaceState"].forEach(function(n){var real=history[n];
 history[n]=function(s,t,u){try{return real.call(history,s,t,u)}catch(e){try{return real.call(history,s,t)}catch(e2){}}}});
+// A page may only move the cursor while somebody is in it. Otherwise it is in the box they write to Atlas in.
+var focus=HTMLElement.prototype.focus,wanted=null,inside=false;
+HTMLElement.prototype.focus=function(o){if(inside)focus.call(this,o);else wanted=this};
+window.addEventListener("blur",function(){inside=false});
+window.addEventListener("focus",function(){inside=true;var e=wanted;wanted=null;if(e&&e.isConnected&&document.activeElement===document.body)focus.call(e)});
 var clip=navigator.clipboard,write=clip&&clip.writeText&&clip.writeText.bind(clip);
 function byHand(t){return new Promise(function(ok,no){var a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;opacity:0";
 document.body.appendChild(a);a.select();var done=false;try{done=document.execCommand("copy")}catch(e){}a.remove();done?ok():no(new Error("The browser did not allow copying."))})}

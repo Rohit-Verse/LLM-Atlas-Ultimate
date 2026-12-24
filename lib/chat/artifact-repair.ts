@@ -1,15 +1,14 @@
-import { formatArtifactErrors } from "./artifact-bridge";
+import { formatArtifactErrors, sayArtifactError } from "./artifact-bridge";
 import { parseStackTrace } from "@/lib/engine/debug";
 import { MAX_PROMPT_ERRORS, type Triage } from "./artifact-verify";
 
 /**
  * Deciding whether to spend another model turn on a broken artifact.
  *
- * Modelled on Code's verify-and-fix loop (lib/code/engine/turn.ts), and
- * borrowing its one genuinely load-bearing rule: **retrying an identical strategy
- * against an identical failure is prohibited**. Without it a "bounded" loop is
- * only bounded by its attempt cap, and it will spend every attempt re-sending a
- * prompt the model already failed to act on.
+ * One rule carries it: **the same way is never tried twice against the same
+ * failure**. Without it a loop spends every try on a request the model has
+ * already failed to act on. A failure that is new is progress, though: the last
+ * one was mended, and behind it another one showed.
  *
  * Pure, and separate from the driver, so the arithmetic of "may we spend money"
  * is testable without a network, a DOM, or a model.
@@ -36,23 +35,13 @@ export interface RepairLimits {
 }
 
 /**
- * One attempt in chat, two in build mode.
+ * Three tries, unless the person set another number.
  *
- * One is the honest chat default: it converts the common single-mistake artifact
- * from broken to working for the price of one turn, and stops. Build mode exists
- * to produce something that works, and its artifacts are bigger, so it gets the
- * second rung of the ladder.
+ * A page is used, not only opened, and what breaks first hides what breaks
+ * next: a page that fails while loading shows only then that typing fails too.
  */
-export function repairLimitsFor(
-  buildMode: boolean,
-  overrides: Partial<RepairLimits> = {},
-): RepairLimits {
-  return {
-    maxAttempts: buildMode ? 2 : 1,
-    maxUsd: 0.5,
-    maxMs: 3 * 60_000,
-    ...overrides,
-  };
+export function repairLimitsFor(overrides: Partial<RepairLimits> = {}): RepairLimits {
+  return { maxAttempts: 3, maxUsd: 0.5, maxMs: 4 * 60_000, ...overrides };
 }
 
 export interface RepairAttempt {
@@ -91,7 +80,7 @@ export function initialRepairState(path: string, now = Date.now()): RepairState 
 }
 
 /**
- * The escalation ladder.
+ * The escalation ladder, by the number of tries at the same failure.
  *
  * Same shape as `nextStrategy` in lib/engine/debug.ts, different rungs, because
  * an artifact has no shell to instrument and no checkpoint to bisect against.
@@ -208,18 +197,11 @@ export function planRepair(
     return triage.host.length > 0 ? { kind: "stop", reason: "unfixable" } : { kind: "done" };
   }
 
-  const previous = state.attempts[state.attempts.length - 1];
-  // The failure did not move even though the strategy escalated: the model did
-  // not understand the error, and another round is cost without a hypothesis.
-  if (previous && previous.signature === triage.signature && previous.fatalAfter !== undefined) {
-    return { kind: "stop", reason: "repeat" };
-  }
-
   if (state.attempts.length >= limits.maxAttempts) return { kind: "stop", reason: "attempts" };
   if (state.spentUsd >= limits.maxUsd) return { kind: "stop", reason: "budget" };
   if (now - state.startedAt >= limits.maxMs) return { kind: "stop", reason: "budget" };
 
-  const strategy = nextRepairStrategy(state.attempts.length);
+  const strategy = nextRepairStrategy((state.tried[triage.signature] ?? []).length);
   if (!canRepair(state, triage.signature, strategy, limits, now)) {
     return { kind: "stop", reason: "repeat" };
   }
@@ -232,9 +214,9 @@ const STRATEGY_TEXT: Record<RepairStrategy, string> = {
   minimal_fix:
     "Change only what the error names. Do not restructure the file, rename anything, or rewrite working sections.",
   isolate:
-    "The direct fix did not hold, so the cause is probably not the line the error names. Remove or stub the smallest subsystem that could produce it — the chart, the animation, the icon set — and confirm the rest of the page renders. Then reintroduce that piece correctly. If the page rendered nothing at all, start from a plain heading and add the real content back.",
+    "The last change did not mend it, so the cause is probably not the line the error names. Look at the whole file again, find what that code expects and does not get, and put that right. If you cannot find it, write the smallest part that could cause it anew.",
   simplify:
-    "Two attempts have failed. Rewrite the file using only React, plain CSS and the preloaded globals, dropping any library that is not essential. A simpler page that runs is worth more than a richer one that does not.",
+    "Two tries have failed. Rewrite the file with plain HTML, CSS and JavaScript, or with React if it uses that, and leave out every library it can do without. A simpler page that works is worth more than a richer one that does not.",
 };
 
 /**
@@ -254,9 +236,7 @@ export function repairInstruction(
   strategy: RepairStrategy,
   path: string,
 ): string {
-  const messages = triage.fatal
-    .slice(0, MAX_PROMPT_ERRORS)
-    .map((e) => (e.line ? `${e.message} (line ${e.line})` : e.message));
+  const messages = triage.fatal.slice(0, MAX_PROMPT_ERRORS).map(sayArtifactError);
 
   // Workspace frames first, node_modules noise last — `parseStackTrace` already
   // sorts them that way, and the top frame is usually the whole answer.
