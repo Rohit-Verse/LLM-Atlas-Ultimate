@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import type { Carry } from "@/lib/chat/carry";
 import { navigateTo } from "@/lib/nav/document-routes";
 import { askSurface, surfaceApi, type SurfaceId } from "@/lib/workbench/surfaces";
 
@@ -23,7 +24,7 @@ export function useGo() {
     };
     return {
       go,
-      startNew: (surface: SurfaceId, text?: string) => ask(surface, { do: "new", text }),
+      startNew: (surface: SurfaceId, text?: string, carry?: Carry) => ask(surface, { do: "new", text, carry }),
       projects: (surface: SurfaceId) => (surface === "code" ? go("/code/projects") : ask("chat", { do: "projects" })),
     };
   }, [router]);

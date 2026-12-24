@@ -71,12 +71,12 @@ export function headlines(run: CompareRun, analysis: Analysis, nameOf: (id: stri
   const broke = Object.entries(analysis.lanes)
     .filter(([, a]) => a.compliance.failed > 0)
     .map(([id]) => nameOf(id));
-  if (broke.length > 0) out.push(`${broke.join(", ")} broke the format rules.`);
+  if (broke.length > 0) out.push(`${broke.join(", ")} did not keep to the form you asked for.`);
 
   if (analysis.similarity.outlier) {
     out.push(`${nameOf(analysis.similarity.outlier)} took a different line from the rest.`);
-  } else if (analysis.similarity.pairs.length > 0 && analysis.similarity.clusters.length === 1) {
-    out.push("Every model covered the same ground — the extra lanes added little.");
+  } else if (analysis.similarity.pairs.length > 0 && analysis.similarity.clusters.length === 1 && !run.synthesis?.points?.some((p) => p.laneIds.length < run.lanes.length)) {
+    out.push("The answers cover the same ground.");
   }
 
   const sourceCount = run.evidence?.sources.length ?? 0;
@@ -89,20 +89,20 @@ export function headlines(run: CompareRun, analysis: Analysis, nameOf: (id: stri
     const failed = run.evidence?.failedQueries ?? 0;
     out.push(
       failed > 0
-        ? `Search failed on ${failed} of ${run.evidence?.queriesRun.length} queries — every answer here is ungrounded.`
-        : `${run.evidence?.queriesRun.length} searches returned no sources — every answer here is ungrounded.`,
+        ? `${failed} of ${run.evidence?.queriesRun.length} searches failed, so the answers come from what the models already knew.`
+        : `The searches found nothing, so the answers come from what the models already knew.`,
     );
   }
 
   if (sourceCount > 0 && analysis.coverage.unused.length > 0) {
     const n = analysis.coverage.unused.length;
-    out.push(`${n} of ${sourceCount} sources went uncited by every model.`);
+    out.push(`${n} of ${sourceCount} sources were used by no model.`);
   }
 
   const truncated = Object.entries(analysis.lanes)
     .filter(([, a]) => a.metrics.truncated)
     .map(([id]) => nameOf(id));
-  if (truncated.length > 0) out.push(`${truncated.join(", ")} hit the output limit and stopped short.`);
+  if (truncated.length > 0) out.push(`${truncated.join(", ")} ran out of room and stopped early.`);
 
   return out;
 }

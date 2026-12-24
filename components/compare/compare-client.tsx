@@ -1,213 +1,103 @@
 "use client";
 
-import { useSurfaceContext } from "@/lib/agent/surface-context";
-import { useSurfaceCommands } from "@/lib/agent/surface-commands";
-import { compareSurface } from "@/lib/agent/surface-summaries";
 import * as React from "react";
-import { ArrowLeftRight, GitCompareArrows, Info, RotateCw, Unlock } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
+import { ModelHealNotice } from "@/components/catalog/heal-notice";
+import { ModelMultiPicker } from "@/components/catalog/model-picker";
+import { Working } from "@/components/conversation/working";
+import { Markdown } from "@/components/markdown";
+import { Page } from "@/components/page/page";
 import { Button } from "@/components/ui/button";
-import { ProviderBanner } from "@/components/provider-banner";
+import { Toggle } from "@/components/ui/segmented";
+import { useSurfaceCommands } from "@/lib/agent/surface-commands";
+import { useSurfaceContext } from "@/lib/agent/surface-context";
+import { compareSurface } from "@/lib/agent/surface-summaries";
+import { lowestPlanWithLanes } from "@/lib/billing/entitlements";
+import { getModelById } from "@/lib/catalog";
+import { agentGradeFreeModels } from "@/lib/catalog/agent-tier";
 import { defaultCompareModels } from "@/lib/catalog/defaults";
 import { resolveModelIds } from "@/lib/catalog/resolve";
-import { ModelHealNotice } from "@/components/catalog/heal-notice";
+import { headlines } from "@/lib/compare/analysis";
+import { estimateRunCost } from "@/lib/compare/cost";
+import { suggestionsForTurn } from "@/lib/compare/follow-ups";
+import { planLanes, type LaneModel } from "@/lib/compare/lanes";
+import { compareRepo } from "@/lib/compare/repo";
+import { planResume } from "@/lib/compare/resume";
+import { compareRuntime } from "@/lib/compare/runtime";
+import { buildLedger } from "@/lib/compare/session-ledger";
+import { withNames } from "@/lib/compare/synthesis";
+import { MAX_LANES, type CompareRun } from "@/lib/compare/types";
+import { answered, awards, doing, isBusy } from "@/lib/compare/view";
 import { useHealedModels } from "@/lib/hooks/use-healed-models";
 import { useProviders } from "@/lib/hooks/use-providers";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
-import { useKeysStore } from "@/lib/store/keys-store";
-import { compareRuntime } from "@/lib/compare/runtime";
-import { planResume, describeResume } from "@/lib/compare/resume";
-import { compareRepo } from "@/lib/compare/repo";
-import { headlines as runHeadlines } from "@/lib/compare/analysis";
-import { getModelById } from "@/lib/catalog";
-import { MAX_LANES, type Depth } from "@/lib/compare/types";
 import { useLaneCap } from "@/lib/store/entitlements-store";
-import type { Attachment } from "@/lib/chat/types";
-import { cn } from "@/lib/utils";
-import { Composer } from "./composer";
-import { EvidencePanel } from "./evidence-panel";
-import { MetricsPanel } from "./metrics-panel";
-import { Scorecard } from "./scorecard";
-import { VerdictCard } from "./verdict-card";
-import { LaneGrid } from "./lane-grid";
-import { RunSpine } from "./run-spine";
-import { useCompareDriving, useCompareView } from "./use-compare-run";
-import { FollowUpComposer } from "./follow-up-composer";
-import { TurnThread } from "./turn-thread";
-import { IncognitoBanner, IncognitoChoice } from "./incognito-banner";
-import { SessionRail } from "./session-rail";
-import { buildLedger, describeLedger } from "@/lib/compare/session-ledger";
-import type { CompareSession } from "@/lib/compare/session";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { useKeysStore } from "@/lib/store/keys-store";
 import { formatUSD } from "@/lib/utils";
-import { suggestionsForTurn } from "@/lib/compare/follow-ups";
+import { AnswerCard, isFree, PickCard } from "./answer-card";
+import { AskBox, PLAIN, type Asking } from "./ask-box";
+import { Details } from "./details";
+import { Earlier } from "./history";
+import { Result } from "./result";
+import { useCompareDriving, useCompareElsewhere, useCompareView } from "./use-compare-run";
+
+/** As many as it starts with. */
+const FEW = 3;
+const nameOf = (id: string) => getModelById(id)?.name ?? id;
 
 /**
- * Atlas Compare.
+ * One question to several models, and what their answers come to.
  *
- * The component is deliberately thin. Everything that used to live here — the
- * abort controller, the streamed text, the run's whole state — moved into
- * `lib/compare/runtime.ts`, a module-scoped singleton, so that leaving this page
- * for another module no longer ends the run. What is left is layout and intent:
- * read the run, render it, and tell the runtime what the user asked for.
+ * The work itself lives in `lib/compare/runtime.ts` and goes on when this page
+ * is left. Here it is only shown and asked for.
  */
-
-export function CompareClient({ initialIds }: { initialIds?: string[] }) {
+export function CompareClient({ initialIds, sessionId }: { initialIds?: string[]; sessionId?: string }) {
   const providers = useProviders();
   const env = useRouteEnv();
-  const keyHeaders = useUserKeyHeaders();
-  const setKeyModalOpen = useKeysStore((s) => s.setKeyModalOpen);
+  const headers = useUserKeyHeaders();
+  const openKeys = useKeysStore((s) => s.setKeyModalOpen);
+  const { cap } = useLaneCap(MAX_LANES);
+  const connect = () => openKeys(true);
 
   const view = useCompareView();
+  const driving = useCompareDriving();
+  const elsewhere = useCompareElsewhere();
   const run = view?.current ?? null;
   const session = view?.session ?? null;
-  // Every turn before the one in flight, oldest first.
-  const earlier = React.useMemo(() => view?.turns.slice(0, -1) ?? [], [view]);
-  const driving = useCompareDriving();
+  const earlier = view?.turns.slice(0, -1) ?? [];
+  const busy = !!run && isBusy(run, driving || elsewhere);
 
   const [question, setQuestion] = React.useState("");
-  const [depth, setDepth] = React.useState<Depth>("standard");
-  const [selected, setSelected] = React.useState<string[]>(() => {
-    const init = resolveModelIds(initialIds ?? []);
-    return (init.length ? init : defaultCompareModels()).slice(0, MAX_LANES);
+  const [asking, setAsking] = React.useState<Asking>(PLAIN);
+  const [again, setAgain] = React.useState(false);
+  const [open, setOpen] = React.useState<string | null>(null);
+
+  // ── Which models ───────────────────────────────────────────────────────────
+
+  /** What the person or the address chose. Until then: what is free and answers here. */
+  const [chosen, setChosen] = React.useState<string[] | null>(() => {
+    const asked = resolveModelIds(initialIds ?? []);
+    return asked.length ? asked : null;
   });
-  // The plan's lane allowance (never above MAX_LANES). Read through a ref in
-  // the callbacks below so they keep stable identities.
-  const { cap: laneCap, loaded: capLoaded } = useLaneCap(MAX_LANES);
-  const capRef = React.useRef(laneCap);
-  capRef.current = laneCap;
-  React.useEffect(() => {
-    if (capLoaded) setSelected((s) => (s.length > laneCap ? s.slice(0, laneCap) : s));
-  }, [capLoaded, laneCap]);
-  const [syncScroll, setSyncScroll] = React.useState(false);
-  const [focusedId, setFocusedId] = React.useState<string | null>(null);
-  const [resumeOffer, setResumeOffer] = React.useState<{ id: string; label: string } | null>(null);
-  const [tab, setTab] = React.useState<View>("answers");
-  const [web, setWeb] = React.useState<boolean | undefined>(undefined);
-  const [attachments, setAttachments] = React.useState<Attachment[]>([]);
-  /**
-   * Chosen before the session starts and frozen for its life.
-   *
-   * Deliberately unlike chat, where the mode is global and flippable: a
-   * per-session choice cannot leak by being forgotten, and there is never half
-   * a session on disk.
-   */
-  const [incognito, setIncognito] = React.useState(false);
-  const [sessions, setSessions] = React.useState<CompareSession[]>([]);
-  const [railOpen, setRailOpen] = React.useState(true);
-
-  /** Re-read the rail. Cheap: headers only, no answers. */
-  const refreshSessions = React.useCallback(() => {
-    void compareRepo()
-      .listSessions(50)
-      .then(setSessions)
-      .catch(() => {});
-  }, []);
-
-  // The rail follows the runtime: a new turn touches `updatedAt`, and a session
-  // whose title changed has to move.
-  React.useEffect(() => {
-    refreshSessions();
-  }, [refreshSessions, session?.id, session?.updatedAt, session?.title, session?.pinned]);
-
-  // Sweep expired sessions once per mount rather than on a timer, so a tab that
-  // is never opened never sweeps.
-  React.useEffect(() => {
-    void compareRepo()
-      .pruneSessions()
-      .then((n) => {
-        if (n > 0) refreshSessions();
-      })
-      .catch(() => {});
-  }, [refreshSessions]);
-
-  const ledger = React.useMemo(
-    () => (view ? buildLedger(view.session, view.turns) : null),
-    [view],
-  );
-
-  const openSession = React.useCallback(
-    (id: string) => {
-      if (!env) return;
-      void compareRuntime.openSession(id, env, keyHeaders);
+  const start = React.useMemo(() => {
+    const here = env ? agentGradeFreeModels(env, FEW).map((m) => m.id) : [];
+    return here.length > 1 ? here.slice(0, FEW) : defaultCompareModels();
+  }, [env]);
+  const models = React.useMemo(() => (session?.modelIds ?? chosen ?? start).slice(0, cap), [session?.modelIds, chosen, start, cap]);
+  const setModels = React.useCallback(
+    (ids: string[]) => {
+      const next = [...new Set(ids)].slice(0, cap);
+      if (compareRuntime.getSnapshot()) compareRuntime.changeLanes(next);
+      else setChosen(next);
     },
-    [env, keyHeaders],
+    [cap],
   );
+  const now = React.useRef(models);
+  now.current = models;
+  const heal = useHealedModels(models, setModels, { fallback: defaultCompareModels });
 
-  const newSessionFrom = React.useCallback((temporary: boolean) => {
-    compareRuntime.close();
-    setIncognito(temporary);
-    setQuestion("");
-    setResumeOffer(null);
-  }, []);
-
-  // A model can be retired by the daily catalog sync while a link, a bookmark or
-  // this very tab still names it. The shared repair remaps a superseded model to
-  // its successor, drops one that is genuinely gone, and — unlike the silent
-  // version this replaces — says which, because a comparison that loses a column
-  // without explanation is a comparison the reader will misread.
-  const heal = useHealedModels(selected, setSelected, { fallback: defaultCompareModels });
-
-  // Coming back to the page: if a run was left unfinished, offer to continue it
-  // rather than silently spending money again on a question the user may have
-  // moved on from.
-  React.useEffect(() => {
-    if (run || !env) return;
-    let cancelled = false;
-    void (async () => {
-      // The newest session whose last turn never finished. Sessions rather than
-      // loose runs, because a run only means something as a turn of one.
-      const sessions = await compareRepo().listSessions(5);
-      for (const session of sessions) {
-        if (cancelled || session.incognito) continue;
-        if (Date.now() - session.updatedAt > 6 * 3600_000) continue;
-        const loaded = await compareRepo().loadSession(session.id);
-        const last = loaded?.runs.sort((a, b) => (a.turnIndex ?? 0) - (b.turnIndex ?? 0)).at(-1);
-        if (!last) continue;
-        const plan = planResume(last);
-        if (plan.complete) continue;
-        if (!cancelled) setResumeOffer({ id: last.id, label: describeResume(plan) });
-        return;
-      }
-    })().catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [run, env]);
-
-  const sourceCount = run?.evidence?.sources.length ?? 0;
-
-  // Suggestions come from the last turn that actually produced a merge — the
-  // turn in flight has nothing to disagree about yet.
-  const suggestions = React.useMemo(
-    () => suggestionsForTurn(run?.synthesis ? run : earlier.at(-1)),
-    [run, earlier],
-  );
-
-  // Findings worth surfacing without the reader going looking for them.
-  const headlines = React.useMemo(() => {
-    if (!run?.analysis) return [];
-    return runHeadlines(run, run.analysis, (laneId) => {
-      const lane = run.lanes.find((l) => l.id === laneId);
-      return getModelById(lane?.modelId ?? laneId)?.name ?? laneId;
-    });
-  }, [run]);
-
-  const running = React.useMemo(
-    () => Boolean(run?.lanes.some((l) => l.status === "streaming" || l.status === "queued")),
-    [run],
-  );
-
-  // "how are these two doing" means something different while lanes are still
-  // streaming, so the state of the run is part of the summary rather than only
-  // the models in it.
-  useSurfaceContext(compareSurface({ modelIds: selected, running, question }));
-
-  // The surface selection is spoken about more than any other: "compare these
-  // two", "add Gemini", "drop the last one". Handled here rather than by
-  // navigating to a fresh `/compare?models=…`, which would throw away the
-  // question, the run and everything else already set up.
+  useSurfaceContext(compareSurface({ modelIds: models, running: busy, question: run?.config.question ?? question }));
   useSurfaceCommands(
     React.useMemo(
       () => ({
@@ -215,355 +105,298 @@ export function CompareClient({ initialIds }: { initialIds?: string[] }) {
         accepts: ["select" as const],
         run: (command) => {
           if (command.kind !== "select") return false;
-          setSelected((current) => {
-            switch (command.op) {
-              case "clear":
-                return [];
-              case "set":
-                return command.modelIds.slice(0, capRef.current);
-              case "add":
-                return [...new Set([...current, ...command.modelIds])].slice(0, capRef.current);
-              case "remove":
-                return current.filter((id) => !command.modelIds.includes(id));
-            }
-          });
+          const ids = command.op === "clear" ? [] : command.modelIds;
+          setModels(command.op === "add" ? [...now.current, ...ids] : command.op === "remove" ? now.current.filter((id) => !ids.includes(id)) : ids);
           return true;
         },
       }),
-      [],
+      [setModels],
     ),
   );
 
-  const toggleModel = React.useCallback((id: string) => {
-    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id].slice(0, capRef.current)));
-  }, []);
+  const plan = React.useMemo(() => (env ? planLanes({ config: { question, modelIds: models, depth: asking.depth }, env }) : null), [env, question, models, asking.depth]);
+  const cost = React.useMemo(() => {
+    if (!plan || !env || models.every((id) => isFree(id, env))) return undefined;
+    const about = estimateRunCost({ question, lanes: plan.lanes, depth: asking.depth, lookup: (id) => getModelById(id) as LaneModel | undefined }).expected;
+    return about > 0 ? `About ${formatUSD(about, { precise: true })}` : undefined;
+  }, [plan, env, models, question, asking.depth]);
+  const able = plan ? plan.lanes.filter((l) => !l.blocked).length : 0;
 
-  const start = React.useCallback(() => {
-    if (!env) return;
-    setResumeOffer(null);
-    setFocusedId(null);
+  // ── Asking ─────────────────────────────────────────────────────────────────
+
+  const ask = () => {
+    const q = question.trim();
+    if (!q || !env || busy || !able) return;
+    setQuestion("");
+    setOpen(null);
+    setUnfinished(null);
+    if (session) {
+      void compareRuntime.askFollowUp(q, { env, refreshEvidence: again });
+      return setAgain(false);
+    }
     void compareRuntime.start({
-      config: { question, modelIds: selected.slice(0, capRef.current), depth, web },
+      config: { question: q, modelIds: models, depth: asking.depth, web: asking.web ? undefined : false },
       env,
-      incognito,
-      headers: keyHeaders,
-      // Only the parsed text travels: an image attachment has no text for a
-      // shared evidence pack, and a failed parse would put its error message
-      // into every lane's prompt.
-      documents: attachments
-        .filter((a) => a.text && !a.failed)
-        .map((a) => ({ name: a.name, text: a.text as string })),
+      headers,
+      incognito: asking.temporary,
+      documents: asking.files.filter((f) => f.text && !f.failed).map((f) => ({ name: f.name, text: f.text! })),
     });
-  }, [env, question, selected, depth, web, incognito, attachments, keyHeaders]);
+    setAsking((a) => ({ ...a, files: [] }));
+  };
+  const askAgain = () => {
+    if (!run || !session || !env) return;
+    setOpen(null);
+    void compareRuntime.start({ config: { ...run.config, modelIds: session.modelIds }, env, headers, incognito: session.incognito, documents: run.evidence?.documents });
+  };
+  const fresh = () => {
+    setChosen(session?.modelIds ?? chosen);
+    compareRuntime.close();
+    setQuestion("");
+    setAsking(PLAIN);
+    setAgain(false);
+    setOpen(null);
+  };
 
-  const askFollowUp = React.useCallback(
-    (text: string, opts: { refreshEvidence: boolean }) => {
-      if (!env) return;
-      void compareRuntime.askFollowUp(text, { env, refreshEvidence: opts.refreshEvidence });
-    },
-    [env],
-  );
+  // ── Going on with an earlier one ───────────────────────────────────────────
 
-  const resume = React.useCallback(async () => {
-    if (!env || !resumeOffer) return;
-    const id = resumeOffer.id;
-    setResumeOffer(null);
-    await compareRuntime.resume(id, env, keyHeaders);
-  }, [env, resumeOffer, keyHeaders]);
+  const openSession = (id: string) => {
+    if (!env) return;
+    setOpen(null);
+    void compareRuntime.openSession(id, env, headers);
+  };
+  const asked = React.useRef(sessionId);
+  React.useEffect(() => {
+    if (!env || !asked.current) return;
+    void compareRuntime.openSession(asked.current, env, headers);
+    asked.current = undefined;
+  }, [env, headers]);
 
-  const retryLane = React.useCallback(
-    (id: string) => {
-      if (!env) return;
-      void compareRuntime.retryLane(id, env);
-    },
-    [env],
-  );
+  /** One that was cut off, by a closed page for instance. Offered, not taken up unasked: it can cost money. */
+  const [unfinished, setUnfinished] = React.useState<{ id: string; title: string } | null>(null);
+  React.useEffect(() => {
+    if (run || !env || asked.current) return;
+    let gone = false;
+    void (async () => {
+      for (const s of await compareRepo().listSessions(5)) {
+        if (Date.now() - s.updatedAt > 6 * 3600_000) continue;
+        const last = (await compareRepo().loadSession(s.id))?.runs.sort((a, b) => (a.turnIndex ?? 0) - (b.turnIndex ?? 0)).at(-1);
+        if (last && !planResume(last).complete) return void (!gone && setUnfinished({ id: s.id, title: s.title }));
+      }
+    })().catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [run, env]);
 
-  // Keyboard: run, stop, lock scrolling, focus a lane by number. Registered on
-  // the document so they work wherever focus happens to be, except in a field.
+  // ── Reading them beside each other ─────────────────────────────────────────
+
+  const bodies = React.useRef(new Map<string, HTMLDivElement>());
+  const [together, setTogether] = React.useState(false);
+  const [long, setLong] = React.useState(false);
+  const moving = React.useRef(false);
+  React.useEffect(() => {
+    setLong([...bodies.current.values()].filter((el) => el.scrollHeight > el.clientHeight + 8).length > 1);
+  }, [run?.lanes, open]);
+  /** By how far along they are, not by lines: that is where the matching passage is. */
+  const follow = (from: HTMLDivElement) => {
+    const range = from.scrollHeight - from.clientHeight;
+    if (!together || moving.current || range <= 0) return;
+    moving.current = true;
+    for (const el of bodies.current.values()) if (el !== from) el.scrollTop = (from.scrollTop / range) * (el.scrollHeight - el.clientHeight);
+    requestAnimationFrame(() => (moving.current = false));
+  };
+
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const typing = target?.tagName === "TEXTAREA" || target?.tagName === "INPUT";
+      const typing = (e.target as HTMLElement | null)?.closest("input, textarea, [contenteditable], [role=dialog], [role=menu]");
       const mod = e.metaKey || e.ctrlKey;
-
-      if (mod && e.key === "Enter" && question.trim()) {
-        e.preventDefault();
-        start();
-        return;
-      }
       if (mod && e.key === ".") {
         e.preventDefault();
-        compareRuntime.stopAll();
-        return;
+        return compareRuntime.stopAll();
       }
       if (typing) return;
       if (mod && e.key === "\\") {
         e.preventDefault();
-        setSyncScroll((s) => !s);
-        return;
-      }
-      if (!mod && /^[1-6]$/.test(e.key) && run) {
-        const lane = run.lanes[Number(e.key) - 1];
-        if (lane) setFocusedId((cur) => (cur === lane.id ? null : lane.id));
-      }
-      if (e.key === "Escape") setFocusedId(null);
+        setTogether((t) => !t);
+      } else if (!mod && !e.altKey && /^[1-6]$/.test(e.key)) {
+        const lane = compareRuntime.getSnapshot()?.current.lanes[Number(e.key) - 1];
+        if (lane?.text) setOpen((o) => (o === lane.id ? null : lane.id));
+      } else if (e.key === "Escape") setOpen(null);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [question, start, run]);
+  }, []);
 
-  const rail = (
-    <SessionRail
-      sessions={sessions}
-      activeId={session?.id ?? null}
-      onNew={newSessionFrom}
-      onSelect={openSession}
-      onRename={(id, title) => {
-        if (id === session?.id) compareRuntime.updateSession({ title });
-        else
-          void compareRepo()
-            .loadSession(id)
-            .then((l) => l && compareRepo().saveSession({ ...l.session, title, updatedAt: Date.now() }))
-            .then(refreshSessions)
-            .catch(() => {});
-      }}
-      onTogglePin={(id) => {
-        const target = sessions.find((s) => s.id === id);
-        if (!target) return;
-        if (id === session?.id) compareRuntime.updateSession({ pinned: !target.pinned });
-        else
-          void compareRepo()
-            .saveSession({ ...target, pinned: !target.pinned, updatedAt: Date.now() })
-            .then(refreshSessions)
-            .catch(() => {});
-      }}
-      onDelete={(id) => {
-        if (id === session?.id) compareRuntime.close();
-        void compareRepo().deleteSession(id).then(refreshSessions).catch(() => {});
-      }}
-      footer={
-        ledger && ledger.turns > 0 ? (
-          <p className="flex items-center justify-between px-1 text-2xs text-muted-foreground">
-            <span>{describeLedger(ledger)}</span>
-            <span className="font-mono tabular-nums">
-              {ledger.costIncomplete ? "~" : ""}
-              {formatUSD(ledger.costUsd, { precise: true })}
-            </span>
-          </p>
-        ) : null
-      }
-    />
-  );
+  // ── The page ───────────────────────────────────────────────────────────────
+
+  const spent = view ? buildLedger(view.session, view.turns) : null;
+  const paid = !!spent && spent.costUsd > 0 && session!.modelIds.some((id) => !isFree(id, env));
+  const suggestions = run && !busy ? suggestionsForTurn(run).map((s) => withNames(s, run.synthesis?.labels, nameOf)) : [];
+  const notes = run?.analysis ? headlines(run, run.analysis, nameOf) : [];
+
+  const notice =
+    !providers.loading && !providers.any
+      ? { text: "No model can answer here yet. Add a key to begin; several are free.", actions: [{ label: "Add a key", onClick: connect }] }
+      : elsewhere
+        ? { text: "This comparison is running in another tab. You can follow it here." }
+        : unfinished && !run
+          ? {
+              text: `“${unfinished.title}” was not finished.`,
+              actions: [
+                { label: "Continue it", onClick: () => (openSession(unfinished.id), setUnfinished(null)) },
+                { label: "Leave it", onClick: () => setUnfinished(null) },
+              ],
+            }
+          : null;
 
   return (
-    <div className="flex">
-      <aside
-        className={cn(
-          "sticky top-0 hidden h-[calc(100dvh-3rem)] shrink-0 border-r border-border bg-surface/40 transition-[width] duration-300 lg:block",
-          railOpen ? "w-64" : "w-0 overflow-hidden border-r-0",
+    <Page
+      title="Compare"
+      hint={paid ? `${spent!.costIncomplete ? "At least " : ""}${formatUSD(spent!.costUsd, { precise: true })} so far` : undefined}
+      heading="Compare"
+      about="Ask once and read the answers side by side."
+      bar={
+        <>
+          {session && (
+            <Button variant="ghost" size="sm" onClick={fresh}>
+              <Plus /> New comparison
+            </Button>
+          )}
+          <Earlier current={session} onOpen={openSession} />
+        </>
+      }
+    >
+      <div className="max-w-[47.5rem]">
+        <ModelHealNotice notice={heal.notice} onDismiss={heal.dismiss} className="mb-2" />
+        <AskBox
+          value={question}
+          onChange={setQuestion}
+          onSend={ask}
+          running={busy && driving}
+          onStop={() => compareRuntime.stopAll()}
+          asking={asking}
+          onAsking={(p) => setAsking((a) => ({ ...a, ...p }))}
+          following={!!session}
+          again={again}
+          onAgain={setAgain}
+          models={models}
+          onToggleModel={(id) => (models.includes(id) ? models.length > 1 && setModels(models.filter((x) => x !== id)) : setModels([...models, id]))}
+          cap={cap}
+          cost={cost}
+          notice={notice}
+          disabled={elsewhere}
+        />
+        {suggestions.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {suggestions.map((s) => (
+              <Toggle key={s} on={false} onClick={() => setQuestion(s)} className="max-w-full">
+                <span className="truncate">{s}</span>
+              </Toggle>
+            ))}
+          </div>
         )}
-      >
-        {railOpen && rail}
-      </aside>
-
-      <div className="min-w-0 flex-1">
-    <div className="mx-auto max-w-[1500px] px-4 py-8 sm:px-6 lg:py-10">
-      <div className="mb-6 flex items-start gap-3">
-        <button
-          onClick={() => setRailOpen((o) => !o)}
-          aria-label={railOpen ? "Hide comparison history" : "Show comparison history"}
-          className="mt-1 hidden size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground lg:grid"
-        >
-          {railOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
-        </button>
-        <div className="min-w-0">
-        <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">Compare</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          One question, up to {laneCap} models, all answering from the same evidence — then
-          scored, and merged into a single answer.
-        </p>
-        </div>
       </div>
 
-      {!providers.loading && !providers.any && (
-        <div className="mb-5">
-          <ProviderBanner />
-        </div>
-      )}
-
-      {resumeOffer && (
-        <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-action/25 bg-action/10 px-4 py-3 text-sm">
-          <RotateCw className="size-4 shrink-0 text-action" />
-          <span className="min-w-0 flex-1">
-            A run was left unfinished. {resumeOffer.label}
-          </span>
-          <Button size="sm" variant="primary" onClick={resume}>
-            Continue
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setResumeOffer(null)}>
-            Discard
-          </Button>
-        </div>
-      )}
-
-      {session?.incognito && <IncognitoBanner className="mb-2" />}
-
-      <ModelHealNotice notice={heal.notice} onDismiss={heal.dismiss} className="mb-2" />
-
-      <Composer
-        question={question}
-        onQuestionChange={setQuestion}
-        selected={selected}
-        onToggleModel={toggleModel}
-        depth={depth}
-        onDepthChange={setDepth}
-        web={web}
-        onWebChange={setWeb}
-        attachments={attachments}
-        onAttachmentsChange={setAttachments}
-        env={env}
-        disabled={running}
-        onRun={start}
-        collapsed={Boolean(run)}
-        beforeRun={
-          session ? null : (
-            <IncognitoChoice value={incognito} onChange={setIncognito} disabled={running} />
-          )
-        }
-      />
-
-      {run && (
-        <div className="mt-5 space-y-4">
-          <RunSpine run={run} running={running} onStop={() => compareRuntime.stopAll()} />
-
-          {!driving && (
-            <p className="flex items-center gap-2 rounded-xl border border-border bg-surface-2/50 px-3.5 py-2.5 text-2xs text-muted-foreground">
-              <Info className="size-3.5 shrink-0" />
-              Another tab is running this comparison. This one is following along — its controls stay
-              off so the run is not paid for twice.
-            </p>
-          )}
-
-          {earlier.length > 0 && <TurnThread turns={earlier} />}
-
-          <VerdictCard run={run} headlines={headlines} onOpenScores={() => setTab("scores")} />
-
-          <div className="flex flex-wrap items-center gap-2">
-            <nav className="flex items-center gap-1" aria-label="Run views">
-              {VIEWS.map((v) => (
-                <button
-                  key={v.id}
-                  onClick={() => setTab(v.id)}
-                  aria-current={tab === v.id ? "page" : undefined}
-                  className={cn(
-                    "rounded-lg px-2.5 py-1.5 text-2xs font-medium transition-colors",
-                    tab === v.id
-                      ? "bg-surface-2 text-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {v.label}
-                  {v.id === "evidence" && sourceCount > 0 && (
-                    <span className="ml-1.5 font-mono text-muted-foreground">{sourceCount}</span>
-                  )}
-                </button>
-              ))}
-            </nav>
-
-            {tab === "answers" && (
-              <ViewToggle
-                active={syncScroll}
-                onClick={() => setSyncScroll((s) => !s)}
-                icon={syncScroll ? ArrowLeftRight : Unlock}
-                className="ml-auto"
-              >
-                {syncScroll ? "Scrolling together" : "Scroll each lane"}
-              </ViewToggle>
-            )}
-          </div>
-
-          {tab === "answers" && (
-            <LaneGrid
-              lanes={run.lanes}
-              syncScroll={syncScroll}
-              focusedId={focusedId}
-              onFocus={setFocusedId}
-              onStop={(id) => compareRuntime.stopLane(id)}
-              onRetry={driving ? retryLane : undefined}
-              onConnectKey={() => setKeyModalOpen(true)}
-            />
-          )}
-          {tab === "scores" && <Scorecard run={run} />}
-          {tab === "metrics" && <MetricsPanel run={run} />}
-          {tab === "evidence" && <EvidencePanel run={run} />}
-
-          <FollowUpComposer
-            onAsk={askFollowUp}
-            suggestions={suggestions}
-            disabled={running}
-            canAsk={driving}
+      {!run ? (
+        <div className="mt-6">
+          <Beside n={models.length}>
+            {models.map((id, i) => (
+              <PickCard
+                key={id}
+                id={id}
+                env={env}
+                problem={plan?.lanes.find((l) => l.id === id)?.blocked?.message}
+                onChange={(to) => setModels(models.map((x, at) => (at === i ? to : x)))}
+                onRemove={models.length > 1 ? () => setModels(models.filter((x) => x !== id)) : undefined}
+                onConnectKey={connect}
+              />
+            ))}
+          </Beside>
+          <ModelMultiPicker
+            selected={models}
+            onToggle={(id) => setModels(models.includes(id) ? models.filter((x) => x !== id) : [...models, id])}
+            max={cap}
+            label="Add a model"
+            fullLabel={cap < MAX_LANES ? `${cap} on your plan. ${lowestPlanWithLanes(cap + 1).name} compares more` : `${MAX_LANES} is the limit`}
+            className="mt-3"
           />
         </div>
-      )}
-
-      {!run && (
-        <div className="mt-10 rounded-2xl border border-dashed border-border p-12 text-center">
-          <GitCompareArrows className="mx-auto mb-3 size-8 text-muted-foreground/50" />
-          <p className="text-sm text-muted-foreground">
-            Pick your models and ask a question. The run keeps going if you switch tabs.
-          </p>
+      ) : (
+        <div className="mt-6">
+          {earlier.map((t) => (
+            <Turn key={t.id} run={t} />
+          ))}
+          <div className="mb-3 flex flex-wrap items-start gap-x-4 gap-y-2">
+            <h2 className="min-w-0 flex-[1_1_20rem] text-pretty text-lg font-semibold">{run.config.question}</h2>
+            {long && !open && (
+              <Toggle on={together} onClick={() => setTogether(!together)}>
+                Scroll together
+              </Toggle>
+            )}
+          </div>
+          <Beside n={run.lanes.length}>
+            {run.lanes.map((lane) => (
+              <AnswerCard
+                key={lane.id}
+                lane={lane}
+                env={env}
+                best={run.kept === lane.id}
+                awards={busy ? "" : awards(run, lane.id)}
+                settled={!busy}
+                open={open === lane.id}
+                onOpen={() => setOpen(open === lane.id ? null : lane.id)}
+                onBest={driving && answered(run).length > 1 ? () => compareRuntime.keepLane(lane.id) : undefined}
+                onStop={driving ? () => compareRuntime.stopLane(lane.id) : undefined}
+                onRetry={driving && env ? () => void compareRuntime.retryLane(lane.id, env) : undefined}
+                onConnectKey={connect}
+                onScroll={follow}
+                body={(el) => void (el ? bodies.current.set(lane.id, el) : bodies.current.delete(lane.id))}
+              />
+            ))}
+          </Beside>
+          {busy && <Working startedAt={run.createdAt} label={doing(run)} />}
+          {(!busy || (run.synthesis && run.stages.synthesis.status === "done")) && (
+            <>
+              <Result run={run} notes={notes} nameOf={nameOf} onAgain={driving && !busy ? askAgain : undefined} onMerge={driving && answered(run).length > 1 ? () => void compareRuntime.merge() : undefined} />
+              <Details run={run} nameOf={nameOf} env={env} />
+            </>
+          )}
         </div>
       )}
-    </div>
-      </div>
+    </Page>
+  );
+}
+
+/** Cards beside each other for as long as each keeps a readable width. */
+function Beside({ n, children }: { n: number; children: React.ReactNode }) {
+  const across = n === 4 ? 2 : Math.min(n, 3);
+  return (
+    <div className="grid gap-3.5" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, max(16rem, calc((100% - ${(across - 1) * 0.875}rem) / ${across}))), 1fr))` }}>
+      {children}
     </div>
   );
 }
 
-/**
- * The run's views.
- *
- * Switching between them never touches the run — they are projections over the
- * same state in the runtime, so reading the evidence while six lanes stream is
- * free and cannot interrupt anything.
- */
-type View = "answers" | "scores" | "metrics" | "evidence";
-
-const VIEWS: { id: View; label: string }[] = [
-  { id: "answers", label: "Answers" },
-  { id: "scores", label: "Scores" },
-  { id: "metrics", label: "Metrics" },
-  { id: "evidence", label: "Evidence" },
-];
-
-function ViewToggle({
-  active,
-  onClick,
-  icon: Icon,
-  className,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon: LucideIcon;
-  className?: string;
-  children: React.ReactNode;
-}) {
+/** A question asked before the present one, folded to a line. */
+function Turn({ run }: { run: CompareRun }) {
+  const kept = run.kept && nameOf(run.kept);
   return (
-    <button
-      onClick={onClick}
-      aria-pressed={active}
-      className={cn(
-        "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-2xs transition-colors",
-        active
-          ? "border-action/40 bg-action/10 text-foreground"
-          : "border-border bg-surface-2/60 text-muted-foreground hover:border-border-strong hover:text-foreground",
-        className,
-      )}
-    >
-      <Icon className="size-3.5" />
-      {children}
-    </button>
+    <details className="group mb-2 border-b border-border pb-2">
+      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-lg text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 [&::-webkit-details-marker]:hidden">
+        <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
+        <span className="min-w-0 flex-1 truncate font-medium">{run.config.question}</span>
+        {kept && <span className="shrink-0 text-xs text-muted-foreground">Your pick: {kept}</span>}
+      </summary>
+      <div className="grid gap-5 py-3 pl-6 text-sm">
+        {run.synthesis?.answer && <Markdown className="max-w-[70ch]">{withNames(run.synthesis.answer, run.synthesis.labels, nameOf)}</Markdown>}
+        {answered(run).map((l) => (
+          <section key={l.id}>
+            <h3 className="mb-1 font-medium">{nameOf(l.id)}</h3>
+            <Markdown className="max-w-[70ch] text-soft">{l.text}</Markdown>
+          </section>
+        ))}
+        {!answered(run).length && <p className="text-muted-foreground">No model answered.</p>}
+      </div>
+    </details>
   );
 }

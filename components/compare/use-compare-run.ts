@@ -28,6 +28,15 @@ export function useCompareRun(): CompareRun | null {
   return useCompareView()?.current ?? null;
 }
 
+/** Another tab is running this one. */
+export function useCompareElsewhere(): boolean {
+  return React.useSyncExternalStore(
+    compareRuntime.subscribe,
+    () => compareRuntime.getStatus().elsewhere,
+    () => false,
+  );
+}
+
 /**
  * Whether this tab is the one making requests.
  *

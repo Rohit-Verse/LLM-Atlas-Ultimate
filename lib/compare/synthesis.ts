@@ -22,7 +22,9 @@ export const SYNTHESIS_SYSTEM =
   "You merge several answers to one question into a single best answer. You did not write any of " +
   "them and you are not choosing a winner. Keep what they agree on, state disagreements as " +
   "disagreements rather than picking a side silently, and never assert anything none of them said. " +
-  "If sources are cited, carry the citation numbers through unchanged. Keep the merged answer under 250 words — you must leave output budget for the agreement, disagreement and caveat lists, which are the part a reader cannot get from the answers themselves.";
+  "If sources are cited, carry the citation numbers through unchanged. Keep the merged answer under 250 words — you must leave output budget for the agreement, disagreement and caveat lists, which are the part a reader cannot get from the answers themselves. " +
+  "In who_said_what list three to six separate short claims, like " +
+  '{"point":"Warns about the cost","said_by":["Answer B"]}.';
 
 /**
  * Field order is load-bearing.
@@ -41,8 +43,22 @@ export const SYNTHESIS_SCHEMA = {
   schema: {
     type: "object",
     additionalProperties: false,
-    required: ["agreements", "divergences", "caveats", "answer"],
+    required: ["who_said_what", "agreements", "divergences", "caveats", "answer"],
     properties: {
+      who_said_what: {
+        type: "array",
+        maxItems: 6,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["point", "said_by"],
+          properties: {
+            point: { type: "string", description: "One thing an answer says, in at most ten words." },
+            said_by: { type: "array", items: { type: "string" }, description: "The labels of the answers that say it, such as Answer A." },
+          },
+        },
+        description: "Three to six short claims, one per item, each with the answers that make it. Prefer claims that only some of them make. Never the merged answer.",
+      },
       agreements: {
         type: "array",
         maxItems: 6,
@@ -149,6 +165,29 @@ function stringList(value: unknown, max: number): string[] {
     .slice(0, max);
 }
 
+/** The points and who made them. One made by nobody known is dropped: it would be the merge's own. */
+function pointList(value: unknown, labels: Record<string, string>): NonNullable<Synthesis["points"]> {
+  if (!Array.isArray(value)) return [];
+  const laneOf = (l: string) => labels[`Answer ${l.replace(/^answer\s*/i, "").toUpperCase()}`];
+  return value
+    .map((v: { point?: unknown; said_by?: unknown } | null) => ({
+      text: typeof v?.point === "string" ? v.point.trim() : "",
+      laneIds: [...new Set(stringList(v?.said_by, 6).map(laneOf).filter(Boolean))],
+    }))
+    // Longer is not a point but the answer again, which small models put here.
+    .filter((p) => p.text && p.laneIds.length && p.text.split(/\s+/).length <= 24)
+    .slice(0, 6);
+}
+
+/** Put a model's name where the merge says "Answer A", a label nobody else has seen. */
+export function withNames(text: string, labels: Record<string, string> | undefined, nameOf: (laneId: string) => string): string {
+  if (!labels) return text;
+  return text.replace(/\b(?:the )?answer ([A-F])\b/gi, (said, letter: string) => {
+    const lane = labels[`Answer ${letter.toUpperCase()}`];
+    return lane ? nameOf(lane) : said;
+  });
+}
+
 /**
  * Read the merge back.
  *
@@ -157,7 +196,7 @@ function stringList(value: unknown, max: number): string[] {
  * beats showing nothing. `structured: false` on the result is how the UI knows
  * the agreements and divergences are genuinely absent rather than empty.
  */
-export function parseSynthesis(raw: string, modelId?: string): Synthesis & { structured: boolean } {
+export function parseSynthesis(raw: string, modelId?: string, labels: Record<string, string> = {}): Synthesis & { structured: boolean } {
   const text = raw.trim();
   if (!text) {
     return { answer: "", agreements: [], divergences: [], caveats: [], modelId, structured: false };
@@ -170,6 +209,8 @@ export function parseSynthesis(raw: string, modelId?: string): Synthesis & { str
     if (!answer) throw new Error("no answer field");
     return {
       answer,
+      points: pointList(parsed.who_said_what, labels),
+      labels,
       agreements: stringList(parsed.agreements, 6),
       divergences: stringList(parsed.divergences, 6),
       caveats: stringList(parsed.caveats, 4),
@@ -185,6 +226,8 @@ export function parseSynthesis(raw: string, modelId?: string): Synthesis & { str
       const answer = typeof repaired.answer === "string" ? repaired.answer.trim() : "";
       return {
         answer,
+        points: pointList(repaired.who_said_what, labels),
+        labels,
         agreements: stringList(repaired.agreements, 6),
         divergences: stringList(repaired.divergences, 6),
         caveats: stringList(repaired.caveats, 4),

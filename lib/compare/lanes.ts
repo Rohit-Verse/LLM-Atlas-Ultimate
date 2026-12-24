@@ -238,7 +238,7 @@ export function planLanes(input: PlanInput): LanePlanResult {
         fit: "stuff",
         maxTokens: preset.maxOutputTokens,
         budgetUsd: preset.laneBudgetUsd,
-        blocked: { code: "model_not_found", message: "This model is no longer in the catalog." },
+        blocked: { code: "model_not_found", message: "This model is no longer offered." },
       };
     }
 
@@ -280,7 +280,7 @@ export function planLanes(input: PlanInput): LanePlanResult {
         (affordable < 1
           ? {
               code: "over_budget",
-              message: "This model costs more than the run's per-lane budget. Raise Depth or pick a cheaper model.",
+              message: "This model costs more than one answer may. Choose “Look closely”, or a cheaper model.",
             }
           : undefined),
     };

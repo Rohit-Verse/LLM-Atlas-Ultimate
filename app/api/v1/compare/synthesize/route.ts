@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
   const plan = await planGate(req.headers, access.user?.id, [body.modelId], userKeys);
   if (plan.blocked) return plan.blocked;
 
-  const { prompt } = buildSynthesisPrompt({
+  const { prompt, mapping } = buildSynthesisPrompt({
     task: body.task,
     lanes: body.lanes,
     evidence: body.evidence,
@@ -123,14 +123,14 @@ export async function POST(req: NextRequest) {
             send({ type: "synthesis_delta", text: ev.text });
           }
         }
-        send({ type: "synthesis_done", synthesis: parseSynthesis(full, body.modelId) });
+        send({ type: "synthesis_done", synthesis: parseSynthesis(full, body.modelId, mapping) });
       } catch (e) {
         const err = e as RouterError;
         if (!req.signal.aborted) {
           send({ type: "synthesis_error", message: err.message ?? "The merge could not be produced." });
           // Whatever arrived before the failure is still worth showing.
           if (full.trim()) {
-            send({ type: "synthesis_done", synthesis: parseSynthesis(full, body.modelId) });
+            send({ type: "synthesis_done", synthesis: parseSynthesis(full, body.modelId, mapping) });
           }
         }
       } finally {

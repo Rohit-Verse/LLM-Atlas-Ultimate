@@ -505,7 +505,7 @@ describe("headlines", () => {
   it("says when the extra lanes bought nothing", () => {
     const shared = "retrieval augmented generation reduces context cost substantially";
     const r = run({ lanes: [lane("a", { text: shared }), lane("b", { text: shared })] });
-    expect(headlines(r, analyseRun(r), nameOf).join(" ")).toContain("added little");
+    expect(headlines(r, analyseRun(r), nameOf).join(" ")).toContain("same ground");
   });
 
   it("says so when research ran and found nothing", () => {
@@ -515,7 +515,7 @@ describe("headlines", () => {
       evidence: { sources: [], documents: [], queriesRun: ["a", "b"], rounds: 1, failedQueries: 0, stoppedBy: null },
       lanes: [lane("a", { text: "an ungrounded answer" })],
     });
-    expect(headlines(r, analyseRun(r), nameOf).join(" ")).toContain("ungrounded");
+    expect(headlines(r, analyseRun(r), nameOf).join(" ")).toContain("found nothing");
   });
 
   it("distinguishes a blocked search backend from a topic with no coverage", () => {
@@ -525,12 +525,12 @@ describe("headlines", () => {
       evidence: { sources: [], documents: [], queriesRun: ["a", "b"], rounds: 1, failedQueries: 2, stoppedBy: null },
       lanes: [lane("a", { text: "an ungrounded answer" })],
     });
-    expect(headlines(r, analyseRun(r), nameOf).join(" ")).toContain("Search failed on 2");
+    expect(headlines(r, analyseRun(r), nameOf).join(" ")).toContain("2 of 2 searches failed");
   });
 
   it("does not claim ungrounded when no research was attempted", () => {
     const r = run({ lanes: [lane("a", { text: "an answer" })] });
-    expect(headlines(r, analyseRun(r), nameOf).join(" ")).not.toContain("ungrounded");
+    expect(headlines(r, analyseRun(r), nameOf).join(" ")).not.toContain("found nothing");
   });
 
   it("is empty when there is nothing worth saying", () => {

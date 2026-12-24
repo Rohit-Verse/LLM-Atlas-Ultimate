@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import type { Carry } from "@/lib/chat/carry";
 
 /**
  * How the menu, the search and the shortcuts reach Chat and Code.
@@ -12,17 +13,17 @@ import * as React from "react";
 export type SurfaceId = "chat" | "code";
 
 export interface SurfaceApi {
-  /** An empty message box. With `text`, that is sent at once. */
-  startNew: (text?: string) => void;
+  /** An empty message box, or one with what is carried there. With `text`, that is sent at once. */
+  startNew: (text?: string, carry?: Carry) => void;
   open: (id: string) => void;
   projects: () => void;
 }
 
 const shown: Partial<Record<SurfaceId, SurfaceApi>> = {};
-type Wish = { do: "new"; text?: string } | { do: "projects" };
+type Wish = { do: "new"; text?: string; carry?: Carry } | { do: "projects" };
 const wishes: Partial<Record<SurfaceId, Wish>> = {};
 
-const grant = (api: SurfaceApi, wish: Wish) => (wish.do === "new" ? api.startNew(wish.text) : api.projects());
+const grant = (api: SurfaceApi, wish: Wish) => (wish.do === "new" ? api.startNew(wish.text, wish.carry) : api.projects());
 
 export const surfaceApi = (id: SurfaceId): SurfaceApi | undefined => shown[id];
 
@@ -40,7 +41,7 @@ export function useSurfaceApi(id: SurfaceId, api: SurfaceApi): void {
   now.current = api;
   React.useEffect(() => {
     const mine: SurfaceApi = {
-      startNew: (t) => now.current.startNew(t),
+      startNew: (t, carry) => now.current.startNew(t, carry),
       open: (x) => now.current.open(x),
       projects: () => now.current.projects(),
     };

@@ -9,9 +9,17 @@ describe("reaching Chat and Code from anywhere", () => {
     const chat = api();
     const { unmount } = renderHook(() => useSurfaceApi("chat", chat));
     expect(askSurface("chat", { do: "new", text: "Hello" })).toBe(true);
-    expect(chat.startNew).toHaveBeenCalledWith("Hello");
+    expect(chat.startNew).toHaveBeenCalledWith("Hello", undefined);
     unmount();
     expect(surfaceApi("chat")).toBeUndefined();
+  });
+
+  it("brings along what a page gives it", () => {
+    const chat = api();
+    const carry = { draft: "Shorter, please" };
+    expect(askSurface("chat", { do: "new", carry })).toBe(false);
+    renderHook(() => useSurfaceApi("chat", chat)).unmount();
+    expect(chat.startNew).toHaveBeenCalledWith(undefined, carry);
   });
 
   it("keeps what was asked until the surface is there, and does it once", () => {

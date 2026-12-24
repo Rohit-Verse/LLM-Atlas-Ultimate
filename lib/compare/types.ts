@@ -270,6 +270,10 @@ export interface Synthesis {
   answer: string;
   agreements: string[];
   divergences: string[];
+  /** What the answers say, point by point, and which of them say it. */
+  points?: { text: string; laneIds: string[] }[];
+  /** The names the merge used for the answers: "Answer A" and the lane it stands for. */
+  labels?: Record<string, string>;
   /** Where the synthesizer itself was unsure. Honest, and cheap to ask for. */
   caveats: string[];
   modelId?: string;

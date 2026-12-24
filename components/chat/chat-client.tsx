@@ -19,45 +19,21 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { createPortal } from "react-dom";
-import {
-  Braces,
-  CircleAlert,
-  Download,
-  FileText,
-  Files,
-  Folder,
-  FolderMinus,
-  FoldVertical,
-  Globe,
-  MessagesSquare,
-  PanelsTopLeft,
-  Pencil,
-  Pin,
-  PinOff,
-  Plus,
-  Trash2,
-} from "lucide-react";
-import { AskCard, answerInWords, ChatChecklist, useOpenAsk } from "@/components/chat/cards";
+import { Braces, Download, FileText, Files, Folder, FolderMinus, FoldVertical, Globe, MessagesSquare, PanelsTopLeft, Pencil, Pin, PinOff, Plus, Trash2 } from "lucide-react";
+import { AskCard } from "@/components/chat/cards";
 import { ChatComposer } from "@/components/chat/composer";
-import { useAtlasPorts } from "@/components/chat/hooks/use-atlas-ports";
-import { newestOf, useAttached, useChatFiles } from "@/components/chat/hooks/use-chat-files";
+import { newestOf, useAttached } from "@/components/chat/hooks/use-chat-files";
 import { useChatPanes } from "@/components/chat/hooks/use-chat-panes";
 import { useConversation, useReplyActions, useVoiceRunner } from "@/components/chat/hooks/use-conversation";
-import { needsKeyFor, useChatTurns } from "@/components/chat/hooks/use-chat-turns";
-import { useExtensions } from "@/components/chat/hooks/use-extensions";
-import { useFold } from "@/components/chat/hooks/use-fold";
 import { MadeFilesProvider } from "@/components/chat/made-card";
 import { deleteChat, DELETE_NOTE } from "@/components/chat/recents";
 import { ChatFilesPane } from "@/components/chat/panes/files";
-import { Queue } from "@/components/chat/queue";
-import { ReplyActionsProvider, type ReplyActions } from "@/components/chat/reply";
+import { ReplyActionsProvider } from "@/components/chat/reply";
 import { Greeting, Ideas } from "@/components/chat/start";
-import { ChatThread, type Around } from "@/components/chat/thread";
-import { conversationIdFromPath, conversationPath, useConversationUrl } from "@/components/chat/use-conversation-url";
+import { ChatThread } from "@/components/chat/thread";
+import { conversationIdFromPath, useConversationUrl } from "@/components/chat/use-conversation-url";
 import { ThreadActionsProvider, type ThreadActions } from "@/components/conversation/actions";
-import { NoticeLine } from "@/components/conversation/notice";
 import { Thread } from "@/components/conversation/thread";
-import { Empty } from "@/components/page/states";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import {
   DropdownMenu,
@@ -78,36 +54,16 @@ import { announce } from "@/lib/atlas-events";
 import type { BrowserPage } from "@/lib/browser/address";
 import { getModelById } from "@/lib/catalog";
 import { resolveModelId } from "@/lib/catalog/resolve";
-import { askToFix } from "@/lib/chat/artifact-bridge";
-import { describeGiveUp } from "@/lib/chat/artifact-repair";
-import { admitFiles, parseAttachment, rejectionAttachment, withOwnName } from "@/lib/chat/attachments";
-import { applyFold, keepRecentFor, planCompaction } from "@/lib/chat/compact";
 import { formatUsd, sessionCostUsd } from "@/lib/chat/cost";
 import { downloadText, slugify, toJSON, toMarkdown } from "@/lib/chat/export";
 import { isTable } from "@/lib/chat/file-kinds";
-import { measureHealth } from "@/lib/chat/health";
-import { enqueue, useQueueStore } from "@/lib/chat/queue";
-import { useChatRunStore } from "@/lib/chat/session/run-store";
-import { siblingsOf } from "@/lib/chat/tree";
-import type { Attachment } from "@/lib/chat/types";
 import { visualPage } from "@/lib/chat/visual-doc";
-import { toRelativePath, toWorkspacePath } from "@/lib/chat/workspace/fs";
-import { useDraft } from "@/lib/hooks/use-draft";
-import { useOnline } from "@/lib/hooks/use-online";
-import { useProviders } from "@/lib/hooks/use-providers";
-import { useTTS } from "@/lib/hooks/use-speech";
-import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
-import { searchFromHere } from "@/lib/research/client";
+import { toRelativePath } from "@/lib/chat/workspace/fs";
+import type { Carry } from "@/lib/chat/carry";
 import { useChatStore } from "@/lib/store/chat-store";
 import { useIncognitoStore } from "@/lib/store/incognito-store";
-import { useKeysStore } from "@/lib/store/keys-store";
-import { useMemoryStore } from "@/lib/store/memory-store";
-import { useProjectsStore } from "@/lib/store/projects-store";
 import { usePanels } from "@/lib/store/panels-store";
-import { useSettingsStore } from "@/lib/store/settings-store";
-import { useToolSupportStore } from "@/lib/store/tool-support-store";
 import { useUIStore } from "@/lib/store/ui-store";
-import { notify } from "@/lib/workbench/activity";
 import { useSurfaceApi } from "@/lib/workbench/surfaces";
 import type { PaneId } from "@/lib/workbench/layout";
 
@@ -117,12 +73,11 @@ const AtlasBrowser = dynamic(() => import("@/components/browser/atlas-browser").
 const ProjectsDialog = dynamic(() => import("@/components/chat/projects-dialog").then((m) => m.ProjectsDialog), { ssr: false });
 const VoiceMode = dynamic(() => import("@/components/voice/voice-mode").then((m) => m.VoiceMode), { ssr: false });
 
-const NO_FILES: Attachment[] = [];
 const BLANK_PAGE: BrowserPage = { kind: "search", query: "" };
 
 export function ChatClient({ children }: { /** The page of the address, which draws nothing. */ children?: React.ReactNode }) {
   const c = useConversation();
-  const { activeId, chat, empty, temporary, projects, project, assignProject, work, runKey, openAsk, latest, say, fill, fix, leave, newChat, startOver } = c;
+  const { activeId, chat, empty, temporary, projects, project, assignProject, work, runKey, openAsk, latest, say, fill, fix, leave, newChat } = c;
   const setModel = useUIStore((s) => s.setActiveModel);
   const pathname = usePathname();
   /** A chat is on its way, so nothing here is new. */
@@ -159,11 +114,21 @@ export function ChatClient({ children }: { /** The page of the address, which dr
     },
     [leave],
   );
+  // What a page gave this chat to begin with. Into the box once the new chat has one.
+  const [brought, setBrought] = React.useState<Carry | null>(null);
+  React.useEffect(() => {
+    if (!brought || activeId) return;
+    const put = usePanels.getState().intoMessage;
+    for (const attachment of brought.files ?? []) put?.({ attachment });
+    if (brought.draft) put?.({ text: brought.draft });
+    setBrought(null);
+  }, [brought, activeId]);
   // Before the address is read: what was asked for elsewhere comes first.
   useSurfaceApi("chat", {
-    startNew: (said) => {
+    startNew: (said, carry) => {
       newChat();
-      if (said) say(said);
+      if (said) say(said, carry?.files);
+      else if (carry) setBrought(carry);
     },
     open,
     projects: chooseProject,

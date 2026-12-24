@@ -57,8 +57,10 @@ import { fitLaneHistory, laneHistory } from "./thread";
 import { planResume } from "./resume";
 import {
   EMPTY_EVIDENCE,
+  STAGES,
   emptyLane,
   emptyStages,
+  stageSettled,
   type Brief,
   type CompareRun,
   type EvidenceEvent,
@@ -72,7 +74,8 @@ import {
   type Synthesis,
   type SynthesisEvent,
 } from "./types";
-import type { RouteEnv } from "@/lib/catalog/availability";
+import { modelAvailability, type RouteEnv } from "@/lib/catalog/availability";
+import { agentGradeFreeModels } from "@/lib/catalog/agent-tier";
 
 /**
  * How often streamed text is committed to React.
@@ -94,6 +97,17 @@ const CHECKPOINT_MS = 5_000;
 /** Abort key for the evidence stage, which is one request rather than one per lane. */
 const EVIDENCE_KEY = "stage:evidence";
 const SYNTHESIS_KEY = "stage:synthesis";
+const JUDGE_KEY = "stage:judge";
+const BRIEF_KEY = "stage:brief";
+
+/** Nothing is asked until the question has been read, so that is given little time. */
+const BRIEF_MS = 12_000;
+
+/** Scores are worth this much waiting. The answers and the merge do without them. */
+const JUDGE_MS = 90_000;
+
+/** A free model gets this long to merge. Then the quickest of those that just answered does it. */
+const MERGE_MS = 60_000;
 
 /** Lock name for the tab that is allowed to drive a given run. */
 const lockName = (runId: string) => `atlas-compare:${runId}`;
@@ -135,6 +149,8 @@ export interface CompareView {
 export interface RuntimeStatus {
   /** This tab is the one making requests. False when another tab holds the lock. */
   driving: boolean;
+  /** Another tab is. Neither is true for the moment it takes to find out. */
+  elsewhere: boolean;
   /** A run is loaded, finished or not. */
   active: boolean;
 }
@@ -166,8 +182,11 @@ class CompareRuntime {
   private env: RouteEnv | null = null;
   /** This run's attachment text, sent once to the evidence stage. */
   private documents: { name: string; text: string }[] = [];
+  /** Which drive is the present one. A stage that ends after its drive was stopped or replaced writes nothing. */
+  private drives = 0;
   private lastCheckpoint = 0;
   private driving = false;
+  private elsewhere = false;
   private releaseLock: (() => void) | null = null;
   /** The run whose lock this tab currently holds. */
   private lockedRunId: string | null = null;
@@ -200,7 +219,7 @@ class CompareRuntime {
   /** Server render has no session, and must not read one from a browser-only store. */
   getServerSnapshot = (): CompareView | null => null;
 
-  getStatus = (): RuntimeStatus => ({ driving: this.driving, active: this.run !== null });
+  getStatus = (): RuntimeStatus => ({ driving: this.driving, elsewhere: this.elsewhere, active: this.run !== null });
 
   /**
    * Storage for the run in flight.
@@ -459,14 +478,16 @@ class CompareRuntime {
    */
   private async drive(env: RouteEnv, only?: string[]): Promise<void> {
     if (!this.run) return;
+    const mine = ++this.drives;
+    const over = () => !this.run || this.drives !== mine;
 
-    const brief = this.run.brief ?? (await this.runBrief());
-    if (!this.run) return;
+    const brief = this.run.brief ?? (await this.runBrief(over));
+    if (over()) return;
 
     // An inherited pack is already on the turn, and `runEvidence` is skipped —
     // that is what makes a follow-up cheap and keeps the citation numbers stable.
-    const pack = this.run.evidence ?? (await this.runEvidence(brief));
-    if (!this.run) return;
+    const pack = this.run.evidence ?? (await this.runEvidence(brief, over));
+    if (over()) return;
 
     // The pack's size is what decides each lane's context fit, so lanes are
     // planned here rather than at start — a narrow-context model gets the same
@@ -477,12 +498,23 @@ class CompareRuntime {
       evidenceTokens: packTokens(pack),
     });
     this.commit({ ...this.run, lanes: mergeLanes(this.run.lanes, plan.lanes) });
-    await this.driveLanes(plan, only);
-    if (!this.run) return;
+    await this.driveLanes(plan, over, only);
+    if (over()) return;
+    await this.conclude(brief, pack, over);
+  }
 
-    await this.runAnalysis(brief);
-    if (!this.run) return;
-    await this.runSynthesis(brief, pack);
+  /** Measure and score the answers, then merge them. */
+  private async conclude(brief: Brief, pack: EvidencePack, over: () => boolean): Promise<void> {
+    // Side by side: the merge needs the measurements, which are there at once,
+    // and not the scores, which take as long as the merge itself.
+    await Promise.all([this.runAnalysis(brief, over), this.runSynthesis(brief, pack, over)]);
+  }
+
+  /** Put together what there is: after a stop, or when an answer was made anew. */
+  async merge(): Promise<void> {
+    if (!this.run || !this.driving) return;
+    const mine = ++this.drives;
+    await this.conclude(this.run.brief ?? fallbackBrief(this.run.config.question), this.run.evidence ?? EMPTY_EVIDENCE, () => !this.run || this.drives !== mine);
   }
 
   /**
@@ -493,7 +525,7 @@ class CompareRuntime {
    * top, so when it is off or unavailable the measurements still stand rather
    * than the stage failing.
    */
-  private async runAnalysis(brief: Brief): Promise<void> {
+  private async runAnalysis(brief: Brief, over: () => boolean): Promise<void> {
     if (!this.run) return;
     this.patchStage("analyse", { status: "running", startedAt: Date.now() });
 
@@ -515,16 +547,20 @@ class CompareRuntime {
       const preferred = this.run.config.judgeModelId;
       const arbiter = pickArbiter(
         this.run.lanes.map((l) => l.id),
-        preferred ? [preferred, ...arbiterCandidates()] : arbiterCandidates(),
+        preferred ? [preferred, ...this.arbiters()] : this.arbiters(),
         this.env ?? { configured: [] },
       );
       if (!arbiter) {
         note = "Measured. No model was available to judge.";
       } else {
         judgeName = arbiter.modelId;
+        const controller = new AbortController();
+        this.aborts.set(JUDGE_KEY, controller);
+        const limit = setTimeout(() => controller.abort(), JUDGE_MS);
         try {
           const res = await fetch("/api/v1/compare/analyse", {
             method: "POST",
+            signal: controller.signal,
             headers: { "Content-Type": "application/json", ...this.headers },
             body: JSON.stringify({
               task: brief.task,
@@ -545,11 +581,14 @@ class CompareRuntime {
           }
         } catch {
           note = "The judge could not be reached.";
+        } finally {
+          clearTimeout(limit);
+          if (this.aborts.get(JUDGE_KEY) === controller) this.aborts.delete(JUDGE_KEY);
         }
       }
     }
 
-    if (!this.run) return;
+    if (!this.run || over()) return;
     const withScores = { ...this.run, scores: scores.length ? scores : undefined };
     const verdict = decideVerdict({ lanes: withScores.lanes, scores });
     this.commit({
@@ -569,7 +608,7 @@ class CompareRuntime {
   }
 
   /** Merge the answers into one. */
-  private async runSynthesis(brief: Brief, pack: EvidencePack): Promise<void> {
+  private async runSynthesis(brief: Brief, pack: EvidencePack, over: () => boolean): Promise<void> {
     if (!this.run) return;
     const answered = this.run.lanes.filter((l) => l.text.trim().length > 0);
 
@@ -594,7 +633,7 @@ class CompareRuntime {
     const preferred = this.run.config.synthesisModelId;
     const arbiter = pickArbiter(
       this.run.lanes.map((l) => l.id),
-      preferred ? [preferred, ...arbiterCandidates()] : arbiterCandidates(),
+      preferred ? [preferred, ...this.arbiters()] : this.arbiters(),
       this.env ?? { configured: [] },
     );
     if (!arbiter) {
@@ -606,46 +645,20 @@ class CompareRuntime {
       return;
     }
 
-    this.patchStage("synthesis", {
-      status: "running",
-      startedAt: Date.now(),
-      modelId: arbiter.modelId,
-    });
-    const controller = new AbortController();
-    this.aborts.set(SYNTHESIS_KEY, controller);
+    const quickest = answered.reduce((a, b) => ((b.meters.totalMs ?? Infinity) < (a.meters.totalMs ?? Infinity) ? b : a)).modelId;
+    const next = !preferred && this.allFree() && quickest !== arbiter.modelId ? quickest : undefined;
+    const first = await this.askToMerge(brief, answered, pack, arbiter.modelId, next ? MERGE_MS : undefined);
+    const second = next && !first.synthesis && !first.stopped && !over() ? await this.askToMerge(brief, answered, pack, next) : undefined;
+    const { synthesis, failure } = second ?? first;
+    const by = second && next ? next : arbiter.modelId;
 
-    let synthesis: Synthesis | undefined;
-    let failure: string | undefined;
-    try {
-      for await (const ev of postSSE<SynthesisEvent>(
-        "/api/v1/compare/synthesize",
-        {
-          task: brief.task,
-          lanes: answered.map((l) => ({ id: l.id, text: l.text })),
-          evidence: pack,
-          clusters: this.run.analysis?.similarity.clusters,
-          outlier: this.run.analysis?.similarity.outlier,
-          modelId: arbiter.modelId,
-        },
-        controller.signal,
-        this.headers,
-      )) {
-        if (ev.type === "synthesis_done") synthesis = ev.synthesis;
-        else if (ev.type === "synthesis_error") failure = ev.message;
-      }
-    } catch (e) {
-      if (!controller.signal.aborted) failure = (e as Error).message;
-    } finally {
-      this.aborts.delete(SYNTHESIS_KEY);
-    }
-
-    if (!this.run) return;
+    if (!this.run || over()) return;
     if (synthesis) {
       this.commit({ ...this.run, synthesis });
       this.patchStage("synthesis", {
         status: "done",
         finishedAt: Date.now(),
-        note: describeSynthesis(synthesis, arbiter.modelId),
+        note: describeSynthesis(synthesis, by),
       });
     } else {
       this.patchStage("synthesis", {
@@ -658,24 +671,101 @@ class CompareRuntime {
     await this.checkpoint();
   }
 
+  /** One model merges, for as long as it may take. `stopped`: by the person, so nobody else is asked. */
+  private async askToMerge(brief: Brief, answered: LaneState[], pack: EvidencePack, modelId: string, most?: number): Promise<{ synthesis?: Synthesis; failure?: string; stopped?: boolean }> {
+    if (!this.run) return {};
+    this.patchStage("synthesis", { status: "running", startedAt: Date.now(), modelId });
+    const controller = new AbortController();
+    this.aborts.set(SYNTHESIS_KEY, controller);
+    let late = false;
+    const limit = most
+      ? setTimeout(() => {
+          late = true;
+          controller.abort();
+        }, most)
+      : undefined;
+
+    let synthesis: Synthesis | undefined;
+    let failure: string | undefined;
+    try {
+      for await (const ev of postSSE<SynthesisEvent>(
+        "/api/v1/compare/synthesize",
+        {
+          task: brief.task,
+          lanes: answered.map((l) => ({ id: l.id, text: l.text })),
+          evidence: pack,
+          clusters: this.run.analysis?.similarity.clusters,
+          outlier: this.run.analysis?.similarity.outlier,
+          modelId,
+        },
+        controller.signal,
+        this.headers,
+      )) {
+        if (ev.type === "synthesis_done") synthesis = ev.synthesis;
+        else if (ev.type === "synthesis_error") failure = ev.message;
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) failure = (e as Error).message;
+    } finally {
+      clearTimeout(limit);
+      if (this.aborts.get(SYNTHESIS_KEY) === controller) this.aborts.delete(SYNTHESIS_KEY);
+    }
+    return { synthesis, failure, stopped: controller.signal.aborted && !late };
+  }
+
+  /** Go on with what is missing, and only that: an answer that is there is not asked for again. */
+  private takeUp(env: RouteEnv): void {
+    if (!this.run) return;
+    const plan = planResume(this.run);
+    if (plan.complete) return;
+    // Nobody is at a step that was under way when its tab closed.
+    const stages = Object.fromEntries(Object.entries(this.run.stages).map(([k, s]) => [k, s.status === "running" ? { status: "pending" } : s])) as CompareRun["stages"];
+    this.commit({ ...this.run, stages });
+    void this.drive(env, plan.laneIds);
+  }
+
+  private allFree(): boolean {
+    const env = this.env ?? { configured: [] };
+    return !!this.run?.lanes.every((l) => {
+      const m = getModelById(l.modelId);
+      return m && modelAvailability(m, env).kind === "free";
+    });
+  }
+
+  /**
+   * Who prepares, scores and merges.
+   *
+   * Where every answer is free, a free model that was measured to answer in
+   * time: the strongest one on paper can take minutes. Where the person pays
+   * for the answers, the strongest there is.
+   */
+  private arbiters(): string[] {
+    const env = this.env ?? { configured: [] };
+    return [...(this.allFree() ? agentGradeFreeModels(env).map((m) => m.id) : []), ...arbiterCandidates()];
+  }
+
   /** Prepare the run. Degrades to a generic rubric rather than failing. */
-  private async runBrief(): Promise<Brief> {
+  private async runBrief(over: () => boolean): Promise<Brief> {
     if (!this.run) return fallbackBrief("");
     const config = this.run.config;
     this.patchStage("brief", { status: "running", startedAt: Date.now() });
 
     const arbiter = pickArbiter(
       this.run.lanes.map((l) => l.id),
-      arbiterCandidates(),
+      this.arbiters(),
       this.env ?? { configured: [] },
     );
 
     let brief = fallbackBrief(config.question);
     let fallback = true;
     if (arbiter) {
+      const controller = new AbortController();
+      this.aborts.set(BRIEF_KEY, controller);
+      const limit = setTimeout(() => controller.abort(), BRIEF_MS);
       try {
         const res = await fetch("/api/v1/compare/brief", {
           method: "POST",
+          signal: controller.signal,
           headers: { "Content-Type": "application/json", ...this.headers },
           body: JSON.stringify({
             question: config.question,
@@ -691,10 +781,13 @@ class CompareRuntime {
       } catch {
         // Keep the fallback. A run that refuses to start because a preparation
         // step failed is worse than one that runs on generic criteria and says so.
+      } finally {
+        clearTimeout(limit);
+        if (this.aborts.get(BRIEF_KEY) === controller) this.aborts.delete(BRIEF_KEY);
       }
     }
 
-    if (!this.run) return brief;
+    if (!this.run || over()) return brief;
     this.commit({ ...this.run, brief });
     this.patchStage("brief", {
       status: "done",
@@ -707,7 +800,7 @@ class CompareRuntime {
   }
 
   /** Gather the one pack every lane answers from. */
-  private async runEvidence(brief: Brief): Promise<EvidencePack> {
+  private async runEvidence(brief: Brief, over: () => boolean): Promise<EvidencePack> {
     if (!this.run) return EMPTY_EVIDENCE;
     const config = this.run.config;
 
@@ -750,10 +843,10 @@ class CompareRuntime {
       // Degraded, not failed: the lanes answer without sources and the UI says
       // the evidence stage did not complete.
     } finally {
-      this.aborts.delete(EVIDENCE_KEY);
+      if (this.aborts.get(EVIDENCE_KEY) === controller) this.aborts.delete(EVIDENCE_KEY);
     }
 
-    if (!this.run) return pack;
+    if (!this.run || over()) return pack;
     this.commit({ ...this.run, evidence: pack });
     this.patchStage("evidence", {
       status: "done",
@@ -803,9 +896,7 @@ class CompareRuntime {
     await this.attach(loaded.session.id);
     if (!this.driving) return true;
 
-    const plan = planResume(current);
-    if (plan.complete) return true;
-    void this.drive(env, plan.laneIds.length ? plan.laneIds : undefined);
+    this.takeUp(env);
     return true;
   }
 
@@ -837,11 +928,7 @@ class CompareRuntime {
     await this.attach(runId);
     if (!this.driving) return true;
 
-    const plan = planResume(stored);
-    if (plan.complete) return true;
-    // `drive` re-runs only what is missing: a stored brief and pack are reused
-    // rather than paid for twice.
-    void this.drive(env, plan.laneIds.length ? plan.laneIds : undefined);
+    this.takeUp(env);
     return true;
   }
 
@@ -903,6 +990,7 @@ class CompareRuntime {
     });
 
     this.driving = await acquired;
+    this.elsewhere = !this.driving;
     this.emit();
 
     if (!this.driving) void this.awaitHandover(runId);
@@ -922,9 +1010,13 @@ class CompareRuntime {
     void locks
       .request(lockName(runId), () => {
         // The user may have moved to a different run while this was queued.
-        if (this.run?.id !== runId) return;
+        if (this.session?.id !== runId && this.run?.id !== runId) return;
         this.driving = true;
+        this.elsewhere = false;
+        this.lockedRunId = runId;
         this.emit();
+        // What the other tab left unfinished goes on here.
+        if (this.env) this.takeUp(this.env);
         return new Promise<void>((release) => {
           this.releaseLock = release;
         });
@@ -941,6 +1033,7 @@ class CompareRuntime {
       if (this.driving) return;
       if (!ev.data || ev.data.id !== this.run?.id) return;
       this.run = ev.data;
+      if (this.session) this.view = { session: this.session, turns: [...this.earlier, this.run], current: this.run };
       this.publishProgress();
       this.emit();
     };
@@ -1010,6 +1103,7 @@ class CompareRuntime {
     this.lockedRunId = null;
     this.lockDone = null;
     this.driving = false;
+    this.elsewhere = false;
     if (done) await done.catch(() => {});
   }
 
@@ -1019,6 +1113,7 @@ class CompareRuntime {
     try {
       await this.repo().saveRunHeader(this.run);
       await this.repo().saveLanes(this.run.id, this.run.lanes);
+      this.broadcast();
     } catch {
       // Storage can be unavailable (private mode, quota). A run that cannot be
       // checkpointed still runs; it just cannot be resumed.
@@ -1034,7 +1129,7 @@ class CompareRuntime {
    * per-lane retry both use. Concurrency is enforced here rather than on the
    * server because each lane is now its own request.
    */
-  private async driveLanes(plan: LanePlanResult, only?: string[]): Promise<void> {
+  private async driveLanes(plan: LanePlanResult, over: () => boolean, only?: string[]): Promise<void> {
     if (!this.run) return;
     const wanted = new Set(only ?? plan.lanes.filter((l) => !l.blocked).map((l) => l.id));
     const queue = plan.lanes.filter((l) => !l.blocked && wanted.has(l.id));
@@ -1048,13 +1143,16 @@ class CompareRuntime {
 
     let next = 0;
     const worker = async (): Promise<void> => {
-      while (next < queue.length) {
+      while (next < queue.length && !over()) {
         const lane = queue[next++];
+        // Stopped by hand while it was waiting for its turn.
+        if (this.run?.lanes.find((l) => l.id === lane.id)?.status === "stopped") continue;
         await this.runLane(lane.id, lane.modelId, lane.maxTokens);
       }
     };
 
     await Promise.all(Array.from({ length: plan.concurrency }, worker));
+    if (over()) return;
 
     const failed = this.run?.lanes.filter((l) => l.status === "error").length ?? 0;
     this.patchStage("lanes", {
@@ -1115,8 +1213,8 @@ class CompareRuntime {
         finishedAt: Date.now(),
       });
     } finally {
-      this.aborts.delete(id);
-      const lane = this.run?.lanes.find((l) => l.id === id);
+      if (this.aborts.get(id) === controller) this.aborts.delete(id);
+      const lane = this.run?.id === runId ? this.run.lanes.find((l) => l.id === id) : undefined;
       if (lane) await this.repo().saveLane(runId, lane).catch(() => {});
       this.broadcast();
     }
@@ -1256,22 +1354,29 @@ class CompareRuntime {
     this.aborts.delete(id);
   }
 
-  /** Stop everything still in flight. */
+  /**
+   * Stop, and everything that would have come after.
+   *
+   * What is written stays. Nothing of a stopped run is left open, or it would
+   * be offered to be continued the next time.
+   */
   stopAll(): void {
     this.flush();
-    for (const [id, controller] of this.aborts) {
-      // The evidence stage shares the abort map but is not a lane, so patching a
-      // lane by that key would be a silent no-op rather than an error.
-      if (id === EVIDENCE_KEY) {
-        this.patchStage("evidence", { status: "done", finishedAt: Date.now(), note: "Stopped" });
-      } else if (id === SYNTHESIS_KEY) {
-        this.patchStage("synthesis", { status: "done", finishedAt: Date.now(), note: "Stopped" });
-      } else {
-        this.patchLane(id, { status: "stopped", finishedAt: Date.now() });
-      }
-      controller.abort();
-    }
+    this.drives++;
+    for (const controller of this.aborts.values()) controller.abort();
     this.aborts.clear();
+    if (!this.run || !this.driving || planResume(this.run).complete) return;
+    const finishedAt = Date.now();
+    const stages = { ...this.run.stages };
+    for (const s of STAGES) {
+      if (stages[s].status === "pending" || stages[s].status === "running") stages[s] = { ...stages[s], status: "skipped", finishedAt, note: "Stopped" };
+    }
+    this.commit({
+      ...this.run,
+      stages,
+      lanes: this.run.lanes.map((l) => (l.status === "queued" || l.status === "streaming" ? { ...l, status: "stopped" as const, finishedAt } : l)),
+    });
+    void this.checkpoint();
   }
 
   /** Re-run one lane from scratch. Used for the failed-lane retry. */
@@ -1291,6 +1396,9 @@ class CompareRuntime {
     const planned = plan.lanes.find((l) => l.id === id);
     if (planned) this.patchLane(id, { fit: planned.fit, maxTokens: planned.maxTokens });
     await this.runLane(id, lane.modelId, planned?.maxTokens ?? lane.maxTokens);
+    // The merge was made without this answer, so it is made again.
+    const settled = this.run && !this.run.lanes.some((l) => l.status === "streaming" || l.status === "queued") && stageSettled(this.run.stages.lanes.status);
+    if (settled && this.run!.lanes.find((l) => l.id === id)?.status === "done") await this.merge();
   }
 
   /** Drop the run from memory. Storage keeps it; history can reopen it. */

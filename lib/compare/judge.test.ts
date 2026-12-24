@@ -334,6 +334,7 @@ describe("SYNTHESIS_SCHEMA field order", () => {
     // output budget on prose and the lists never arrived — and a 250-word
     // instruction did not change it. Order is the fix, not the wording.
     expect(SYNTHESIS_SCHEMA.schema.required).toEqual([
+      "who_said_what",
       "agreements",
       "divergences",
       "caveats",
