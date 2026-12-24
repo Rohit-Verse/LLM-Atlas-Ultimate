@@ -1,7 +1,6 @@
-// Generate runnable code snippets that reproduce the current playground config
-// against the Atlas Router (OpenAI-compatible SSE gateway at
-// /api/v1/router/chat). Variables are rendered before export so the snippet is
-// self-contained.
+// Code that sends a request to Atlas's own address (/api/v1/router/chat), which
+// answers as a stream of events. Blanks are filled in first, so what is copied
+// runs as it is.
 
 import type { PlaygroundConfig } from "./types";
 import { parseTools } from "./types";
@@ -50,34 +49,33 @@ export function buildRequestBody(
   return body;
 }
 
-const KEY_NOTE =
-  "closed/BYOK models: add your OpenRouter key header x-openrouter-key";
+const KEY_NOTE = "A model that is not free needs your OpenRouter key in the header x-openrouter-key.";
 
-export function toCurl(config: PlaygroundConfig, modelId: string, origin: string): string {
-  const body = buildRequestBody(config, modelId);
+/** Any request to that address, in each language. */
+export type RequestBody = Record<string, unknown>;
+
+export const toCurl = (config: PlaygroundConfig, modelId: string, origin: string) => curlFor(buildRequestBody(config, modelId), origin);
+export const toTypeScript = (config: PlaygroundConfig, modelId: string, origin: string) => typeScriptFor(buildRequestBody(config, modelId), origin);
+export const toPython = (config: PlaygroundConfig, modelId: string, origin: string) => pythonFor(buildRequestBody(config, modelId), origin);
+
+export function curlFor(body: RequestBody, origin: string): string {
   const json = JSON.stringify(body, null, 2).replace(/'/g, "'\\''");
-  return `# Atlas Router — streaming chat completion (SSE)
-# ${KEY_NOTE}
+  return `# ${KEY_NOTE}
 curl -N ${origin}/api/v1/router/chat \\
   -H 'Content-Type: application/json' \\
   -d '${json}'`;
 }
 
-export function toTypeScript(
-  config: PlaygroundConfig,
-  modelId: string,
-  origin: string,
-): string {
-  const body = JSON.stringify(buildRequestBody(config, modelId), null, 2);
-  return `// Atlas Router — streaming chat completion (SSE)
-// ${KEY_NOTE}
+export function typeScriptFor(request: RequestBody, origin: string): string {
+  const body = JSON.stringify(request, null, 2);
+  return `// ${KEY_NOTE}
 const res = await fetch("${origin}/api/v1/router/chat", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(${body.replace(/\n/g, "\n  ")}),
 });
 
-const reader = res.body!.getReader();
+const reader = res.body.getReader();
 const decoder = new TextDecoder();
 let buffer = "";
 while (true) {
@@ -97,17 +95,12 @@ while (true) {
 }`;
 }
 
-export function toPython(
-  config: PlaygroundConfig,
-  modelId: string,
-  origin: string,
-): string {
-  const body = JSON.stringify(buildRequestBody(config, modelId), null, 2)
+export function pythonFor(request: RequestBody, origin: string): string {
+  const body = JSON.stringify(request, null, 2)
     .replace(/\btrue\b/g, "True")
     .replace(/\bfalse\b/g, "False")
     .replace(/\bnull\b/g, "None");
-  return `# Atlas Router — streaming chat completion (SSE)
-# ${KEY_NOTE}
+  return `# ${KEY_NOTE}
 import json, requests
 
 body = ${body.replace(/\n/g, "\n")}

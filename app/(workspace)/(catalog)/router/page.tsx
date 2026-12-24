@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
-import { RouterClient } from "@/components/router/router-client";
+import { ApiClient } from "@/components/api-page/api-client";
+import { Root } from "@/components/page/root";
 
 export const metadata: Metadata = {
-  title: "Atlas Router",
-  description:
-    "A unified inference gateway — one API across many providers and local inference, with cost-aware routing, fallback, and caching.",
+  title: "API",
+  description: "One address for every model, with code to copy, a request you can watch, and your own keys.",
 };
 
-export default async function RouterPage() {
-  return <RouterClient />;
+export default function ApiPage() {
+  return (
+    <Root>
+      <ApiClient />
+    </Root>
+  );
 }

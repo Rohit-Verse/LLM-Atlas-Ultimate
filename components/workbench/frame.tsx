@@ -21,7 +21,7 @@ const LeaveDialog = dynamic(() => import("@/components/code/leave-dialog").then(
 
 const WORKPLACE = /^\/(chat|code)(\/|$)/;
 /** Pages that bring their own bar. The others get one here until they are rebuilt. */
-const OWN_BAR = /^\/(chat|code|models|compare|news|learn|cost|playground|prompt)(\/|$)/;
+const OWN_BAR = /^\/(chat|code|models|compare|news|learn|cost|playground|prompt|flow|bench|router)(\/|$)/;
 
 /**
  * The window every page is in: the menu, and the page.
