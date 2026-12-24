@@ -25,7 +25,8 @@ import { attachedTo, type Attached } from "@/lib/chat/files/chat-files";
 import { asksAboutMemory, extractMemory, recallMemories, type MemoryItem } from "@/lib/chat/memory";
 import { memoryNotes, type MemoryFile } from "@/lib/chat/memory-fs";
 import { restsOnFacts } from "@/lib/chat/needs-web";
-import type { resolveProjectContext } from "@/lib/chat/rag";
+import { describeProject } from "@/lib/projects/knowledge";
+import type { ProjectText, StoredProjectFile } from "@/lib/projects/files";
 import { toRouterMessages, type RequestOptions, type RouterMsg } from "@/lib/chat/request";
 import { toolProtocolFor, toolSupportFor } from "@/lib/chat/tool-support";
 import { toolDefsFor, type ToolAvailability } from "@/lib/chat/tools";
@@ -61,10 +62,12 @@ export interface TurnSettings {
   reasoningEffort: ReasoningEffort;
 }
 
+/** The project a chat is in. What its files say is read when the turn begins. */
 export interface ProjectSnapshot {
   id: string;
+  name: string;
   instructions: string;
-  files: { name: string; text: string }[];
+  notes: readonly string[];
 }
 
 /** Feature flags this module reads, by name. */
@@ -119,7 +122,7 @@ export interface PrepareTurnPorts {
   bindWorkspace: (conversationId: string) => Promise<BuildStores>;
   listMemoryFiles: () => Promise<MemoryFile[]>;
   listEnabledSkills: () => Promise<Skill[]>;
-  resolveProjectContext: typeof resolveProjectContext;
+  projectFiles: (projectId: string) => Promise<{ files: StoredProjectFile[]; code: ProjectText[] }>;
   pythonFor: (conversationId: string) => Promise<ExecRuntime>;
 }
 
@@ -139,6 +142,10 @@ export interface PreparedTurn {
   attached: Attached[];
   /** The files that only Python can open. */
   atHand: FileAtHand[];
+  /** What the project's search looks through. Empty when all of it was read out, or there is nothing. */
+  projectTexts: ProjectText[];
+  /** The project's files as they were brought in, for Python. */
+  projectFiles: { path: string; blob: Blob }[];
   /** The messages of lines that were left. */
   left: ReadonlySet<string> | undefined;
   /** The chat's files, when the turn may change them. */
@@ -206,20 +213,11 @@ export async function prepareTurn(
   // Kept word for word the moment it was sent (`turns.ts`).
   const justSaved = settings.memory && !input.incognito ? extractMemory(query) : null;
 
-  // Project knowledge: stuffed whole below the RAG threshold, retrieved above it.
-  let projectInstructions: string | undefined;
-  if (input.project) {
-    const { context } = await ports.resolveProjectContext(
-      {
-        id: input.project.id,
-        instructions: input.project.instructions,
-        files: input.project.files,
-      },
-      query,
-      lexicalEmbedder,
-    );
-    projectInstructions = context || undefined;
-  }
+  const { project } = input;
+  const held = (project && (await optional(() => ports.projectFiles(project.id)))) || { files: [], code: [] };
+  // What is asked in three words is about what was said before.
+  const about = [asked, query].join("\n");
+  const described = project ? describeProject({ ...project, ...held }, about, getModelById(modelId)?.contextWindow) : null;
 
   // Few notes are read out; of many, only the names, and the tool gets a file.
   const notes = settings.memory ? await optional(async () => memoryNotes(await ports.listMemoryFiles())) : undefined;
@@ -267,8 +265,10 @@ export async function prepareTurn(
 
   // Only Python can do anything with these.
   const closed = !!lastUser?.attachments?.some((a) => !a.failed && (a.kind === "file" || a.more));
-  const atHand = filesAtHand(input.path);
-  const names = [...files.files.map((f) => f.path), ...(lastUser?.attachments?.map((a) => a.name) ?? []), ...atHand.filter((f) => !f.attached).map((f) => f.path)];
+  const ofProject = held.files.flatMap((f) => (f.file ? [{ path: f.name, blob: f.file }] : []));
+  const inChat = filesAtHand(input.path);
+  const atHand = [...ofProject.filter((f) => !inChat.some((x) => x.path === f.path)).map((f): FileAtHand => ({ path: f.path, size: f.blob.size, from: "project" })), ...inChat];
+  const names = [...files.files.map((f) => f.path), ...(lastUser?.attachments?.map((a) => a.name) ?? []), ...atHand.filter((f) => !f.from || (f.from === "project" && asked.toLowerCase().includes(f.path.toLowerCase()))).map((f) => f.path)];
   const forPython = closed || wantsPython(asked, names);
   const python = settings.codeExecution && !!conversationId && (!buildMode || forPython);
 
@@ -277,7 +277,7 @@ export async function prepareTurn(
     aboutYou: settings.aboutYou,
     responseGuidance: settings.responseGuidance,
     displayName: settings.displayName,
-    projectInstructions,
+    projectInstructions: described?.rules || undefined,
     memories,
     memorySummary: settings.memory ? input.memorySummary : undefined,
     justSaved: justSaved ?? undefined,
@@ -299,7 +299,7 @@ export async function prepareTurn(
   const looksUp = !buildMode || aboutAi || restsOnFacts(asked) || (!!model && intrinsicAccess(model) !== "free");
   const toolAvailability: ToolAvailability = {
     webSearch: settings.webSearch && looksUp,
-    hasProject: !!input.project,
+    hasProject: !!described?.toSearch.length,
     memory: memoryTool,
     hasSkills: skills.length > 0,
     github: settings.github,
@@ -346,10 +346,13 @@ export async function prepareTurn(
     toolIndexBlock(offeredDefs.map((d) => d.function.name).filter((n) => !isMcpToolName(n) && (hasFiles || n !== "workspace") && helps(n)));
   // Riders go on the system prompt, not into the thread: they are machinery.
   const instructions = (...blocks: string[]) => blocks.filter(Boolean).join("\n\n");
-  const system = instructions(buildSystemPrompt(context), indexOf((n) => n !== PLAN_TOOL), recalled.block, input.page ?? "", input.voice ? VOICE_PROMPT : "");
+  // Beside the prompt's own budget: it was dropped whole there when it did not fit.
+  const projectText = described?.files ?? "";
+  const system = instructions(buildSystemPrompt(context), projectText, indexOf((n) => n !== PLAN_TOOL), recalled.block, input.page ?? "", input.voice ? VOICE_PROMPT : "");
   const planning = input.planFirst
     ? instructions(
         buildSystemPrompt({ ...context, planning: true, buildMode: false, steps: false, files: false }),
+        projectText,
         indexOf(helpsPlanning),
         recalled.block,
         input.page ?? "",
@@ -380,6 +383,8 @@ export async function prepareTurn(
     hasFiles,
     attached: attachedTo(input.path),
     atHand,
+    projectTexts: described?.toSearch ?? [],
+    projectFiles: ofProject,
     left: input.left,
     stores,
     system,

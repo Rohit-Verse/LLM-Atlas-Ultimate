@@ -11,6 +11,7 @@ import { GeneratedImages } from "@/components/chat/attachments";
 import { AnswerCards, CardNextSteps } from "@/components/chat/blocks";
 import { FileChips } from "@/components/chat/file-chips";
 import { MadeCard } from "@/components/chat/made-card";
+import { HandoffCard } from "@/components/handoff/handoff-card";
 import { MemoryProposals } from "@/components/chat/memory-proposals";
 import { Sources } from "@/components/chat/sources";
 import { NothingWritten, stoppedAt, Unfinished } from "@/components/chat/unfinished";
@@ -88,7 +89,7 @@ export const Reply = React.memo(function Reply({
   const carryOn = newest ? [{ label: "Carry on", onClick: () => act.carryOn(m.id), disabled: !act.canAct }] : [];
   const tryAgain = newest ? [{ label: "Try again", onClick: () => act.regenerate(m.id), disabled: !act.canAct }] : [];
   const stopped = m.stoppedBy ? stoppedAt(m.stopReason ?? "") : null;
-  const nothing = !view.blocks.length && !answering && !view.made.length && !images.length && !m.producedFiles?.length;
+  const nothing = !view.blocks.length && !answering && !view.made.length && !images.length && !m.producedFiles?.length && !m.handoff;
 
   return (
     <div className="group/reply">
@@ -112,6 +113,7 @@ export const Reply = React.memo(function Reply({
         ),
       )}
 
+      {m.handoff && <HandoffCard message={m} chatId={conversationId} />}
       {images.length > 0 && <GeneratedImages images={images} />}
       {answering && (
         <div className="prose-atlas my-2 text-body">
@@ -155,7 +157,7 @@ export const Reply = React.memo(function Reply({
           )}
           {!!m.memoryProposals?.length && <MemoryProposals messageId={m.id} facts={m.memoryProposals} />}
           {newest && act.canAct && !view.failure && <CardNextSteps cards={view.cards} />}
-          <Actions message={m} text={view.answer || m.content} newest={newest} index={index} count={count} failed={view.failure !== undefined || nothing} />
+          {m.handoff?.state !== "working" && <Actions message={m} text={view.answer || m.content} newest={newest} index={index} count={count} failed={view.failure !== undefined || nothing} />}
         </>
       )}
     </div>
@@ -194,9 +196,12 @@ function Actions({ message: m, text, newest, index, count, failed }: { message: 
           {reading ? <VolumeX /> : <Volume2 />}
         </IconButton>
       )}
-      <IconButton label="Try again" disabled={!act.canAct} onClick={() => act.regenerate(m.id)}>
-        <RefreshCw />
-      </IconButton>
+      {/* What was done in Code is gone on with there. */}
+      {!m.handoff && (
+        <IconButton label="Try again" disabled={!act.canAct} onClick={() => act.regenerate(m.id)}>
+          <RefreshCw />
+        </IconButton>
+      )}
       <Popover open={!!picking} onOpenChange={(o) => !o && setPicking(null)}>
         <DropdownMenu>
           <PopoverAnchor asChild>
@@ -211,15 +216,21 @@ function Actions({ message: m, text, newest, index, count, failed }: { message: 
             </span>
           </PopoverAnchor>
           <DropdownMenuContent align="start" className="w-64">
-            <DropdownMenuItem disabled={!act.canAct} onSelect={() => pick("again")}>
-              <RefreshCw /> Try another model
-            </DropdownMenuItem>
+            {!m.handoff && (
+              <DropdownMenuItem disabled={!act.canAct} onSelect={() => pick("again")}>
+                <RefreshCw /> Try another model
+              </DropdownMenuItem>
+            )}
             {!failed && (
               <>
-                <DropdownMenuItem disabled={!act.canAct} onSelect={() => pick("opinion")}>
-                  <Scale /> Get a second opinion
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
+                {!m.handoff && (
+                  <>
+                    <DropdownMenuItem disabled={!act.canAct} onSelect={() => pick("opinion")}>
+                      <Scale /> Get a second opinion
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
                 <DropdownMenuItem onSelect={() => act.pin(m.id, !m.pinned)}>
                   {m.pinned ? <BookmarkMinus /> : <BookmarkPlus />} {m.pinned ? "Remove the bookmark" : "Bookmark this reply"}
                 </DropdownMenuItem>

@@ -24,6 +24,8 @@ import { runFsCommand, type FsStore } from "./fs-commands";
 import { WORKSPACE_LIMITS, workspaceChangeSchema, workspaceCommandSchema } from "./workspace/fs";
 import { tasksFrom } from "./workspace/tasks";
 import type { WorkspaceTask } from "./workspace/types";
+import { formatPassages } from "@/lib/projects/knowledge";
+import { searchFiles } from "@/lib/projects/search";
 import type { ExecFile, ExecRuntime } from "./exec/runtime";
 import { atHandList, type FileAtHand } from "./files/at-hand";
 
@@ -99,7 +101,7 @@ export interface ToolContext {
   cite?: (source: WebSource) => number;
   /** What is looked up goes into something that is being made, so nothing of it is put on screen. */
   noCards?: boolean;
-  /** Concatenated knowledge of the active project, when one is attached. */
+  /** What the project's search looks through. */
   projectFiles?: { name: string; text: string }[];
   /** The conversation in progress, excluded from past-chat search results. */
   conversationId?: string;
@@ -305,18 +307,44 @@ const webSearch = defineTool({
   },
 });
 
-// ── read_project_file ───────────────────────────────────────────────────────
+// ── The files of a project ──────────────────────────────────────────────────
+
+/** As much of a file as one look at it gives. */
+const MOST_LINES = 400;
+const MOST_READ = 24_000;
+
+const noSuchFile = (name: string, ctx: ToolContext): string =>
+  `No file named "${name}". There is: ${(ctx.projectFiles ?? []).slice(0, 40).map((f) => f.name).join(", ")}`;
+
+const searchProjectFiles = defineTool({
+  name: "search_project_files",
+  description:
+    "Search everything in the current project's files for the passages about something. " +
+    "Returns them with the file and the page or lines they are from. Search for the words the file " +
+    "would use; when one search does not find it, try others before you say it is not there.",
+  schema: z.object({
+    search_query: z.string().min(1).describe("The words to look for, such as a name, a term or a question."),
+    file_name: z.string().optional().describe("Look in this file only."),
+  }),
+  async execute({ search_query, file_name }, ctx) {
+    const files = (ctx.projectFiles ?? []).filter((f) => !file_name || f.name.toLowerCase() === file_name.toLowerCase());
+    if (!files.length) return { content: file_name ? noSuchFile(file_name, ctx) : "This project has no files.", isError: true };
+    const found = searchFiles(files, search_query, 8);
+    if (!found.length) return { content: "Nothing in the files has these words. Try others, or a shorter search.", display: "nothing" };
+    return { content: formatPassages(found), display: `${found.length} ${found.length === 1 ? "passage" : "passages"}` };
+  },
+});
 
 const readProjectFile = defineTool({
   name: "read_project_file",
   description:
-    "Read one file from the knowledge attached to the current project. Use when the " +
-    "user refers to their uploaded documents. Call list_project_files first if you " +
-    "do not know the exact file name.",
+    `Read one of the current project's files, up to ${MOST_LINES} lines at a time. For a long one, find the place ` +
+    "with search_project_files and start there with from_line.",
   schema: z.object({
-    file_name: z.string().min(1).describe("Exact file name, as given by list_project_files."),
+    file_name: z.string().min(1).describe("Its name, as it is listed."),
+    from_line: z.number().int().min(1).optional().describe("Start at this line. The first one when it is left out."),
   }),
-  async execute({ file_name }, ctx) {
+  async execute({ file_name, from_line = 1 }, ctx) {
     const files = ctx.projectFiles ?? [];
     if (files.length === 0) {
       return { content: "No project is attached to this conversation.", isError: true };
@@ -325,29 +353,18 @@ const readProjectFile = defineTool({
       files.find((f) => f.name === file_name) ??
       files.find((f) => f.name.toLowerCase() === file_name.toLowerCase());
     if (!hit) {
-      return {
-        content: `No file named "${file_name}". Available: ${files.map((f) => f.name).join(", ")}`,
-        isError: true,
-      };
+      return { content: noSuchFile(file_name, ctx), isError: true };
     }
-    return { content: hit.text };
-  },
-});
-
-const listProjectFiles = defineTool({
-  name: "list_project_files",
-  description:
-    "List the files in the current project's knowledge base, with their sizes. " +
-    "Use before read_project_file when the exact name is unknown.",
-  schema: z.object({}),
-  async execute(_input, ctx) {
-    const files = ctx.projectFiles ?? [];
-    if (files.length === 0) {
-      return { content: "No project is attached to this conversation." };
-    }
-    return {
-      content: files.map((f) => `${f.name} (${f.text.length} chars)`).join("\n"),
-    };
+    const lines = hit.text.split("\n");
+    if (from_line > lines.length) return { content: `${hit.name} has only ${lines.length} lines.`, isError: true };
+    let to = from_line - 1;
+    let size = 0;
+    while (to < lines.length && to < from_line - 1 + MOST_LINES && (size += lines[to].length + 1) <= MOST_READ) to++;
+    // One line longer than all that may be read at once.
+    if (to === from_line - 1) return { content: `${lines[to].slice(0, MOST_READ)}\n(Line ${from_line} goes on. Use search_project_files for the rest of it.)` };
+    const part = lines.slice(from_line - 1, to).join("\n");
+    if (from_line === 1 && to === lines.length) return { content: part };
+    return { content: `Lines ${from_line} to ${to} of ${lines.length} in ${hit.name}:\n${part}${to < lines.length ? `\n(It goes on: from_line ${to + 1}.)` : ""}` };
   },
 });
 
@@ -873,7 +890,7 @@ const REGISTRY: ChatTool<any>[] = [
   askUser,
   exitPlanMode,
   todoWrite,
-  listProjectFiles,
+  searchProjectFiles,
   readProjectFile,
   workspace,
   memory,
@@ -912,7 +929,7 @@ export const TOOL_NAMES = REGISTRY.map((t) => t.name);
 export interface ToolAvailability {
   /** The composer's Web toggle. Gates `web_search`. */
   webSearch: boolean;
-  /** Whether a project is attached. Gates the project tools. */
+  /** Whether the chat's project has files that were not read out. Gates the tools for them. */
   hasProject: boolean;
   /** The Memory toggle. Gates `memory` and `search_past_chats`. */
   memory: boolean;

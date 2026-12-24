@@ -20,8 +20,8 @@ import { onNotice } from "@/lib/workbench/activity";
 const LeaveDialog = dynamic(() => import("@/components/code/leave-dialog").then((m) => m.LeaveDialog), { ssr: false });
 
 const WORKPLACE = /^\/(chat|code)(\/|$)/;
-/** Pages that bring their own bar. The others get one here until they are rebuilt. */
-const OWN_BAR = /^\/(chat|code|models|compare|news|learn|cost|playground|prompt|flow|bench|router)(\/|$)/;
+/** Every page brings its own bar, but these are not rebuilt yet and get one here. */
+const NO_BAR = /^\/(account|admin)(\/|$)/;
 
 /**
  * The window every page is in: the menu, and the page.
@@ -63,7 +63,7 @@ export function Frame({ beside, children }: { /** Stands next to the page: Ask A
 
 function WithBar({ pathname, page }: { pathname: string; page: React.ReactNode }) {
   const scroll = useScrollMemory(pathname);
-  if (OWN_BAR.test(pathname)) return <>{page}</>;
+  if (!NO_BAR.test(pathname)) return <>{page}</>;
   return (
     <>
       <Header title={moduleOf(pathname)?.label ?? ""} />

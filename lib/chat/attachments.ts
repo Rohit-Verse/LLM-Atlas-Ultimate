@@ -43,14 +43,14 @@ function kindOf(file: File): AttachmentKind {
 const count = (n: number, what: string) => `${n.toLocaleString("en-US")} more ${what}${n === 1 ? "" : "s"}`;
 
 /** The beginning of a long text, up to the end of a line, and how much more there is. */
-export function beginning(text: string): Pick<Attachment, "text" | "more"> {
-  if (text.length <= MAX_CHARS) return { text };
-  const line = text.lastIndexOf("\n", MAX_CHARS);
-  if (line < MAX_CHARS / 2) return { text: text.slice(0, MAX_CHARS), more: count(text.length - MAX_CHARS, "character") };
+export function beginning(text: string, most = MAX_CHARS): Pick<Attachment, "text" | "more"> {
+  if (text.length <= most) return { text };
+  const line = text.lastIndexOf("\n", most);
+  if (line < most / 2) return { text: text.slice(0, most), more: count(text.length - most, "character") };
   return { text: text.slice(0, line), more: count(text.slice(line + 1).trimEnd().split("\n").length, "line") };
 }
 
-async function readPdf(bytes: ArrayBuffer): Promise<Pick<Attachment, "text" | "more">> {
+async function readPdf(bytes: ArrayBuffer, most: number): Promise<Pick<Attachment, "text" | "more">> {
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
   // It takes what it is given for itself, so it gets a copy.
@@ -65,10 +65,10 @@ async function readPdf(bytes: ArrayBuffer): Promise<Pick<Attachment, "text" | "m
       .trim();
     words ||= !!said;
     const page = `[Page ${n}]\n${said}\n\n`;
-    if (text && text.length + page.length > MAX_CHARS) return { text: text.trimEnd(), more: count(doc.numPages - n + 1, "page") };
+    if (text && text.length + page.length > most) return { text: text.trimEnd(), more: count(doc.numPages - n + 1, "page") };
     text += page;
   }
-  return words ? beginning(text.trimEnd()) : { text: "This PDF has no text in it: its pages are pictures." };
+  return words ? beginning(text.trimEnd(), most) : { text: "This PDF has no text in it: its pages are pictures." };
 }
 
 const dataUrlOf = (file: Blob): Promise<string> =>
@@ -85,7 +85,7 @@ const MOST_PICTURE_BYTES = 1_000_000;
 const SEEN = /^image\/(png|jpeg|webp|gif)$/;
 
 /** A picture as a model can take it, or null when this browser cannot open it. */
-async function pictureOf(file: File): Promise<{ dataUrl: string; smaller: boolean } | null> {
+export async function asPicture(file: File): Promise<{ dataUrl: string; smaller: boolean } | null> {
   const image = typeof createImageBitmap === "function" ? await createImageBitmap(file).catch(() => null) : null;
   if (!image) return SEEN.test(file.type) ? { dataUrl: await dataUrlOf(file), smaller: false } : null;
   const scale = Math.min(1, MOST_EDGE / Math.max(image.width, image.height));
@@ -103,8 +103,8 @@ async function pictureOf(file: File): Promise<{ dataUrl: string; smaller: boolea
   return { dataUrl: sharp.length * 0.75 <= MOST_PICTURE_BYTES ? sharp : canvas.toDataURL("image/jpeg", 0.9), smaller: true };
 }
 
-/** Never throws: what cannot be read is attached with the reason. */
-export async function parseAttachment(file: File): Promise<Attachment> {
+/** Never throws: what cannot be read is attached with the reason. `most` is `Infinity` for a file that is searched rather than read out. */
+export async function parseAttachment(file: File, most = MAX_CHARS): Promise<Attachment> {
   const kind = kindOf(file);
   const base = { id: uuid(), name: file.name, kind, mime: file.type || "application/octet-stream", size: file.size };
   try {
@@ -113,14 +113,14 @@ export async function parseAttachment(file: File): Promise<Attachment> {
     const whole = new Blob([bytes], { type: base.mime });
     const kept = { ...base, file: whole };
     if (kind === "image") {
-      const picture = await pictureOf(file);
+      const picture = await asPicture(file);
       if (!picture) return { ...kept, kind: "file" };
       return { ...(picture.smaller ? kept : base), dataUrl: picture.dataUrl };
     }
-    if (kind === "pdf") return { ...kept, ...(await readPdf(bytes)) };
+    if (kind === "pdf") return { ...kept, ...(await readPdf(bytes, most)) };
     const text = kind === "docx" || kind === "xlsx" || kind === "pptx" ? await parseOffThread(kind, bytes) : textOf(bytes);
     if (text === null) return { ...kept, kind: "file" };
-    return { ...kept, ...beginning(text || "(empty file)") };
+    return { ...kept, ...beginning(text || "(empty file)", most) };
   } catch (e) {
     return { ...base, failed: true, text: `${file.name} could not be read: ${(e as Error).message}` };
   }

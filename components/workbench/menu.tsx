@@ -3,13 +3,14 @@
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
-import { ChevronDown, Ellipsis, FolderGit2, PanelLeft, Search, Settings, SquarePen, type LucideIcon } from "lucide-react";
+import { ChevronDown, Ellipsis, Folder, PanelLeft, Search, Settings, SquarePen, type LucideIcon } from "lucide-react";
 import { AtlasMark, Wordmark } from "@/components/brand/logo";
 import { MenuLink } from "@/components/nav/app-link";
 import { IconButton } from "@/components/ui/icon-button";
 import { AccountRow } from "@/components/workbench/account";
 import { useGo } from "@/components/workbench/use-go";
 import { MENU_MORE, MENU_PAGES, moduleOf, type ModuleDef } from "@/lib/modules";
+import { PROJECTS_HREF } from "@/lib/projects/links";
 import { usePanels } from "@/lib/store/panels-store";
 import { useUIStore } from "@/lib/store/ui-store";
 import { cn } from "@/lib/utils";
@@ -42,13 +43,14 @@ export function useSide(): SurfaceId {
 export function Menu() {
   const pathname = usePathname();
   const side = useSide();
-  const { startNew, projects } = useGo();
+  const { startNew } = useGo();
   const toggleNav = useUIStore((s) => s.toggleNav);
   const closeDrawer = useUIStore((s) => s.setMobileNavOpen);
   const search = useUIStore((s) => s.setCommandOpen);
   const openSettings = usePanels((s) => s.openSettings);
   const [more, setMore] = React.useState(false);
   const here = moduleOf(pathname)?.id;
+  const inProjects = pathname.startsWith(PROJECTS_HREF);
   const open = more || MENU_MORE.some((m) => m.id === here);
 
   const page = (m: ModuleDef) => (
@@ -110,16 +112,10 @@ export function Menu() {
         >
           Search
         </RowButton>
-        <RowButton
-          icon={FolderGit2}
-          on={pathname === "/code/projects"}
-          onClick={() => {
-            closeDrawer(false);
-            projects(side);
-          }}
-        >
+        <MenuLink href={PROJECTS_HREF} aria-current={inProjects ? "page" : undefined} className={cn(ROW, tone(inProjects))}>
+          <Folder className="size-4 shrink-0" aria-hidden />
           Projects
-        </RowButton>
+        </MenuLink>
       </div>
 
       <div className="mt-2.5 min-h-0 flex-1 overflow-y-auto px-2 pb-3">

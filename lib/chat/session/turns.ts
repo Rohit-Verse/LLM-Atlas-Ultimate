@@ -556,7 +556,6 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
     signal,
     turn,
     settings: live(),
-    project: c.project,
     githubToken: c.githubKey || undefined,
     connectors: c.connectors,
     // Read at call time, so availability that resolves mid-turn is used.
@@ -702,7 +701,7 @@ async function settle(chat: string, run: AbortController, { asstId, modelId, tur
       modelId,
       userText,
       finalText,
-      c.memItems.map((m) => m.content),
+      [...c.memItems.map((m) => m.content), ...(c.project?.notes ?? [])],
     )
       .then((facts) => {
         if (!facts.length) return;

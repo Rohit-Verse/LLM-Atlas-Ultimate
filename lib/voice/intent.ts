@@ -133,8 +133,7 @@ const MODULE_SYNONYMS: Record<string, string[]> = {
   learn: ["lessons", "courses", "tutorials"],
   router: ["routing", "routes", "failover"],
   flow: ["workflows", "workflow", "pipelines"],
-  datasets: ["data sets", "data"],
-  notebooks: ["notebook"],
+  projects: ["my projects", "project list"],
 };
 
 function normalize(text: string): string {

@@ -39,6 +39,29 @@ export interface Flow {
   links: Link[];
 }
 
+/** A flow in words, for who has to build it. Steps are in the order they can be done in. */
+export function describeFlow(name: string, f: Flow): string {
+  const titleOf = (id: string) => f.steps.find((s) => s.id === id)?.title ?? "";
+  const steps = columns(f)
+    .flat()
+    .map((id) => f.steps.find((s) => s.id === id)!)
+    .map((s, i) => {
+      const reads = inputsOf(f, s.id).map((id) => `“${titleOf(id)}”`);
+      const can = s.can?.map((c) => ABILITIES.find((a) => a.id === c)!.label.toLowerCase());
+      return [
+        `## ${i + 1}. ${s.title}`,
+        s.kind === "question" ? "Given by the person who runs it. An example:" : s.kind === "check" ? "A model checks what it reads against this, and sends the work back once if it falls short:" : "A model is told:",
+        s.text.trim() || "(nothing yet)",
+        reads.length ? `Reads the result of ${reads.join(" and ")}.` : "",
+        can?.length ? `May use: ${can.join(", ")}.` : "",
+        s.model ? `Model: ${s.model}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    });
+  return [`# ${name}`, "Steps that do not read each other can run at the same time.", ...steps].join("\n\n");
+}
+
 export const inputsOf = (f: Flow, id: string): string[] => f.links.filter(([, to]) => to === id).map(([from]) => from);
 
 /** Everything that depends on a step, near or far. */

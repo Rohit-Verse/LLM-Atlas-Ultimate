@@ -30,7 +30,7 @@ describe("classifyCall", () => {
       "web_search",
       "github",
       "read_project_file",
-      "list_project_files",
+      "search_project_files",
       "search_past_chats",
       "skill",
       "mcp__notion__search",

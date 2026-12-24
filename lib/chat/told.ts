@@ -21,7 +21,9 @@ export const isUnfinished = (m: Pick<ChatMessage, "error" | "cutShort" | "trunca
   !!(m.error || m.cutShort || m.truncated || m.stopReason || m.stoppedBy || m.streamState === "streaming");
 
 export function replyAsTold(m: ChatMessage): string {
-  const end = m.error
+  const end = m.handoff?.state === "working"
+    ? "(This was handed over to Atlas Code, which is still working on it.)"
+    : m.error
     ? "(This could not be answered.)"
     : m.stopReason === BY_PERSON
       ? "(The person stopped this reply here.)"

@@ -27,7 +27,7 @@ import type { CatalogModel, ModelAccess, ModelRoute, ProviderId } from "./types"
 // `./providers` (~2 KB of metadata) and nothing else. Never `./index`, never
 // `./baseline`, never `lib/router`. It is imported by the always-mounted shell,
 // so pulling in model data here would weld the whole catalog into the chunk that
-// `/docs`, `/datasets` and `/notebooks` also parse.
+// `/docs` and `/admin` also parse.
 
 /**
  * Everything outside the catalog that changes the answer.

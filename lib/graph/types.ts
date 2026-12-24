@@ -4,7 +4,7 @@
  * Atlas already owns a large, precise, structured corpus: ~400 catalog models
  * with routes, licences, prices, benchmark scores and capabilities, and a news
  * corpus whose sync already resolves `models[]`, `orgs[]` and `topics[]` per
- * article. Retrieval could not reach any of it, because `lib/chat/rag.ts` scores
+ * article. Retrieval could not reach any of it, because `lib/projects/search.ts` scores
  * prose chunks and the facts are not prose. A question like "open-licence models
  * under $1/M that beat Llama on MMLU" is a traversal, not a nearest-neighbour
  * lookup, so it was answered from pre-training — confidently, about a catalog

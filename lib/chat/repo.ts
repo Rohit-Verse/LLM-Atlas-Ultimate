@@ -1,5 +1,6 @@
 "use client";
 
+import { projectOfChat, putChatInProject } from "@/lib/projects/members";
 import { getSupabaseBrowser, remotePersistenceReady } from "@/lib/supabase/client";
 import { idbAvailable } from "./idb";
 import { makeIdbRepo } from "./repo-idb";
@@ -202,7 +203,7 @@ function makeSupabaseRepo(): ChatRepo {
         id: r.id,
         title: r.title,
         modelId: r.model_id ?? undefined,
-        projectId: r.project_id ?? null,
+        projectId: r.project_id ?? projectOfChat(r.id),
         activeLeafId: r.active_leaf_message_id ?? null,
         pinned: r.pinned ?? false,
         createdAt: new Date(r.created_at).getTime(),
@@ -212,22 +213,25 @@ function makeSupabaseRepo(): ChatRepo {
     async createConversation({ id, title, modelId, projectId }) {
       const { error } = await (await db())
         .from("conversations")
-        .insert({ id, title, model_id: modelId ?? null, project_id: projectId ?? null });
+        .insert({ id, title, model_id: modelId ?? null });
       if (error) throw error;
+      putChatInProject(id, projectId);
     },
     async updateConversation(id, patch) {
       const row: Record<string, unknown> = {};
       if (patch.title !== undefined) row.title = patch.title;
       if (patch.pinned !== undefined) row.pinned = patch.pinned;
       if (patch.modelId !== undefined) row.model_id = patch.modelId;
-      if (patch.projectId !== undefined) row.project_id = patch.projectId;
+      if (patch.projectId !== undefined) putChatInProject(id, patch.projectId);
       if (patch.activeLeafId !== undefined) row.active_leaf_message_id = patch.activeLeafId;
+      if (!Object.keys(row).length) return;
       const { error } = await (await db()).from("conversations").update(row).eq("id", id);
       if (error) throw error;
     },
     async deleteConversation(id) {
       const { error } = await (await db()).from("conversations").delete().eq("id", id);
       if (error) throw error;
+      putChatInProject(id, null);
     },
     async listMessages(conversationId) {
       const { data, error } = await (await db())

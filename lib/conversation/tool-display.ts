@@ -424,6 +424,8 @@ function describeRun(call: ToolCallLike): StepView {
       return { icon: "history", ...said("Recalling earlier turns", "Recalled earlier turns"), target: clip(str(args.search_query)), detail: textOr(result) };
     case "read_project_file":
       return codeFile(status, ["Reading", "Read"], str(args.file_name), textOr(result), "file");
+    case "search_project_files":
+      return { icon: "file", ...said("Searching the project's files", "Searched the project's files"), target: clip(str(args.search_query)), detail: textOr(result) };
     case "list_project_files":
       return { icon: "file", ...said("Listing project files", "Listed project files"), detail: textOr(result) };
     case "spawn_subagents": {

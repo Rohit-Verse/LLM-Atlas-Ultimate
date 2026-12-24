@@ -305,8 +305,13 @@ function charsOfConvo(convo: LoopMessage[]): number {
   return n;
 }
 
+/** What a picture takes of a model's room, whatever the size of its file. */
+const PICTURE_CHARS = 4_000;
+
 function charsOfUnknown(v: unknown): number {
   if (v == null) return 0;
+  // By its bytes, one photo looked like a conversation that has to be shortened at once.
+  if (Array.isArray(v)) return v.reduce<number>((n, p: { type?: string; text?: string }) => n + (p?.type === "image_url" ? PICTURE_CHARS : (p?.text?.length ?? charsOfUnknown(p))), 0);
   try {
     return JSON.stringify(v).length;
   } catch {

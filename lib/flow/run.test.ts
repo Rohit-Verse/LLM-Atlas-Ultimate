@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { after, canJoin, columns, EXAMPLES, join, layout, readFlow, without, type Flow } from "./graph";
+import { after, canJoin, columns, describeFlow, EXAMPLES, join, layout, readFlow, without, type Flow } from "./graph";
 import { runFlow, verdict, type StepInput, type Work } from "./run";
 import { promptFor } from "./work";
 
@@ -134,6 +134,17 @@ describe("running", () => {
     const all = await run(async () => says("x"), {}, { ...flow, steps: flow.steps.map((s) => (s.id === "q" ? { ...s, text: " " } : s)) });
     expect(all.q.error).toBe("Write the question first.");
     expect(all.a.status).toBe("skipped");
+  });
+});
+
+describe("a flow in words", () => {
+  it("names every step, what it is told and what it reads", () => {
+    for (const { name, flow } of EXAMPLES) {
+      const text = describeFlow(name, flow);
+      for (const s of flow.steps) expect(text).toContain(s.title);
+      expect(text.match(/^## \d+\./gm)).toHaveLength(flow.steps.length);
+      for (const [from] of flow.links) expect(text).toContain(`“${flow.steps.find((s) => s.id === from)!.title}”`);
+    }
   });
 });
 

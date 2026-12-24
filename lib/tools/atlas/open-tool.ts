@@ -44,8 +44,7 @@ const OPENABLE = [
   "prompt",
   "settings",
   "learn",
-  "datasets",
-  "notebooks",
+  "projects",
   "flow",
   "code",
 ] as const;

@@ -36,6 +36,9 @@ const nextConfig = {
       { source: "/leaderboard/:path*", destination: "/models", permanent: true },
       { source: "/hub", destination: "/models", permanent: true },
       { source: "/vault", destination: "/models?settings=keys", permanent: true },
+      { source: "/datasets", destination: "/projects", permanent: true },
+      { source: "/notebooks", destination: "/projects", permanent: true },
+      { source: "/code/projects", destination: "/projects", permanent: true },
       { source: "/docs", destination: "/models?ask=help", permanent: true },
     ];
   },
@@ -49,7 +52,7 @@ const nextConfig = {
     // does not know it: there Code alone gets the strict kind, as before.
     return [
       {
-        source: "/:page(account|admin|artifact|bench|chat|code|compare|cost|datasets|flow|learn|models|news|notebooks|playground|projects|prompt|router)/:path*",
+        source: "/:page(account|admin|artifact|bench|chat|code|compare|cost|flow|learn|models|news|playground|projects|prompt|router)/:path*",
         headers: [
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
           { key: "Cross-Origin-Embedder-Policy", value: "credentialless" },

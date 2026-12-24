@@ -19,13 +19,11 @@ export function useGo() {
       if (api) api.open(decodeURIComponent(chat[1]));
       else navigateTo(href, router.push);
     };
-    const ask = (surface: SurfaceId, wish: Parameters<typeof askSurface>[1]) => {
-      if (!askSurface(surface, wish)) go(HOME[surface]);
-    };
     return {
       go,
-      startNew: (surface: SurfaceId, text?: string, carry?: Carry) => ask(surface, { do: "new", text, carry }),
-      projects: (surface: SurfaceId) => (surface === "code" ? go("/code/projects") : ask("chat", { do: "projects" })),
+      startNew: (surface: SurfaceId, text?: string, carry?: Carry) => {
+        if (!askSurface(surface, { text, carry })) go(HOME[surface]);
+      },
     };
   }, [router]);
 }

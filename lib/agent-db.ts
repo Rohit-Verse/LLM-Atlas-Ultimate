@@ -9,12 +9,15 @@
  * Stores:
  *  - `attachments`: the bytes of files attached to messages, keyed by a
  *    reference the message row keeps instead of the bytes themselves.
+ *  - `project_files`: the files of projects, whole. See `lib/projects/files.ts`.
  */
 
 export const AGENT_DB = "atlas-agent";
-export const AGENT_DB_VERSION = 1;
+export const AGENT_DB_VERSION = 2;
 export const ATTACHMENTS = "attachments";
 export const BY_CONVERSATION = "by_conversation";
+export const PROJECT_FILES = "project_files";
+export const BY_PROJECT = "by_project";
 
 let opening: Promise<IDBDatabase> | null = null;
 
@@ -27,6 +30,9 @@ export function openAgentDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(ATTACHMENTS)) {
         const s = db.createObjectStore(ATTACHMENTS, { keyPath: "ref" });
         s.createIndex(BY_CONVERSATION, "conversationId", { unique: false });
+      }
+      if (!db.objectStoreNames.contains(PROJECT_FILES)) {
+        db.createObjectStore(PROJECT_FILES, { keyPath: "id" }).createIndex(BY_PROJECT, "projectId", { unique: false });
       }
     };
     req.onsuccess = () => {

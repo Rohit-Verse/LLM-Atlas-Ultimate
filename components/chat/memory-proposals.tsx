@@ -7,6 +7,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { toast } from "@/components/ui/toast";
 import { useChatStore } from "@/lib/store/chat-store";
 import { useMemoryStore } from "@/lib/store/memory-store";
+import { useProjectsStore } from "@/lib/store/projects-store";
 
 /**
  * Facts the model thinks are worth remembering, offered under the reply.
@@ -15,6 +16,8 @@ import { useMemoryStore } from "@/lib/store/memory-store";
  * and the change is written to the message, so a reload does not offer it again.
  */
 export function MemoryProposals({ messageId, facts }: { messageId: string; facts: string[] }) {
+  const projectId = useChatStore((s) => s.conversations.find((c) => c.id === s.activeId)?.projectId);
+  const project = useProjectsStore((s) => s.projects.find((p) => p.id === projectId));
   const settle = (fact: string) => {
     const store = useChatStore.getState();
     const rest = facts.filter((f) => f !== fact);
@@ -33,9 +36,10 @@ export function MemoryProposals({ messageId, facts }: { messageId: string; facts
             size="sm"
             variant="ghost"
             onClick={() => {
-              useMemoryStore.getState().add(fact, "auto");
+              if (project) useProjectsStore.getState().remember(project.id, fact);
+              else useMemoryStore.getState().add(fact, "auto");
               settle(fact);
-              toast("Saved to memory");
+              toast(project ? `Atlas will remember that in ${project.name}` : "Saved to memory");
             }}
           >
             Save

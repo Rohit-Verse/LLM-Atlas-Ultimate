@@ -12,7 +12,7 @@ import { nodeId } from "./types";
  * than claimed in a report: twenty questions whose answers are *relations*
  * between catalog facts, each with the nodes an answer would have to be able to
  * cite. Before the graph, every one of these was unanswerable from retrieval -
- * `lib/chat/rag.ts` scores prose chunks and none of these facts are prose - so
+ * `lib/projects/search.ts` scores prose chunks and none of these facts are prose - so
  * the model answered them from pre-training.
  *
  * `mustCite` is deliberately the strict bar: the node has to survive ranking

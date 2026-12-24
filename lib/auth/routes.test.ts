@@ -9,7 +9,7 @@ import {
 
 describe("classifyPath", () => {
   it("gates the surfaces that persist per-user rows", () => {
-    for (const p of ["/chat", "/code", "/playground", "/projects", "/notebooks"]) {
+    for (const p of ["/chat", "/code", "/playground", "/projects", "/projects/one"]) {
       expect(classifyPath(p)).toBe("protected");
     }
   });

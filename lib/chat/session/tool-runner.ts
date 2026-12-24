@@ -51,7 +51,7 @@ import {
   type ApprovalPolicy,
 } from "@/lib/tools/policy";
 import type { PlanGate } from "./plan-first";
-import type { PreparedTurn, ProjectSnapshot } from "./prepare-turn";
+import type { PreparedTurn } from "./prepare-turn";
 
 /** One request to the router. The host binds the URL, signal and key headers. */
 export type ChatPost = (body: Record<string, unknown>) => AsyncIterable<WireEvent>;
@@ -94,9 +94,8 @@ export interface ChatToolRunnerOptions {
   /** The reply being written, which is what a file made now belongs to. */
   asstId?: string;
   signal: AbortSignal;
-  turn: Pick<PreparedTurn, "buildMode" | "stores" | "budget" | "exec" | "foldedContext" | "cited" | "attached"> & Partial<Pick<PreparedTurn, "atHand" | "left">>;
+  turn: Pick<PreparedTurn, "buildMode" | "stores" | "budget" | "exec" | "foldedContext" | "cited" | "attached"> & Partial<Pick<PreparedTurn, "atHand" | "left" | "projectTexts" | "projectFiles">>;
   settings: { webSearch: boolean; memory: boolean; github: boolean };
-  project: ProjectSnapshot | null;
   githubToken?: string;
   connectors: Connector[];
   /** Read at call time: the ports can arrive after the turn has started. */
@@ -128,7 +127,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
   const { turn, signal, conversationId, host = {}, plan } = opts;
   // One count for the turn and the sub-agents in it: a report's "[4]" is the answer's "[4]".
   const cite = (s: WebSource) => turn.cited.number(s);
-  const projectFiles = opts.project?.files;
+  const projectFiles = turn.projectTexts;
   // What a person takes to answer is not charged to the turn's clock.
   const askUser = host.askUser && ((q: Parameters<NonNullable<ToolContext["askUser"]>>[0]) => turn.budget.outside(() => host.askUser!(q)));
   const requestApproval = (p: PendingApproval) => turn.budget.outside(() => opts.requestApproval(p));
@@ -184,7 +183,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
           }),
         toolDefs: toolDefsFor({
           webSearch: opts.settings.webSearch,
-          hasProject: !!opts.project,
+          hasProject: !!projectFiles?.length,
           memory: opts.settings.memory,
           hasSkills: false,
           github: opts.settings.github,
@@ -261,7 +260,11 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       exec: turn.exec,
       // Read at call time: a file written last round should be in the
       // interpreter's working directory this round.
-      execMount: async () => (conversationId ? ports.filesOfChat(conversationId, turn.attached, turn.left) : []),
+      execMount: async () => {
+        const own = conversationId ? await ports.filesOfChat(conversationId, turn.attached, turn.left) : [];
+        const names = new Set(own.map((f) => f.path));
+        return [...(turn.projectFiles ?? []).filter((f) => !names.has(f.path)), ...own];
+      },
       onExecFile,
       onToolProgress: (chunk) => host.onToolProgress?.(callId, chunk),
       subagentTurn,

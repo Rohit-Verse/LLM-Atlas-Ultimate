@@ -6,10 +6,11 @@
  */
 import { pythonFor } from "@/lib/chat/exec/runtime";
 import { listMemoryFiles } from "@/lib/chat/memory-repo";
-import { resolveProjectContext } from "@/lib/chat/rag";
 import { bindWorkspace } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import { adoptFiles } from "@/lib/chat/workspace/sync";
+import { readProjectFiles } from "@/lib/projects/actions";
+import { codeOfProject } from "@/lib/projects/code-files";
 import { listEnabledSkills } from "@/lib/skills/registry";
 import { featureAllowed } from "@/lib/store/entitlements-store";
 import type { PrepareTurnPorts } from "./prepare-turn";
@@ -21,6 +22,9 @@ export const browserTurnPorts: PrepareTurnPorts = {
   bindWorkspace,
   listMemoryFiles,
   listEnabledSkills,
-  resolveProjectContext,
+  projectFiles: async (id) => {
+    const [files, code] = await Promise.all([readProjectFiles(id), codeOfProject(id).catch(() => [])]);
+    return { files, code };
+  },
   pythonFor,
 };

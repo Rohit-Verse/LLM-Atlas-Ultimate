@@ -22,7 +22,6 @@ function options(over: Partial<ChatToolRunnerOptions> = {}): ChatToolRunnerOptio
       attached: [],
     },
     settings: { webSearch: true, memory: false, github: false },
-    project: null,
     connectors: [],
     atlas: () => undefined,
     search: async () => ({ sources: [] }),

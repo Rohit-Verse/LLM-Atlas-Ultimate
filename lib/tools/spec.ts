@@ -69,11 +69,11 @@ export const BUILTIN_CLASSES: Record<string, ToolClass> = {
   ask_user: { name: "ask_user", surface: "core", sideEffect: "read", title: "Ask you" },
   todo_write: { name: "todo_write", surface: "core", sideEffect: "read", title: "Checklist" },
   exit_plan_mode: { name: "exit_plan_mode", surface: "core", sideEffect: "read", title: "Show you the plan" },
-  list_project_files: {
-    name: "list_project_files",
+  search_project_files: {
+    name: "search_project_files",
     surface: "core",
     sideEffect: "read",
-    title: "List project files",
+    title: "Search project files",
   },
   read_project_file: {
     name: "read_project_file",

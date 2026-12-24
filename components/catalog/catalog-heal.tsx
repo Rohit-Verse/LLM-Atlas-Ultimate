@@ -23,7 +23,7 @@ import { useUIStore } from "@/lib/store/ui-store";
 //
 // Mounted from the workspace layout, not from `<CatalogScope>`, because the
 // switcher it repairs is in the topbar on *every* workspace route — including
-// `/docs`, `/datasets` and `/notebooks`, which render no catalog page and so have
+// `/docs` and `/admin`, which render no catalog page and so have
 // no scope to hang it off. It uses the `Live` hook for the same reason: on those
 // routes there is no server-supplied snapshot to heal against.
 //

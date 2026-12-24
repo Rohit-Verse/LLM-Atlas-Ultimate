@@ -3,7 +3,7 @@
 /** One search for all of Atlas: what was said and made, the models, the pages, the stories. Or ask Atlas. */
 
 import * as React from "react";
-import { BookText, Cpu, FolderGit2, MessageSquare, Newspaper, Search, Sparkles, SquareTerminal, type LucideIcon } from "lucide-react";
+import { BookText, Cpu, Folder, MessageSquare, Newspaper, Search, Sparkles, SquareTerminal, type LucideIcon } from "lucide-react";
 import { conversationPath } from "@/components/chat/use-conversation-url";
 import { SECTIONS } from "@/components/settings/settings-window";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -11,7 +11,9 @@ import { useGo } from "@/components/workbench/use-go";
 import { allModels, byStrength, scoreLabel, NOT_RATED } from "@/lib/catalog";
 import { searchChats, type ChatSearchHit } from "@/lib/chat/search";
 import { leaveFor } from "@/lib/code/leaving";
-import { projectHref, taskHref } from "@/lib/code/links";
+import { taskHref } from "@/lib/code/links";
+import { projectPageHref } from "@/lib/projects/links";
+import { useProjects } from "@/lib/projects/use-projects";
 import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
 import { MENU_MORE, MENU_PAGES } from "@/lib/modules";
 import { loadNews } from "@/lib/news/client-corpus";
@@ -150,6 +152,7 @@ function useGroups(query: string): Group[] {
   const chats = useChatStore((s) => s.conversations);
   const prompts = usePromptStore((s) => s.prompts);
   const code = useCodeIndex((s) => s.projects);
+  const { projects: whole } = useProjects();
   const snapshot = useCatalogSnapshot();
   const [news, setNews] = React.useState<readonly NewsArticle[]>([]);
   const said = useSaid(query);
@@ -178,7 +181,7 @@ function useGroups(query: string): Group[] {
       icon: SquareTerminal,
       run: () => leaveFor(() => go(taskHref(t.projectId, t.id)), { projectId: t.projectId, taskId: t.id }),
     }));
-    const projects: Hit[] = (code ?? []).map((p) => ({ id: `project:${p.id}`, title: p.name, icon: FolderGit2, run: () => leaveFor(() => go(projectHref(p.id)), { projectId: p.id }) }));
+    const projects: Hit[] = whole.map((p) => ({ id: `project:${p.id}`, title: p.name, icon: Folder, run: () => go(projectPageHref(p.id)) }));
 
     if (!query) {
       return [
@@ -221,7 +224,7 @@ function useGroups(query: string): Group[] {
     ].filter((g) => g.hits.length);
     // `snapshot`: the models are read from it, out of React's sight.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, said, chats, prompts, code, news, snapshot, go]);
+  }, [query, said, chats, prompts, code, whole, news, snapshot, go]);
 }
 
 /** What was said in every chat, not only the titles. Null until it is known. */

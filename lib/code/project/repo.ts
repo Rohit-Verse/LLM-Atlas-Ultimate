@@ -40,6 +40,8 @@ export interface TaskMeta {
   mode: string;
   createdAt: number;
   updatedAt: number;
+  /** The chat it was handed over from, and the message there that tells how it went. */
+  from?: { chat: string; message: string; title: string };
 }
 
 export interface ProjectMeta {

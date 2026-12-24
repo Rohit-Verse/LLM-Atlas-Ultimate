@@ -1,10 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  chunkProjectFiles,
-  chunkText,
-  estimateTokens,
-  filesFingerprint,
-} from "./chunk";
+import { chunkText, estimateTokens } from "./chunk";
 
 describe("estimateTokens", () => {
   it("approximates chars/4", () => {
@@ -73,60 +68,5 @@ describe("chunkText", () => {
     const chunks = chunkText("y".repeat(3000), { targetChars: 500, overlapChars: 999 });
     expect(chunks.length).toBeGreaterThan(0);
     expect(chunks.length).toBeLessThan(100);
-  });
-});
-
-describe("chunkProjectFiles", () => {
-  it("tags each chunk with its file and position", () => {
-    const files = [
-      { name: "a.md", text: "short a" },
-      { name: "b.md", text: "short b" },
-    ];
-    const out = chunkProjectFiles(files, { targetChars: 2000 });
-    expect(out).toEqual([
-      { fileName: "a.md", chunkIndex: 0, text: "short a" },
-      { fileName: "b.md", chunkIndex: 0, text: "short b" },
-    ]);
-  });
-
-  it("numbers chunks within a file from zero", () => {
-    const files = [{ name: "big.md", text: "word ".repeat(2000) }];
-    const out = chunkProjectFiles(files, { targetChars: 1000, overlapChars: 100 });
-    expect(out.length).toBeGreaterThan(1);
-    expect(out.map((c) => c.chunkIndex)).toEqual(out.map((_, i) => i));
-    expect(out.every((c) => c.fileName === "big.md")).toBe(true);
-  });
-
-  it("skips empty files", () => {
-    expect(chunkProjectFiles([{ name: "empty.md", text: "" }])).toEqual([]);
-  });
-});
-
-describe("filesFingerprint", () => {
-  it("is stable for identical input", () => {
-    const files = [{ name: "a", text: "hello" }];
-    expect(filesFingerprint(files)).toBe(filesFingerprint(files));
-  });
-
-  it("changes when content changes", () => {
-    const a = filesFingerprint([{ name: "a", text: "hello" }]);
-    const b = filesFingerprint([{ name: "a", text: "hellp" }]);
-    expect(a).not.toBe(b);
-  });
-
-  it("changes when a file is added or renamed", () => {
-    const one = filesFingerprint([{ name: "a", text: "x" }]);
-    const two = filesFingerprint([{ name: "a", text: "x" }, { name: "b", text: "y" }]);
-    const renamed = filesFingerprint([{ name: "z", text: "x" }]);
-    expect(one).not.toBe(two);
-    expect(one).not.toBe(renamed);
-  });
-
-  // Distinguishes "ab"+"c" from "a"+"bc" — the length markers between files
-  // prevent a boundary-shift collision.
-  it("distinguishes different file boundaries with the same concatenation", () => {
-    const a = filesFingerprint([{ name: "f", text: "ab" }, { name: "g", text: "c" }]);
-    const b = filesFingerprint([{ name: "f", text: "a" }, { name: "g", text: "bc" }]);
-    expect(a).not.toBe(b);
   });
 });

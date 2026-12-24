@@ -16,8 +16,8 @@
  * beside it keeps the two in step.
  */
 export const FRAMED = [
-  "account", "admin", "artifact", "bench", "chat", "code", "compare", "cost", "datasets", "flow", "learn",
-  "models", "news", "notebooks", "playground", "projects", "prompt", "router", 
+  "account", "admin", "artifact", "bench", "chat", "code", "compare", "cost", "flow", "learn",
+  "models", "news", "playground", "projects", "prompt", "router", 
 ];
 
 /** Where money or an account is dealt with: other companies' windows must work there. */

@@ -11,7 +11,6 @@
 
 import { runnerInfo, type RunnerCreds } from "../env/local-runner";
 import { createProject, listProjects, updateProject } from "./repo";
-import { saveRunnerCreds } from "@/lib/store/code-store";
 
 export const DEFAULT_RUNNER_URL = "http://127.0.0.1:4377";
 
@@ -33,6 +32,8 @@ export function credsFromHash(hash: string): RunnerCreds | null {
 export async function connectFolder(creds: RunnerCreds): Promise<string> {
   const clean = { url: creds.url.trim().replace(/\/+$/, ""), token: creds.token.trim() };
   const info = await runnerInfo(clean);
+  // The whole of Code comes with it, and every page that lists projects can connect a folder.
+  const { saveRunnerCreds } = await import("@/lib/store/code-store");
   const existing = (await listProjects()).find((p) => p.local?.root === info.root);
   let id: string;
   if (existing) {

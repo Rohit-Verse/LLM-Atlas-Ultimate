@@ -5,7 +5,6 @@
     "components/auth/auth-shell.tsx",
     "components/catalog/catalog-updates.tsx",
     "components/code/changes-view.tsx",
-    "components/module-placeholder.tsx",
     "components/voice/voice-mode.tsx",
     "components/voice/voice-settings.tsx"
   ],
@@ -19,8 +18,7 @@
     "app/layout.tsx",
     "components/catalog/catalog-updates.tsx",
     "components/catalog/model-browser.tsx",
-    "components/chat/connector-library.tsx",
-    "components/chat/projects-dialog.tsx"
+    "components/chat/connector-library.tsx"
   ],
   "arrows": [],
   "glass": [
@@ -29,7 +27,6 @@
     "components/voice/voice-mode.tsx"
   ],
   "waits-to-show": [
-    "components/module-placeholder.tsx",
     "components/motion/reveal.tsx"
   ]
 }

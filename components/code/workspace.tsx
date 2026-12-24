@@ -5,6 +5,7 @@
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import {
+  CornerUpLeft,
   Download,
   FileDiff,
   Folder,
@@ -12,6 +13,7 @@ import {
   GitBranch,
   Globe,
   Layers,
+  MessageSquare,
   MessagesSquare,
   Pencil,
   Settings2,
@@ -32,6 +34,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 import { Header, PaneButtons, usePaneKeys } from "@/components/workbench/header";
+import { conversationPath } from "@/components/chat/use-conversation-url";
+import { useGo } from "@/components/workbench/use-go";
 import { RenameField } from "@/components/workbench/recents";
 import { Workbench, type Pane } from "@/components/workbench/workbench";
 import { ChangesView } from "@/components/code/changes-view";
@@ -45,11 +49,13 @@ import { PublishDialog } from "@/components/code/publish-dialog";
 import { clearStart, peekStart, useCodeShell } from "@/components/code/shell";
 import { Starting } from "@/components/code/starting";
 import { CodeThread } from "@/components/code/thread";
-import { popEscalation } from "@/lib/chat/escalate";
+import { discuss } from "@/lib/handoff/to-chat";
+import type { Handover } from "@/lib/handoff/to-code";
 import { describeApproval } from "@/lib/code/approval-text";
 import { taskHref } from "@/lib/code/links";
 import { downloadProject } from "@/lib/code/project/actions";
-import { updateProject } from "@/lib/code/project/repo";
+import { renameProject } from "@/lib/projects/actions";
+import { projectPageHref } from "@/lib/projects/links";
 import { howItRuns } from "@/lib/code/project/run";
 import { useDraft } from "@/lib/hooks/use-draft";
 import { useIsolation } from "@/lib/hooks/use-isolation";
@@ -69,6 +75,7 @@ type DialogId = "publish" | "delete" | null;
 export function CodeWorkspace({ projectId }: { projectId: string }) {
   const isolated = useIsolation();
   const shell = useCodeShell();
+  const { go, startNew } = useGo();
   const keyHeaders = useUserKeyHeaders();
   const headers = React.useRef(keyHeaders);
   headers.current = keyHeaders;
@@ -80,6 +87,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
   const project = open?.id === projectId ? open : null;
   const sessionId = useCodeStore((s) => s.sessionId);
   const name = useCodeStore((s) => s.sessions.find((x) => x.id === s.sessionId)?.name ?? null);
+  const from = useCodeStore((s) => s.sessions.find((x) => x.id === s.sessionId)?.from);
   const running = useCodeStore((s) => s.running);
   const commands = useCodeStore((s) => s.commands);
   const silent = useCodeStore((s) => s.trace.length === 0);
@@ -103,11 +111,13 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
     if (begun.current && !silent) setStarting(null);
   }, [silent]);
 
-  const send = React.useCallback(async (text: string, files: File[] = []) => {
+  const send = React.useCallback(async (text: string, files: File[] = [], handed?: Handover) => {
     const s = useCodeStore.getState();
+    const moved = handed ? await s.bringIn(handed.files) : [];
     const added = files.length ? await s.addFiles(files) : [];
     const said = [text.trim(), added.map((p) => `@${p}`).join(" ")].filter(Boolean).join("\n\n");
-    if (said) await s.runTask(said, headers.current);
+    const context = handed && [handed.context, moved.length ? `The project already had other files of the same name, so these are in from-chat/: ${moved.join(", ")}` : ""].filter(Boolean).join("\n\n");
+    if (said) await s.runTask(said, headers.current, handed && { context, from: handed.from });
   }, []);
 
   React.useEffect(() => {
@@ -118,7 +128,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
       clearStart();
       s.clearConversation();
       begun.current = true;
-      void send(next.text, next.files).finally(() => setStarting(null));
+      void send(next.text, next.files, next.handed).finally(() => setStarting(null));
       return;
     }
     if (task === "new") {
@@ -135,15 +145,12 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
     if (window.location.pathname + window.location.search !== href) window.history.replaceState(null, "", href);
   }, [sessionId, project, projectId]);
 
-  // Brought over from Chat.
-  const escalated = React.useRef(false);
+  // It can be given another name on its own page.
+  const called = useCodeIndex((s) => s.projects?.find((p) => p.id === projectId)?.name);
   React.useEffect(() => {
-    if (!ready || escalated.current || !new URLSearchParams(window.location.search).has("escalation")) return;
-    escalated.current = true;
-    const payload = popEscalation();
-    window.history.replaceState(null, "", window.location.pathname);
-    if (payload) void useCodeStore.getState().ingestEscalation(payload, headers.current);
-  }, [ready]);
+    const p = useCodeStore.getState().project;
+    if (called && p?.id === projectId && p.name !== called) useCodeStore.setState({ project: { ...p, name: called } });
+  }, [called, projectId, ready]);
 
   // Writes are batched for a moment; push them out before the page goes.
   React.useEffect(() => {
@@ -394,11 +401,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
                 if (!v) return;
                 if (naming === "task") {
                   if (sessionId) void store.renameSession(sessionId, v);
-                } else void updateProject(projectId, { name: v }).then(() => {
-                  const p = useCodeStore.getState().project;
-                  if (p?.id === projectId) useCodeStore.setState({ project: { ...p, name: v } });
-                  return useCodeIndex.getState().load();
-                });
+                } else void renameProject(projectId, v);
               }}
             />
           )
@@ -409,6 +412,20 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
               <DropdownMenuItem onSelect={() => setNaming("task")}>
                 <Pencil /> Rename
               </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={running}
+                onSelect={() => {
+                  const s = useCodeStore.getState();
+                  startNew("chat", undefined, discuss(projectId, name ?? "Coding task", s.trace, s.reviewFiles()));
+                }}
+              >
+                <MessageSquare /> Discuss in Chat
+              </DropdownMenuItem>
+              {from && (
+                <DropdownMenuItem onSelect={() => go(conversationPath(from.chat))}>
+                  <CornerUpLeft /> Back to the chat it came from
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onSelect={() => usePanels.getState().openSettings("code")}>
                 <Settings2 /> Permissions, checks and more
               </DropdownMenuItem>
@@ -457,8 +474,8 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => shell.goProjects()}>
-                  <FolderGit2 /> All projects
+                <DropdownMenuItem onSelect={() => go(projectPageHref(projectId))}>
+                  <FolderGit2 /> Instructions, files and more
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

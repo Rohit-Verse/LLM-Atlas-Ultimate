@@ -19,10 +19,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Header } from "@/components/workbench/header";
 import { newProject } from "@/lib/code/project/actions";
+import { codeFor } from "@/lib/projects/actions";
+import { PROJECTS_HREF } from "@/lib/projects/links";
+import { useProjects } from "@/lib/projects/use-projects";
 import { projectNameFor } from "@/lib/code/project/name";
 import { PROJECT_TEMPLATES } from "@/lib/code/project/templates";
 import { useDraft } from "@/lib/hooks/use-draft";
-import { useCodeIndex } from "@/lib/store/code-index-store";
 
 /** Filled into the box, so they can be changed before they are sent. */
 const IDEAS = [
@@ -37,12 +39,12 @@ export function CodeHome() {
   const shell = useCodeShell();
   const router = useRouter();
   const asked = useSearchParams().get("project");
-  const projects = useCodeIndex((s) => s.projects);
+  const { projects } = useProjects();
 
   /** Null is a new project. */
   const [target, setTarget] = React.useState<string | null>(asked);
   React.useEffect(() => setTarget(asked), [asked]);
-  const project = projects?.find((p) => p.id === target) ?? null;
+  const project = projects.find((p) => p.id === target) ?? null;
   const add = useAddProject(setTarget);
 
   const [text, setText] = useDraft("code:home");
@@ -67,6 +69,7 @@ export function CodeHome() {
       setText("");
       setFiles([]);
       try {
+        if (project) await codeFor(project.id);
         const id = project?.id ?? (await newProject(projectNameFor(said), "empty", PROJECT_TEMPLATES.find((t) => t.id === "empty")!.files));
         return { projectId: id, text: said, files: attached };
       } catch (e) {
@@ -101,7 +104,7 @@ export function CodeHome() {
               placeholder={project ? `What should change in ${project.name}?` : "Describe what you want built"}
               paths={NO_PATHS}
               focusKey={target ?? "new"}
-              onComputer={!!project?.local}
+              onComputer={!!project?.code?.local}
               left={
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -126,15 +129,15 @@ export function CodeHome() {
                       <FolderPlus /> <span className="flex-1">New project</span>
                       {!project && <Check aria-hidden />}
                     </DropdownMenuItem>
-                    {projects?.slice(0, RECENT).map((p) => (
+                    {projects.slice(0, RECENT).map((p) => (
                       <DropdownMenuItem key={p.id} onSelect={() => setTarget(p.id)}>
                         <Folder /> <span className="min-w-0 flex-1 truncate">{p.name}</span>
                         {p.id === project?.id && <Check aria-hidden />}
                       </DropdownMenuItem>
                     ))}
-                    {(projects?.length ?? 0) > RECENT && (
-                      <DropdownMenuItem onSelect={() => router.push("/code/projects")}>
-                        <span className="pl-6 text-muted-foreground">All {projects!.length} projects</span>
+                    {projects.length > RECENT && (
+                      <DropdownMenuItem onSelect={() => router.push(PROJECTS_HREF)}>
+                        <span className="pl-6 text-muted-foreground">All {projects.length} projects</span>
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuSeparator />

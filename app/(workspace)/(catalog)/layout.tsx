@@ -17,8 +17,8 @@ import { getCatalogSnapshot } from "@/lib/catalog/store";
  * router keeps: measured on the production build, navigating between the
  * dynamic catalog routes fell from ~13 KB to ~2 KB.
  *
- * It is deliberately *not* the workspace layout. Five routes show no models at
- * all — `/docs`, `/datasets`, `/notebooks`, `/prompt`, `/admin` — and hoisting
+ * It is deliberately *not* the workspace layout. Some routes show no models at
+ * all — `/docs`, `/prompt`, `/admin` — and hoisting
  * that far would have made each of them carry a catalog they never read, which
  * measured as a straight +11 KB on routes that were previously the cheapest in
  * the app. This group is exactly the set that reads it.

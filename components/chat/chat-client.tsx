@@ -19,7 +19,7 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { createPortal } from "react-dom";
-import { Braces, Download, FileText, Files, Folder, FolderMinus, FoldVertical, Globe, MessagesSquare, PanelsTopLeft, Pencil, Pin, PinOff, Plus, Trash2 } from "lucide-react";
+import { Braces, Download, FileText, Files, Folder, FolderMinus, FoldVertical, Globe, MessagesSquare, PanelsTopLeft, Pencil, Pin, PinOff, Plus, SquareTerminal, Trash2 } from "lucide-react";
 import { AskCard } from "@/components/chat/cards";
 import { ChatComposer } from "@/components/chat/composer";
 import { newestOf, useAttached } from "@/components/chat/hooks/use-chat-files";
@@ -64,13 +64,16 @@ import { useChatStore } from "@/lib/store/chat-store";
 import { useIncognitoStore } from "@/lib/store/incognito-store";
 import { usePanels } from "@/lib/store/panels-store";
 import { useUIStore } from "@/lib/store/ui-store";
+import { ToCode } from "@/components/handoff/to-code";
+import { NewProject } from "@/components/projects/new-project";
+import { useGo } from "@/components/workbench/use-go";
+import { projectPageHref } from "@/lib/projects/links";
 import { useSurfaceApi } from "@/lib/workbench/surfaces";
 import type { PaneId } from "@/lib/workbench/layout";
 
 // Fetched when they are opened: most chats need none of them.
 const PreviewPane = dynamic(() => import("@/components/chat/panes/preview").then((m) => m.PreviewPane), { ssr: false });
 const AtlasBrowser = dynamic(() => import("@/components/browser/atlas-browser").then((m) => m.AtlasBrowser), { ssr: false });
-const ProjectsDialog = dynamic(() => import("@/components/chat/projects-dialog").then((m) => m.ProjectsDialog), { ssr: false });
 const VoiceMode = dynamic(() => import("@/components/voice/voice-mode").then((m) => m.VoiceMode), { ssr: false });
 
 const BLANK_PAGE: BrowserPage = { kind: "search", query: "" };
@@ -84,12 +87,9 @@ export function ChatClient({ children }: { /** The page of the address, which dr
   const opening = c.reading || (!c.hydrated && !!conversationIdFromPath(pathname));
   const panes = useChatPanes(activeId);
 
-  const [choosing, setChoosing] = React.useState(false);
-  const [asked, setAsked] = React.useState(false);
-  const chooseProject = React.useCallback(() => {
-    setAsked(true);
-    setChoosing(true);
-  }, []);
+  const [newProject, setNewProject] = React.useState(false);
+  const [handing, setHanding] = React.useState(false);
+  const { go } = useGo();
   const [naming, setNaming] = React.useState(false);
   React.useEffect(() => setNaming(false), [activeId]);
   const [deleting, setDeleting] = React.useState(false);
@@ -148,11 +148,11 @@ export function ChatClient({ children }: { /** The page of the address, which dr
   useSurfaceApi("chat", {
     startNew: (said, carry) => {
       newChat();
-      if (said) setQuestion({ text: said, files: carry?.files });
+      if (carry?.project) c.startIn(carry.project);
+      if (said || carry?.begin) setQuestion({ text: said ?? "", files: carry?.files });
       else if (carry) setBrought(carry);
     },
     open,
-    projects: chooseProject,
   });
   useConversationUrl(open);
 
@@ -299,6 +299,10 @@ export function ChatClient({ children }: { /** The page of the address, which dr
     else downloadText(`${name}.json`, toJSON(conv, messages), "application/json");
   };
 
+  // What is said in a temporary chat is not kept anywhere, and Code keeps its tasks.
+  const toCode = chat && !empty && !chat.temporary ? () => setTimeout(() => setHanding(true), 0) : undefined;
+  const along = React.useMemo(() => [...new Set([...attached.map((a) => a.name), ...work.produced.map((f) => f.path), ...texts.map((t) => t.path)])], [attached, work.produced, texts]);
+
   const thread = (
     <Thread
       turns={!empty ? <ChatThread runKey={runKey} around={c.around} /> : opening || question || c.streaming ? <div /> : null}
@@ -311,9 +315,10 @@ export function ChatClient({ children }: { /** The page of the address, which dr
       composer={
         <ChatComposer
           {...c.box}
-          onProjects={chooseProject}
+          onNewProject={() => setNewProject(true)}
           onVoice={() => setVoice(true)}
           onExport={empty ? undefined : () => exportAs("html")}
+          onCode={toCode}
         />
       }
     />
@@ -364,11 +369,16 @@ export function ChatClient({ children }: { /** The page of the address, which dr
                     </DropdownMenuItem>
                   ))}
                   {projects.length > 0 && <DropdownMenuSeparator />}
-                  <DropdownMenuItem onSelect={() => chooseProject()}>
-                    <Plus /> {projects.length ? "New project and more" : "New project"}
+                  <DropdownMenuItem onSelect={() => setNewProject(true)}>
+                    <Plus /> New project
                   </DropdownMenuItem>
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
+              {toCode && (
+                <DropdownMenuItem onSelect={toCode}>
+                  <SquareTerminal /> Continue in Code
+                </DropdownMenuItem>
+              )}
               {!empty && (
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>
@@ -415,8 +425,8 @@ export function ChatClient({ children }: { /** The page of the address, which dr
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-60">
-                <DropdownMenuItem onSelect={() => chooseProject()}>
-                  <FileText /> Instructions and files
+                <DropdownMenuItem onSelect={() => go(projectPageHref(project.id))}>
+                  <FileText /> Instructions, files and more
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => assignProject(null)}>
                   <FolderMinus /> Take this chat out
@@ -436,7 +446,8 @@ export function ChatClient({ children }: { /** The page of the address, which dr
         </ReplyActionsProvider>
       </ThreadActionsProvider>
 
-      {asked && <ProjectsDialog open={choosing} onOpenChange={setChoosing} activeProjectId={project?.id ?? null} onAssign={assignProject} />}
+      {activeId && <ToCode open={handing} onOpenChange={setHanding} chatId={activeId} files={along} project={project?.name} busy={busy} />}
+      <NewProject open={newProject} onOpenChange={setNewProject} onMade={assignProject} />
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}

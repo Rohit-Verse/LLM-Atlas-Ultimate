@@ -12,7 +12,8 @@ import { sizeText } from "./size";
 export interface FileAtHand {
   path: string;
   size: number;
-  attached?: boolean;
+  /** Where it comes from. A tool made it when nothing is said. */
+  from?: "message" | "project";
 }
 
 const MOST_NAMED = 20;
@@ -21,7 +22,7 @@ const MOST_NAMED = 20;
 export function filesAtHand(messages: readonly ChatMessage[]): FileAtHand[] {
   const files = new Map<string, FileAtHand>();
   for (const m of messages) {
-    for (const a of m.attachments ?? []) if (!a.failed && a.kind !== "image") files.set(a.name, { path: a.name, size: a.size, attached: true });
+    for (const a of m.attachments ?? []) if (!a.failed && a.kind !== "image") files.set(a.name, { path: a.name, size: a.size, from: "message" });
     for (const f of m.producedFiles ?? []) files.set(f.path, { path: f.path, size: f.size });
   }
   return [...files.values()];
@@ -33,7 +34,7 @@ export function atHandList(files: readonly FileAtHand[]): string {
   const more = files.length - MOST_NAMED;
   return [
     "In the working directory of `run_python`, which opens and changes them:",
-    ...files.slice(-MOST_NAMED).map((f) => `- ${f.path} (${f.attached ? "attached" : "made here"}, ${sizeText(f.size)})`),
+    ...files.slice(-MOST_NAMED).map((f) => `- ${f.path} (${f.from === "message" ? "attached" : f.from === "project" ? "from the project" : "made here"}, ${sizeText(f.size)})`),
     ...(more > 0 ? [`- and ${more} more`] : []),
   ].join("\n");
 }

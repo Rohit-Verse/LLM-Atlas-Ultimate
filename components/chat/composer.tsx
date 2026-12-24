@@ -16,6 +16,7 @@ import {
   Settings2,
   Sparkles,
   SquarePen,
+  SquareTerminal,
   Telescope,
   VenetianMask,
 } from "lucide-react";
@@ -42,7 +43,7 @@ import type { Skill } from "@/lib/skills/parse";
 import { useFeature } from "@/lib/store/entitlements-store";
 import { useKeysStore } from "@/lib/store/keys-store";
 import { usePanels } from "@/lib/store/panels-store";
-import { useProjectsStore, type Project } from "@/lib/store/projects-store";
+import type { WholeProject } from "@/lib/projects/join";
 import { usePromptOffers } from "@/components/conversation/prompt-offers";
 import { useSettingsStore } from "@/lib/store/settings-store";
 import { useUIStore } from "@/lib/store/ui-store";
@@ -63,11 +64,11 @@ export interface ChatComposerProps {
   reading: boolean;
   /** Nothing has been said yet. */
   fresh: boolean;
-  project: Project | null;
+  project: Pick<WholeProject, "id" | "name"> | null;
+  projects: readonly Pick<WholeProject, "id" | "name">[];
   onProject: (id: string | null) => void;
   skills: Skill[];
-  /** Choose or make a project. */
-  onProjects: () => void;
+  onNewProject: () => void;
   editing: boolean;
   onEditLast: () => void;
   onCancelEdit: () => void;
@@ -80,6 +81,8 @@ export interface ChatComposerProps {
   onTemporary: () => void;
   /** Missing when there is nothing to save, or to summarise. */
   onExport?: () => void;
+  /** Missing where there is nothing to go on with. */
+  onCode?: () => void;
   onSummarise?: () => void;
   offline: boolean;
   /** "none": nothing here can answer yet. "model": this one needs the person's own key. */
@@ -98,7 +101,7 @@ const MOST = 10;
  */
 export function ChatComposer(p: ChatComposerProps) {
   const settings = useSettingsStore();
-  const projects = useProjectsStore((s) => s.projects);
+  const { projects } = p;
   const prompts = usePromptOffers();
   const canResearch = useFeature("deepResearch");
   const modelId = useUIStore((s) => s.activeModelId);
@@ -126,6 +129,7 @@ export function ChatComposer(p: ChatComposerProps) {
     { id: "plan", label: "/plan", hint: "See a plan before anything is done", icon: <ListChecks />, run: flip.plan },
     { id: "think", label: "/think", hint: "Think longer, for hard questions", icon: <Brain />, run: flip.think },
     { id: "build", label: "/build", hint: "Build an app, with files and a preview", icon: <AppWindow />, run: flip.build },
+    ...(p.onCode ? [{ id: "code", label: "/code", hint: "Continue this chat in Code, with its files", icon: <SquareTerminal />, run: p.onCode }] : []),
     { id: "new", label: "/new", hint: "Start a new chat", icon: <SquarePen />, run: p.onNew },
     { id: "temporary", label: "/temporary", hint: "A chat that is not saved", icon: <VenetianMask />, run: p.onTemporary },
     ...(p.onSummarise ? [{ id: "summarise", label: "/summarise", hint: "Sum up the start of this chat to make room", icon: <FoldVertical />, run: p.onSummarise }] : []),
@@ -260,8 +264,8 @@ export function ChatComposer(p: ChatComposerProps) {
                     ))}
                     {p.project && <DropdownMenuItem onSelect={() => p.onProject(null)}>No project</DropdownMenuItem>}
                     {(projects.length > 0 || p.project) && <DropdownMenuSeparator />}
-                    <DropdownMenuItem onSelect={() => p.onProjects()}>
-                      <Plus /> {projects.length ? "New project and more" : "New project"}
+                    <DropdownMenuItem onSelect={() => p.onNewProject()}>
+                      <Plus /> New project
                     </DropdownMenuItem>
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>

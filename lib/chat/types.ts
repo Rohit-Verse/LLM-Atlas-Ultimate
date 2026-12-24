@@ -198,6 +198,8 @@ export interface ChatMessage {
   /** Blocks of its text that only show a part of a file (`blockKey`). They are read where they stand. */
   excerpts?: string[];
   producedFiles?: { path: string; size: number; mime: string }[];
+  /** This was handed over to Code, which writes here how it went. */
+  handoff?: import("@/lib/handoff/outcome").Handoff;
   /**
    * Tree parent (previous turn on this branch), or null/undefined for a root.
    * Enables edit-branches and regenerate-variants: siblings share a parentId.

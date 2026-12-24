@@ -21,8 +21,6 @@ export const PROTECTED_PREFIXES = [
   "/code",
   "/playground",
   "/projects",
-  "/notebooks",
-  "/datasets",
   "/prompt",
   "/bench",
   "/flow",

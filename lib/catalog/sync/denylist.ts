@@ -72,8 +72,8 @@ export const NON_CHAT_RULES: DenyRule[] = [
  *   3. `openrouter/free` is a worse version of Atlas's own Free tab, which at
  *      least probes its members for liveness.
  *
- * The capability is worth having — as an Atlas *router policy* alongside
- * `lib/chat/escalate.ts`, not as a catalog row.
+ * The capability is worth having — as an Atlas *router policy*, not as a
+ * catalog row.
  */
 export const META_ROUTER_RULES: DenyRule[] = [
   { pattern: /^openrouter\//i, example: "openrouter/auto" },

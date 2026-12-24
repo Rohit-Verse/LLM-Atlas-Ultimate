@@ -13,8 +13,7 @@ import {
   Library,
   Settings,
   Router,
-  Database,
-  NotebookPen,
+  Folder,
 } from "lucide-react";
 
 import type { Accent } from "./accent";
@@ -123,30 +122,16 @@ export const MODULES: ModuleDef[] = [
     status: "live",
   },
   {
-    id: "datasets",
-    label: "Datasets",
-    name: "Atlas Datasets",
-    tagline: "Corpora & knowledge bases",
-    description:
-      "Chunk, embed, and index corpora that feed memory and RAG across the workspace.",
-    href: "/datasets",
-    icon: Database,
-    group: "Research",
+    id: "projects",
+    label: "Projects",
+    name: "Atlas Projects",
+    tagline: "Files, chats and tasks together",
+    description: "Instructions, files, chats and coding tasks that belong together. Atlas keeps them in mind for all of them.",
+    href: "/projects",
+    icon: Folder,
+    group: "Build",
     accent: "upland",
-    status: "soon",
-  },
-  {
-    id: "notebooks",
-    label: "Notebooks",
-    name: "Atlas Notebooks",
-    tagline: "Long-form research documents",
-    description:
-      "Weave live model runs, citations, and notes into durable research documents.",
-    href: "/notebooks",
-    icon: NotebookPen,
-    group: "Research",
-    accent: "shelf",
-    status: "soon",
+    status: "live",
   },
   {
     id: "leaderboard",

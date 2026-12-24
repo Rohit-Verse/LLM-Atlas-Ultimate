@@ -7,7 +7,7 @@ import type { AtlasGraph, GraphEdge, GraphNode } from "./types";
  * Graph-RAG: retrieve a *subgraph*, not a list of chunks.
  *
  * The three stages exist because each fixes a different failure of the flat
- * retrieval in `lib/chat/rag.ts`:
+ * retrieval in `lib/projects/search.ts`:
  *
  *  1. **Seed** - find what the question is about. Two ways, because they fail
  *     differently: a verbatim mention of a label is decisive and a cosine over a

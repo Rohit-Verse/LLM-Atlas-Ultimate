@@ -126,7 +126,7 @@ export function openChat(id = "c1") {
         bindWorkspace,
         listMemoryFiles: async () => [],
         listEnabledSkills: async () => [],
-        resolveProjectContext: async () => ({ context: "", retrieved: false }),
+        projectFiles: async () => ({ files: [], code: [] }),
         pythonFor: async () => over.python ?? ({} as never),
       },
     );
@@ -151,7 +151,6 @@ export function openChat(id = "c1") {
       signal: ctrl.signal,
       turn,
       settings: { webSearch: false, memory: false, github: false },
-      project: null,
       connectors: [],
       atlas: () => undefined,
       search: async () => ({ sources: [] }),

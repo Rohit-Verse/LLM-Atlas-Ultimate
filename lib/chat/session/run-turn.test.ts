@@ -54,7 +54,7 @@ async function preparedTurn(over: Partial<PrepareTurnInput> = {}) {
       bindWorkspace: async () => ({}) as never,
       listMemoryFiles: async () => [],
       listEnabledSkills: async () => [],
-      resolveProjectContext: async () => ({ context: "", retrieved: false }),
+      projectFiles: async () => ({ files: [], code: [] }),
       pythonFor: async () => ({}) as never,
     },
   );

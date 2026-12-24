@@ -59,7 +59,11 @@ export function useConversationUrl(open: (id: string) => void) {
     // Read fresh: the effect above may have just opened the URL's conversation
     // in this same commit, and the captured `activeId` would undo it.
     const target = conversationPath(useChatStore.getState().activeId);
-    if (window.location.pathname !== target) window.history.pushState(null, "", target);
+    if (window.location.pathname === target) return;
+    // An empty chat is no place to come back to: it would show this one again,
+    // and Back would be stuck here. It leads to where the person came from.
+    if (window.location.pathname === "/chat") window.history.replaceState(null, "", target);
+    else window.history.pushState(null, "", target);
   }, [activeId, hydrated]);
 
   // The tab says which conversation it is. Re-applied on every address change

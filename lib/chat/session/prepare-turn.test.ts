@@ -50,7 +50,7 @@ function ports(over: Partial<PrepareTurnPorts> = {}): PrepareTurnPorts {
     bindWorkspace: vi.fn(async () => ({ files: {}, ledger: {} }) as never),
     listMemoryFiles: async () => [],
     listEnabledSkills: async () => [],
-    resolveProjectContext: async () => ({ context: "", retrieved: false }),
+    projectFiles: async () => ({ files: [], code: [] }),
     pythonFor: vi.fn(async () => ({ kind: "pyodide" }) as never),
     ...over,
   };

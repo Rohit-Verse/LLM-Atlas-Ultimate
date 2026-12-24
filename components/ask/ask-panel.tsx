@@ -130,7 +130,7 @@ export function AskPanel() {
                 }
                 onFiles={(dropped) => void c.addFiles(Array.from(dropped))}
                 above={c.above}
-                composer={<ChatComposer {...c.box} placeholder={empty ? "Ask about this page" : c.box.placeholder} slim onProjects={openFull} onVoice={() => setVoice(true)} />}
+                composer={<ChatComposer {...c.box} placeholder={empty ? "Ask about this page" : c.box.placeholder} slim onNewProject={openFull} onVoice={() => setVoice(true)} />}
               />
             )}
           </div>

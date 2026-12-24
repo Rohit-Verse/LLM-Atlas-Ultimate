@@ -93,8 +93,7 @@ export function transcriptOf(messages: ChatMessage[]): string {
  * Cheap staleness key for a thread.
  *
  * Message ids plus content lengths, not the content itself: appending a turn or
- * editing one both change it, while re-rendering the same thread does not. FNV-1a
- * for consistency with `filesFingerprint`.
+ * editing one both change it, while re-rendering the same thread does not.
  */
 export function transcriptFingerprint(messages: ChatMessage[]): string {
   let h = 0x811c9dc5;

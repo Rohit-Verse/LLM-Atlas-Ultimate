@@ -20,7 +20,7 @@ import { toast } from "@/components/ui/toast";
 import { useGo } from "@/components/workbench/use-go";
 import { useSurfaceContext } from "@/lib/agent/surface-context";
 import { textFile } from "@/lib/chat/carry";
-import { change, EXAMPLES, join, part, readFlow, without, type StepKind } from "@/lib/flow/graph";
+import { change, describeFlow, EXAMPLES, join, part, readFlow, without, type StepKind } from "@/lib/flow/graph";
 import { useFlow } from "@/lib/flow/store";
 import { useMounted } from "@/lib/hooks/use-media-query";
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
@@ -178,6 +178,15 @@ export function FlowClient() {
                 Tidy up
               </Button>
             )}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto"
+              disabled={flow.steps.every((s) => s.kind === "question")}
+              onClick={() => startNew("code", undefined, { files: [textFile(name, describeFlow(name, flow))], draft: "Build this flow as a small program I can run myself. Ask me which language if it matters." })}
+            >
+              Build it in Code
+            </Button>
           </div>
           <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-8 border-t border-border pt-6 md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
             <StepOutput

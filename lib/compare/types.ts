@@ -84,7 +84,7 @@ export const MAX_LANES = 6;
 export type ContextFit =
   /** The whole pack fits. The default, and the only one with no quality cost. */
   | "stuff"
-  /** Retrieve the relevant slice per `lib/chat/rag.ts`. */
+  /** Only the passages that are about the question. */
   | "rag"
   /** Summarise the pack in passes, then answer. Last resort. */
   | "map-reduce";

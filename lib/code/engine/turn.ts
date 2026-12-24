@@ -18,6 +18,7 @@
  * store supplies the ports; the tests supply fakes.
  */
 
+import { withPictures, type Seen } from "./pictures";
 import type { ToolDef } from "@/lib/router";
 import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
 import { roomFor, summarise } from "@/lib/agent-core/compact";
@@ -179,6 +180,8 @@ export interface CodeTurnPorts {
 export interface CodeTurnOptions {
   /** The user's message, mentions already expanded. */
   message: string;
+  /** The pictures it names. */
+  pictures?: readonly Seen[];
   /** Earlier turns, without the system prompt. */
   history: LoopMessage[];
   system: string;
@@ -594,7 +597,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
 
   // ── Main loop, then verify, fix, verify ─────────────────────────────────
 
-  const messages: LoopMessage[] = [{ role: "user", content: o.message }];
+  const messages: LoopMessage[] = [{ role: "user", content: withPictures(o.message, o.pictures ?? []) }];
   let summary = "";
   let ok = true;
   let verifyRan = false;

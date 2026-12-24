@@ -13,24 +13,21 @@ import type { Carry } from "@/lib/chat/carry";
 export type SurfaceId = "chat" | "code";
 
 export interface SurfaceApi {
-  /** An empty message box, or one with what is carried there. With `text`, that is sent at once. */
+  /** An empty message box, or one with what is carried there. Chat sends `text` at once; Code when `carry.begin` says so. */
   startNew: (text?: string, carry?: Carry) => void;
   open: (id: string) => void;
-  projects: () => void;
 }
 
 const shown: Partial<Record<SurfaceId, SurfaceApi>> = {};
-type Wish = { do: "new"; text?: string; carry?: Carry } | { do: "projects" };
+type Wish = { text?: string; carry?: Carry };
 const wishes: Partial<Record<SurfaceId, Wish>> = {};
-
-const grant = (api: SurfaceApi, wish: Wish) => (wish.do === "new" ? api.startNew(wish.text, wish.carry) : api.projects());
 
 export const surfaceApi = (id: SurfaceId): SurfaceApi | undefined => shown[id];
 
 /** Done now if it is on screen. Otherwise when it next is, and the caller goes there. */
 export function askSurface(id: SurfaceId, wish: Wish): boolean {
   const api = shown[id];
-  if (api) grant(api, wish);
+  if (api) api.startNew(wish.text, wish.carry);
   else wishes[id] = wish;
   return !!api;
 }
@@ -57,7 +54,7 @@ function takeQuestion(id: SurfaceId): Wish | undefined {
     const left = JSON.parse(localStorage.getItem(LEFT) ?? "null") as { id: SurfaceId; text: string; at: number } | null;
     if (left?.id !== id) return;
     localStorage.removeItem(LEFT);
-    if (Date.now() - left.at < FRESH_MS && left.text) return { do: "new", text: left.text };
+    if (Date.now() - left.at < FRESH_MS && left.text) return { text: left.text };
   } catch {
     return;
   }
@@ -71,12 +68,11 @@ export function useSurfaceApi(id: SurfaceId, api: SurfaceApi): void {
     const mine: SurfaceApi = {
       startNew: (t, carry) => now.current.startNew(t, carry),
       open: (x) => now.current.open(x),
-      projects: () => now.current.projects(),
     };
     shown[id] = mine;
     const wish = wishes[id] ?? takeQuestion(id);
     delete wishes[id];
-    if (wish) grant(mine, wish);
+    if (wish) mine.startNew(wish.text, wish.carry);
     return () => {
       if (shown[id] === mine) delete shown[id];
     };

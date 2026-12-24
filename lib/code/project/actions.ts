@@ -19,8 +19,9 @@ export async function newProject(
   origin: string,
   files: Record<string, FileContent>,
   github?: RepoOrigin,
+  /** Of the project this is the code of, when there is one. */
+  id = uid(),
 ): Promise<string> {
-  const id = uid().slice(0, 12);
   await createProject({ id, name, origin, files, github });
   return id;
 }

@@ -50,8 +50,14 @@ import { runPython } from "@/lib/code/pyodide";
 import { ShellManager, type ShellInfo } from "@/lib/code/tools/shells";
 import { SeenFiles, type ChangeRecord } from "@/lib/code/tools";
 import { runCodeTurn, type PlanDecision, type Todo, type TurnReport } from "@/lib/code/engine/turn";
-import { buildRepoMap, buildSystemPrompt, expandMentions } from "@/lib/code/engine/context";
+import { buildRepoMap, buildSystemPrompt, expandMentions, findMentions } from "@/lib/code/engine/context";
 import { loadExternalTools } from "@/lib/code/engine/external";
+import { whatIsKnown } from "@/lib/code/engine/known";
+import { isPicture, picturesOf, withoutPictures } from "@/lib/code/engine/pictures";
+import { atlasGraph } from "@/lib/graph/atlas-graph";
+import { loadNews } from "@/lib/news/client-corpus";
+import { useKeysStore } from "@/lib/store/keys-store";
+import { useSettingsStore } from "@/lib/store/settings-store";
 import { netChanges, type NetChange } from "@/lib/code/engine/review";
 import {
   DEFAULT_HOOKS,
@@ -78,7 +84,7 @@ import { THINKING } from "@/lib/agent-core/thinking";
 import type { LegacyUiEvent, TraceEvent, Verdict } from "@/lib/engine/types";
 import { applyHunkDecisions, splitHunks } from "@/lib/engine/changeset";
 import { appendTrace, patchTraceEvent, projectUiEvents, type TraceInput } from "@/lib/engine/trace";
-import { buildHandoffBrief, compactHistory, estimateTokens } from "@/lib/engine/context";
+import { compactHistory, estimateTokens } from "@/lib/engine/context";
 import { mergeRoles, type AgentRole } from "@/lib/engine/orchestrator";
 import { expandTemplate, matchTemplateInput } from "@/lib/engine/templates";
 import { paidUsd } from "@/lib/chat/paid";
@@ -250,6 +256,8 @@ interface CodeState {
   queueSteering: (text: string) => void;
 
   sessionId: string | null;
+  /** The chat the open task came from, until that is saved with it. */
+  from: CodeSessionMeta["from"] | null;
   sessions: CodeSessionMeta[];
   /** The last open session per project, so reopening a project resumes it. */
   lastSession: Record<string, string>;
@@ -293,7 +301,8 @@ interface CodeState {
   shellResize: (cols: number, rows: number) => void;
   restartShell: () => Promise<void>;
 
-  runTask: (goal: string, keyHeaders: Record<string, string>) => Promise<void>;
+  /** `context` is said to the model with the goal and not shown as the person's words. */
+  runTask: (goal: string, keyHeaders: Record<string, string>, more?: { context?: string; from?: CodeSessionMeta["from"] }) => Promise<void>;
   stop: () => void;
   /** Stop, and wait until the turn has put its work away. */
   halt: () => Promise<void>;
@@ -301,11 +310,8 @@ interface CodeState {
 
   killShell: (id: string) => void;
 
-  handoff: () => string;
-  ingestEscalation: (
-    payload: import("@/lib/chat/escalate").EscalationPayload,
-    keyHeaders: Record<string, string>,
-  ) => Promise<void>;
+  /** Put files where a chat had them. Those that would replace another file go into `from-chat/`, and are returned. */
+  bringIn: (files: readonly { path: string; data: Blob | string }[]) => Promise<string[]>;
 
   /** The session's net change per file, against what each file was before it was first changed. */
   reviewFiles: () => NetChange[];
@@ -406,6 +412,8 @@ async function readTextFiles(w: Workspace): Promise<{ path: string; content: str
 const under = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`);
 
 /** Built-in slash commands that are not task templates. */
+const canSee = (modelId: string): boolean => !!getModelById(modelId)?.modalities.includes("vision");
+
 const INIT_GOAL = `Explore this project and write ATLAS.md at its root: the project's memory for future sessions. Include how to install, run, test and build it (the exact commands), the layout of the code, and conventions a newcomer would trip over. Keep it under 60 lines. If ATLAS.md already exists, improve it rather than starting over.`;
 
 export const CODE_COMMANDS: { command: string; description: string }[] = [
@@ -417,6 +425,7 @@ export const CODE_COMMANDS: { command: string; description: string }[] = [
 /** A conversation with nothing in it yet. */
 const EMPTY_TASK = {
   sessionId: null,
+  from: null,
   trace: [],
   events: [],
   history: [],
@@ -527,6 +536,7 @@ export const useCodeStore = create<CodeState>()(
           mode,
           createdAt: existing?.createdAt ?? Date.now(),
           updatedAt: Date.now(),
+          ...(existing?.from ?? get().from ? { from: existing?.from ?? get().from! } : {}),
         };
         try {
           await codeSessions.save(meta, { trace, history, todos, own: ownChanges(changes, trace), kept });
@@ -824,6 +834,7 @@ export const useCodeStore = create<CodeState>()(
         },
 
         sessionId: null,
+        from: null,
         sessions: [],
         lastSession: {},
 
@@ -1136,6 +1147,31 @@ export const useCodeStore = create<CodeState>()(
           return out;
         },
 
+        async bringIn(files) {
+          if (!ws) return [];
+          const moved: string[] = [];
+          for (const f of files) {
+            let path: string;
+            try {
+              path = normalizeProjectPath(f.path);
+            } catch {
+              continue;
+            }
+            const text = typeof f.data === "string" || isTextPath(path);
+            const content = typeof f.data === "string" ? f.data : text ? await f.data.text() : new Uint8Array(await f.data.arrayBuffer());
+            if (await ws.exists(path)) {
+              if (typeof content === "string" && (await ws.readFile(path).catch(() => null)) === content) continue;
+              if (!path.startsWith(".atlas/")) {
+                moved.push(path);
+                path = `from-chat/${path}`;
+              }
+            }
+            await ws.writeFile(path, content);
+          }
+          await get().refreshTree();
+          return moved;
+        },
+
         createFolder(input) {
           let dir: string;
           try {
@@ -1249,7 +1285,7 @@ export const useCodeStore = create<CodeState>()(
           set({ shellState: "off" });
         },
 
-        async runTask(rawGoal, keyHeaders) {
+        async runTask(rawGoal, keyHeaders, more) {
           const pid = projectId();
           const w = ws;
           if (!w || !pid || !shells || get().running || !rawGoal.trim()) return;
@@ -1290,6 +1326,7 @@ export const useCodeStore = create<CodeState>()(
           const changeMark = get().changes.length;
           const turnVerdicts: Verdict[] = [];
           begin();
+          if (more?.from) set({ from: more.from });
           set({ running: true, startedAt: Date.now(), runCostUsd: 0, runTokens: 0, report: null, problems: [] });
 
           const isLocal = !!get().project?.local;
@@ -1336,9 +1373,11 @@ export const useCodeStore = create<CodeState>()(
               history = await compact(history, modelId, keyHeaders, signal, "compacted near the context limit");
               set({ waiting: null });
             }
-            const { content: message, attached } = await expandMentions(goal, paths, (p) => w.readFile(p).catch(() => null));
+            const { content: typedMessage, attached } = await expandMentions(goal, paths, (p) => w.readFile(p).catch(() => null));
+            const message = [typedMessage, more?.context].filter(Boolean).join("\n\n");
             for (const p of attached) seen.add(p, await w.readFile(p).catch(() => undefined));
             const env = await getRouteEnv().catch(() => null);
+            const pictures = canSee(modelId) ? await picturesOf(findMentions(goal, paths), (p) => w.readRaw(p)) : [];
 
             // Project notes, the repository map and sub-agent roles.
             const notes = await w.readFile("ATLAS.md").catch(() => null);
@@ -1356,8 +1395,14 @@ export const useCodeStore = create<CodeState>()(
               roles = mergeRoles(loaded.filter((f) => f.content));
             }
 
+            const known = await whatIsKnown({ projectId: pid, name: get().project?.name ?? "project", asked: goal, modelId }).catch(() => null);
+            const { github, atlasTools } = useSettingsStore.getState();
             const external = await loadExternalTools({
               about: goal,
+              toSearch: known?.toSearch,
+              memoryTool: known?.memoryTool,
+              githubToken: github ? useKeysStore.getState().githubKey : undefined,
+              atlas: atlasTools ? { graph: atlasGraph, news: loadNews, routeEnv: env ?? undefined } : undefined,
               web: true,
               search: searchFromHere,
               signal,
@@ -1382,7 +1427,7 @@ export const useCodeStore = create<CodeState>()(
               repoMap: buildRepoMap(mapFiles),
               shells: shells.describeRunning(),
               roles: Object.values(roles).map((r) => ({ id: r.id, name: r.name, readonly: r.readonly })),
-              extra: external?.promptBlocks,
+              extra: [...(known?.promptBlocks ?? []), ...(external?.promptBlocks ?? [])],
             });
 
             // Everything a turn waits on can be stopped, but one that does not
@@ -1401,7 +1446,7 @@ export const useCodeStore = create<CodeState>()(
                     "/api/v1/router/chat",
                     {
                       modelId: mid,
-                      messages,
+                      messages: canSee(mid) ? messages : withoutPictures(messages, true),
                       // A free model that stays silent may be stood in for by another free one.
                       freeSwap: true,
                       thinkingTokens: THINKING.step,
@@ -1439,7 +1484,8 @@ export const useCodeStore = create<CodeState>()(
                 uid,
               },
               {
-                message,
+                message: !canSee(modelId) && findMentions(goal, paths).some(isPicture) ? `${message}\n\n(You cannot see pictures. Say so if the task depends on them.)` : message,
+                pictures,
                 history: history as LoopMessage[],
                 system,
                 projectName: get().project?.name ?? "project",
@@ -1630,7 +1676,7 @@ export const useCodeStore = create<CodeState>()(
             );
 
             const result = await Promise.race([turn, letGo]);
-            set({ history: [...history, ...(result.messages as RouterMsg[])] });
+            set({ history: [...history, ...(withoutPictures(result.messages) as RouterMsg[])] });
           } catch (e) {
             if ((e as Error).name !== "AbortError") systemNote((e as Error).message, "error");
           } finally {
@@ -1709,33 +1755,6 @@ export const useCodeStore = create<CodeState>()(
 
         killShell(id) {
           shells?.kill(id);
-        },
-
-        handoff() {
-          const { changes, runCostUsd, todos } = get();
-          const brief =
-            buildHandoffBrief(null, {
-              changedFiles: [...new Set(changes.map((c) => c.path))],
-              costUsd: runCostUsd || undefined,
-            }) + (todos.length ? `\n## Checklist\n${todos.map((t) => `- [${t.status === "completed" ? "x" : " "}] ${t.content}`).join("\n")}\n` : "");
-          get().clearConversation();
-          set({
-            history: [
-              { role: "user", content: `Resume from this handoff brief (produced by the previous session):\n\n${brief}` },
-              { role: "assistant", content: "Understood. I have the handoff brief and will continue from that state." },
-            ] as RouterMsg[],
-          });
-          return brief;
-        },
-
-        async ingestEscalation(payload, keyHeaders) {
-          if (!ws) return;
-          for (const art of payload.artifacts) await ws.writeFile(art.filename, art.content).catch(() => {});
-          for (const att of payload.attachments) if (att.text) await ws.writeFile(att.name, att.text).catch(() => {});
-          await get().refreshTree();
-          const goal = [payload.brief, payload.conversationSummary ? `\n\nConversation context:\n${payload.conversationSummary}` : ""].join("");
-          systemNote(`Brought over from Chat: ${payload.artifacts.length} artifact(s).`);
-          await get().runTask(goal, keyHeaders);
         },
 
         reviewFiles() {

@@ -42,6 +42,7 @@ import { useIncognitoStore } from "@/lib/store/incognito-store";
 import { useKeysStore } from "@/lib/store/keys-store";
 import { useMemoryStore } from "@/lib/store/memory-store";
 import { usePanels } from "@/lib/store/panels-store";
+import { useProjects } from "@/lib/projects/use-projects";
 import { useProjectsStore } from "@/lib/store/projects-store";
 import { useToolSupportStore } from "@/lib/store/tool-support-store";
 import { useUIStore } from "@/lib/store/ui-store";
@@ -62,8 +63,7 @@ export function useConversation({ page }: { /** What is on the screen beside it,
   const setModel = useUIStore((s) => s.setActiveModel);
   const memItems = useMemoryStore((s) => s.items);
   const memorySummary = useMemoryStore((s) => s.summary);
-  const addMemory = useMemoryStore((s) => s.add);
-  const projects = useProjectsStore((s) => s.projects);
+  const { projects } = useProjects();
   const temporary = useIncognitoStore((s) => s.active);
   const online = useOnline();
   const tts = useTTS();
@@ -79,6 +79,9 @@ export function useConversation({ page }: { /** What is on the screen beside it,
   const [nextProject, setNextProject] = React.useState<string | null>(null);
   const project = projects.find((p) => p.id === (activeId ? chat?.projectId : nextProject)) ?? null;
   const assignProject = (id: string | null) => {
+    const chosen = projects.find((p) => p.id === id);
+    // One that so far had only code.
+    if (chosen) useProjectsStore.getState().ensure(chosen.id, chosen.name);
     if (activeId) void useChatStore.getState().setProject(activeId, id);
     else setNextProject(id);
   };
@@ -109,9 +112,10 @@ export function useConversation({ page }: { /** What is on the screen beside it,
     recordToolsViaText,
     memItems,
     memorySummary,
-    addMemory,
+    // What is said to be remembered in a project is about the project.
+    addMemory: (fact, source) => (project && !temporary ? useProjectsStore.getState().remember(project.id, fact) : useMemoryStore.getState().add(fact, source)),
     incognito: temporary,
-    project: project && { id: project.id, instructions: project.instructions, files: project.files.map((f) => ({ name: f.name, text: f.text })) },
+    project: project && { id: project.id, name: project.name, instructions: project.instructions, notes: project.notes.map((n) => n.text) },
     pendingProjectId: nextProject,
     clearPendingProject: () => setNextProject(null),
     connectors: ext.connectors,
@@ -395,6 +399,7 @@ export function useConversation({ page }: { /** What is on the screen beside it,
       setEditing(null);
       setText("");
     },
+    projects,
     onNew: newChat,
     temporary,
     onTemporary: () => startOver(!temporary),
@@ -433,6 +438,12 @@ export function useConversation({ page }: { /** What is on the screen beside it,
     fix,
     leave,
     newChat,
+    /** A new chat that will be in this project. */
+    startIn: (id: string) => {
+      const chosen = projects.find((p) => p.id === id);
+      if (chosen) useProjectsStore.getState().ensure(chosen.id, chosen.name);
+      setNextProject(id);
+    },
     startOver,
   };
 }
