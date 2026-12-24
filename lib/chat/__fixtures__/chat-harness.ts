@@ -4,7 +4,7 @@
  * The parts of a turn have tests of their own. What those cannot show is
  * whether a page asked for in one message can be changed in the next, which is
  * a property of all of them together. So this puts a turn together the way
- * `use-chat-turns.ts` does, from the real modules, and only the stream is
+ * `turns.ts` does, from the real modules, and only the stream is
  * scripted.
  */
 import { IDBFactory } from "fake-indexeddb";

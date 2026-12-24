@@ -25,12 +25,14 @@ import { messageCostUsd } from "@/lib/chat/cost";
 import { outputBudget } from "@/lib/chat/continuation";
 import { settleParts, snapshotParts } from "@/lib/chat/parts";
 import { classifyCall, classifyRound } from "@/lib/chat/progress";
-import { claimsChange, startsWriting } from "@/lib/agent-core/replies";
+import { claimsChange, saysDone, startsWriting } from "@/lib/agent-core/replies";
 import { THINKING } from "@/lib/agent-core/thinking";
 import { blockKey } from "@/lib/chat/artifact-extract";
 import { shownFiles, textFiles, toolFiles } from "@/lib/chat/made-files";
 import { toRelativePath } from "@/lib/chat/workspace/fs";
 import { keepWritten } from "@/lib/chat/workspace/sync";
+import { allDone, tickWritten, todosFrom } from "@/lib/chat/workspace/tasks";
+import type { WorkspaceTask } from "@/lib/chat/workspace/types";
 import { runAgentLoop, WRITE_NOW, type LoopMessage } from "@/lib/agent-core/loop";
 import { snapshotEvents } from "@/lib/agent-core/snapshots";
 import { followSwaps, modelName } from "@/lib/agent-core/swap";
@@ -228,6 +230,22 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
   let looks = 0;
   const finishCheck = createBuildFinishCheck();
   const stepsNow = async () => (conversationId ? ((await workspaceSnapshot(conversationId).catch(() => null))?.tasks ?? []) : []);
+  /** The files written or changed in this turn, and how often. */
+  const written = new Map<string, number>();
+  const wrote = (paths: readonly string[]) => paths.forEach((p) => written.set(p, (written.get(p) ?? 0) + 1));
+  /** The checklist goes by what is there. A nicety: the work itself never waits for it, or fails with it. */
+  const setSteps = async (update: (tasks: WorkspaceTask[]) => WorkspaceTask[] | null) => {
+    const ledger = o.turn.stores?.ledger;
+    if (!ledger) return;
+    try {
+      const next = update(await ledger.list());
+      if (!next) return;
+      await ledger.replace(next);
+      sink.patch({ todos: todosFrom(next) });
+    } catch {
+      /* it stays as the model left it */
+    }
+  };
   /** Until there are files, the tool that changes them is not offered: a new one is written in the reply, where it can be watched. */
   let hasFiles = o.turn.hasFiles;
   const excerpts = new Set<string>();
@@ -253,7 +271,9 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     if (kept.length) {
       changed = hasFiles = true;
       looks = 0;
+      wrote(kept);
       cb.onFiles?.();
+      await setSteps((t) => tickWritten(t, written));
     }
     if (parts.length) {
       for (const f of parts) excerpts.add(blockKey(f));
@@ -310,7 +330,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         stream: async function* (messages, all) {
           // What was just written may be the first file there is to change.
           await keepSoFar();
-          const some = hasFiles ? all : all?.filter((d) => d.function.name !== "workspace");
+          const some = all?.filter(({ function: { name } }) => (hasFiles || name !== "workspace") && (!o.plan || o.plan.offers(name)));
           const toolDefs = some?.length ? some : undefined;
           // Asked to write what it was about to write, it has thought about it already.
           const again = messages.at(-1)?.content === WRITE_FILES;
@@ -347,7 +367,10 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           const parts = await keepSoFar();
           // An answer may show a few lines of a file. Only one that says it changed them is taken at its word.
           if (!buildMode && !(parts.length && claimsChange(content))) return null;
-          return finishCheck(content, { changed, parts, tasks: await stepsNow(), files: await filesThere() });
+          const word = finishCheck(content, { changed, parts, tasks: await stepsNow(), files: await filesThere(), written: [...written.keys()] });
+          // What it says is over is over in its list too: with steps left open there, the next message starts them again.
+          if (!word && changed && saysDone(content)) await setSteps(allDone);
+          return word;
         },
         compact: (older) =>
           summarise(older, {
@@ -376,6 +399,8 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         runTool: async (name, args, id) => {
           await keepSoFar();
           const result = await o.runTool(name, args, id);
+          if (!result.isError) wrote(toolFiles([{ type: "tool", id, name, arguments: args, status: "done", result: result.content }]));
+          if (written.size) await setSteps((t) => tickWritten(t, written));
           if (!hasFiles && !isBookkeepingTool(name)) hasFiles = (await filesThere()).length > 0;
           return result;
         },

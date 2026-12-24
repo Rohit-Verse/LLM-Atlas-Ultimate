@@ -9,6 +9,8 @@
  * two conversations can each have one.
  */
 import { create } from "zustand";
+import type { RepairState } from "@/lib/chat/artifact-repair";
+import type { RoundReport } from "@/lib/research/run";
 
 export interface RunMeters {
   rounds: number;
@@ -36,6 +38,25 @@ export const EMPTY_RUN_METERS: RunMeters = {
 
 export const EMPTY_RUN_CLOCK: RunClock = { startedAt: 0, elapsedMs: 0 };
 
+export interface ResearchView {
+  rounds: RoundReport[];
+  done: boolean;
+}
+
+/** What goes on around an answer, before and after it is written. */
+export interface RunSide {
+  /** Searching before the answer starts, for a model that cannot search itself. */
+  searching?: boolean;
+  research?: ResearchView | null;
+  /** The answer has ended, and what it made is still saved, tried out and mended. */
+  settling?: boolean;
+  repair?: RepairState | null;
+  /** How long its instructions were. */
+  systemChars?: number;
+}
+
+export const NOTHING_AROUND: RunSide = {};
+
 /** The key for a turn that has no conversation yet. */
 export const NO_CONVERSATION = "__none__";
 
@@ -52,6 +73,7 @@ interface ChatRunState {
   clocks: Record<string, RunClock>;
   /** conversation id → tool-call id → live output. */
   progress: Record<string, Record<string, string>>;
+  side: Record<string, RunSide>;
   begin: (conversationId: string, asstId: string, ctrl: AbortController, meters: RunMeters) => void;
   /** What was being got ready now writes to this reply. Nothing if it is no longer the one registered. */
   write: (conversationId: string, asstId: string, ctrl: AbortController, meters: RunMeters) => void;
@@ -60,6 +82,7 @@ interface ChatRunState {
   setMeters: (conversationId: string, update: (m: RunMeters) => RunMeters) => void;
   setClock: (conversationId: string, update: (c: RunClock) => RunClock) => void;
   appendProgress: (conversationId: string, callId: string, chunk: string) => void;
+  setSide: (conversationId: string, change: RunSide) => void;
   /** Forget everything shown for a conversation. Used before its next run. */
   reset: (conversationId: string) => void;
 }
@@ -72,6 +95,7 @@ export const useChatRunStore = create<ChatRunState>()((set) => ({
   meters: {},
   clocks: {},
   progress: {},
+  side: {},
 
   begin(conversationId, asstId, ctrl, meters) {
     controllers.set(conversationId, ctrl);
@@ -126,12 +150,17 @@ export const useChatRunStore = create<ChatRunState>()((set) => ({
     });
   },
 
+  setSide(conversationId, change) {
+    set((s) => ({ side: { ...s.side, [conversationId]: { ...s.side[conversationId], ...change } } }));
+  },
+
   reset(conversationId) {
     set((s) => {
+      const { [conversationId]: _s, ...side } = s.side;
       const { [conversationId]: _m, ...meters } = s.meters;
       const { [conversationId]: _c, ...clocks } = s.clocks;
       const { [conversationId]: _p, ...progress } = s.progress;
-      return { meters, clocks, progress };
+      return { meters, clocks, progress, side };
     });
   },
 }));
@@ -151,17 +180,4 @@ export function runSignal(conversationId: string | null | undefined): AbortSigna
 
 export function isRunning(conversationId: string | null | undefined): boolean {
   return !!conversationId && controllers.has(conversationId);
-}
-
-/** Resolves once a conversation has no running turn. */
-export function waitForRunEnd(conversationId: string): Promise<void> {
-  return new Promise((resolve) => {
-    if (!(conversationId in useChatRunStore.getState().running)) return resolve();
-    const unsubscribe = useChatRunStore.subscribe((s) => {
-      if (!(conversationId in s.running)) {
-        unsubscribe();
-        resolve();
-      }
-    });
-  });
 }

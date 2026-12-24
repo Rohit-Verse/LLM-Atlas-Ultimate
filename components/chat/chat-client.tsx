@@ -88,8 +88,8 @@ import { formatUsd, sessionCostUsd } from "@/lib/chat/cost";
 import { downloadText, slugify, toJSON, toMarkdown } from "@/lib/chat/export";
 import { isTable } from "@/lib/chat/file-kinds";
 import { measureHealth } from "@/lib/chat/health";
-import { dequeue, enqueue, releaseQueue, useQueueStore } from "@/lib/chat/queue";
-import { useChatRunStore, waitForRunEnd } from "@/lib/chat/session/run-store";
+import { enqueue, useQueueStore } from "@/lib/chat/queue";
+import { useChatRunStore } from "@/lib/chat/session/run-store";
 import { siblingsOf } from "@/lib/chat/tree";
 import type { Attachment } from "@/lib/chat/types";
 import { visualPage } from "@/lib/chat/visual-doc";
@@ -207,8 +207,18 @@ export function ChatClient({ children }: { /** The page of the address, which dr
     contextUsage,
     atlasPorts,
     search: searchFromHere,
-    tts,
+    speak: tts.speak,
+    tell: (id, what) => {
+      const title = useChatStore.getState().conversations.find((c) => c.id === id)?.title;
+      if (!title) return;
+      const action = { label: "Open", onClick: () => openRef.current?.(id) };
+      if (what === "ready") toast(`“${title}” is ready`, { tone: "success", action });
+      else if (what === "asks") toast(`“${title}” is waiting for your answer`, { action, durationMs: 12_000 });
+      else toast(`“${title}” could not be finished`, { tone: "error", action });
+    },
   });
+  /** Opens a chat. Known further down. */
+  const openRef = React.useRef<((id: string) => void) | null>(null);
   systemChars.current = turns.systemChars;
   const { streaming, runKey } = turns;
   const checking = turns.repair?.status === "verifying" ? "trying" : turns.repair?.status === "repairing" ? "fixing" : null;
@@ -274,36 +284,22 @@ export function ChatClient({ children }: { /** The page of the address, which dr
     if (keyNeeded) return openKeys(true);
     setText("");
     hold(boxKey, () => []);
-    if (turns.busy() || turns.settling || !online) return enqueue(runKey, said, sent);
+    if (turns.occupied() || !online) return enqueue(runKey, said, sent);
     void turns.send(said, sent);
   };
 
-  // What waits in line goes out one by one, each when the answer before it is really done.
+  // What waits in line goes out when the answer before it is done. This is for
+  // what else can have held it up: no connection, no key, or a word from the person.
   const line = useQueueStore((s) => s.lines[runKey]);
   const quiet = !streaming && !turns.settling;
   React.useEffect(() => {
-    const { turns } = latest.current;
-    if (!quiet || !online || keyNeeded || !line?.items.length || line.held || turns.busy()) return;
-    const next = dequeue(runKey);
-    if (next) void turns.send(next.text, next.attachments);
+    if (quiet && online && !keyNeeded && line) latest.current.turns.next();
   }, [quiet, online, keyNeeded, line, runKey]);
-
-  const sendNow = async (id: string) => {
-    const key = runKey;
-    if (turns.busy()) {
-      turns.stop();
-      await waitForRunEnd(key);
-    }
-    if (latest.current.runKey !== key) return releaseQueue(key);
-    const now = dequeue(key, id);
-    releaseQueue(key);
-    if (now) void latest.current.turns.send(now.text, now.attachments);
-  };
 
   /** As if the person had typed it. */
   const say = React.useCallback((t: string, files: Attachment[] = []) => {
     const { turns, runKey } = latest.current;
-    if (turns.busy() || turns.settling || !navigator.onLine) enqueue(runKey, t, files);
+    if (turns.occupied() || !navigator.onLine) enqueue(runKey, t, files);
     else void turns.send(t, files);
   }, []);
   const fill = React.useCallback(
@@ -325,15 +321,14 @@ export function ChatClient({ children }: { /** The page of the address, which dr
     if (id) setModel(id);
   }, [setModel]);
 
-  /**
-   * What was running here goes on by itself; what only served this screen stops
-   * with it. A temporary chat ends when it is left, and so does its answer.
-   */
+  /** What goes on here goes on without anybody looking. A temporary chat ends when it is left, and so does its answer. */
+  const { stopSummary } = fold;
   const leave = React.useCallback(() => {
-    latest.current.turns.stop({ keepTurn: !useIncognitoStore.getState().active });
+    if (useIncognitoStore.getState().active) latest.current.turns.stop();
+    stopSummary();
     latest.current.tts.cancel();
     useUIStore.getState().setMobileNavOpen(false);
-  }, []);
+  }, [stopSummary]);
   const startOver = React.useCallback(
     (inTemporary: boolean) => {
       leave();
@@ -355,6 +350,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
     },
     [leave],
   );
+  openRef.current = open;
   useAtlasEvent("new", newChat);
   useConversationUrl(open);
 
@@ -379,7 +375,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
   // Esc stops an answer, unless it was meant for something that is open.
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented || !latest.current.turns.busy()) return;
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented || !latest.current.turns.occupied()) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
       if ((e.target as HTMLElement | null)?.tagName === "INPUT") return;
       latest.current.turns.stop();
@@ -563,7 +559,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
     if (!conv || !messages.length) return;
     if (kind === "html") return void import("@/components/chat/export-html").then((m) => m.exportHtml(conv, messages));
     const name = slugify(conv.title);
-    if (kind === "md") downloadText(`${name}.md`, toMarkdown(conv, messages), "text/markdown");
+    if (kind === "md") downloadText(`${name}.md`, toMarkdown(conv, messages, (id) => getModelById(id ?? "")?.name ?? id ?? "Atlas"), "text/markdown");
     else downloadText(`${name}.json`, toJSON(conv, messages), "application/json");
   };
 
@@ -585,13 +581,13 @@ export function ChatClient({ children }: { /** The page of the address, which dr
                     label: "Try again",
                     onClick: () => {
                       const { surviving, path } = turns.repair!;
-                      turns.setRepair(null);
+                      turns.dismissRepair();
                       fix(surviving, path);
                     },
                   },
                 ]
           }
-          onDismiss={() => turns.setRepair(null)}
+          onDismiss={turns.dismissRepair}
         >
           {describeGiveUp(turns.repair)}
         </NoticeLine>
@@ -601,7 +597,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
       <Queue
         chat={runKey}
         offline={!online}
-        onSendNow={(id) => void sendNow(id)}
+        onSendNow={(id) => void turns.sendNow(id)}
         onEdit={(m) => {
           fill(m.text);
           if (m.attachments.length) hold(boxKey, (f) => [...f, ...m.attachments]);
@@ -637,7 +633,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
           value={text}
           onChange={setText}
           onSend={submit}
-          running={streaming && !openAsk}
+          running={(streaming || !!checking) && !openAsk}
           onStop={() => turns.stop()}
           placeholder={placeholder}
           focusKey={`${activeId}:${editing}:${focus}`}

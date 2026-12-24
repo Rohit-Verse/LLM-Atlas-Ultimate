@@ -78,7 +78,7 @@ const ATTR = /\b(path|file|file_?name|title)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"
 const SOURCE =
   /\.(?:html?|css|s[ac]ss|less|[cm]?jsx?|[cm]?tsx?|json|md|markdown|txt|svg|xml|csv|tsv|ya?ml|toml|ini|py|ipynb|rb|go|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|php|sql|sh|ps1|bat|vue|svelte|astro|mmd|lua|dart|scala|graphql|proto|tex|conf)$/i;
 /** "### Node.js" above some code is a heading about it, not its name. */
-const PRODUCT =
+export const PRODUCT =
   /^(?:node|next|nuxt|vue|react|express|three|d3|chart|p5|ember|backbone|alpine|moment|day|nest|solid|anime|matter|tone|discord|electron|angular|pixi|babylon|phaser|tensorflow|plotly|leaflet|marked|highlight|prism|swiper)\.js$/i;
 
 /** A name in a place that was not made for one, so it has to look like a source file. */

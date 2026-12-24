@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { toHtml } from "./export";
+import { toHtml, toMarkdown } from "./export";
 import type { ChatMessage, Conversation } from "./types";
 
 const conv = { id: "c", title: "Rates <and> fees", createdAt: 0, updatedAt: 0 } as Conversation;
 const msg = (m: Partial<ChatMessage>) => ({ id: "x", createdAt: 0, content: "", ...m }) as ChatMessage;
+
+describe("toMarkdown", () => {
+  it("is what was asked and answered, under the names people know", () => {
+    const md = toMarkdown(conv, [msg({ role: "user", content: "Hi" }), msg({ role: "assistant", content: "Hello.", model: "m1", reasoning: "They greet me." })], (id) => (id === "m1" ? "Model One" : "?"));
+    expect(md).toMatch(/^# Rates <and> fees\n\n_Exported from LLM Atlas, .+_\n\n## You\n\nHi\n\n## Model One\n\nHello\.\n$/);
+  });
+});
 
 describe("toHtml", () => {
   const render = (md: string) => `<p>${md}</p>`;

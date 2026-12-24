@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { announcesAction, claimsChange, classifyReply, handsOver, startsWriting } from "./replies";
+import { announcesAction, claimsChange, classifyReply, handsOver, saysDone, startsWriting } from "./replies";
 
 describe("startsWriting", () => {
   it.each([
@@ -65,6 +65,34 @@ describe("classifyReply", () => {
     expect(classifyReply({ content: "Let me check the tests.", reasoning: "" })).toBe("announced");
     expect(classifyReply({ content: "It is 4.", reasoning: "" })).toBe("answer");
     expect(classifyReply({ content: "", reasoning: "", images: 1 })).toBe("answer");
+  });
+});
+
+describe("saysDone", () => {
+  it("hears that the work is over", () => {
+    for (const said of [
+      "```js path=\"script.js\"\n// next step: remaining files\n```\n\nAll five files are complete: `style.css`, `index.html` and `script.js`.",
+      "The page is ready. Open index.html to see it.",
+      "I've built the calculator and tried three bills.",
+      "Your site is now complete.",
+      "Everything is in place.",
+      "Both pages are done.",
+    ]) {
+      expect(saysDone(said), said).toBe(true);
+    }
+  });
+
+  it("does not when something is left, or nothing is said about it", () => {
+    for (const said of [
+      "The home page is ready. The menu page is still to do.",
+      "I've written the styles. Next up is the contact page.",
+      "I've created two of the files; the remaining files follow.",
+      "Which colours should the page have?",
+      "The page loads the list first and shows it.",
+      "```html path=\"index.html\"\n<p>All pages are done</p>\n```",
+    ]) {
+      expect(saysDone(said), said).toBe(false);
+    }
   });
 });
 

@@ -25,6 +25,8 @@ const revise = (feedback: string) => `The user wants the plan changed: ${feedbac
 
 /** Commands that only look, in tools that can also change something. */
 const LOOKING = new Set(["list", "read", "view"]);
+/** The tools that have them. */
+const CAN_LOOK = new Set(["workspace", "memory"]);
 
 function onlyLooks(name: string, args: string): boolean {
   const { sideEffect, surface } = classify(name);
@@ -40,6 +42,12 @@ function onlyLooks(name: string, args: string): boolean {
 export interface PlanGate {
   /** The plan is not approved yet. */
   readonly planning: boolean;
+  /**
+   * Whether a tool is any use now: before the yes one that can look, after it
+   * not the one that shows a plan. A model given a tool that is refused, or
+   * that has done its work, calls it all the same.
+   */
+  offers(name: string): boolean;
   /** Why a call may not run now, or null when it may. */
   refuse(name: string, args: string): string | null;
   /** Put a plan to the person, and tell the model what they said. */
@@ -67,6 +75,7 @@ export function createPlanGate(o: {
     get planning() {
       return planning;
     },
+    offers: (name) => (planning ? name !== "todo_write" && (CAN_LOOK.has(name) || onlyLooks(name, "") || !!o.connectorReads?.(name)) : name !== PLAN_TOOL),
     refuse: (name, args) =>
       !planning || onlyLooks(name, args) || o.connectorReads?.(name)
         ? null

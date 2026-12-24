@@ -13,6 +13,11 @@ describe("what the model is told about the files of a chat", () => {
     expect(buildWorkspaceContext({ files: [], tasks: [] })).toBe("");
   });
 
+  it("leaves out a checklist that is ticked off", () => {
+    const done = tasksFrom("c", [{ content: "Design", status: "completed" }]);
+    expect(buildWorkspaceContext({ files: [], tasks: done })).toBe("");
+  });
+
   it("is their names and sizes, which one is on screen, and the checklist", () => {
     const tasks = tasksFrom("c1", [{ content: "Design", status: "completed" }, { content: "Build", status: "pending" }]);
     const out = buildWorkspaceContext({ files: [file("styles.css", "a\nb"), file("index.html", "SECRET_TOKEN")], tasks }, "index.html");

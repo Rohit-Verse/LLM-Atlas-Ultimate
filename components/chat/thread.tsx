@@ -4,7 +4,6 @@
 
 import * as React from "react";
 import { AttachmentChip } from "@/components/chat/attachments";
-import type { ResearchView } from "@/components/chat/hooks/use-chat-turns";
 import { Reply, useReplyActions } from "@/components/chat/reply";
 import { UserMessage } from "@/components/conversation/message";
 import { Steps } from "@/components/conversation/steps";
@@ -13,7 +12,7 @@ import { useToTop } from "@/components/conversation/thread";
 import { useNow, Working } from "@/components/conversation/working";
 import { exchangesOf } from "@/lib/chat/reply-view";
 import { useAsksStore } from "@/lib/chat/session/asks";
-import { useChatRunStore } from "@/lib/chat/session/run-store";
+import { useChatRunStore, type ResearchView } from "@/lib/chat/session/run-store";
 import { childrenMap, ROOT } from "@/lib/chat/tree";
 import type { ChatMessage } from "@/lib/chat/types";
 import type { Step } from "@/lib/conversation/steps";

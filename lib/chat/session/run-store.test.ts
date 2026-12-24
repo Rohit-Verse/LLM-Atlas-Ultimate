@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { EMPTY_RUN_METERS, isRunning, stopRun, useChatRunStore, waitForRunEnd } from "./run-store";
+import { EMPTY_RUN_METERS, isRunning, stopRun, useChatRunStore } from "./run-store";
 
 const runs = () => useChatRunStore.getState();
 const from = (c: AbortController) => ({ abort: c, id: "c1" });
@@ -32,13 +32,10 @@ describe("a conversation that is answering", () => {
     expect(isRunning("c1")).toBe(true);
   });
 
-  it("can be stopped while it is still being got ready", async () => {
+  it("can be stopped while it is still being got ready", () => {
     const ctrl = new AbortController();
     runs().begin("c1", "", ctrl, EMPTY_RUN_METERS);
-    const ended = waitForRunEnd("c1");
     stopRun("c1");
     expect(ctrl.signal.aborted).toBe(true);
-    runs().end("c1", ctrl);
-    await ended;
   });
 });

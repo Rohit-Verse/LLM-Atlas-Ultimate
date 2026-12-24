@@ -1,8 +1,8 @@
 /**
  * Messages typed while Atlas is still answering.
  *
- * They go out in order, one per answer, once the conversation is on screen and
- * nothing is running. After Stop or a failed answer they wait: sending the next
+ * They go out in order, one per answer, whether or not the conversation is still
+ * on screen. After Stop or a failed answer they wait: sending the next
  * one by itself would carry on with something the person just stopped.
  */
 import { create } from "zustand";

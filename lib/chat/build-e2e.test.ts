@@ -40,10 +40,37 @@ describe("asking for a page and then for a change", () => {
     );
     const { system } = second.turn;
     expect(system).toContain("- index.html (1 line), open on the person's screen");
-    expect(system).toContain("2 of 2 done");
+    // It is ticked off, so there is nothing to say of it.
+    expect(system).not.toContain("Your checklist, ");
     expect(system).toContain(PAGE);
     expect(second.changed).toEqual(["styles.css"]);
     expect(await historyNow()).toEqual({ "index.html": [PAGE], "styles.css": ["body { background: white }", "body { background: blue }"] });
+  });
+
+  it("is not sent back when the files are written and only the list was forgotten", async () => {
+    const chat = openChat();
+    const todos = ["Write style.css (theme)", "Write index.html (home)", "Final check of links"].map((content, i) => ({ content, status: i ? "pending" : "in_progress" }));
+    const seen: string[] = [];
+    const see = async () => void seen.push((await workspaceSnapshot(chat.id)).tasks.map((t) => t.status[0]).join(""));
+    const pause = () => new Promise<void>((r) => setTimeout(r, 200));
+    const first = await chat.say(
+      "Build a website for a bakery with a home page and shared styles",
+      [
+        [call("todo_write", { todos })],
+        [block("style.css", "body { color: brown }"), pause, see, block("index.html", PAGE), text("\nAll the files are complete: `style.css` and `index.html`.")],
+      ],
+      { settings: { agenticMode: "always" } },
+    );
+    // Ticked off while it wrote, and not asked for a third round.
+    expect(seen).toEqual(["dap"]);
+    expect(first.bodies).toHaveLength(2);
+    expect(first.reply.todos?.map((t) => t.status)).toEqual(["completed", "completed", "completed"]);
+
+    // The next message is about one thing. With the list still open it wrote every file again.
+    const second = await chat.say("Add the opening hours", [[call("workspace", { command: "str_replace", path: "index.html", old_str: "Coffee</h1>", new_str: "Coffee</h1><p>7 to 6</p>" })], [text("Added.")]]);
+    expect(second.turn.system).not.toContain("Your checklist, ");
+    expect(second.bodies[0].tools?.map((t) => t.function.name)).not.toContain("todo_write");
+    expect(second.changed).toEqual(["index.html"]);
   });
 
   it("changes a page that stands in a reply, and does not show the model the old one again", async () => {

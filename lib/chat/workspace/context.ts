@@ -41,7 +41,8 @@ export function buildWorkspaceContext(snap: WorkspaceSnapshot, open?: string, be
 
   if (beside.length) parts.push(`${snap.files.length ? "" : "## The files of this chat\n"}${atHandList(beside)}`);
 
-  if (snap.tasks.length) {
+  // One that is ticked off has nothing left to say, and reads like work to do again.
+  if (snap.tasks.some((t) => t.status !== "done")) {
     const { done, total } = ledgerProgress(snap.tasks);
     const sorted = snap.tasks.slice().sort((a, b) => a.order - b.order);
     const more = sorted.length - MAX_TASKS_LISTED;

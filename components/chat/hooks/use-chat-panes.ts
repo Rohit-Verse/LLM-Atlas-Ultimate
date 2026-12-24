@@ -1,8 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { moveQueue } from "@/lib/chat/queue";
-import { NO_CONVERSATION } from "@/lib/chat/session/run-store";
 import { useChatStore } from "@/lib/store/chat-store";
 import type { PaneId } from "@/lib/workbench/layout";
 import { keyFor, newKey, useWorkbench } from "@/lib/workbench/store";
@@ -16,7 +14,7 @@ const ROOM_FOR_TWO = 900;
 export function useChatPanes(activeId: string | null) {
   const layoutKey = keyFor("chat", activeId);
 
-  // The first message gives a chat its id. What was open or waiting while it had none goes with it.
+  // The first message gives a chat its id. What was open while it had none goes with it.
   const before = React.useRef(activeId);
   React.useLayoutEffect(() => {
     const from = before.current;
@@ -26,7 +24,6 @@ export function useChatPanes(activeId: string | null) {
     // An older one was opened from the list, and has its own.
     if (Date.now() - made > 3_000) return;
     useWorkbench.getState().adopt(newKey("chat"), keyFor("chat", activeId));
-    moveQueue(NO_CONVERSATION, activeId);
   }, [activeId]);
 
   /** Read when it is called: it is also called from work that began before this render. */

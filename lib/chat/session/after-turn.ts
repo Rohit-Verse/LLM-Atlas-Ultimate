@@ -36,11 +36,7 @@ export interface AfterTurnInput {
    * re-titling then would overwrite a name the user may have chosen.
    */
   title: { user: string; titleAtStart?: string } | null;
-  /**
-   * The thread to index, when it is on screen (the store holds only the active
-   * path). A turn that finished in the background is indexed the next time a
-   * turn in its conversation ends.
-   */
+  /** The thread to index for the search of past chats. */
   index: { conversation: { id: string; title: string; updatedAt: number }; thread: ChatMessage[] } | null;
 }
 

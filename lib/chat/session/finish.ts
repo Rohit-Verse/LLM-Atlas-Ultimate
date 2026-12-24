@@ -7,8 +7,8 @@
  * rewritten the paragraph:" is an answer there, not a claim about a file.
  */
 import type { FinishWord } from "@/lib/agent-core/loop";
-import { claimsChange, handsOver, startsWriting } from "@/lib/agent-core/replies";
-import { sourceName } from "@/lib/chat/artifact-extract";
+import { claimsChange, handsOver, saysDone, startsWriting } from "@/lib/agent-core/replies";
+import { filesNamed, isFile, isOpen } from "@/lib/chat/workspace/tasks";
 import type { WorkspaceTask } from "@/lib/chat/workspace/types";
 
 /**
@@ -29,27 +29,32 @@ export interface BuildFinishState {
   tasks: readonly WorkspaceTask[];
   /** The files there are, by path. */
   files?: readonly string[];
+  /** Those that were written or changed in this turn. */
+  written?: readonly string[];
 }
 
 /**
- * The steps that are left.
+ * The steps that are left, as far as anybody can tell.
  *
- * Not the last one, when the model was on it as it wrote its answer: "Sum up
- * what was made" ends with that answer, and sending it back to tick the box
- * costs a round and a second summary. A step that is about a file ends when
- * that file is there.
+ * One that names files ends when these were written, whether or not the model
+ * ticked it: sent back to do what is done, it does it all again. Of one that
+ * names none only the model knows, so its word that the work is over is taken.
+ * And the last one it was on ends with the answer it was written in: "Sum up
+ * what was made" is that answer.
  */
-export function openSteps(tasks: readonly WorkspaceTask[], files: readonly string[] = []): WorkspaceTask[] {
-  const open = tasks.filter((t) => t.status === "pending" || t.status === "active");
-  if (open.length !== 1 || open[0].status !== "active") return open;
-  const named = open[0].title.split(/[\s,;:()"'`]+/).flatMap((w) => sourceName(w.replace(/[.]+$/, "")) ?? []);
-  return named.every((n) => files.some((f) => f === n || f.endsWith(`/${n}`))) ? [] : open;
+export function openSteps(tasks: readonly WorkspaceTask[], { files = [], written = [], done = false }: { files?: readonly string[]; written?: readonly string[]; done?: boolean } = {}): WorkspaceTask[] {
+  const open = tasks.filter(isOpen);
+  const onLast = open.length === 1 && open[0].status === "active";
+  return open.filter((t) => {
+    const named = filesNamed(t.title);
+    return named.length ? !named.every((n) => (onLast ? files : written).some((f) => isFile(n, f))) : !done && !onLast;
+  });
 }
 
 export function createBuildFinishCheck(): (content: string, state: BuildFinishState) => FinishWord {
   const said = new Set<string>();
   const once = (key: string, text: string) => (said.has(key) ? null : (said.add(key), text));
-  return (content, { changed, tasks, parts, files }) => {
+  return (content, { changed, tasks, parts, files, written }) => {
     if (parts?.length) {
       return once("parts", `You showed a part of ${parts.join(" and ")}, so ${parts.length > 1 ? "these files have" : "the file has"} not changed. Make the change with str_replace in the workspace tool, or write the whole file.`);
     }
@@ -60,14 +65,14 @@ export function createBuildFinishCheck(): (content: string, state: BuildFinishSt
         ? once("claim", "You say it is done, but nothing was written in this turn. Do it now, or say plainly that it was not done and why.")
         : { write: true };
     }
-    const open = openSteps(tasks, files);
+    const open = openSteps(tasks, { files, written, done: saysDone(content) });
     if (changed && open.length) {
       return once(
         "tasks",
         `Your checklist still has ${open.length === 1 ? "an open step" : `${open.length} open steps`}:\n${open
           .slice(0, 8)
           .map((t) => `- ${t.title}`)
-          .join("\n")}\nCarry on with them now. If they are done, say so with todo_write. If one cannot be done, leave it open and say why in your answer.`,
+          .join("\n")}\nDo what is missing now, and leave what is there as it is: nothing has to be written a second time. If a step is done already, or cannot be done, say so in one sentence.`,
       );
     }
     return null;

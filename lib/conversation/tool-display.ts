@@ -335,7 +335,7 @@ function describeRun(call: ToolCallLike): StepView {
     case "exit_plan_mode":
       return {
         icon: "tasks",
-        ...said("Writing the plan", display === "approved" ? "You approved the plan" : "Wrote the plan"),
+        ...said("Writing the plan", display === "approved" ? "You approved the plan" : display === "sent back" || display === "not approved" ? "You asked for changes to the plan" : "Wrote the plan"),
         detail: textOr(str(args.plan)),
       };
 

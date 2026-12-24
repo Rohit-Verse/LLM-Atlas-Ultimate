@@ -1,19 +1,13 @@
 import type { ChatMessage, Conversation } from "./types";
 
-function stamp(ts: number): string {
-  return new Date(ts).toISOString();
-}
+const today = () => new Date().toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" });
 
-/** Render the active path as a portable Markdown transcript. */
-export function toMarkdown(conv: Conversation, messages: ChatMessage[]): string {
-  const lines: string[] = [`# ${conv.title}`, "", `_Exported ${stamp(Date.now())}_`, ""];
+/** The conversation as text: what was asked and what was answered. The thinking behind it is in the web page and the data. */
+export function toMarkdown(conv: Conversation, messages: ChatMessage[], modelName: (id?: string) => string = (id) => id || "Atlas"): string {
+  const lines: string[] = [`# ${conv.title}`, "", `_Exported from LLM Atlas, ${today()}_`, ""];
   for (const m of messages) {
-    const who = m.role === "user" ? "You" : m.model || "Atlas";
-    lines.push(`## ${who}`, "");
-    if (m.reasoning?.trim()) {
-      lines.push("> **Reasoning**", "", ...m.reasoning.trim().split("\n").map((l) => `> ${l}`), "");
-    }
-    lines.push(m.content || "_(empty)_", "");
+    lines.push(`## ${m.role === "user" ? "You" : modelName(m.model)}`, "");
+    lines.push(m.content || "_(nothing was written)_", "");
     if (m.sources?.length) {
       lines.push("**Sources**", "");
       m.sources.forEach((s, i) => lines.push(`${i + 1}. [${s.title}](${s.url})`));
@@ -84,7 +78,7 @@ main{max-width:46rem;margin:0 auto;padding:2.5rem 1rem 4rem}
 header h1{font-size:1.6rem;line-height:1.25;margin:0 0 .25rem}
 header p{color:var(--muted);font-size:.85rem;margin:0 0 2rem}
 .turn{margin:0 0 2rem}
-.who{font-size:.75rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:.35rem}
+.who{font-size:.8rem;font-weight:600;color:var(--muted);margin-bottom:.35rem}
 .user .body{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:.6rem .9rem}
 .body>:first-child{margin-top:0}.body>:last-child{margin-bottom:0}
 a{color:var(--accent)}
@@ -93,7 +87,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 :not(pre)>code{background:var(--surface);border-radius:5px;padding:.1em .35em}
 table{border-collapse:collapse;display:block;overflow:auto;margin:1rem 0}
 th,td{border:1px solid var(--border);padding:.35rem .6rem;text-align:left}
-blockquote{margin:1rem 0;padding-left:1rem;border-left:3px solid var(--border);color:var(--muted)}
+blockquote{margin:1rem 0;padding-left:1rem;border-left:1px solid var(--border);color:var(--muted)}
 details{margin:0 0 .6rem;color:var(--muted);font-size:.9rem}
 details pre{white-space:pre-wrap}
 .sources{font-size:.85rem;color:var(--muted);margin-top:.75rem}
@@ -125,7 +119,7 @@ export function toHtml(
       const who = user ? "You" : modelName(m.model);
       const reasoning =
         !user && m.reasoning?.trim()
-          ? `<details><summary>Reasoning</summary><pre>${escapeHtml(m.reasoning.trim())}</pre></details>`
+          ? `<details><summary>Thinking</summary><pre>${escapeHtml(m.reasoning.trim())}</pre></details>`
           : "";
       const body = user
         ? `<p>${escapeHtml(m.content).replace(/\n/g, "<br>")}</p>`
@@ -154,7 +148,7 @@ export function toHtml(
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title}</title><style>${EXPORT_CSS}</style></head>
-<body><main><header><h1>${title}</h1><p>Exported ${escapeHtml(new Date().toLocaleString())} from LLM Atlas</p></header>
+<body><main><header><h1>${title}</h1><p>Exported from LLM Atlas, ${escapeHtml(today())}</p></header>
 ${turns}
 <footer>${messages.length} messages</footer></main></body></html>`;
 }

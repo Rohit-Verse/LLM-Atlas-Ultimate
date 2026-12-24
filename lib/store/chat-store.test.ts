@@ -37,6 +37,62 @@ describe("opening a chat", () => {
   });
 });
 
+describe("a chat something goes on in", () => {
+  const open = async () => {
+    useChatStore.setState({ conversations: [await stored("busy"), await stored("other")], hydrated: true, elsewhere: {} });
+    await chat().select("busy");
+    return chat().keep("busy");
+  };
+
+  it("is kept when another one is opened, written to, and shown again as it is", async () => {
+    const letGo = await open();
+    await chat().select("other");
+    expect(chat().messages.map((m) => m.id)).toEqual(["other-u", "other-a"]);
+    await chat().addMessage({ id: "next", role: "user", content: "More", createdAt: 3 }, true, "busy");
+    chat().patchMessage("next", { content: "Even more" }, "busy");
+    // The one on screen has nothing to do with it.
+    expect(chat().messages.map((m) => m.id)).toEqual(["other-u", "other-a"]);
+    expect(chat().treeOf("busy")?.nodes.next).toMatchObject({ content: "Even more", parentId: "busy-a" });
+    void chat().select("busy");
+    expect(chat().messages.map((m) => m.content)).toEqual(["Hello", "Hi.", "Even more"]);
+    expect(chat().elsewhere).toEqual({});
+    letGo();
+    expect(chat().messages).toHaveLength(3);
+  });
+
+  it("is there when it was left before it had been read", async () => {
+    useChatStore.setState({ conversations: [await stored("early")], hydrated: true, elsewhere: {} });
+    const read = chat().select("early");
+    const letGo = chat().keep("early");
+    chat().newChat();
+    expect(chat().treeOf("early")).toBeUndefined();
+    await read;
+    expect(Object.keys(chat().treeOf("early")!.nodes)).toEqual(["early-u", "early-a"]);
+    expect(chat().messages).toEqual([]);
+    letGo();
+  });
+
+  it("is let go when the last thing in it is over", async () => {
+    const one = await open();
+    const two = chat().keep("busy");
+    chat().newChat();
+    one();
+    one();
+    expect(chat().treeOf("busy")).toBeDefined();
+    two();
+    expect(chat().treeOf("busy")).toBeUndefined();
+    // Nobody holds it, so there is nothing to write to.
+    await chat().addMessage({ id: "late", role: "user", content: "Late", createdAt: 9 }, true, "busy");
+    expect((await chat().loadMessages("busy")).map((m) => m.id)).not.toContain("late");
+  });
+
+  it("is not kept when nothing goes on in it", async () => {
+    (await open())();
+    chat().newChat();
+    expect(chat().elsewhere).toEqual({});
+  });
+});
+
 describe("a copy of a chat", () => {
   it("has everything up to that message, under its own ids", async () => {
     useChatStore.setState({ conversations: [await stored("two")] });

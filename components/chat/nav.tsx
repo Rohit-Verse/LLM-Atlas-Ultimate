@@ -14,14 +14,15 @@ import { NavMenu, NavRow, SideNav } from "@/components/workbench/side-nav";
 import { moveQueue } from "@/lib/chat/queue";
 import { queryTerms, searchChats, type ChatSearchHit } from "@/lib/chat/search";
 import { useAsksStore } from "@/lib/chat/session/asks";
-import { stopRun, useChatRunStore } from "@/lib/chat/session/run-store";
+import { useChatRunStore } from "@/lib/chat/session/run-store";
+import { stop } from "@/lib/chat/session/turns";
 import { useChatStore } from "@/lib/store/chat-store";
 import { useProjectsStore } from "@/lib/store/projects-store";
 import { keyFor, useWorkbench } from "@/lib/workbench/store";
 
 /** A chat and everything that belongs to it. When it is the open one, a new chat takes its place. */
 export async function deleteChat(id: string): Promise<void> {
-  stopRun(id);
+  stop(id);
   moveQueue(id);
   useWorkbench.getState().forget(keyFor("chat", id));
   await useChatStore.getState().remove(id);
@@ -42,6 +43,7 @@ export function ChatNav({ onNew, onOpen, onDialog }: { onNew: () => void; onOpen
   const hydrated = useChatStore((s) => s.hydrated);
   const activeId = useChatStore((s) => s.activeId);
   const running = useChatRunStore((s) => s.running);
+  const side = useChatRunStore((s) => s.side);
   const waiting = useAsksStore((s) => s.waiting);
   const projects = useProjectsStore((s) => s.projects);
   const [query, setQuery] = React.useState<string | null>(null);
@@ -62,11 +64,11 @@ export function ChatNav({ onNew, onOpen, onDialog }: { onNew: () => void; onOpen
         href: conversationPath(c.id),
         updatedAt: c.updatedAt,
         pinned: c.pinned,
-        busy: c.id in running,
+        busy: c.id in running || !!side[c.id]?.settling,
         note: waiting[c.id]?.length ? "Waiting for you" : said ? <Marked text={said} terms={terms} /> : projects.find((p) => p.id === c.projectId)?.name,
       };
     });
-  }, [conversations, query, hits, terms, running, waiting, projects]);
+  }, [conversations, query, hits, terms, running, side, waiting, projects]);
 
   return (
     <SideNav

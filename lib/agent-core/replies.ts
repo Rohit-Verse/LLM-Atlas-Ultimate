@@ -107,6 +107,19 @@ export function startsWriting(content: string): boolean {
   return ready && (WILL_MAKE.test(last) || MAKING.test(last));
 }
 
+const WHAT = String.raw`(?:page|site|website|app|application|game|tool|calculator|dashboard|component|file|files|code|project|version|document|report|sheet|spreadsheet|presentation|letter|invoice|plan|list|step|steps|pages|everything|it|they)`;
+const FINISHED = new RegExp(
+  String.raw`\b(?:all|both|the|your|this|every)\b(?:[ \w'’-]{0,40}?\b)?${WHAT}\b[^.!?\n]{0,60}?\b(?:is|are|['’]s|['’]re|has been|have been)\b (?:now |all |fully )?(?:complete|completed|done|ready|finished|in place|written|built|created|saved)\b|\b(?:everything|all) (?:is|['’]s) (?:now )?(?:done|ready|complete|in place)\b`,
+  "i",
+);
+const LEFT_OVER = /\b(?:still (?:to do|open|missing|needs?|have to|need to)|remaining (?:steps?|files?|pages?|parts?)|not (?:yet )?(?:done|finished|complete|written|built)|next (?:step|up|i)|left to (?:do|write|build)|to be continued)\b/i;
+
+/** A reply that says the work is over, and names nothing that is left. */
+export const saysDone = (content: string): boolean => {
+  const words = content.replace(/`{3}[\s\S]*?(?:`{3}|$)/g, "\n");
+  return (FINISHED.test(words) || claimsChange(words)) && !LEFT_OVER.test(words);
+};
+
 /** A reply that says files were changed. Checked against whether any were. */
 export function claimsChange(content: string): boolean {
   const text = content.slice(0, 4_000);

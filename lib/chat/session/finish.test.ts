@@ -32,15 +32,35 @@ describe("createBuildFinishCheck", () => {
 
   it("holds a build to its plan, but not to a step that is blocked", () => {
     const tasks = [task("Hero", "done"), task("Pricing", "pending"), task("Payments", "blocked")];
-    const said = createBuildFinishCheck()("The page is ready.", { changed: true, tasks });
+    const said = createBuildFinishCheck()("This is the page with its hero.", { changed: true, tasks });
     expect(said).toContain("- Pricing");
     expect(said).not.toContain("Payments");
   });
 });
 
+describe("a list the model did not keep", () => {
+  const tasks = ["Write style.css", "Write index.html", "Final check of the links"].map((t) => task(t, "pending"));
+  const files = ["css/style.css", "index.html"];
+  const ask = (content: string, written: string[]) => createBuildFinishCheck()(content, { changed: true, tasks, files, written });
+
+  it("does not send it back to write what is written", () => {
+    expect(ask("All the files are complete, and the pages link to each other.", files)).toBeNull();
+  });
+
+  it("asks for the file that is missing, whatever the answer says", () => {
+    const said = ask("All the files are complete.", ["css/style.css"]);
+    expect(said).toContain("an open step:\n- Write index.html\n");
+    expect(said).toContain("nothing has to be written a second time");
+  });
+
+  it("asks about a step that names no file, unless the answer says it is over", () => {
+    expect(ask("Here are the two files.", files)).toContain("an open step:\n- Final check of the links");
+  });
+});
+
 describe("the last step of a list", () => {
   const list = (last: string, status: WorkspaceTask["status"] = "active") => [task("Write index.html", "done"), task(last, status)];
-  const ask = (tasks: WorkspaceTask[], files = ["index.html", "css/styles.css"]) => createBuildFinishCheck()("The page is ready.", { changed: true, tasks, files });
+  const ask = (tasks: WorkspaceTask[], files = ["index.html", "css/styles.css"]) => createBuildFinishCheck()("This is the page.", { changed: true, tasks, files });
 
   it("ends with the answer it was written in", () => {
     expect(ask(list("Review the files and sum up"))).toBeNull();

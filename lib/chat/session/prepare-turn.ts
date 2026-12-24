@@ -205,7 +205,7 @@ export async function prepareTurn(
   const memories = settings.memory
     ? recallMemories(input.memItems, query, 4).map((m) => m.content)
     : [];
-  // Kept word for word the moment it was sent (`use-chat-turns.ts`).
+  // Kept word for word the moment it was sent (`turns.ts`).
   const justSaved = settings.memory && !input.incognito ? extractMemory(query) : null;
 
   // Project knowledge: stuffed whole below the RAG threshold, retrieved above it.

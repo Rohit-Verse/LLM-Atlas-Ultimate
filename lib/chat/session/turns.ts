@@ -1,0 +1,766 @@
+/**
+ * A chat's turns: send, answer again, ask differently, carry on, get a second
+ * opinion, and everything that follows an answer.
+ *
+ * All of it belongs to a conversation and none of it to the screen. Somebody
+ * who asks for something and then opens another chat finds it finished when
+ * they come back: the answer written, the chat named, the page that was built
+ * tried out and mended, and what they had typed ahead sent. It used to stop
+ * with the answer, so whoever looked elsewhere found half of it.
+ *
+ * What is on screen matters for three things only: reading an answer aloud,
+ * opening a window, and saying that something is ready.
+ */
+import { announce } from "@/lib/atlas-events";
+import type { WireEvent } from "@/lib/agent-core/loop";
+import type { MessagePart } from "@/lib/agent-core/types";
+import { getModelById } from "@/lib/catalog";
+import { fallbackModelsFor } from "@/lib/catalog/fallback";
+import { verifyEntryOf, type VerifyTarget } from "@/lib/chat/artifact-doc";
+import { describeGiveUp, repairLimitsFor, type RepairState } from "@/lib/chat/artifact-repair";
+import { runArtifactRepair } from "@/lib/chat/artifact-repair-run";
+import { isExecutable } from "@/lib/chat/artifact-sandbox";
+import { verifyArtifactInBrowser } from "@/lib/chat/artifact-verify-browser";
+import type { StopReason } from "@/lib/chat/build-budget";
+import { ancestorsOf, keepRecentFor, shouldAutoCompact, type FoldSummary } from "@/lib/chat/compact";
+import { entryPathOf, fileKind } from "@/lib/chat/file-kinds";
+import { loadFoldSummary } from "@/lib/chat/fold-repo";
+import { filesInText, toolFiles } from "@/lib/chat/made-files";
+import { extractMemory, type MemoryItem } from "@/lib/chat/memory";
+import { needsWeb } from "@/lib/chat/needs-web";
+import { paidUsd } from "@/lib/chat/paid";
+import { partsOf } from "@/lib/chat/parts";
+import { dequeue, enqueue, holdQueue, moveQueue, releaseQueue, useQueueStore } from "@/lib/chat/queue";
+import { resumeInstruction, shouldAutoResume } from "@/lib/chat/resume";
+import { shouldOfferTools, toolSupportFor } from "@/lib/chat/tool-support";
+import { activePath, leftBehind } from "@/lib/chat/tree";
+import { uuid, type Attachment, type ChatMessage, type WebSource } from "@/lib/chat/types";
+import { toRelativePath } from "@/lib/chat/workspace/fs";
+import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
+import { refreshQuota } from "@/lib/hooks/use-quota";
+import { getRouteEnv } from "@/lib/hooks/use-route-env";
+import { resolveTool } from "@/lib/mcp/bridge";
+import type { Connector } from "@/lib/mcp/registry";
+import { readPage } from "@/lib/research/client";
+import { localPlanner } from "@/lib/research/planner";
+import { runResearch } from "@/lib/research/run";
+import type { WebAnswer } from "@/lib/research/search";
+import { postSSE } from "@/lib/sse-client";
+import { useChatStore } from "@/lib/store/chat-store";
+import { featureAllowed } from "@/lib/store/entitlements-store";
+import { isEnabled } from "@/lib/store/flags-store";
+import { buildSystemPrompt, useSettingsStore } from "@/lib/store/settings-store";
+import type { AtlasToolPorts } from "@/lib/tools/atlas";
+import { afterTurn } from "./after-turn";
+import { ask } from "./asks";
+import { browserTurnPorts } from "./browser-ports";
+import { proposeMemories } from "./memory-proposals";
+import { createPlanGate } from "./plan-first";
+import { prepareTurn, type PreparedTurn, type ProjectSnapshot } from "./prepare-turn";
+import { runRepairTurn } from "./repair-turn";
+import { EMPTY_RUN_METERS, isRunning, NO_CONVERSATION, stopRun, useChatRunStore } from "./run-store";
+import { runChatTurn } from "./run-turn";
+import { makeChatToolRunner, type ChatPost } from "./tool-runner";
+import { createTurnSink } from "./turn-sink";
+
+/** Everything a turn reads from the app, as the screen of its conversation has it, or last had it. */
+export interface TurnContext {
+  activeModelId: string;
+  keyHeaders: Record<string, string>;
+  /** A request would need a key the user has not given. */
+  needsKey: (modelId: string) => boolean;
+  openKeyDialog: () => void;
+  githubKey?: string;
+  toolSupport: { negatives: Record<string, number>; viaText: Record<string, number> };
+  recordToolsUnsupported: (modelId: string) => void;
+  recordToolsViaText: (modelId: string) => void;
+  memItems: MemoryItem[];
+  memorySummary?: string;
+  addMemory: (fact: string, source: "auto") => void;
+  incognito: boolean;
+  project: ProjectSnapshot | null;
+  pendingProjectId: string | null;
+  clearPendingProject: () => void;
+  connectors: Connector[];
+  /** The file of this chat that is on screen, by name. */
+  openFile?: string;
+  /** One of its files changed. */
+  refreshFiles: () => void;
+  /** A tool made a picture, a spreadsheet or the like. */
+  refreshProduced: () => void;
+  foldSummary: { current: FoldSummary | null };
+  compact: (auto?: boolean) => Promise<boolean>;
+  stopSummary: () => void;
+  clearFoldNotice: () => void;
+  /** How full the model's memory of this conversation is, 0 to 1. */
+  contextUsage: () => number;
+  atlasPorts: { current: AtlasToolPorts };
+  search: (query: string, count?: number) => Promise<WebAnswer>;
+  speak: (messageId: string, text: string) => void;
+  /** Something happened in a chat nobody is looking at. */
+  tell: (chat: string, what: "ready" | "failed" | "asks") => void;
+}
+
+const contexts = new Map<string, TurnContext>();
+/** The conversation somebody is looking at. */
+let watched: string | null = null;
+
+export const setTurnContext = (chat: string, c: TurnContext): void => void contexts.set(chat, c);
+
+/** A conversation comes on screen. Returns what ends that. */
+export function watchChat(chat: string): () => void {
+  watched = chat;
+  return () => {
+    if (watched === chat) watched = null;
+    forget(chat);
+  };
+}
+
+const seen = (chat: string) => watched === chat;
+const store = () => useChatStore.getState();
+const runs = () => useChatRunStore.getState();
+/** Settings as they are now, not as they were when the turn began. */
+const live = () => useSettingsStore.getState();
+const pathOf = (chat: string): ChatMessage[] => {
+  const tree = store().treeOf(chat);
+  return tree ? activePath(tree) : [];
+};
+const nodeOf = (chat: string, id: string) => store().treeOf(chat)?.nodes[id];
+
+function contextOf(chat: string): TurnContext {
+  const c = contexts.get(chat) ?? contexts.get(NO_CONVERSATION);
+  if (!c) throw new Error("this chat is not open");
+  return c;
+}
+
+// ── One thing at a time in a conversation ────────────────────────────────────
+
+interface Work {
+  run: AbortController;
+  /** Everything is done: the answer, and what follows it. */
+  over: Promise<void>;
+}
+const works = new Map<string, Work>();
+
+/** Something goes on in it: an answer is written, or what it made is saved, tried out and mended. */
+export const isOccupied = (chat: string): boolean => works.has(chat);
+
+/** Settles at once when it is stopped, whatever becomes of the work. */
+const unlessStopped = <T,>(signal: AbortSignal, work: Promise<T>): Promise<T | null> =>
+  Promise.race([work, new Promise<null>((resolve) => (signal.aborted ? resolve(null) : signal.addEventListener("abort", () => resolve(null), { once: true })))]);
+
+function forget(chat: string): void {
+  if (!seen(chat) && !works.has(chat)) contexts.delete(chat);
+}
+
+/**
+ * Take the conversation for one piece of work, from the moment of asking: in
+ * between a second answer could start, and Stop had nothing to stop. Trying out
+ * and mending what the last answer made gives way to it.
+ */
+function start(chat: string, asstId: string, job: (run: AbortController) => Promise<void>): Promise<void> {
+  const before = works.get(chat);
+  before?.run.abort();
+  const run = new AbortController();
+  runs().begin(chat, asstId, run, EMPTY_RUN_METERS);
+  runs().setSide(chat, { searching: false, research: null, repair: null, settling: false });
+  const letGo = store().keep(chat);
+  const over = (async () => {
+    try {
+      if (before) await before.over;
+      await job(run);
+    } catch (e) {
+      // Whatever it was, the chat must not stay taken.
+      console.error("[chat] a turn broke off", e);
+    } finally {
+      runs().end(chat, run);
+      if (works.get(chat)?.run === run) {
+        works.delete(chat);
+        runs().setSide(chat, { searching: false, settling: false });
+        const last = pathOf(chat).at(-1);
+        // What waits in line goes out when the answer before it is really done.
+        nextInLine(chat);
+        if (!seen(chat) && !works.has(chat) && !run.signal.aborted && last?.role === "assistant") {
+          contexts.get(chat)?.tell(chat, last.error || last.cutShort ? "failed" : "ready");
+        }
+      }
+      letGo();
+      forget(chat);
+    }
+  })();
+  works.set(chat, { run, over });
+  return over;
+}
+
+/** Send the first of the messages that wait, when nothing stands in its way. */
+export function nextInLine(chat: string): void {
+  const line = useQueueStore.getState().lines[chat];
+  const c = contexts.get(chat);
+  if (!c || !line?.items.length || line.held || isOccupied(chat) || !navigator.onLine || c.needsKey(c.activeModelId)) return;
+  const next = dequeue(chat);
+  if (next) void send(chat, next.text, next.attachments);
+}
+
+/** Stop the answer and what follows it. What waits in line waits for the person to say go. */
+export function stop(chat: string): void {
+  holdQueue(chat);
+  stopRun(chat);
+  works.get(chat)?.run.abort();
+  if (seen(chat)) contexts.get(chat)?.stopSummary();
+}
+
+/** Send this one of the messages that wait, instead of what is going on. */
+export async function sendNow(chat: string, messageId: string): Promise<void> {
+  const going = works.get(chat);
+  if (going) {
+    stop(chat);
+    await going.over;
+  }
+  const m = dequeue(chat, messageId);
+  releaseQueue(chat);
+  if (m) await send(chat, m.text, m.attachments);
+}
+
+// ── Asking ───────────────────────────────────────────────────────────────────
+
+const postWith =
+  (c: TurnContext, signal: AbortSignal, except?: string): ChatPost =>
+  (body) =>
+    // A free model that stays silent may be stood in for by another free one;
+    // the reply says which one answered.
+    postSSE<WireEvent>("/api/v1/router/chat", { freeSwap: true, except, ...body }, signal, c.keyHeaders);
+
+/** While a chat is still being read there is nothing yet to add to. */
+function read(chat: string, signal: AbortSignal): Promise<unknown> {
+  if (store().treeOf(chat)) return Promise.resolve();
+  let off = () => {};
+  const there = new Promise<void>((resolve) => {
+    off = useChatStore.subscribe((s) => void (s.treeOf(chat) && resolve()));
+  });
+  return unlessStopped(signal, there).finally(() => off());
+}
+
+/** `chat` is null for the first message of a new one. */
+export function send(chat: string | null, text: string, atts: Attachment[], opts?: { voice?: boolean }): Promise<void> {
+  const key = chat ?? NO_CONVERSATION;
+  if (!text.trim() && atts.length === 0) return Promise.resolve();
+  // Said into an answer that is still being written: after it, and never lost.
+  if (isRunning(key)) return Promise.resolve(enqueue(key, text, atts));
+  const c = contextOf(key);
+  if (seen(key)) c.stopSummary();
+
+  const modelId = c.activeModelId;
+  if (c.needsKey(modelId)) {
+    if (seen(key)) c.openKeyDialog();
+    return Promise.resolve();
+  }
+
+  // It has its id at once; only saving it takes time.
+  const created = chat ? null : store().ensureConversation(text || atts[0]?.name || "New chat", modelId, c.pendingProjectId);
+  const id = chat ?? store().activeId;
+  if (!id) return Promise.resolve();
+  if (!chat) {
+    // Until its own screen says otherwise.
+    setTurnContext(id, c);
+    moveQueue(NO_CONVERSATION, id);
+  }
+
+  return start(id, "", async (run) => {
+    if (created) {
+      await created;
+      c.clearPendingProject();
+    }
+    await read(id, run.signal);
+
+    if (live().memory) {
+      const fact = extractMemory(text);
+      if (fact) c.addMemory(fact, "auto");
+    }
+
+    // On screen first: research can take a minute, and the message must not
+    // seem lost while it runs.
+    const userId = uuid();
+    await store().addMessage({ id: userId, role: "user", content: text, attachments: atts.length ? atts : undefined, createdAt: Date.now() }, true, id);
+    const found = await searchFor(id, modelId, userId, text, run);
+    if (!found) return;
+
+    // Compact between turns, never mid-turn: the user's message is recorded,
+    // nothing is streaming, and the fold shows before the answer starts. Of a
+    // chat that is not on screen the loop itself makes room when it has to.
+    if (seen(id) && shouldAutoCompact(c.contextUsage(), pathOf(id), keepRecentFor(getModelById(modelId)?.contextWindow))) await c.compact(true);
+
+    const asstId = uuid();
+    await store().addMessage({ id: asstId, role: "assistant", content: "", model: modelId, createdAt: Date.now() }, false, id);
+    await streamInto(id, run, asstId, modelId, { sources: found.sources, ...(opts?.voice ? { voice: true, verify: false } : {}) });
+  });
+}
+
+/** Research fan-out or a one-shot pre-search, for models that cannot search themselves. */
+async function maybeSearch(chat: string, modelId: string, text: string, signal: AbortSignal): Promise<WebSource[] | undefined> {
+  if (!text.trim()) return undefined;
+  const c = contextOf(chat);
+  if (live().research && featureAllowed("deepResearch")) {
+    runs().setSide(chat, { research: { rounds: [], done: false } });
+    const result = await runResearch(text, {
+      plan: localPlanner(),
+      search: async (q) => {
+        const found = await c.search(q, 5);
+        // Counted as a search that failed, not as one that found nothing.
+        if (found.error && !found.sources.length) throw new Error(found.error);
+        return found.sources;
+      },
+      signal,
+      onProgress: (report) => runs().setSide(chat, { research: { rounds: [...(runs().side[chat]?.research?.rounds ?? []), report], done: false } }),
+    });
+    runs().setSide(chat, { research: { rounds: result.rounds, done: true } });
+    return result.sources.length ? result.sources : undefined;
+  }
+  // A model that can call `web_search` itself decides when to search.
+  if (!live().webSearch || shouldOfferTools(toolSupportFor(getModelById(modelId), c.toolSupport.negatives)) || !needsWeb(text)) return undefined;
+  const { sources } = await c.search(text, 5);
+  return sources.length ? sources : undefined;
+}
+
+/**
+ * Search for a message that is already on screen, and attach what was found.
+ * Null when Stop was pressed meanwhile: there is no reply to start then.
+ */
+async function searchFor(chat: string, modelId: string, userId: string, text: string, { signal }: AbortController): Promise<{ sources?: WebSource[] } | null> {
+  if (signal.aborted) return null;
+  runs().setSide(chat, { searching: true });
+  try {
+    const found = await unlessStopped(
+      signal,
+      maybeSearch(chat, modelId, text, signal).then((sources) => ({ sources })),
+    );
+    if (!found) {
+      runs().setSide(chat, { research: null });
+      return null;
+    }
+    if (found.sources) {
+      store().patchMessage(userId, { sources: found.sources }, chat);
+      await store().persistMessage(userId, chat);
+    }
+    return found;
+  } finally {
+    runs().setSide(chat, { searching: false });
+  }
+}
+
+/**
+ * Hand an answer to another model for review. The review is a new reply under
+ * the answer, so both stay readable and the thread can go on from either; the
+ * answer itself is untouched.
+ */
+export function secondOpinion(chat: string, answerId: string, modelId: string): Promise<void> {
+  const answer = nodeOf(chat, answerId);
+  if (isRunning(chat) || answer?.role !== "assistant") return Promise.resolve();
+  const id = uuid();
+  return start(chat, id, async (run) => {
+    await store().addMessage({ id, role: "assistant", content: "", model: modelId, parentId: answerId, secondOpinionOf: answerId, createdAt: Date.now() }, false, chat);
+    await streamInto(chat, run, id, modelId, { verify: false, followUp: SECOND_OPINION_INSTRUCTION, except: answer.model });
+  });
+}
+
+/** What the reviewing model is asked to do. Sent, never shown. */
+export const SECOND_OPINION_INSTRUCTION =
+  "Give a second opinion on the previous assistant answer, which another model wrote. " +
+  "Check it for factual errors, missing considerations and weak reasoning. Say plainly " +
+  "where you agree and where you disagree, and why. Where you disagree, give the corrected " +
+  "or better answer. Be concise, and do not repeat the parts that are right.";
+
+/** Answer again, beside the first answer. Given the question itself, answer that: nothing came back the last time. */
+export function regenerate(chat: string, id: string, modelId?: string): Promise<void> {
+  const node = nodeOf(chat, id);
+  if (isRunning(chat) || !node) return Promise.resolve();
+  const model = modelId ?? node.model ?? contextOf(chat).activeModelId;
+  const asstId = uuid();
+  return start(chat, asstId, async (run) => {
+    const parentId = node.role === "user" ? node.id : (node.parentId ?? null);
+    await store().addMessage({ id: asstId, role: "assistant", content: "", model, parentId, createdAt: Date.now() }, false, chat);
+    await streamInto(chat, run, asstId, model);
+  });
+}
+
+/** Ask the same thing differently, beside the first question. */
+export function editUser(chat: string, userId: string, text: string): Promise<void> {
+  const node = nodeOf(chat, userId);
+  if (isRunning(chat) || !text.trim() || !node) return Promise.resolve();
+  const c = contextOf(chat);
+  return start(chat, "", async (run) => {
+    // Branching from a folded turn would answer a question whose context had
+    // been summarised away, so unfold the line back to the root first.
+    const path = pathOf(chat);
+    if (path.some((m) => m.folded)) {
+      const toUnfold = ancestorsOf(path, userId).filter((id) => path.find((m) => m.id === id)?.folded);
+      if (toUnfold.length) await store().foldMessages(toUnfold, false);
+      c.clearFoldNotice();
+    }
+    const id = uuid();
+    await store().addMessage({ id, role: "user", content: text, attachments: node.attachments, parentId: node.parentId ?? null, createdAt: Date.now() }, true, chat);
+    const found = await searchFor(chat, c.activeModelId, id, text, run);
+    if (!found) return;
+    const asstId = uuid();
+    await store().addMessage({ id: asstId, role: "assistant", content: "", model: c.activeModelId, parentId: id, createdAt: Date.now() }, false, chat);
+    await streamInto(chat, run, asstId, c.activeModelId, { sources: found.sources });
+  });
+}
+
+/**
+ * Carry a reply on: one that was cut off when the page closed, the connection
+ * went or the model could write no more, or one that a limit ended. It goes on
+ * in the same place with everything it had done, so nothing is looked up or
+ * written twice.
+ */
+export function carryOn(chat: string, id: string): Promise<void> {
+  const node = nodeOf(chat, id);
+  if (isRunning(chat) || node?.role !== "assistant") return Promise.resolve();
+  const model = node.model ?? contextOf(chat).activeModelId;
+  if (!wentSomewhere(node)) return regenerate(chat, id, model);
+  return start(chat, id, (run) => goOn(chat, run, id, model));
+}
+
+// An error stands where the answer would be; it is not something that was said.
+const saidIn = (node: ChatMessage) => partsOf(node.error ? { ...node, content: "" } : node);
+const wentSomewhere = (node: ChatMessage) => saidIn(node).some((p) => p.type === "text" || p.type === "tool");
+
+async function goOn(chat: string, run: AbortController, id: string, model: string): Promise<void> {
+  const node = nodeOf(chat, id);
+  if (!node) return;
+  // A limit ends a reply in whole sentences. Where the work got to is in its checklist.
+  let more: string | undefined;
+  if (node.stoppedBy) more = resumeInstruction((await workspaceSnapshot(chat).catch(() => null)) ?? { files: [], tasks: [] });
+  await streamInto(chat, run, id, model, {
+    carryOn: { parts: saidIn(node), more, sources: node.sources, count: (node.resumeCount ?? 0) + (node.stoppedBy ? 1 : 0) },
+  });
+}
+
+// ── The answer ───────────────────────────────────────────────────────────────
+
+/** What stands in for its first messages. One that no longer fits them is ignored where it is used. */
+const summaryOf = async (chat: string): Promise<FoldSummary | null> =>
+  (seen(chat) && contextOf(chat).foldSummary.current) || loadFoldSummary(chat).catch(() => null);
+
+interface StreamOptions {
+  sources?: WebSource[];
+  /** Try out what it made. On unless told otherwise. */
+  verify?: boolean;
+  /** What this same reply had done, to go on from; `count` is how often a limit had ended it. */
+  carryOn?: { parts: MessagePart[]; more?: string; sources?: WebSource[]; count: number };
+  /** A closing instruction sent but never shown; see `PrepareTurnInput`. */
+  followUp?: string;
+  /** The model that must not stand in for this one. */
+  except?: string;
+  /** The answer will be read aloud. */
+  voice?: boolean;
+}
+
+/**
+ * Stream a completion into a reply that is there already. History, prompt,
+ * memory and search context come from the path it is on, so this powers
+ * first-send, regenerate, edit and carrying on alike.
+ */
+async function streamInto(chat: string, run: AbortController, asstId: string, modelId: string, opts: StreamOptions = {}): Promise<void> {
+  const c = contextOf(chat);
+  const { signal } = run;
+  const verify = opts.verify ?? true;
+  const resumeCount = opts.carryOn?.count ?? 0;
+  // The yes to a plan ends plan mode, so one that is carried on in it has none yet.
+  const planFirst = live().planMode && !opts.followUp && !opts.voice;
+  const titleAtStart = store().conversations.find((x) => x.id === chat)?.title;
+  /** Its screen reads its files when it is opened; until then nobody asks for them. */
+  const refreshFiles = () => {
+    if (seen(chat)) contextOf(chat).refreshFiles();
+  };
+
+  // The same work goes on, but the answer before this one had ended.
+  if (!isRunning(chat)) runs().begin(chat, asstId, run, EMPTY_RUN_METERS);
+  runs().setSide(chat, { settling: false });
+  const path = pathOf(chat);
+  const left = leftBehind(store().treeOf(chat)?.nodes ?? {}, path);
+  const turn = await prepareTurn(
+    {
+      asstId,
+      modelId,
+      path,
+      left,
+      foldSummary: await summaryOf(chat),
+      searchSources: opts.sources,
+      planFirst,
+      carriedSources: opts.carryOn?.sources,
+      followUp: opts.followUp,
+      voice: opts.voice,
+      conversationId: chat,
+      settings: live(),
+      memItems: c.memItems,
+      memorySummary: c.memorySummary,
+      incognito: c.incognito,
+      project: c.project,
+      connectors: c.connectors,
+      openFile: c.openFile,
+      toolSupport: c.toolSupport,
+      now: Date.now(),
+    },
+    browserTurnPorts,
+  ).catch((e: Error) => {
+    store().patchMessage(asstId, { content: `This could not be started: ${e.message}`, error: true }, chat);
+    return null;
+  });
+  if (!turn || signal.aborted) return void (await store().persistMessage(asstId, chat));
+
+  const { budget } = turn;
+  runs().setSide(chat, { systemChars: turn.system.length });
+  // The page of the reply this one replaces is gone from its files.
+  if (left.size) refreshFiles();
+
+  runs().write(chat, asstId, run, { ...EMPTY_RUN_METERS, maxRounds: budget.limits.maxRounds, maxUsd: budget.limits.maxUsd });
+  const sink = createTurnSink(chat, asstId);
+  const post = postWith(c, signal, opts.except);
+  const env = await getRouteEnv().catch(() => null);
+  const fallbackModels = (id: string) => fallbackModelsFor(id, env).filter((m) => m !== opts.except);
+  /** The run waits here until the person answers, or Stop is pressed. */
+  const put: typeof ask = (to, what, until) => {
+    if (!seen(to)) contextOf(to).tell(to, "asks");
+    return ask(to, what, until);
+  };
+
+  const plan = planFirst
+    ? createPlanGate({
+        ask: (text) => put(chat, { kind: "plan", plan: text }, signal),
+        connectorReads: (name) => resolveTool(c.connectors, name)?.tool.annotations?.readOnlyHint === true,
+        // As in Code: the yes ends plan mode, and the next message is an ordinary one.
+        onApproved: () => live().set({ planMode: false }),
+      })
+    : undefined;
+  const { runTool } = makeChatToolRunner({
+    plan,
+    modelId,
+    conversationId: chat,
+    asstId,
+    signal,
+    turn,
+    settings: live(),
+    project: c.project,
+    githubToken: c.githubKey || undefined,
+    connectors: c.connectors,
+    // Read at call time, so availability that resolves mid-turn is used.
+    atlas: () => c.atlasPorts.current,
+    search: c.search,
+    fetchPage: readPage,
+    post,
+    costOf: (u) => paidUsd(modelId, u.promptTokens, u.completionTokens, u.imageTokens),
+    fallbackModels,
+    toolPolicy: () => live().toolPolicy,
+    requestApproval: (pending) => put(chat, { kind: "approval", pending }, signal),
+    host: {
+      onToolProgress: (callId, chunk) => runs().appendProgress(chat, callId, chunk),
+      askUser: ({ question, options }) => put(chat, { kind: "question", question, options }, signal),
+      onTodos: (todos) => sink.patch({ todos }),
+      onWorkspaceChanged: refreshFiles,
+      // Pinned to the turn that made it, where the user is looking.
+      onBlobWritten: (file) => {
+        if (seen(chat)) contextOf(chat).refreshProduced();
+        sink.patch({ producedFiles: [...(sink.current()?.producedFiles ?? []).filter((f) => f.path !== file.path), file] });
+      },
+    },
+  });
+
+  let failed = false;
+  try {
+    const result = await runChatTurn({
+      asstId,
+      modelId,
+      conversationId: chat,
+      turn,
+      resumeCount,
+      ctrl: run,
+      post,
+      runTool,
+      plan,
+      trimTranscript: true,
+      sink,
+      fallbackModels,
+      costOf: paidUsd,
+      carryOn: opts.carryOn,
+      callbacks: {
+        onMeters: (update) => runs().setMeters(chat, update),
+        onClock: (update) => runs().setClock(chat, update),
+        onFiles: refreshFiles,
+        onKeyRequired: () => seen(chat) && c.openKeyDialog(),
+        onToolsUnsupported: c.recordToolsUnsupported,
+        onToolsViaText: c.recordToolsViaText,
+        // Asked to research, an answer that cites nothing has to say so.
+        onWarning: (warning) => live().research && sink.patch({ sourceNote: warning }),
+        onComplete: (finalText) => {
+          if (!seen(chat)) return;
+          announce("Response complete");
+          if (live().voiceAutoRead && finalText) c.speak(asstId, finalText);
+        },
+      },
+    });
+    failed = !!result.failure;
+    if (failed) holdQueue(chat);
+  } finally {
+    runs().setSide(chat, { settling: true });
+    runs().end(chat, run);
+  }
+  // It may have used up part of the free allowance.
+  refreshQuota();
+  await settle(chat, run, { asstId, modelId, turn, failed, titleAtStart, verify, resumeCount, refreshFiles });
+}
+
+// ── After the answer ─────────────────────────────────────────────────────────
+
+interface Ended {
+  asstId: string;
+  modelId: string;
+  turn: PreparedTurn;
+  failed: boolean;
+  titleAtStart: string | undefined;
+  verify: boolean;
+  resumeCount: number;
+  refreshFiles: () => void;
+}
+
+/** Keep what it made, name the chat, then try out what was built and mend it. */
+async function settle(chat: string, run: AbortController, { asstId, modelId, turn, failed, titleAtStart, verify, resumeCount, refreshFiles }: Ended): Promise<void> {
+  const c = contextOf(chat);
+  const tree = store().treeOf(chat);
+  // Deleted meanwhile.
+  if (!tree) return;
+  const reply = tree.nodes[asstId];
+  const finalText = reply?.content ?? "";
+  const count = (role: ChatMessage["role"]) => Object.values(tree.nodes).filter((n) => n.role === role).length;
+  const conv = store().conversations.find((x) => x.id === chat);
+  const userText = turn.lastUser?.content ?? "";
+  // Its own request, so Stop on the next turn cannot cut the title.
+  const aside = () => postWith(c, AbortSignal.timeout(45_000));
+  const changed = await afterTurn(
+    {
+      convId: chat,
+      asstId,
+      modelId,
+      finalText,
+      files: reply && !reply.error ? filesInText(reply) : undefined,
+      toolWrote: reply && toolFiles(partsOf(reply)),
+      left: turn.left,
+      errored: failed || !!reply?.error,
+      title: turn.history.length === 1 && count("user") === 1 && count("assistant") === 1 ? { user: userText, titleAtStart } : null,
+      index: live().memory && conv ? { conversation: { id: conv.id, title: conv.title, updatedAt: conv.updatedAt }, thread: activePath(tree) } : null,
+    },
+    {
+      post: aside(),
+      currentTitle: (id) => store().conversations.find((x) => x.id === id)?.title,
+      rename: (id, title) => void store().rename(id, title),
+    },
+  );
+  // Also when none was kept: what was last seen of a write that failed is still on screen.
+  refreshFiles();
+
+  // Suggest what is worth remembering about the user. Never in incognito, and
+  // not when the user already said "remember …" this turn (that was saved
+  // directly). Not awaited: it is a nicety after the answer.
+  if (live().memory && !c.incognito && !failed && !run.signal.aborted && finalText.trim() && !extractMemory(userText)) {
+    const letGo = store().keep(chat);
+    void proposeMemories(
+      aside(),
+      modelId,
+      userText,
+      finalText,
+      c.memItems.map((m) => m.content),
+    )
+      .then((facts) => {
+        if (!facts.length) return;
+        store().patchMessage(asstId, { memoryProposals: facts }, chat);
+        return store().persistMessage(asstId, chat);
+      })
+      .finally(letGo);
+  }
+
+  if (run.signal.aborted || failed) return;
+  // Pick the build back up, if the user allowed it: only a round-cap stop, and
+  // only up to `autoContinueRounds`, which defaults to 0. What it made is tried
+  // out when it is all there.
+  if (reply?.stopReason && shouldAutoResume(reply.stopReason as StopReason, resumeCount, live().autoContinueRounds)) {
+    return goOn(chat, run, asstId, modelId);
+  }
+  // What stopped halfway is not tried out: its errors would say only that.
+  if (verify && changed.length && !reply?.truncated && !reply?.cutShort) await tryAndMend(chat, run, asstId, modelId, changed, refreshFiles);
+}
+
+/**
+ * Run what this turn made or changed, out of sight, and mend it if it is
+ * broken. Silent when it works, never when it does not.
+ */
+async function tryAndMend(chat: string, run: AbortController, asstId: string, modelId: string, changed: string[], refreshFiles: () => void): Promise<void> {
+  if (!live().autoVerifyArtifacts || typeof window === "undefined") return;
+  const c = contextOf(chat);
+
+  // The page that changed. When only a part of one did, the one on screen.
+  const page = entryPathOf(changed.filter((p) => isExecutable(fileKind(p).kind))) ?? c.openFile;
+  // Straight from storage: they were written moments ago and React has not re-rendered.
+  const snapshot = async (): Promise<VerifyTarget | null> =>
+    verifyEntryOf(
+      (await workspaceSnapshot(chat)).files.map((f) => {
+        const path = toRelativePath(f.path);
+        return { path, versions: [{ code: f.content, type: fileKind(path).kind }] };
+      }),
+      page,
+    );
+  const target = await snapshot().catch(() => null);
+  if (!target) return;
+
+  /** Not once something else was asked for: that one is about to show its own. */
+  const show = (repair: RepairState) => {
+    if (works.get(chat)?.run === run) runs().setSide(chat, { repair });
+  };
+  const limits = repairLimitsFor({ maxAttempts: live().autoRepairAttempts, maxUsd: live().artifactRepairMaxUsd });
+  const { state } = await runArtifactRepair(target.entry, limits, {
+    verify: async () => {
+      const fresh = await snapshot();
+      return fresh && unlessStopped(run.signal, verifyArtifactInBrowser(fresh, window.location.origin));
+    },
+    repairTurn: async (instruction) =>
+      runRepairTurn(
+        {
+          asstId,
+          modelId,
+          convId: chat,
+          entry: target.entry,
+          instruction,
+          path: pathOf(chat),
+          left: leftBehind(store().treeOf(chat)?.nodes ?? {}, pathOf(chat)),
+          foldSummary: await summaryOf(chat),
+          system: buildSystemPrompt({
+            style: live().style,
+            displayName: live().displayName,
+            aboutYou: live().aboutYou,
+            responseGuidance: live().responseGuidance,
+            files: true,
+            incognito: c.incognito,
+          }),
+          signal: run.signal,
+          turnActions: isEnabled("turnActions"),
+        },
+        {
+          post: postWith(c, run.signal),
+          onFilesChanged: refreshFiles,
+          patchMessage: (id, patch) => store().patchMessage(id, patch, chat),
+          costOf: paidUsd,
+        },
+      ),
+    // Stopped, or another version of the answer was picked meanwhile.
+    shouldStop: () => run.signal.aborted || pathOf(chat).at(-1)?.id !== asstId,
+    onState: show,
+  });
+
+  show(state);
+  if (state.status === "gave_up" && state.surviving.length) {
+    // Its card shows how many, also when the pane is closed. What is Atlas's own fault is not a fault of the page.
+    if (state.gaveUpBecause !== "unfixable") {
+      store().patchMessage(asstId, { artifactErrors: state.surviving }, chat);
+      await store().persistMessage(asstId, chat);
+    }
+    if (seen(chat) && !run.signal.aborted) announce(describeGiveUp(state));
+  }
+}

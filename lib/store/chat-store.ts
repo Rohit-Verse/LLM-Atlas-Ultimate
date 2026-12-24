@@ -19,7 +19,6 @@ import { clearBranchState, loadBranchState } from "@/lib/chat/branch-state";
 import { forgetPython } from "@/lib/chat/exec/runtime";
 import { isIncognito, markSaved, markTemporary } from "@/lib/chat/incognito";
 import { paidUsd } from "@/lib/chat/paid";
-import { overlayInflight } from "@/lib/chat/session/inflight";
 
 function titleFrom(text: string): string {
   const t = text.trim().replace(/\s+/g, " ");
@@ -33,6 +32,8 @@ interface ChatState {
   tree: Tree;
   /** Derived active path — what the thread renders. */
   messages: ChatMessage[];
+  /** Conversations something still goes on in while another one is on screen, as they are now. */
+  elsewhere: Record<string, Tree>;
   hydrated: boolean;
   /** The conversation whose messages are being read, so "empty" is not said of one that is not. */
   reading: string | null;
@@ -48,20 +49,23 @@ interface ChatState {
   ) => Promise<string>;
   setProject: (conversationId: string, projectId: string | null) => Promise<void>;
   /**
+   * Something goes on in a conversation: until it is over, its messages stay at
+   * hand wherever the person goes, and coming back shows them as they are now.
+   * Returns what ends that.
+   */
+  keep: (conversationId: string) => () => void;
+  /** Its messages, when it is on screen or something goes on in it. */
+  treeOf: (conversationId: string) => Tree | undefined;
+  /**
    * Add a turn. If `msg.parentId` is undefined it attaches to the active leaf
    * (normal append); pass an explicit parentId to create a sibling branch
    * (edit / regenerate). Persists when `persist` is true.
-   */
-  addMessage: (msg: ChatMessage, persist?: boolean) => Promise<void>;
-  patchMessage: (id: string, patch: Partial<ChatMessage>) => void;
-  persistMessage: (id: string) => Promise<void>;
-  /**
-   * Save a message to a conversation that may not be the one on screen.
    *
-   * `persistMessage` reads both from the active tree. A turn that keeps running
-   * after the user switches away writes through this instead.
+   * This and the next two act on the conversation on screen unless told which.
    */
-  persistNode: (conversationId: string, node: ChatMessage) => Promise<void>;
+  addMessage: (msg: ChatMessage, persist?: boolean, conversationId?: string | null) => Promise<void>;
+  patchMessage: (id: string, patch: Partial<ChatMessage>, conversationId?: string | null) => void;
+  persistMessage: (id: string, conversationId?: string | null) => Promise<void>;
   /** Remember which model a conversation uses, so reopening it restores it. */
   setConversationModel: (conversationId: string, modelId: string) => Promise<void>;
   /** Read a conversation's messages without opening it. For search. */
@@ -124,6 +128,28 @@ function begin(id: string): { temporary?: true } {
   return {};
 }
 
+/** How many things go on in each conversation. Not state: nothing renders from it. */
+const goingOn = new Map<string, number>();
+
+const without = <T,>(map: Record<string, T>, id: string): Record<string, T> => {
+  if (!(id in map)) return map;
+  const { [id]: _gone, ...rest } = map;
+  return rest;
+};
+
+const treeIn = (s: ChatState, id: string | null | undefined): Tree | undefined =>
+  id === undefined || id === s.activeId ? (s.reading !== null && s.reading === s.activeId ? undefined : s.tree) : id ? s.elsewhere[id] : undefined;
+
+const withTree = (s: ChatState, id: string | null | undefined, tree: Tree): Partial<ChatState> =>
+  id && id !== s.activeId ? { elsewhere: { ...s.elsewhere, [id]: tree } } : { tree, messages: activePath(tree) };
+
+/** Another conversation comes on screen. The one that was there is kept when something still goes on in it. */
+function show(s: ChatState, id: string | null, tree: Tree): Pick<ChatState, "activeId" | "tree" | "messages" | "elsewhere" | "reading"> {
+  const left = s.activeId;
+  const kept = left && left !== id && goingOn.has(left) && s.reading !== left ? { ...s.elsewhere, [left]: s.tree } : s.elsewhere;
+  return { activeId: id, tree, messages: activePath(tree), elsewhere: id ? without(kept, id) : kept, reading: null };
+}
+
 /** Fold in a derived cost once tokens are known (kept alongside the node). */
 function withCost(msg: ChatMessage): ChatMessage {
   if (
@@ -149,6 +175,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   activeId: null,
   tree: emptyTree(),
   messages: [],
+  elsewhere: {},
   hydrated: false,
   reading: null,
   remote: false,
@@ -192,12 +219,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   async select(id) {
     if (get().activeId === id) return;
-    set({ activeId: id, tree: emptyTree(), messages: [], reading: id });
+    // What goes on in it is further than what is saved of it.
+    const kept = get().elsewhere[id];
+    if (kept) return set((s) => show(s, id, kept));
+    set((s) => ({ ...show(s, id, emptyTree()), reading: id }));
     try {
-      // A reply still being written in the background is newer than its last
-      // save, so its live copy wins over the row on disk.
-      const list = overlayInflight(id, await (await repo()).listMessages(id));
-      if (get().activeId !== id) return; // switched again mid-load
+      const list = await (await repo()).listMessages(id);
       const base = treeFromList(list);
       // The persisted leaf is authoritative and syncs across devices. The old
       // localStorage pointer map is still honoured as a fallback so a user who
@@ -208,7 +235,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
         ...base,
         active: Object.keys(fromLeaf).length ? fromLeaf : loadBranchState(id),
       };
-      set({ tree, messages: activePath(tree), reading: null });
+      set((s) => {
+        if (s.activeId === id) return s.reading === id ? { tree, messages: activePath(tree), reading: null } : s;
+        // Left before it had come, and something was begun in it.
+        return goingOn.has(id) && !s.elsewhere[id] ? { elsewhere: { ...s.elsewhere, [id]: tree } } : s;
+      });
     } catch (e) {
       console.warn("[chat] failed to load messages", e);
       set((s) => (s.reading === id ? { reading: null } : s));
@@ -216,8 +247,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   newChat() {
-    set({ activeId: null, tree: emptyTree(), messages: [] });
+    set((s) => show(s, null, emptyTree()));
   },
+
+  keep(id) {
+    goingOn.set(id, (goingOn.get(id) ?? 0) + 1);
+    let over = false;
+    return () => {
+      if (over) return;
+      over = true;
+      const left = (goingOn.get(id) ?? 1) - 1;
+      if (left > 0) return void goingOn.set(id, left);
+      goingOn.delete(id);
+      // It is all saved, and read again when it is opened.
+      set((s) => ({ elsewhere: without(s.elsewhere, id) }));
+    };
+  },
+
+  treeOf: (id) => treeIn(get(), id),
 
   async ensureConversation(firstText, modelId, projectId) {
     const existing = get().activeId;
@@ -259,12 +306,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       updatedAt: now,
     };
     await bringFiles(conversationId, id);
-    set((s) => ({
-      conversations: [conv, ...s.conversations],
-      activeId: id,
-      tree: emptyTree(),
-      messages: [],
-    }));
+    set((s) => ({ conversations: [conv, ...s.conversations], ...show(s, id, emptyTree()) }));
     try {
       await (await repo()).createConversation({ id, title, modelId, projectId });
     } catch (e) {
@@ -286,15 +328,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  async addMessage(msg, persist = false) {
-    const node = withCost(
-      msg.parentId === undefined ? { ...msg, parentId: activeLeafId(get().tree) } : msg,
-    );
-    set((s) => {
-      const tree = putNode(s.tree, node);
-      return { tree, messages: activePath(tree) };
-    });
-    const convId = get().activeId;
+  async addMessage(msg, persist = false, conversationId) {
+    const convId = conversationId === undefined ? get().activeId : conversationId;
+    const there = treeIn(get(), convId);
+    if (!there) return;
+    const node = withCost(msg.parentId === undefined ? { ...msg, parentId: activeLeafId(there) } : msg);
+    set((s) => withTree(s, convId, putNode(treeIn(s, convId) ?? there, node)));
     if (convId) void get().persistActiveLeaf(convId);
     if (persist && convId) {
       try {
@@ -306,12 +345,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  patchMessage(id, patch) {
+  patchMessage(id, patch, conversationId) {
     set((s) => {
-      const cur = s.tree.nodes[id];
-      if (!cur) return s;
+      const there = treeIn(s, conversationId);
+      const cur = there?.nodes[id];
+      if (!there || !cur) return s;
       const merged = withCost({ ...cur, ...patch });
-      const tree = patchNode(s.tree, id, merged);
+      const tree = patchNode(there, id, merged);
+      if (conversationId && conversationId !== s.activeId) return withTree(s, conversationId, tree);
 
       // `patchNode` only replaces one node's content — it never changes the
       // DAG's shape or the `active` pointers, so re-walking the whole tree
@@ -332,22 +373,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
   },
 
-  async persistMessage(id) {
-    const convId = get().activeId;
-    const msg = get().tree.nodes[id];
+  async persistMessage(id, conversationId) {
+    const convId = conversationId === undefined ? get().activeId : conversationId;
+    const msg = treeIn(get(), convId)?.nodes[id];
     if (!convId || !msg) return;
     try {
       await (await repo()).addMessage(convId, msg);
       set((s) => ({ conversations: bumpConversation(s.conversations, convId) }));
-    } catch (e) {
-      console.warn("[chat] failed to persist message", e);
-    }
-  },
-
-  async persistNode(conversationId, node) {
-    try {
-      await (await repo()).addMessage(conversationId, withCost(node));
-      set((s) => ({ conversations: bumpConversation(s.conversations, conversationId) }));
     } catch (e) {
       console.warn("[chat] failed to persist message", e);
     }
@@ -428,7 +460,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
    * streaming a reply doesn't issue a write per token flush.
    */
   async persistActiveLeaf(conversationId) {
-    const leaf = activeLeafId(get().tree);
+    const there = treeIn(get(), conversationId);
+    if (!there) return;
+    const leaf = activeLeafId(there);
     const current = get().conversations.find((c) => c.id === conversationId);
     if (!current || current.activeLeafId === leaf) return;
     set((s) => ({
@@ -502,12 +536,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       console.warn("[chat] failed to fork conversation", e);
     }
 
-    const forked = treeFromList(copies);
-    set({
-      activeId: newId,
-      tree: forked,
-      messages: activePath(forked),
-    });
+    set((s) => show(s, newId, treeFromList(copies)));
     return newId;
   },
 
@@ -520,14 +549,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
    * than merely hidden.
    */
   dropTemporary() {
-    for (const c of get().conversations) if (c.temporary) forgetPython(c.id);
+    const gone = get().conversations.filter((c) => c.temporary).map((c) => c.id);
+    gone.forEach(forgetPython);
     set((s) => {
       const conversations = s.conversations.filter((c) => !c.temporary);
+      const elsewhere = gone.reduce(without, s.elsewhere);
       const activeGone =
         s.activeId != null && !conversations.some((c) => c.id === s.activeId);
       return activeGone
-        ? { conversations, activeId: null, tree: emptyTree(), messages: [] }
-        : { conversations };
+        ? { conversations, elsewhere, activeId: null, tree: emptyTree(), messages: [] }
+        : { conversations, elsewhere };
     });
   },
 
@@ -583,6 +614,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       .catch(() => {});
     set((s) => ({
       conversations: s.conversations.filter((c) => c.id !== id),
+      elsewhere: without(s.elsewhere, id),
       ...(wasActive ? { activeId: null, tree: emptyTree(), messages: [] } : {}),
     }));
     try {

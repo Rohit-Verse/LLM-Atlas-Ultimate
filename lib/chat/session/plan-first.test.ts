@@ -37,6 +37,14 @@ describe("plan first", () => {
     expect(gate.refuse("run_python", "{}")).toBeNull();
   });
 
+  it("offers what is of use: before the yes what looks, after it everything but another plan", async () => {
+    const gate = createPlanGate({ ask: async () => ({ approved: true }), connectorReads: (n) => n === "mcp__notion__search" });
+    const all = ["web_search", "workspace", "ask_user", "exit_plan_mode", "mcp__notion__search", "run_python", "todo_write", "mcp__notion__create"];
+    expect(all.filter(gate.offers)).toEqual(all.slice(0, 5));
+    await gate.propose(PLAN);
+    expect(all.filter(gate.offers)).toEqual(all.filter((n) => n !== "exit_plan_mode"));
+  });
+
   it("lets a connector's reading tools through to their own question", () => {
     const gate = createPlanGate({ ask: async () => ({ approved: false }), connectorReads: (n) => n === "mcp__notion__search" });
     expect(gate.refuse("mcp__notion__search", "{}")).toBeNull();

@@ -24,6 +24,7 @@ import { roomFor, summarise } from "@/lib/agent-core/compact";
 import { withGate } from "@/lib/agent-core/gate";
 import { createRecovery, failureReason, heldUpBy, type RecoveryState } from "@/lib/agent-core/recovery";
 import { followSwaps } from "@/lib/agent-core/swap";
+import { todayLine } from "@/lib/agent-core/today";
 import type { AgentToolResult } from "@/lib/agent-core/types";
 import { trimToolTranscript, trimPolicyFor } from "@/lib/chat/transcript-trim";
 import { getModelById } from "@/lib/catalog";
@@ -544,7 +545,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
       [
         {
           role: "system",
-          content: `${role.prompt}\n\nYou are working inside the project "${o.projectName}". Use your tools, then reply with a dense report: facts, file paths and the relevant lines. You cannot ask the user anything.`,
+          content: `${role.prompt}\n\nYou are working inside the project "${o.projectName}". Use your tools, then reply with a dense report: facts, file paths and the relevant lines. You cannot ask the user anything.\n\n${todayLine()}`,
         },
         { role: "user", content: prompt },
       ],
@@ -931,7 +932,7 @@ async function runReview(
   const readDefs = CODE_TOOL_DEFS.filter((d) => ["read_file", "glob", "grep"].includes(d.function.name));
   const result = await runAgentLoop(
     [
-      { role: "system", content: REVIEW_PROMPT },
+      { role: "system", content: `${REVIEW_PROMPT}\n\n${todayLine()}` },
       { role: "user", content: reviewRequest(o.message, turnDiff(net)) },
     ],
     {
