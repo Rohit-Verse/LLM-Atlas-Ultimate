@@ -8,9 +8,8 @@
  * one conversation keeps going while the user reads another.
  *
  * What it does, in order: run the agent loop with live painting of text,
- * thinking and tool calls; give a build that produced nothing one prose-only
- * retry; reconcile citations against the sources actually retrieved; and settle
- * the reply, however the turn ended.
+ * thinking and tool calls; reconcile citations against the sources actually
+ * retrieved; and settle the reply, however the turn ended.
  *
  * A request that fails is made again, or made to another model, from inside the
  * loop (`lib/agent-core/recovery.ts`), so everything the turn had already done
@@ -23,18 +22,16 @@ import { createRecovery, failureReason } from "@/lib/agent-core/recovery";
 import type { MessagePart } from "@/lib/agent-core/types";
 import { getModelById } from "@/lib/catalog";
 import { messageCostUsd } from "@/lib/chat/cost";
-import { outputBudget, RESUME_INSTRUCTION, shouldContinue, stitch } from "@/lib/chat/continuation";
-import { recoveryNote, recoveryOutcome } from "@/lib/chat/message-state";
+import { outputBudget } from "@/lib/chat/continuation";
 import { settleParts, snapshotParts } from "@/lib/chat/parts";
 import { classifyCall, classifyRound } from "@/lib/chat/progress";
-import { claimsChange } from "@/lib/agent-core/replies";
+import { claimsChange, startsWriting } from "@/lib/agent-core/replies";
 import { THINKING } from "@/lib/agent-core/thinking";
-import { blockKey, filesIn } from "@/lib/chat/artifact-extract";
+import { blockKey } from "@/lib/chat/artifact-extract";
 import { shownFiles, textFiles, toolFiles } from "@/lib/chat/made-files";
 import { toRelativePath } from "@/lib/chat/workspace/fs";
 import { keepWritten } from "@/lib/chat/workspace/sync";
-import { PROSE_FALLBACK_INSTRUCTION, shouldFallBackToProse } from "@/lib/chat/prose-fallback";
-import { runAgentLoop, type LoopMessage } from "@/lib/agent-core/loop";
+import { runAgentLoop, WRITE_NOW, type LoopMessage } from "@/lib/agent-core/loop";
 import { snapshotEvents } from "@/lib/agent-core/snapshots";
 import { followSwaps, modelName } from "@/lib/agent-core/swap";
 import { TOOL_DOWNGRADE_NOTE } from "@/lib/chat/tool-support";
@@ -45,7 +42,7 @@ import { reconcileCitations, groundingWarning } from "@/lib/research/citations";
 import { SSEHttpError } from "@/lib/sse-client";
 import { isMcpToolName } from "@/lib/mcp/protocol";
 import { isBookkeepingTool, isConcurrencySafeTool, isUpkeepTool } from "@/lib/tools/spec";
-import { createBuildFinishCheck } from "./finish";
+import { createBuildFinishCheck, WRITE_FILES } from "./finish";
 import type { PlanGate } from "./plan-first";
 import type { PreparedTurn } from "./prepare-turn";
 import type { TurnFailure } from "./retry";
@@ -138,6 +135,9 @@ export function toGeneratedAttachments(images: { url: string; mime?: string }[])
   }));
 }
 
+/** So many rounds of looking things up, and it is time to write with what there is. */
+const MOST_LOOKS = 12;
+
 /** A line with nothing but the marks that close a block of code, and the line after it begun. */
 const BLOCK_END = /(?:^|\n) {0,3}`{3,}[ \t]*\r?\n/;
 
@@ -154,11 +154,6 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
   let reasoning = "";
   let errored = false;
   let failure: TurnFailure | undefined;
-  let errorCode: string | undefined;
-  // Kept so a recovery that comes back empty can put the original sentence
-  // back. The bubble's content is overwritten by the retry's own stream, and
-  // "Retrying without tools…" is not a thing to leave a user looking at.
-  let errorMessage = "";
   const tools: StoredToolCall[] = [];
   // The turn as it happened, filled in place by the loop. Rendered and saved
   // from here while the run is still going.
@@ -229,6 +224,8 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
   const spec = () => getModelById(model.modelId);
   /** Something was written, moved or ticked off in this turn. */
   let changed = false;
+  /** Rounds since then that only looked something up. */
+  let looks = 0;
   const finishCheck = createBuildFinishCheck();
   const stepsNow = async () => (conversationId ? ((await workspaceSnapshot(conversationId).catch(() => null))?.tasks ?? []) : []);
   /** Until there are files, the tool that changes them is not offered: a new one is written in the reply, where it can be watched. */
@@ -255,6 +252,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     const { kept, parts } = await keepWritten(conversationId, o.asstId, files, byTool).catch(() => ({ kept: [], parts: [] }));
     if (kept.length) {
       changed = hasFiles = true;
+      looks = 0;
       cb.onFiles?.();
     }
     if (parts.length) {
@@ -314,10 +312,12 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           await keepSoFar();
           const some = hasFiles ? all : all?.filter((d) => d.function.name !== "workspace");
           const toolDefs = some?.length ? some : undefined;
+          // Asked to write what it was about to write, it has thought about it already.
+          const again = messages.at(-1)?.content === WRITE_FILES;
           yield* post({
             modelId: model.modelId,
             messages,
-            ...thinking,
+            ...(again && thinking.thinkingTokens ? { ...thinking, thinkingTokens: THINKING.aside } : thinking),
             // Chat used to send no budget at all, so every turn ran at
             // whatever the route defaulted to — under half a landing page on
             // many of them, and the truncation was invisible.
@@ -327,14 +327,18 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
             ...(toolDefs && toolProtocol && model.modelId === modelId ? { toolProtocol } : {}),
           });
         },
-        recover: model.recover,
+        // The first silence of a build that has no file yet is mostly one being written where nobody sees it.
+        recover: (failed, attempt) => (buildMode && !hasFiles && failed.code === "stalled" && attempt === 1 ? Promise.resolve("write") : model.recover(failed, attempt)),
         // A model that says what it will do next and stops is asked to do it.
         maxNudges: 2,
         didChange: (name, args, result) => {
           const did =
             !result.isError &&
             classifyCall({ id: "", name, arguments: args, result: result.content }) === "productive";
-          if (did) changed = true;
+          if (did) {
+            changed = true;
+            looks = 0;
+          }
           return did;
         },
         beforeFinish: async ({ content }) => {
@@ -403,8 +407,17 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         // Files and answers are both written in the reply. And nothing here
         // changes on its own, so asking the same thing a third time is no use,
         // except of a connector, which may be waiting for something.
-        answersInWords: true,
-        loopGuard: { warnAt: 2, refuseAt: 2, isPolling: isMcpToolName },
+        answersInWords: buildMode ? WRITE_FILES : WRITE_NOW,
+        shouldWrite: ({ content, calls }) => {
+          if (!buildMode || hasFiles || o.plan?.planning || !calls.every((c) => c.name === "skill" || isConcurrencySafeTool(c.name))) return false;
+          if (((looks > 0 || !calls.length) && startsWriting(content)) || looks >= MOST_LOOKS) {
+            looks = 0;
+            return true;
+          }
+          looks++;
+          return false;
+        },
+        loopGuard: { warnAt: 2, refuseAt: 2, maxRefusals: 8, isPolling: isMcpToolName, once: (name) => name === "skill" || isConcurrencySafeTool(name) },
       },
       snapshotEvents({
         // A tool starting or finishing changes the parts without changing
@@ -488,8 +501,6 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         onToolProtocol: () => cb.onToolsViaText(model.modelId),
         onError: (e) => {
           errored = true;
-          errorCode = e.code;
-          errorMessage = e.message;
           failure = { message: e.message, code: e.code };
           clearFlush();
           if (e.code === "key_required") cb.onKeyRequired();
@@ -512,101 +523,6 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     tools.length = 0;
     tools.push(...outcome.toolCalls);
 
-    // A build that could not get its file through a tool call gets one more
-    // chance, in the one channel the model has already proved it can use.
-    //
-    // Measured on Nemotron 3 Ultra: 48,992 characters of a complete NASA
-    // landing page when asked in prose, and zero tool calls across three runs
-    // and two direct probes when asked to write the same file through
-    // `workspace create`. See `lib/chat/prose-fallback.ts`. Gated hard — the
-    // round must have produced nothing at all, and the turn must still have
-    // budget — so the common case never pays for it.
-    if (
-      buildMode &&
-      !ctrl.signal.aborted &&
-      !budget.exhausted &&
-      conversationId &&
-      shouldFallBackToProse({
-        stalled: outcome.stalled,
-        errored,
-        errorCode,
-        content: outcome.content,
-        filesWritten: (await workspaceSnapshot(conversationId)).files.length,
-      })
-    ) {
-      // A recovery is not a failure, and must stop presenting itself as one
-      // for the minute it takes.
-      //
-      // `onError` above set `error: true`; `patchMessage` is a shallow merge,
-      // so it survives every content-only patch the stream below makes; and
-      // this fallback is *gated on that very flag*. Without this line the
-      // whole build streams inside the error style — red, unwrapped, artifact
-      // card suppressed — which is exactly what a user reported seeing. What
-      // actually happened is recorded as a note once the retry ends.
-      sink.patch({ content: "", error: undefined, cutShort: undefined });
-      wait("That did not come through, so it is asked for once more");
-      let text = "";
-      // Resumed exactly like an ordinary answer. Without this the fallback
-      // hands back whatever fitted in one output budget, and a landing page
-      // does not: the first live run of this path produced 939 lines of a page
-      // whose stylesheet stopped mid-rule, which renders as an unstyled
-      // document and reads as a worse failure than none.
-      for (let resume = 0; ; resume++) {
-        const prior = text;
-        let segment = "";
-        let finish: string | undefined;
-        for await (const ev of post({
-            modelId: model.modelId,
-            messages: [
-              ...(routerMessages as LoopMessage[]),
-              { role: "user", content: PROSE_FALLBACK_INSTRUCTION },
-              ...(prior
-                ? [
-                    { role: "assistant", content: prior },
-                    { role: "user", content: RESUME_INSTRUCTION },
-                  ]
-                : []),
-            ],
-            ...thinking,
-            maxTokens: outputBudget(spec()?.maxOutput, budget.limits.outputCeiling),
-          })) {
-          if (ev.type === "delta") {
-            waitOver();
-            segment += ev.text;
-            text = prior ? stitch(prior, segment) : segment;
-            acc = text;
-            schedule();
-          } else if (ev.type === "usage") {
-            const spent = costOf(model.modelId, ev.promptTokens, ev.completionTokens);
-            if (spent) budget.chargeUsd(spent);
-          } else if (ev.type === "done") {
-            finish = ev.finishReason;
-          }
-        }
-        sink.patch({ continuations: resume + 1 });
-        if (!shouldContinue(finish, resume, budget.limits.maxContinuations)) break;
-        if (budget.exhausted || ctrl.signal.aborted) break;
-      }
-      const recovery = recoveryOutcome({ text, files: filesIn(text).length });
-      if (recovery === "nothing") {
-        // The retry added nothing, so the sentence the user needs is the one
-        // from before it — not the placeholder above, and not an empty bubble.
-        sink.patch({ content: errorMessage || acc, error: true });
-      } else {
-        // Text is an answer even when no file parsed out of it. Presenting
-        // several thousand words of a finished page as an error is the bug
-        // this whole path had; saying "no files in the answer" as a note is
-        // the honest version, and it leaves the answer readable.
-        errored = false;
-        sink.patch({
-          error: undefined,
-          recoveryNote: recoveryNote(recovery) ?? undefined,
-        });
-        acc = text;
-      }
-    }
-
-    clearFlush();
     if (!errored) {
       failure = undefined;
       // Citation integrity (§4.6): reconcile the answer against the sources it

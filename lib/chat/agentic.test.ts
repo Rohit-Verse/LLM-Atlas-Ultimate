@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  aboutModels,
   BUILD_THRESHOLD,
   detectBuildIntent,
   isBuild,
@@ -167,6 +168,13 @@ describe("reasons", () => {
 describe("isBuild", () => {
   const build: BuildSignal = { score: 1, reasons: [], verdict: "build" };
   const chat: BuildSignal = { score: 0, reasons: [], verdict: "chat" };
+
+  it("knows whether it has to do with models", () => {
+    for (const t of ["Build a page about the best open models", "a summary card of Kimi K3.2 Flash", "Compare LLMs", "what does Claude cost?"]) expect(aboutModels(t), t).toBe(true);
+    for (const t of ["Build a landing page for a coffee shop", "Make it blue", "a snake game", "Explain how rain forms"]) expect(aboutModels(t), t).toBe(false);
+    expect(aboutModels("Make a page of it", "Which open model is best?")).toBe(true);
+  });
+
 
   it("does what the person set, and goes by the message when it is left to Atlas", () => {
     expect([isBuild("off", build), isBuild("always", chat)]).toEqual([false, true]);

@@ -83,6 +83,30 @@ export function looksLikePlan(text: string): boolean {
   return text.trim().length >= 240 && steps >= 3;
 }
 
+const lastSentence = (content: string): string =>
+  content.trim().split(/\n\s*\n/).pop()!.trim().split(/(?<=[.!…:])\s+/).filter(Boolean).pop() ?? "";
+
+/** "Here is your page." It hands something over, so it has to be there. */
+export const handsOver = (text: string): boolean =>
+  /\b(?:here(?:['’]s| is| are)|below is)\s+(?!how\b|why\b|what\b)[^.!?\n]{0,120}\b(?:page|site|website|file|app|card|component|document|report|deck|slides|script|stylesheet|game|dashboard|form|tool|version|code|html|svg)\b/i.test(text);
+
+const FIRST_SOMETHING = /\b(?:first|before|check|verify|confirm|look|search|find|get|fetch|read|gather|collect|plan|checklist|to-?do|outline|quer(?:y|ies))\b/i;
+const WILL_MAKE = /\b(?:i['’]ll|i will|let me|i can|i['’]m going to|time to|now)\b[^.!?]*\b(?:build|write|create|make|generate|produce|assemble|compose|code|design|put (?:it |this |that )?together)\b/i;
+const MAKING = /\b(?:building|writing|creating|making|generating|producing|assembling|composing|coding|designing|putting (?:it |this |that )?together)\b/i;
+
+/**
+ * The reply says that the making starts now, or that the thing is there. "I'll
+ * build you a page about the best models" is no such word: it says what the
+ * work is, and what to look up for it may come first.
+ */
+export function startsWriting(content: string): boolean {
+  const last = lastSentence(content);
+  if (!last || last.length > 300 || FIRST_SOMETHING.test(last)) return false;
+  if (handsOver(last)) return true;
+  const ready = /\bnow\b/i.test(last) || /\bi (?:now )?have (?:all|everything|enough|what i need|the)\b/i.test(content);
+  return ready && (WILL_MAKE.test(last) || MAKING.test(last));
+}
+
 /** A reply that says files were changed. Checked against whether any were. */
 export function claimsChange(content: string): boolean {
   const text = content.slice(0, 4_000);

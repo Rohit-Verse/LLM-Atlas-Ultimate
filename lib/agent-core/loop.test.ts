@@ -79,7 +79,7 @@ describe("tools that rest", () => {
   });
 
   describe("where the answer can be written without a tool", () => {
-    const WORDS = { answersInWords: true, loopGuard: { warnAt: 2, refuseAt: 2 } } as const;
+    const WORDS = { answersInWords: WRITE_NOW, loopGuard: { warnAt: 2, refuseAt: 2 } } as const;
     const say = (text: string): WireEvent => ({ type: "delta", text });
 
     it("make way for the answer when they are asked for again", async () => {
@@ -112,6 +112,56 @@ describe("tools that rest", () => {
       await run([[call("a", "note")], [call("b", "note")], [call("c", "write", '{"n":1}')], [file, call("d", "note")], [say("Done.")]], { ...WORDS, runTool });
       expect(offered[2]).toEqual([]);
       expect(runTool.mock.calls.map((c) => c[0])).toEqual(["note", "write", "note"]);
+    });
+
+    it("asks for the writing when a reply is empty, only announces it, or says it is there", async () => {
+      const s = scripted([
+        [call("a", "read")],
+        [say("Building it now."), call("b", "write")],
+        [{ type: "reasoning", text: "I will write it" }],
+        [say("I'll write it now.")],
+        [say("Here it is.")],
+        [say("The thing itself.")],
+      ]);
+      const tools: boolean[] = [];
+      const r = await runAgentLoop(
+        START,
+        deps({
+          answersInWords: "Write it.",
+          maxNudges: 2,
+          shouldWrite: ({ content }) => /now/.test(content),
+          beforeFinish: ({ content }) => (content === "Here it is." ? { write: true } : null),
+          stream: (m, defs) => (tools.push(!!defs), s.stream(m)),
+        }),
+      );
+      expect(tools).toEqual([true, true, false, false, false, false]);
+      expect(s.seen.slice(2).map((m) => m.at(-1)?.content)).toEqual(Array(4).fill("Write it."));
+      // Nothing of the false starts is left, neither for the person nor for the model.
+      expect(s.seen[5]).toHaveLength(START.length + 3);
+      expect(r).toMatchObject({ content: "The thing itself.", toolCalls: [{ id: "a" }] });
+      expect(r.parts.filter((p) => p.type === "text")).toEqual([{ type: "text", text: "The thing itself." }]);
+    });
+
+    it("asks without tools when the host takes a silence for a file being written", async () => {
+      const s = scripted([[say("One "), { type: "done", finishReason: "stalled" }], [say("There.")]]);
+      const tools: boolean[] = [];
+      const recover = vi.fn(async () => "write" as const);
+      const r = await runAgentLoop(START, deps({ ...WORDS, recover, stream: (m, defs) => (tools.push(!!defs), s.stream(m)) }));
+      expect(recover).toHaveBeenCalledTimes(0);
+      expect(r.content).toContain("There.");
+
+      const quiet = scripted([[{ type: "reasoning", text: "hm" }, { type: "done", finishReason: "stalled" }], [say("There.")]]);
+      tools.length = 0;
+      const q = await runAgentLoop(START, deps({ ...WORDS, recover, stream: (m, defs) => (tools.push(!!defs), quiet.stream(m)) }));
+      expect(recover).toHaveBeenCalledTimes(1);
+      expect(tools).toEqual([true, false]);
+      expect(q).toMatchObject({ content: "There.", errored: false, stalled: false });
+    });
+
+    it("is not called stuck when it writes in the end", async () => {
+      const r = await run([[call("a", "note")], ...Array.from({ length: MAX_FALSE_STARTS }, () => [call("x", "note")]), [say("```html\n<p>\n```")]], WORDS);
+      expect(r.stoppedBy).toBeUndefined();
+      expect(r.stopReason).toBeUndefined();
     });
 
     it("ends when it will not write", async () => {

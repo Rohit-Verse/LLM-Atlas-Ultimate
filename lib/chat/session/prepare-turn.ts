@@ -15,7 +15,7 @@ import { VOICE_PROMPT } from "@/lib/voice/speech-plan";
 import { thinkingTokens } from "@/lib/agent-core/thinking";
 import { getModelById } from "@/lib/catalog";
 import { applyFold, hasFoldedContext, type FoldSummary } from "@/lib/chat/compact";
-import { detectBuildIntent, isBuild, leavesOpen, takesSteps, wantsPython, type AgenticMode } from "@/lib/chat/agentic";
+import { aboutModels, detectBuildIntent, isBuild, leavesOpen, takesSteps, wantsPython, type AgenticMode } from "@/lib/chat/agentic";
 import { BuildBudget, limitsFor, maxMsFor } from "@/lib/chat/build-budget";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecRuntime } from "@/lib/chat/exec/runtime";
@@ -293,7 +293,7 @@ export async function prepareTurn(
     // Three parallel model runs is the most expensive thing one call can do, so
     // it is offered only where a dollar ceiling and its meter are already shown.
     subagents: buildMode && (ports.subagentsAllowed?.() ?? true),
-    atlasTools: settings.atlasTools,
+    atlasTools: settings.atlasTools && (!buildMode || aboutModels(...input.path.slice(-5).map((m) => m.content))),
     plan: input.planFirst,
   };
 

@@ -73,6 +73,24 @@ describe("createLoopGuard", () => {
     expect(g.verdict()).toBe(STUCK);
   });
 
+  it("takes a lookup as answered the first time, unless it failed or its answer is gone", () => {
+    const make = () => createLoopGuard({ warnAt: 2, refuseAt: 2, once: (n) => n === "web_search" });
+    const c = call("web_search", { q: "a" });
+    const g = make();
+    expect(g.after(c, same, false)).toBeNull();
+    expect(g.before(c)).toContain("already given you its answer");
+    expect(g.repeats(call("web_search", { q: "b" }))).toBe(false);
+
+    const failed = make();
+    failed.after(c, { content: "The network is down", isError: true }, false);
+    expect(failed.repeats(c)).toBe(false);
+
+    const cut = make();
+    cut.after(c, same, false);
+    cut.trimmed();
+    expect(cut.repeats(c)).toBe(false);
+  });
+
   it("gives polling more room", () => {
     const g = createLoopGuard({ isPolling: (n) => n === "bash_output" });
     const c = call("bash_output", { shell_id: "bg-1" });

@@ -6,9 +6,20 @@
  * open, is sent back to work once for each. Plain chat is never checked. "I've
  * rewritten the paragraph:" is an answer there, not a claim about a file.
  */
-import { claimsChange } from "@/lib/agent-core/replies";
+import type { FinishWord } from "@/lib/agent-core/loop";
+import { claimsChange, handsOver, startsWriting } from "@/lib/agent-core/replies";
 import { sourceName } from "@/lib/chat/artifact-extract";
 import type { WorkspaceTask } from "@/lib/chat/workspace/types";
+
+/**
+ * Said to have a build written, with a request that offers no tool. It names
+ * the form, and what to begin with: a model that has been calling tools
+ * otherwise announces the file and ends there.
+ */
+export const WRITE_FILES =
+  "Write the files now, directly in your reply. Put each complete file in its own fenced code block tagged with its path, like " +
+  '```html path="index.html", and begin with the first one: no announcement, no excerpts, no placeholders. This step has no tools. ' +
+  "Use what you have found, and if something could not be found out, say so in one sentence after the files.";
 
 export interface BuildFinishState {
   /** A file changed in this turn. */
@@ -19,10 +30,6 @@ export interface BuildFinishState {
   /** The files there are, by path. */
   files?: readonly string[];
 }
-
-/** "Here is your page." It hands something over, so it has to be there. */
-const HANDS_OVER =
-  /\b(?:here(?:['’]s| is| are)|below is)\s+(?!how\b|why\b|what\b)[^.!?\n]{0,120}\b(?:page|site|website|file|app|card|component|document|report|deck|slides|script|stylesheet|game|dashboard|form|tool|version|code|html|svg)\b/i;
 
 /**
  * The steps that are left.
@@ -39,7 +46,7 @@ export function openSteps(tasks: readonly WorkspaceTask[], files: readonly strin
   return named.every((n) => files.some((f) => f === n || f.endsWith(`/${n}`))) ? [] : open;
 }
 
-export function createBuildFinishCheck(): (content: string, state: BuildFinishState) => string | null {
+export function createBuildFinishCheck(): (content: string, state: BuildFinishState) => FinishWord {
   const said = new Set<string>();
   const once = (key: string, text: string) => (said.has(key) ? null : (said.add(key), text));
   return (content, { changed, tasks, parts, files }) => {
@@ -47,11 +54,11 @@ export function createBuildFinishCheck(): (content: string, state: BuildFinishSt
       return once("parts", `You showed a part of ${parts.join(" and ")}, so ${parts.length > 1 ? "these files have" : "the file has"} not changed. Make the change with str_replace in the workspace tool, or write the whole file.`);
     }
     // Code in the reply becomes a file, so it counts as delivered.
-    if (!changed && !content.includes("```") && (claimsChange(content) || HANDS_OVER.test(content))) {
-      return once(
-        "claim",
-        "You say it is there, but nothing was written in this turn. Write it now, in full, or say plainly that it was not done and why.",
-      );
+    if (!changed && !content.includes("```") && (claimsChange(content) || handsOver(content) || startsWriting(content))) {
+      // Files that are there are changed with the tool. Without any, all that is missing is the writing.
+      return files?.length
+        ? once("claim", "You say it is done, but nothing was written in this turn. Do it now, or say plainly that it was not done and why.")
+        : { write: true };
     }
     const open = openSteps(tasks, files);
     if (changed && open.length) {

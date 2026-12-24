@@ -97,8 +97,13 @@ export interface StreamFailure {
   retryAfterMs?: number;
 }
 
-/** What to do about a failed request. After `new_model`, signatures the old one made are dropped. */
-export type Recovery = "retry" | "new_model" | "give_up";
+/**
+ * What to do about a failed request. After `new_model`, signatures the old one
+ * made are dropped. `write` asks once more without tools: a model that goes
+ * quiet may be putting a whole file into a call, and not every provider passes
+ * on a long one.
+ */
+export type Recovery = "retry" | "new_model" | "write" | "give_up";
 
 export interface LoopCall {
   id: string;
@@ -145,12 +150,17 @@ export interface AgentLoopDeps {
    */
   restsAfterUse?: (name: string) => boolean;
   /**
-   * What is asked for can be written without a tool. A model that only reaches
-   * for a tool that rests, or for the same thing once more, is then given a
-   * request without any, so that it has to write. Leave it off where the work
-   * itself is done with tools.
+   * Set where what is asked for can be written without a tool, to what is said
+   * to have it written. A model that only reaches for a tool that rests, or for
+   * the same thing once more, is then given a request without any. Leave it
+   * out where the work itself is done with tools.
    */
-  answersInWords?: boolean;
+  answersInWords?: string;
+  /**
+   * With `answersInWords`: whether a reply ought to be the writing itself by
+   * now, whatever it calls or announces. It is then taken back in the same way.
+   */
+  shouldWrite?: (reply: { content: string; calls: readonly LoopCall[] }) => boolean;
   /** Most calls to run at once within a safe batch. */
   maxParallel?: number;
   /**
@@ -185,9 +195,11 @@ export interface AgentLoopDeps {
   maxNudges?: number;
   /**
    * The host's last word before a reply ends the turn. Text sends it back to
-   * the model as a reason to continue. At most `MAX_FINISH_BLOCKS` times.
+   * the model as a reason to continue; "write" takes it back, because it hands
+   * over what is not there, and has the model write. At most
+   * `MAX_FINISH_BLOCKS` times.
    */
-  beforeFinish?: (reply: { content: string; toolCalls: readonly LoopCall[] }) => string | null | Promise<string | null>;
+  beforeFinish?: (reply: { content: string; toolCalls: readonly LoopCall[] }) => FinishWord | Promise<FinishWord>;
   /** Whether a finished call changed something, which clears the repeat record. */
   didChange?: (name: string, args: string, result: AgentToolResult) => boolean;
   /** Loop detection. On by default; `false` turns it off. */
@@ -252,9 +264,12 @@ export const NO_MORE_TOOLS_NOTE =
   "You have no more tool calls available for this turn. Do not attempt another tool call. " +
   "Answer the user now, using what the tools have already returned, and say plainly if that is not enough.";
 
-/** Said with a request that offers no tool because the model kept reaching for one it had no use for. */
+/** What a host may answer to `beforeFinish`: nothing, a reason to go on, or that the writing itself is missing. */
+export type FinishWord = string | { write: true } | null;
+
+/** Said with a request that offers no tool, so that the model answers. The person never sees it. */
 export const WRITE_NOW =
-  "You already have what that would give you, and this step needs no tool. Write what was asked for now, in full, in your reply. " +
+  "You have what you need, and this step needs no tool. Write what was asked for now, in full, in your reply, without announcing it first. " +
   "If something could not be found or done, say so plainly.";
 
 /** Replies in a row that only reached for what they had already. After these the turn ends. */
@@ -523,6 +538,7 @@ async function run(
       if (next !== convo) {
         convo.length = 0;
         convo.push(...next);
+        guard?.trimmed();
       }
     }
     /** Replace the older rounds with a summary. False when there was nothing to replace. */
@@ -539,6 +555,7 @@ async function run(
         { role: "assistant", content: summary.trim() },
         { role: "user", content: COMPACT_CONTINUE },
       );
+      guard?.trimmed();
       emit({ type: "compacted", before, after: charsOfConvo(convo) });
       return true;
     };
@@ -582,13 +599,21 @@ async function run(
       reasoning = reasoning.slice(0, reasoning.length - roundReasoning.length);
       roundReasoning = "";
       roundDetails = [];
+      const calls = [...pending.keys()];
       for (const part of pending.values()) drop(part);
       pending.clear();
       ids.clear();
       toolCalls.splice(toolCalls.length - roundCalls.length, roundCalls.length);
       roundCalls.length = 0;
-      emit({ type: "text_rewind", content: committed });
+      emit({ type: "text_rewind", content: committed, thinking: reasoning, calls });
     };
+    /** Take the whole reply back, and have the model write instead. */
+    const writeInstead = () => {
+      rewind();
+      aside = deps.answersInWords ?? WRITE_NOW;
+      justWrite = true;
+    };
+    let askInWords = false;
 
     for (;;) {
       finishReason = undefined;
@@ -757,6 +782,11 @@ async function run(
         const next = deps.recover ? await deps.recover(failure, failures) : "give_up";
         if (next !== "give_up") {
           throwIfAborted(deps.signal);
+          if (next === "write" && offered && resumes === 0) {
+            writeInstead();
+            askInWords = true;
+            break;
+          }
           if (next === "new_model") {
             convo.forEach((m, i) => (convo[i] = withoutSignatures(m)));
             // A resumed answer is being finished by someone else now; the
@@ -796,6 +826,7 @@ async function run(
       streamMessages = withReply();
     }
 
+    if (askInWords) continue;
     emit({ type: "model_done", round, finishReason });
 
     // A call that was announced but never completed was never a call.
@@ -819,20 +850,27 @@ async function run(
       if (mayContinue && nudgesLeft > 0 && (silent || (kind === "announced" && offerThisRound))) {
         nudgesLeft--;
         emit({ type: "nudge", kind });
-        // An empty reply is not worth keeping, and an empty assistant message
-        // is refused by some providers, so the reminder goes with one request.
-        if (silent) aside = NUDGE[kind];
+        // It was to write and has not, or says that it will: the writing is what
+        // is missing. An empty reply is not worth keeping, and an empty
+        // assistant message is refused by some providers, so the reminder goes
+        // with one request.
+        if (deps.answersInWords && resumes === 0 && (!offered || deps.shouldWrite?.({ content, calls: [] }))) writeInstead();
+        else if (silent) aside = NUDGE[kind];
         else sendBack(NUDGE[kind as "announced"]);
         continue;
       }
       if (silent) empty = true;
+      // It was stopped for going round in circles, and then did it after all.
+      if (stoppedBy === STUCK && HAS_WORK.test(content)) stoppedBy = stopReason = undefined;
 
       if (mayContinue && offerThisRound && !silent && finishBlocks < MAX_FINISH_BLOCKS) {
         const reason = await deps.beforeFinish?.({ content, toolCalls });
         if (reason) {
           finishBlocks++;
           emit({ type: "nudge", kind: "unfinished" });
-          sendBack(reason);
+          if (typeof reason === "string") sendBack(reason);
+          else if (resumes > 0) sendBack(deps.answersInWords ?? WRITE_NOW);
+          else writeInstead();
           continue;
         }
       }
@@ -882,15 +920,18 @@ async function run(
     // reach for.
     const given = new Set((offered ?? []).map((d) => d.function.name));
     const leadsNowhere = (c: LoopCall) => (!!deps.restsAfterUse?.(c.name) && !given.has(c.name)) || !!guard?.repeats(c);
-    if (deps.answersInWords && resumes === 0 && !HAS_WORK.test(content) && roundCalls.every(leadsNowhere)) {
+    if (
+      deps.answersInWords &&
+      resumes === 0 &&
+      !HAS_WORK.test(content) &&
+      (roundCalls.every(leadsNowhere) || deps.shouldWrite?.({ content, calls: roundCalls }))
+    ) {
       if (++falseStarts >= MAX_FALSE_STARTS) {
         stoppedBy = STUCK;
         stopReason = "loop";
       }
-      rewind();
+      writeInstead();
       emit({ type: "nudge", kind: "stuck" });
-      aside = WRITE_NOW;
-      justWrite = true;
       continue;
     }
     falseStarts = 0;

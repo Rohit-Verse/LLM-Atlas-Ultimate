@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { blendedPrice, getModelById, modelScore, SCORE_SOURCE } from "@/lib/catalog";
+import { allModels, blendedPrice, getModelById, modelScore, SCORE_SOURCE } from "@/lib/catalog";
 import { bestModels, ratedModels } from "@/lib/catalog/ranking";
 import { searchModels } from "@/lib/catalog/search";
 import type { AnswerCard } from "@/lib/chat/blocks";
@@ -50,6 +50,12 @@ export interface CatalogToolResult {
   content: string;
   isError?: boolean;
   card?: AnswerCard;
+}
+
+/** By its id, with or without the `model:` it has in the graph, or by the name people use. */
+export function findModel(raw: string): CatalogModel | undefined {
+  const id = raw.replace(/^model:/i, "").trim();
+  return getModelById(id) ?? allModels().find((m) => m.name.toLowerCase() === id.toLowerCase());
 }
 
 export function runCatalogTool(
@@ -130,7 +136,7 @@ function getCommand(input: CatalogToolInput): CatalogToolResult {
   const parts: string[] = [];
   const known: string[] = [];
   for (const id of ids.slice(0, input.max_results)) {
-    const m = getModelById(id);
+    const m = findModel(id);
     if (m) known.push(m.id);
     parts.push(m ? detail(m) : `${id}: not in the catalog.`);
   }
@@ -141,7 +147,7 @@ function compareCommand(input: CatalogToolInput): CatalogToolResult {
   const ids = input.model_ids ?? [];
   if (ids.length < 2) return { content: "`compare` needs at least two model ids.", isError: true };
 
-  const models = ids.map((id) => ({ id, model: getModelById(id) }));
+  const models = ids.map((id) => ({ id, model: findModel(id) }));
   const missing = models.filter((m) => !m.model).map((m) => m.id);
   const found = models.map((m) => m.model).filter((m): m is CatalogModel => Boolean(m));
   if (found.length === 0) return { content: `None of these are in the catalog: ${ids.join(", ")}.` };
@@ -187,7 +193,7 @@ function availabilityCommand(
     };
   }
   const lines = ids.slice(0, input.max_results).map((id) => {
-    const m = getModelById(id);
+    const m = findModel(id);
     if (!m) return `${id}: not in the catalog.`;
     const a = modelAvailability(m, deps.routeEnv!);
     switch (a.kind) {

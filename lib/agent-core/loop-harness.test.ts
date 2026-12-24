@@ -734,3 +734,35 @@ describe("tool calls as they stream", () => {
     expect(onMeta).toHaveBeenCalledWith({ provider: "nvidia", model: "real-model" });
   });
 });
+
+describe("a reply that is taken back", () => {
+  it("leaves nothing of itself in the running snapshots", async () => {
+    const s = scriptedStream([
+      [{ type: "reasoning", text: "first " }, { type: "tool_call", id: "1", name: "web_search", arguments: "{}" }],
+      [{ type: "reasoning", text: "second" }, { type: "delta", text: "Writing it now." }, { type: "tool_call", id: "2", name: "web_search", arguments: '{"q":"x"}' }],
+      [{ type: "delta", text: "The thing itself." }],
+    ]);
+    const texts: string[] = [];
+    const thoughts: string[] = [];
+    const calls: string[][] = [];
+    await runLoop(
+      START,
+      {
+        stream: s.stream,
+        runTool: async () => ok("found"),
+        toolDefs: DEFS,
+        answersInWords: "Write it.",
+        shouldWrite: ({ content }) => content.startsWith("Writing"),
+      },
+      {
+        onText: (text) => texts.push(text),
+        onReasoning: (text) => thoughts.push(text),
+        onToolCalls: (list) => calls.push(list.map((c) => c.id)),
+      },
+    );
+    expect(texts).toEqual(["", "Writing it now.", "", "The thing itself."]);
+    expect(thoughts).toEqual(["first ", "first second", "first "]);
+    expect(calls.at(-1)).toEqual(["1"]);
+    expect(calls).toContainEqual(["1", "2"]);
+  });
+});

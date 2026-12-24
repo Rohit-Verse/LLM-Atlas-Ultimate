@@ -66,6 +66,18 @@ export function snapshotEvents(cb: SnapshotCallbacks): (ev: AgentEvent) => void 
       case "text_reset":
         cb.onText?.("");
         break;
+      case "text_rewind": {
+        cb.onText?.(ev.content);
+        reasoning = ev.thinking;
+        cb.onReasoning?.(reasoning);
+        const gone = new Set(ev.calls);
+        const kept = calls.filter((c) => !gone.has(c.id));
+        if (kept.length < calls.length) {
+          calls.splice(0, calls.length, ...kept);
+          cb.onToolCalls?.([...calls]);
+        }
+        break;
+      }
       case "thinking":
         reasoning += ev.delta;
         cb.onReasoning?.(reasoning);

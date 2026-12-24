@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import * as Babel from "@babel/standalone";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { call, filesNow, freshStores, historyNow, openChat, text, write } from "./__fixtures__/chat-harness";
-import { WRITE_NOW } from "@/lib/agent-core/loop";
+import { WRITE_FILES } from "./session/finish";
 import type { Transform } from "./artifact-bundle";
 import { buildArtifactDoc, verifyEntryOf } from "./artifact-doc";
 import { listArtifactsForConversation, pathOf } from "./artifact-repo";
@@ -16,6 +16,7 @@ import { workspaceSnapshot } from "./workspace/repo";
 beforeEach(freshStores);
 
 const PAGE = '<!DOCTYPE html><html><head><title>Coffee</title><link rel="stylesheet" href="styles.css"></head><body><h1>Coffee</h1></body></html>';
+const block = (path: string, code: string) => text(`\`\`\`${path.split(".").pop()} path="${path}"\n${code}\n\`\`\`\n`);
 const PLAN = (...done: string[]) => call("todo_write", { todos: ["Write the page", "Write the styles"].map((content) => ({ content, status: done.includes(content) ? "completed" : "pending" })) });
 
 describe("asking for a page and then for a change", () => {
@@ -127,6 +128,32 @@ describe("what comes out of it", () => {
 });
 
 describe("a model that gets nowhere", () => {
+  const rank = (n: number) => call("atlas_catalog", { command: "rank", max_results: n });
+
+  it("is made to write when it says that it writes and looks something up instead", async () => {
+    const chat = openChat();
+    const { bodies, changed, reply } = await chat.say("Build a page about the best open models", [
+      [text("I'll build a page about the best open models."), rank(5)],
+      [text("I have everything I need. Building the page now."), rank(3)],
+      [block("index.html", PAGE), text("The page is there.")],
+    ]);
+    expect(bodies.map((b) => !!b.tools)).toEqual([true, true, false]);
+    expect(changed).toEqual(["index.html"]);
+    expect(reply.toolCalls).toHaveLength(1);
+    expect(JSON.stringify(reply.parts)).not.toContain("Building the page now");
+    // What is looked up for a page goes into the page, and is not put on screen besides.
+    expect(JSON.stringify(reply.parts)).not.toContain('"card"');
+  });
+
+  it("is made to write when it hands over a page that is not there", async () => {
+    const chat = openChat();
+    const { bodies, changed, reply } = await chat.say("Build a page about coffee", [[text("Here is your page about coffee.")], [block("index.html", PAGE), text("It has one section.")]]);
+    expect(bodies[1].tools).toBeUndefined();
+    expect(JSON.stringify(bodies[1].messages)).not.toContain("Here is your page");
+    expect(changed).toEqual(["index.html"]);
+    expect(reply.content).not.toContain("Here is your page");
+  });
+
   it("is made to write when it only ticks its list again", async () => {
     const chat = openChat();
     const { bodies, changed, reply } = await chat.say("Build me a complete landing page for a coffee shop, step by step", [
@@ -137,7 +164,7 @@ describe("a model that gets nowhere", () => {
       [text("Both steps are done.")],
     ]);
     expect(bodies[2].tools).toBeUndefined();
-    expect(bodies[2].messages.at(-1)).toMatchObject({ role: "user", content: WRITE_NOW });
+    expect(bodies[2].messages.at(-1)).toMatchObject({ role: "user", content: WRITE_FILES });
     expect(changed).toEqual(["index.html"]);
     expect(JSON.stringify(reply.parts)).not.toContain("Now I'll write the page.");
     expect(reply.stopReason).toBeUndefined();
@@ -157,7 +184,6 @@ describe("a model that gets nowhere", () => {
 });
 
 describe("a file is written in the reply and changed with the tool", () => {
-  const block = (path: string, code: string) => text(`\`\`\`${path.split(".").pop()} path="${path}"\n${code}\n\`\`\`\n`);
   const offered = (b: { tools?: { function: { name: string } }[] }) => b.tools?.map((t) => t.function.name) ?? [];
   const css = Array.from({ length: 40 }, (_, i) => `.r${i} { margin: ${i}px }`).join("\n");
 

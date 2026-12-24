@@ -240,6 +240,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
     ports.executeTool(name, args, {
       signal,
       cite,
+      noCards: turn.buildMode,
       atlas: opts.atlas(),
       search: opts.search,
       fetchPage: opts.fetchPage,

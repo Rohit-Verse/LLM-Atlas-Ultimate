@@ -5,15 +5,22 @@ import { createBuildFinishCheck } from "./finish";
 const task = (title: string, status: WorkspaceTask["status"]): WorkspaceTask => ({ id: title, conversationId: "c", title, status, order: 0 });
 
 describe("createBuildFinishCheck", () => {
-  it("questions a build that wrote nothing, once", () => {
+  it("has a build that wrote nothing written", () => {
+    for (const text of ["I've created the landing page.", "I have all I need. Building the page now."]) {
+      expect(createBuildFinishCheck()(text, { changed: false, tasks: [] })).toEqual({ write: true });
+    }
+  });
+
+  it("questions a change that was not made, once", () => {
     const check = createBuildFinishCheck();
-    expect(check("I've created the landing page.", { changed: false, tasks: [] })).toContain("nothing was written");
-    expect(check("I've created the landing page.", { changed: false, tasks: [] })).toBeNull();
+    const state = { changed: false, tasks: [], files: ["index.html"] };
+    expect(check("I've changed the heading.", state)).toContain("nothing was written");
+    expect(check("I've changed the heading.", state)).toBeNull();
   });
 
   it("questions one that hands over what is not there", () => {
     const hands = (text: string) => createBuildFinishCheck()(text, { changed: false, tasks: [] });
-    expect(hands("I have the details. Here is your one-page summary card, a single HTML file with a chart.")).toContain("nothing was written");
+    expect(hands("I have the details. Here is your one-page summary card, a single HTML file with a chart.")).toEqual({ write: true });
     expect(hands("Here's how the page would work: it loads the list first.")).toBeNull();
     expect(hands("Which colours should the page have?")).toBeNull();
   });

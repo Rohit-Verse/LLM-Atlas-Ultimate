@@ -189,5 +189,15 @@ const DATA_FILE = /\.(csv|tsv|xlsx?|parquet|docx?|pptx?|pdf)$/i;
  */
 export const wantsPython = (text: string, files: readonly string[] = []): boolean => COMPUTED.test(text) || files.some((f) => DATA_FILE.test(f));
 
+const MODEL_TALK =
+  /\b(ai|llms?|slms?|(ai|language|open|free|reasoning|vision|chat|foundation|frontier) models?|which models?|models|gpt|chatgpt|claude|gemini|gemma|llama|qwen|kimi|deepseek|mistral|nemotron|glm|grok|open ?ai|anthropic|nvidia|moonshot|hugging ?face|tokens?|benchmarks?|leaderboard|context window|atlas)\b/i;
+
+/**
+ * Whether it has to do with models, their prices or their news. Where something
+ * else is being made, Atlas's own data is of no use, and a tool that is of no
+ * use is one more to get lost in.
+ */
+export const aboutModels = (...texts: readonly string[]): boolean => texts.some((t) => MODEL_TALK.test(t));
+
 /** What the person set decides; left to Atlas, the message does. */
 export const isBuild = (mode: AgenticMode, signal: BuildSignal): boolean => mode === "always" || (mode === "auto" && signal.verdict === "build");

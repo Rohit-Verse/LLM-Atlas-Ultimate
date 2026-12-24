@@ -28,6 +28,8 @@ export interface LoopGuardOptions {
   maxRefusals?: number;
   /** Calls whose whole purpose is to look again (reading a running command). They get more room. */
   isPolling?: (name: string) => boolean;
+  /** Lookups that answer the same as long as nothing changes. The second one is a repeat already, unless the first failed. */
+  once?: (name: string) => boolean;
 }
 
 export interface LoopGuard {
@@ -37,6 +39,8 @@ export interface LoopGuard {
   before(call: GuardCall): string | null;
   /** After it ran. A string is added to its result. */
   after(call: GuardCall, result: { content: string; isError?: boolean }, changed: boolean): string | null;
+  /** Older answers were cut to save space: looking a second time is fair from now on. */
+  trimmed(): void;
   /** After a round. A value ends the run, with the reason in words for the user. */
   verdict(): string | null;
 }
@@ -92,13 +96,15 @@ export function createLoopGuard(o: LoopGuardOptions = {}): LoopGuard {
   const maxRefusals = o.maxRefusals ?? 3;
 
   /** Identical call → how often it has given its last answer. */
-  let seen = new Map<string, { answer: string; times: number }>();
+  let seen = new Map<string, { answer: string; times: number; failed: boolean }>();
   /** Recent calls with their answers, for cycles. */
   let recent: string[] = [];
   /** Same failure from one tool, whatever the arguments. */
   let lastError = { key: "", times: 0 };
   let refusals = 0;
   let stop: string | null = null;
+  /** Every answer so far is still in front of the model. */
+  let whole = true;
 
   const limits = (name: string) => {
     const k = o.isPolling?.(name) ? 4 : 1;
@@ -108,7 +114,9 @@ export function createLoopGuard(o: LoopGuardOptions = {}): LoopGuard {
   /** The answer this exact call keeps getting, once it has had it too often. */
   const worn = (c: GuardCall) => {
     const hit = seen.get(keyOf(c));
-    return hit && hit.times >= limits(c.name).refuse ? hit : null;
+    if (!hit) return null;
+    const most = whole && !hit.failed && o.once?.(c.name) ? 1 : limits(c.name).refuse;
+    return hit.times >= most ? hit : null;
   };
 
   return {
@@ -120,8 +128,8 @@ export function createLoopGuard(o: LoopGuardOptions = {}): LoopGuard {
       refusals++;
       if (refusals >= maxRefusals) stop = STUCK;
       return (
-        `Not run: this exact ${call.name} call has already given the same answer ${hit.times} times, and nothing has changed since. ` +
-        `Do something different: read another file, change the approach, or tell the user what is blocking you.`
+        `Not run: this exact ${call.name} call has already given ${hit.times === 1 ? "you its answer" : `the same answer ${hit.times} times`}, and nothing has changed since. ` +
+        `Work with that answer, try something else, or tell the user what is blocking you.`
       );
     },
 
@@ -137,7 +145,7 @@ export function createLoopGuard(o: LoopGuardOptions = {}): LoopGuard {
       const answer = answerKey(result.content);
       const prior = seen.get(key);
       const times = prior && prior.answer === answer ? prior.times + 1 : 1;
-      seen.set(key, { answer, times });
+      seen.set(key, { answer, times, failed: !!result.isError });
       if (!o.isPolling?.(call.name)) {
         recent.push(`${key}→${answer.slice(0, 200)}`);
         if (recent.length > 32) recent.shift();
@@ -163,6 +171,10 @@ export function createLoopGuard(o: LoopGuardOptions = {}): LoopGuard {
         return `(You have repeated the same ${cycle.length} calls ${cycle.times} times and nothing has changed. Stop and rethink: what do you know now, and what has not been tried?)`;
       }
       return null;
+    },
+
+    trimmed: () => {
+      whole = false;
     },
 
     verdict: () => stop,

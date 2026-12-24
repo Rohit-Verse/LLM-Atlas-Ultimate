@@ -96,6 +96,8 @@ export interface ToolContext {
    * numbered then, and the model gives links.
    */
   cite?: (source: WebSource) => number;
+  /** What is looked up goes into something that is being made, so nothing of it is put on screen. */
+  noCards?: boolean;
   /** Concatenated knowledge of the active project, when one is attached. */
   projectFiles?: { name: string; text: string }[];
   /** The conversation in progress, excluded from past-chat search results. */
@@ -905,7 +907,8 @@ const REGISTRY: ChatTool<any>[] = [
           };
         }
         const found = t.run(input, { ...ctx.atlas, cite: ctx.cite });
-        return found.card && !found.isError ? { ...found, note: ON_SCREEN } : found;
+        if (!found.card || found.isError) return found;
+        return ctx.noCards ? { ...found, card: undefined } : { ...found, note: ON_SCREEN };
       },
     }),
   ),

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { getModelById, freeModels } from "@/lib/catalog";
+import { freeModels } from "@/lib/catalog";
+import { findModel } from "./catalog-tool";
 import {
   apiMonthlyCost,
   breakEvenRequestsPerDay,
@@ -114,7 +115,7 @@ function estimate(input: CostToolInput, w: Workload): CostToolResult {
   const rows: string[] = [describeWorkload(w), ""];
   const priced: string[] = [];
   for (const id of ids) {
-    const m = getModelById(id);
+    const m = findModel(id);
     if (!m) {
       rows.push(`${id}: not in the catalog.`);
       continue;
@@ -154,7 +155,7 @@ function breakeven(input: CostToolInput, w: Workload): CostToolResult {
   // Compared against the cheapest open-licence model, matching how the Cost
   // page frames it: self-hosting only ever competes with a model you are
   // allowed to host, so pricing it against a proprietary API is meaningless.
-  const candidates = (input.model_ids ?? []).map(getModelById).filter(Boolean);
+  const candidates = (input.model_ids ?? []).map(findModel).filter(Boolean);
   const cheapest =
     candidates.length > 0
       ? candidates.sort(

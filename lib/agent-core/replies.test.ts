@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { announcesAction, claimsChange, classifyReply } from "./replies";
+import { announcesAction, claimsChange, classifyReply, handsOver, startsWriting } from "./replies";
+
+describe("startsWriting", () => {
+  it.each([
+    "I found the official blog post. Here's a one-page summary card built as a standalone web page.",
+    "Now I'll build the one-page summary card.",
+    "I have everything I need from the official blog post. Building the page now.",
+    "I have the details from Kimi's official blog. I'll put it together as one page.",
+    "Now I'll write the complete card as a self-contained HTML file with a chart.",
+  ])("hears it in %j", (text) => expect(startsWriting(text)).toBe(true));
+
+  it.each([
+    "",
+    "I'll look up what is new and build a summary card for you.",
+    "I'll build a comparison page of the five best models.",
+    "Now I'll build the page. First, let me check the prices.",
+    "I have all the scores. Now let me get the prices.",
+    "Now I'll make a checklist.",
+    "Here's what I found so far.",
+  ])("and not in %j", (text) => expect(startsWriting(text)).toBe(false));
+
+  it("knows when a thing is handed over", () => {
+    expect(handsOver("Below is the full report.")).toBe(true);
+    expect(handsOver("Here is how the page works.")).toBe(false);
+  });
+});
 
 describe("announcesAction", () => {
   it.each([
