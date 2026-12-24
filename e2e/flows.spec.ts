@@ -56,8 +56,8 @@ test("the search opens from the menu", async ({ page, pageErrors }) => {
   expectNoErrors(pageErrors);
 });
 
-test("landing page links into the workspace", async ({ page }) => {
+test("the home page leads into Atlas", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Open the Workspace" }).first().click();
+  await page.getByRole("link", { name: "Open Atlas" }).click();
   await expect(page).toHaveURL(/\/chat/);
 });

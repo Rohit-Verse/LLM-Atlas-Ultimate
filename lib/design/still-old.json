@@ -3,18 +3,9 @@
     "components/auth/auth-form.tsx",
     "components/auth/auth-plate.tsx",
     "components/auth/auth-shell.tsx",
-    "components/bench/bench-client.tsx",
     "components/catalog/catalog-updates.tsx",
     "components/code/changes-view.tsx",
-    "components/landing/architecture.tsx",
-    "components/landing/ecosystem-map.tsx",
-    "components/landing/footer.tsx",
-    "components/landing/landing-nav.tsx",
-    "components/landing/open-source.tsx",
-    "components/landing/pricing.tsx",
-    "components/landing/proof-strip.tsx",
     "components/module-placeholder.tsx",
-    "components/router/router-client.tsx",
     "components/voice/voice-mode.tsx",
     "components/voice/voice-settings.tsx"
   ],
@@ -23,50 +14,22 @@
     "app/layout.tsx",
     "components/mermaid.tsx"
   ],
-  "small-serif": [
-    "components/landing/ecosystem-map.tsx",
-    "components/landing/social-proof.tsx",
-    "components/pricing/pricing-table.tsx",
-    "components/router/router-client.tsx"
-  ],
+  "small-serif": [],
   "dots": [
     "app/layout.tsx",
-    "components/bench/bench-client.tsx",
     "components/catalog/catalog-updates.tsx",
     "components/catalog/model-browser.tsx",
     "components/chat/connector-library.tsx",
-    "components/chat/projects-dialog.tsx",
-    "components/landing/architecture.tsx",
-    "components/landing/ecosystem-map.tsx",
-    "components/landing/footer.tsx",
-    "components/landing/hero.tsx",
-    "components/landing/pricing.tsx",
-    "components/landing/social-proof.tsx",
-    "components/router/router-client.tsx"
+    "components/chat/projects-dialog.tsx"
   ],
   "arrows": [],
   "glass": [
     "components/auth/auth-shell.tsx",
-    "components/landing/closing-cta.tsx",
-    "components/landing/ecosystem-map.tsx",
-    "components/landing/hero.tsx",
-    "components/landing/landing-nav.tsx",
     "components/voice/voice-confirm.tsx",
     "components/voice/voice-mode.tsx"
   ],
   "waits-to-show": [
-    "components/landing/architecture.tsx",
-    "components/landing/closing-cta.tsx",
-    "components/landing/ecosystem-map.tsx",
-    "components/landing/feature-sections.tsx",
-    "components/landing/hero.tsx",
-    "components/landing/open-source.tsx",
-    "components/landing/previews.tsx",
-    "components/landing/pricing.tsx",
-    "components/landing/proof-strip.tsx",
-    "components/landing/social-proof.tsx",
     "components/module-placeholder.tsx",
-    "components/motion/reveal.tsx",
-    "components/router/router-client.tsx"
+    "components/motion/reveal.tsx"
   ]
 }

@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { PricingTable } from "@/components/pricing/pricing-table";
-import { pricesConfirmed, pricingPageEnabled } from "@/lib/billing/plans";
+import { Plans } from "@/components/pricing/plans";
+import { PlanTable } from "@/components/pricing/pricing-table";
 import { checkoutEnabled } from "@/lib/billing/checkout";
+import { pricingPageEnabled } from "@/lib/billing/plans";
 
 export const metadata: Metadata = {
   title: "Pricing",
@@ -16,32 +17,19 @@ export const dynamic = "force-dynamic";
 // sell, so the route simply does not exist there.
 export default function PricingPage() {
   if (!pricingPageEnabled()) notFound();
-
   return (
-    <div className="mx-auto max-w-7xl px-4 pb-28 pt-32 sm:px-6">
-      <div className="mx-auto max-w-2xl text-center">
-        <h1 className="text-balance font-display text-4xl font-semibold tracking-tightest sm:text-5xl">
-          One platform for every model
-        </h1>
-        <p className="mt-4 text-pretty text-muted-foreground">
-          Learn, research and build with AI in one workspace. Start free, and upgrade when you need more
-          usage or the premium models.
-        </p>
-        {!pricesConfirmed && (
-          <p className="mt-4 text-sm text-muted-foreground">
-            Paid plans are opening soon. Join the waitlist and we&apos;ll email you when they launch.
-          </p>
-        )}
-      </div>
-
-      <div className="mt-12">
-        <PricingTable confirmed={pricesConfirmed} checkout={checkoutEnabled()} />
-      </div>
-
-      <p className="mx-auto mt-10 max-w-2xl text-center text-xs text-muted-foreground">
-        Prices exclude applicable taxes. Usage allowances cover a rolling 30 days and are shared across all
-        workspaces. Requests that use your own API key don&apos;t count against your allowance.
-      </p>
+    <div className="mx-auto max-w-[70rem] px-4 pb-20 pt-10 sm:px-8 md:pt-16">
+      <Plans
+        checkout={checkoutEnabled()}
+        heading={
+          <>
+            <h1 className="font-display text-[2.375rem] leading-[1.08] tracking-[-0.02em] text-balance md:text-[3rem]">Start free. Pay when you need more.</h1>
+            <p className="mt-3 max-w-[52ch] text-pretty text-lg text-soft">Chat, Code, Compare and Learn are in every plan. The bigger ones add usage, stronger models and deep research.</p>
+          </>
+        }
+      />
+      <h2 className="mb-3 mt-16 text-lg font-semibold">Plan by plan</h2>
+      <PlanTable />
     </div>
   );
 }

@@ -23,7 +23,7 @@ test.describe("phone layout", () => {
 
   // Responsive grids with no base `grid-cols-*` sized their implicit column to
   // the content's min-width, pushing whole pages wider than the screen.
-  for (const path of ["/prompt", "/router", "/news", "/models", "/cost", "/chat"]) {
+  for (const path of ["/", "/prompt", "/router", "/news", "/models", "/cost", "/chat", "/flow", "/bench", "/playground"]) {
     test(`${path} does not scroll sideways at 375px`, async ({ page }) => {
       await page.goto(path);
       await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
@@ -37,18 +37,17 @@ test.describe("phone layout", () => {
     });
   }
 
-  // The Flow inspector is a bottom sheet below lg, and the pre-selected node
-  // opened it over half the canvas on load.
-  test("flow does not open the inspector sheet on load", async ({ page, pageErrors }) => {
+  // What a step is made of opens over the canvas on a phone, so not by itself.
+  test("flow opens no step on load", async ({ page, pageErrors }) => {
     await page.goto("/flow");
-    await expect(page.getByRole("button", { name: "Run flow" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Close inspector" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     expectNoErrors(pageErrors);
   });
 
   // Icon-only controls must still have a name once their text label is hidden.
   test("icon-only buttons on phone have accessible names", async ({ page }) => {
-    for (const path of ["/models", "/learn", "/flow", "/chat"]) {
+    for (const path of ["/", "/models", "/learn", "/flow", "/chat"]) {
       await page.goto(path);
       await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
       const unnamed = await page.evaluate(() =>
@@ -102,19 +101,13 @@ test("closing a dialog returns focus to the button that opened it", async ({ pag
   await expect(opener).toBeFocused();
 });
 
-// Landing counters server-rendered "0" until scrolled into view.
-test("landing stats render real numbers without JavaScript", async ({ browser }) => {
+// The home page once hid its content until a script had run.
+test("the home page can be read without JavaScript", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await page.goto("/");
-  const html = await page.content();
-  expect(html).toMatch(/models charted/);
-  // "free to run" is legitimately 0 on a deployment with no operator keys,
-  // so check the figures that cannot be: the catalog size and brand count.
-  // Each entry is [figure, label, note]; read the figure beside its label.
-  const figure = (label: string) =>
-    page.getByText(label, { exact: true }).locator("xpath=preceding-sibling::div[1]").innerText();
-  expect(Number((await figure("models charted")).replace(/,/g, ""))).toBeGreaterThan(10);
-  expect(Number((await figure("brands covered")).replace(/,/g, ""))).toBeGreaterThan(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Start with a question" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Atlas" })).toBeVisible();
   await context.close();
 });

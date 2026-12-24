@@ -1,79 +1,115 @@
-import { Hero } from "@/components/landing/hero";
-import { ProofStrip, type ProofStats } from "@/components/landing/proof-strip";
-import { EcosystemMap } from "@/components/landing/ecosystem-map";
-import { FeatureSections } from "@/components/landing/feature-sections";
-import { OpenSource } from "@/components/landing/open-source";
-import { Architecture } from "@/components/landing/architecture";
-import { SocialProof, type CoverageData } from "@/components/landing/social-proof";
-import { ClosingCTA } from "@/components/landing/closing-cta";
-import { Pricing } from "@/components/landing/pricing";
+import { AskBox } from "@/components/home/ask-box";
+import { Hero } from "@/components/home/hero";
+import { AppPiece, ArrivalsPiece, RankPiece } from "@/components/home/pieces";
+import { AppLink } from "@/components/nav/app-link";
+import { Picture } from "@/components/news/picture";
+import { Plans } from "@/components/pricing/plans";
+import { Button } from "@/components/ui/button";
 import { checkoutEnabled } from "@/lib/billing/checkout";
 import { pricingPageEnabled } from "@/lib/billing/plans";
-import { catalogCounts, isSelectable } from "@/lib/catalog";
-import { BENCHMARKS } from "@/lib/catalog/benchmarks";
-import { PROVIDER_LIST } from "@/lib/catalog/providers";
-import { brandDepth, heroLabels } from "@/lib/catalog/hero-labels";
 import { getCatalogSnapshot } from "@/lib/catalog/store";
-import { routeEnv } from "@/lib/router";
+import { homeModels, homeStories, named, newest } from "@/lib/home/data";
+import { getNewsSnapshot } from "@/lib/news/store";
+import { cn } from "@/lib/utils";
 
-// The hero and proof strip used to hardcode invented numbers — "195 models",
-// "13 providers" — while the catalog actually held 97. They now read the live
-// snapshot at build/revalidation time.
-//
-// ISR rather than a client fetch: the page stays statically served (no LCP cost,
-// no request waterfall). Hourly, not daily: each regeneration is a cache hit on
-// the snapshot, and it is also what schedules the catalog sync once the
-// snapshot is stale (see `getCatalogSnapshot`). A finished sync revalidates "/"
-// directly too (`performSync`), so new models reach the hero without waiting.
+// Made anew every hour, from what is in store then. That is also what starts
+// the next catalog sync once the snapshot is old, and a finished sync makes
+// this page anew at once.
 export const revalidate = 3_600;
 
-export default async function LandingPage() {
-  const snapshot = await getCatalogSnapshot();
-  const counts = catalogCounts(snapshot, routeEnv());
+const H2 = "font-display text-[1.875rem] leading-[1.15] tracking-[-0.015em] text-balance md:text-[2.375rem]";
+const WIDE = "mx-auto max-w-[70rem] px-4 py-14 sm:px-8 md:py-20";
 
-  const selectable = snapshot.models.filter(isSelectable);
-  const brands = new Set(selectable.map((m) => m.provider));
+function Section({ title, text, href, action, flip, children }: { title: string; text: string; href: string; action: string; /** The piece on the left. */ flip?: boolean; children: React.ReactNode }) {
+  return (
+    <section className={cn(WIDE, "grid items-center gap-6 lg:gap-14", flip ? "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,.85fr)]" : "lg:grid-cols-[minmax(0,.85fr)_minmax(0,1.15fr)]")}>
+      <div className={cn(flip && "lg:order-2")}>
+        <h2 className={H2}>{title}</h2>
+        <p className="mb-5 mt-3.5 text-pretty text-lg leading-relaxed text-soft">{text}</p>
+        <Button asChild>
+          <AppLink href={href}>{action}</AppLink>
+        </Button>
+      </div>
+      <div className="min-w-0">{children}</div>
+    </section>
+  );
+}
 
-  const stats: ProofStats = {
-    models: counts.models,
-    brands: counts.makers,
-    free: counts.free,
-    benchmarks: counts.benchmarks,
-  };
-
-  // The constellation names the newest release of each major lab in the live
-  // catalog. It used to sort on the hand-curated `trending` flag, which nobody
-  // updates, so the hero kept advertising models from the year before while
-  // the sync had already found this week's releases.
-  const labels = heroLabels(snapshot.models);
-
-  // Coverage replaces the invented GitHub stats and testimonials that used to
-  // sit here. Every figure is read off the same snapshot the rest of the page
-  // uses, so the section cannot outrun what the catalog holds.
-  const coverage: CoverageData = {
-    brands: [...brands].sort((a, b) => a.localeCompare(b)),
-    providers: PROVIDER_LIST.map((p) => p.name),
-    benchmarks: BENCHMARKS.map((b) => b.label),
-    modelCount: counts.models,
-    byok: counts.models - counts.free,
-    openWeights: selectable.filter((m) => m.license === "open").length,
-    upcoming: counts.upcoming,
-    brandDepth: brandDepth(selectable),
-    syncedAt: snapshot.syncedAt,
-  };
-
+export default async function HomePage() {
+  const [catalog, news] = await Promise.all([getCatalogSnapshot(), getNewsSnapshot()]);
+  const models = homeModels(catalog.models);
+  const stories = homeStories(news.articles);
+  /** Before the first sync nothing is rated yet, and a chart of nothing says nothing. */
+  const rated = models.length > 4;
   return (
     <>
-      <Hero labels={labels.length >= 6 ? labels : undefined} />
-      <ProofStrip stats={stats} />
-      <EcosystemMap />
-      <FeatureSections />
-      <OpenSource />
-      <Architecture />
-      <SocialProof coverage={coverage} />
-      {/* Only on deployments that sell plans; a self-hosted install has nothing to price. */}
-      {pricingPageEnabled() && <Pricing checkout={checkoutEnabled()} />}
-      <ClosingCTA />
+      <Hero models={models} named={named(models)} fresh={newest(catalog.models, 3)} />
+
+      {rated && (
+      <Section title="Answers you can use, not just read" text="Atlas looks things up, shows what it did, and puts a working chart, table or app in the answer. Move the slider to try one." href="/chat" action="Ask in Chat">
+        <RankPiece models={models} />
+      </Section>
+      )}
+
+      <Section flip title="Ask for an app and watch it run" text="Code writes it, opens it in a browser beside you, and puts right what does not work. This one runs right here. Try a change." href="/code" action="Build one in Code">
+        <AppPiece />
+      </Section>
+
+      {rated && (
+      <section className={WIDE}>
+        <h2 className={H2}>New models, as they arrive</h2>
+        <p className="mb-6 mt-3 max-w-[60ch] text-pretty text-lg leading-relaxed text-soft">Each dot is a rated model on the day it came out, and the line is the best of them so far. Atlas checks for new models every day.</p>
+        <ArrivalsPiece models={models} />
+      </section>
+      )}
+
+      {stories.length > 0 && (
+        <section className={WIDE}>
+          <div className="mb-5 flex items-baseline justify-between gap-4">
+            <h2 className={H2}>In the news today</h2>
+            <Button asChild variant="ghost" className="shrink-0">
+              <AppLink href="/news">All stories</AppLink>
+            </Button>
+          </div>
+          <ul className="grid gap-x-5 gap-y-8 md:grid-cols-3">
+            {stories.map((s) => (
+              <li key={s.id}>
+                <AppLink href={`/news/${encodeURIComponent(s.id)}`} className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
+                  <Picture story={s} className="h-48" />
+                  <h3 className="mt-3 line-clamp-3 text-pretty text-base font-medium leading-snug group-hover:underline group-hover:underline-offset-4">{s.title}</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {s.sourceName}, {new Date(s.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" })}
+                  </p>
+                </AppLink>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Only where plans are sold: whoever runs Atlas for themselves has nothing to price. */}
+      {pricingPageEnabled() && (
+        <section id="pricing" className={cn(WIDE, "scroll-mt-14")}>
+          <Plans
+            checkout={checkoutEnabled()}
+            heading={
+              <>
+                <h2 className={H2}>Pricing</h2>
+                <AppLink href="/pricing" className="mt-1.5 inline-block text-sm text-soft underline underline-offset-4 hover:text-foreground">
+                  Everything the plans differ in
+                </AppLink>
+              </>
+            }
+          />
+        </section>
+      )}
+
+      <section className="border-t border-border px-4 py-16 md:py-24">
+        <div className="mx-auto max-w-[42.5rem]">
+          <h2 className="mb-6 text-center font-display text-[2.125rem] leading-[1.1] tracking-[-0.02em] text-balance md:text-[2.875rem]">Start with a question</h2>
+          <AskBox />
+        </div>
+      </section>
     </>
   );
 }

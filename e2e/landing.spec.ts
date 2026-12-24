@@ -1,63 +1,50 @@
 import { test, expect, expectNoErrors } from "./fixtures";
-import { brandDepth, heroName } from "../lib/catalog/hero-labels";
+import { heroName } from "../lib/catalog/hero-labels";
 import { isSelectable } from "../lib/catalog/stats";
 import type { CatalogModel } from "../lib/catalog/types";
 
 /**
- * The landing page reads live catalog data in two places: the model names in
- * the hero constellation, and the per-brand chart in Coverage. The page is ISR
- * and the catalog can sync between its render and this test's API read, so
- * these check invariants that survive a sync, not exact snapshots.
+ * The home page is made from the live catalog, which can sync between its
+ * making and this test, so these check what holds for any catalog.
  */
-
-async function catalog(request: import("@playwright/test").APIRequestContext): Promise<CatalogModel[]> {
-  const res = await request.get("/api/v1/catalog");
-  expect(res.ok()).toBe(true);
-  const body = await res.json();
-  return (body.snapshot ?? body).models as CatalogModel[];
-}
-
-/** The `labels` prop the server handed the hero, read from the RSC payload. */
-function heroLabelsFromHtml(html: string): string[] {
-  const flat = html.replace(/\\"/g, '"');
-  const match = flat.match(/"labels":\[((?:"[^"]*",?)+)\]/);
-  if (!match) return [];
-  return JSON.parse(`[${match[1]}]`) as string[];
-}
-
-test("hero constellation names live, selectable models", async ({ page, request, pageErrors }) => {
-  const models = await catalog(request);
-  const live = new Set(models.filter(isSelectable).map((m) => heroName(m.name).toLowerCase()));
-
+test("the newest models named at the top can be used, and lead to their pages", async ({ page, request, pageErrors }) => {
+  const body = await (await request.get("/api/v1/catalog")).json();
+  const live = new Set(((body.snapshot ?? body).models as CatalogModel[]).filter(isSelectable).map((m) => heroName(m.name)));
   await page.goto("/");
-  const labels = heroLabelsFromHtml(await page.content());
+  const names = page.getByText(/^Newest:/).getByRole("link");
+  await expect(names).toHaveCount(3);
+  for (const name of await names.allInnerTexts()) expect(live.has(name), `${name} is not in the catalog`).toBe(true);
+  await names.first().click();
+  await expect(page).toHaveURL(/\/models\/./);
+  expectNoErrors(pageErrors);
+});
 
-  expect(labels.length).toBeGreaterThanOrEqual(6);
-  expect(labels.length).toBeLessThanOrEqual(10);
-  expect(new Set(labels.map((l) => l.toLowerCase())).size).toBe(labels.length);
-  for (const label of labels) {
-    expect(live.has(label.toLowerCase()), `${label} is not a live catalog model`).toBe(true);
-    expect(label).not.toMatch(/\((batch|tee|free)\)$/i);
+test("a question asked on the home page is sent in Chat, on the very first visit", async ({ page, pageErrors }) => {
+  let asked: { modelId?: string; messages?: unknown[] } | undefined;
+  await page.route("**/api/v1/router/chat", (route) => {
+    asked ??= route.request().postDataJSON();
+    return route.fulfill({ contentType: "text/event-stream", body: 'data: {"type":"delta","text":"Seventeen."}\n\ndata: {"type":"done"}\n\n' });
+  });
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Ask Atlas" }).first().fill("What is 8 plus 9?");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/chat\/./, { timeout: 20_000 });
+  await expect(page.getByText("What is 8 plus 9?", { exact: true }).last()).toBeVisible();
+  // Without a key the box asks for one; with a model it is really sent, and whole.
+  if (asked) {
+    expect(asked.modelId).toBeTruthy();
+    expect(asked.messages?.length).toBeGreaterThan(0);
   }
   expectNoErrors(pageErrors);
 });
 
-test("coverage charts brands by depth and discloses the rest", async ({ page, request, pageErrors }) => {
-  const depth = brandDepth(await catalog(request));
+test("the example app runs, and changes when asked", async ({ page, pageErrors }) => {
   await page.goto("/");
-
-  const chart = page.getByRole("list", { name: "Models per brand" });
-  await chart.scrollIntoViewIfNeeded();
-  const rows = chart.getByRole("listitem");
-  await expect(rows).toHaveCount(Math.min(14, depth.length));
-  await expect(rows.first()).toContainText(depth[0].name);
-
-  if (depth.length > 14) {
-    const more = page.locator("details", { hasText: `${depth.length - 14} more brands` });
-    await more.locator("summary").click();
-    await expect(more).toHaveAttribute("open", "");
-    await expect(more.locator("p")).toBeVisible();
-    await expect(more.locator("p")).toContainText(depth[depth.length - 1].name);
-  }
+  const app = page.frameLocator('iframe[title^="Pomodoro"]');
+  await page.getByRole("button", { name: "Make it purple" }).scrollIntoViewIfNeeded();
+  await app.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(app.locator("#time")).not.toHaveText("25:00", { timeout: 5_000 });
+  await page.getByRole("button", { name: "Make it purple" }).click();
+  await expect(app.getByRole("button", { name: "Pause" })).toHaveCSS("background-color", "rgb(122, 79, 208)");
   expectNoErrors(pageErrors);
 });

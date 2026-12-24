@@ -123,11 +123,32 @@ export function ChatClient({ children }: { /** The page of the address, which dr
     if (brought.draft) put?.({ text: brought.draft });
     setBrought(null);
   }, [brought, activeId]);
+  /**
+   * Asked on another page. It waits until the saved chats are read and there is
+   * a model to ask: on a page just loaded neither is so yet. If that takes too
+   * long it goes in the box, where it is not lost.
+   */
+  const [question, setQuestion] = React.useState<{ text: string; files?: Carry["files"] } | null>(null);
+  const chosen = useUIStore((s) => !!s.activeModelId);
+  const ready = c.hydrated && chosen;
+  React.useEffect(() => {
+    if (!question) return;
+    if (ready) {
+      setQuestion(null);
+      say(question.text, question.files);
+      return;
+    }
+    const late = setTimeout(() => {
+      setQuestion(null);
+      setBrought({ draft: question.text, files: question.files });
+    }, 10_000);
+    return () => clearTimeout(late);
+  }, [question, ready, say]);
   // Before the address is read: what was asked for elsewhere comes first.
   useSurfaceApi("chat", {
     startNew: (said, carry) => {
       newChat();
-      if (said) say(said, carry?.files);
+      if (said) setQuestion({ text: said, files: carry?.files });
       else if (carry) setBrought(carry);
     },
     open,
@@ -280,7 +301,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
 
   const thread = (
     <Thread
-      turns={!empty ? <ChatThread runKey={runKey} around={c.around} /> : opening ? <div /> : null}
+      turns={!empty ? <ChatThread runKey={runKey} around={c.around} /> : opening || question || c.streaming ? <div /> : null}
       resetKey={activeId ?? "new"}
       running={c.streaming || !!c.around.checking}
       greeting={<Greeting temporary={temporary} copy={!!activeId} />}

@@ -35,6 +35,34 @@ export function askSurface(id: SurfaceId, wish: Wish): boolean {
   return !!api;
 }
 
+const LEFT = "atlas.asked";
+/** Longer ago than this, and somebody opened the page for something else. */
+const FRESH_MS = 120_000;
+
+/**
+ * A question from a page outside the frame, such as the home page. Going to
+ * Chat from there loads a new document, where nothing of this one is left, so
+ * the question waits in the browser.
+ */
+export function leaveQuestion(id: SurfaceId, text: string): void {
+  try {
+    localStorage.setItem(LEFT, JSON.stringify({ id, text, at: Date.now() }));
+  } catch {
+    // Chat opens all the same, with an empty box.
+  }
+}
+
+function takeQuestion(id: SurfaceId): Wish | undefined {
+  try {
+    const left = JSON.parse(localStorage.getItem(LEFT) ?? "null") as { id: SurfaceId; text: string; at: number } | null;
+    if (left?.id !== id) return;
+    localStorage.removeItem(LEFT);
+    if (Date.now() - left.at < FRESH_MS && left.text) return { do: "new", text: left.text };
+  } catch {
+    return;
+  }
+}
+
 /** For the one component that is Chat, and the one that is Code. */
 export function useSurfaceApi(id: SurfaceId, api: SurfaceApi): void {
   const now = React.useRef(api);
@@ -46,7 +74,7 @@ export function useSurfaceApi(id: SurfaceId, api: SurfaceApi): void {
       projects: () => now.current.projects(),
     };
     shown[id] = mine;
-    const wish = wishes[id];
+    const wish = wishes[id] ?? takeQuestion(id);
     delete wishes[id];
     if (wish) grant(mine, wish);
     return () => {

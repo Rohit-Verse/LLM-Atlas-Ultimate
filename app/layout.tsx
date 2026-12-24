@@ -40,11 +40,11 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://llmatlas.xyz";
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "LLM Atlas — The open ecosystem for everything LLM",
+    default: "LLM Atlas: every AI model, on one map",
     template: "%s · LLM Atlas",
   },
   description:
-    "The entire LLM universe, mapped and navigable from one open workspace. Learn, research, compare, cost, and build — with a shared agent runtime underneath.",
+    "Ask a question, compare the answers, or build an app, with every major AI model. Free to start, no account needed.",
   keywords: [
     "LLM",
     "AI",
@@ -56,9 +56,9 @@ export const metadata: Metadata = {
   ],
   authors: [{ name: "LLM Atlas" }],
   openGraph: {
-    title: "LLM Atlas — The open ecosystem for everything LLM",
+    title: "LLM Atlas: every AI model, on one map",
     description:
-      "The entire LLM universe, mapped and navigable from one open workspace.",
+      "Ask a question, compare the answers, or build an app, with every major AI model.",
     url: siteUrl,
     siteName: "LLM Atlas",
     type: "website",
@@ -67,7 +67,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "LLM Atlas",
     description:
-      "The entire LLM universe, mapped and navigable from one open workspace.",
+      "Ask a question, compare the answers, or build an app, with every major AI model.",
   },
 };
 

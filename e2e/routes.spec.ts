@@ -6,12 +6,12 @@ import { test, expect, expectNoErrors } from "./fixtures";
  * component that throws, a hydration error, an effect that crashes.
  */
 const PAGES: { path: string; heading?: RegExp }[] = [
-  { path: "/", heading: /LLM universe/i },
+  { path: "/", heading: /^Every AI model, on one map$/ },
   { path: "/models", heading: /^Models$/ },
   { path: "/news", heading: /News/ },
   { path: "/learn", heading: /Learn/ },
   { path: "/cost", heading: /Cost/ },
-  { path: "/router", heading: /Router/ },
+  { path: "/router", heading: /^API$/ },
   { path: "/compare", heading: /Compare/ },
   { path: "/playground", heading: /Playground/ },
   { path: "/bench", heading: /Bench/ },
@@ -22,7 +22,7 @@ const PAGES: { path: string; heading?: RegExp }[] = [
   { path: "/register" },
   { path: "/chat" },
   { path: "/code" },
-  { path: "/flow" },
+  { path: "/flow", heading: /^Flow$/ },
 ];
 
 for (const { path, heading } of PAGES) {

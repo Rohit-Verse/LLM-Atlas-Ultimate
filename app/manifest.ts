@@ -16,7 +16,7 @@ export const dynamic = "force-static";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "LLM Atlas — the open ecosystem for everything LLM",
+    name: "LLM Atlas: every AI model, on one map",
     short_name: "LLM Atlas",
     description:
       "Verified AI news, model comparison and cost analysis in one workspace. Get the day's AI stories as a notification.",
