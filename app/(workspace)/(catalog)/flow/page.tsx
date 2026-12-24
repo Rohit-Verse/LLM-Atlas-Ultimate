@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
 import { FlowClient } from "@/components/flow/flow-client";
+import { Root } from "@/components/page/root";
 
 export const metadata: Metadata = {
-  title: "Atlas Flow",
-  description:
-    "A visual multi-agent workflow builder — wire agents, tools, and conditions into a graph that compiles to a runnable Atlas Brain workflow.",
+  title: "Flow",
+  description: "Join steps that each do one thing, run them for real with free models, and read what every step made.",
 };
 
-export default async function FlowPage() {
-  return <FlowClient />;
+export default function FlowPage() {
+  return (
+    <Root>
+      <FlowClient />
+    </Root>
+  );
 }
