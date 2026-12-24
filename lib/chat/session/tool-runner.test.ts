@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { BuildBudget, limitsFor } from "@/lib/chat/build-budget";
 import type { WireEvent } from "@/lib/agent-core/loop";
 import type { ToolContext } from "@/lib/chat/tools";
+import type { PlanDecision } from "./asks";
+import { createPlanGate } from "./plan-first";
 import { makeChatToolRunner, type ChatToolRunnerOptions } from "./tool-runner";
 
 function options(over: Partial<ChatToolRunnerOptions> = {}): ChatToolRunnerOptions {
@@ -11,13 +13,11 @@ function options(over: Partial<ChatToolRunnerOptions> = {}): ChatToolRunnerOptio
     signal: new AbortController().signal,
     turn: {
       buildMode: false,
-      buildStores: null,
+      stores: null,
       budget: new BuildBudget(limitsFor(true)),
       exec: undefined,
       foldedContext: false,
-      openArtifactFiles: [],
     },
-    openArtifact: null,
     settings: { webSearch: true, memory: false, github: false },
     project: null,
     connectors: [],
@@ -215,5 +215,44 @@ describe("makeChatToolRunner — sub-agents", () => {
     const offered = (posted[0].tools as { function: { name: string } }[] | undefined) ?? [];
     expect(offered.map((t) => t.function.name)).not.toContain("spawn_subagents");
     expect(turn.budget.spentUsd).toBeCloseTo(0.02, 5);
+  });
+});
+
+describe("makeChatToolRunner — a plan comes first", () => {
+  const planned = (decide: () => PlanDecision) => {
+    const { calls, executeTool } = recorder();
+    const asked = vi.fn(async () => decide());
+    const plan = createPlanGate({ ask: asked });
+    return { calls, asked, plan, runner: makeChatToolRunner(options({ plan, ports: { executeTool } })) };
+  };
+
+  it("looks things up, and changes nothing until the plan is approved", async () => {
+    const { calls, plan, runner } = planned(() => ({ approved: true }));
+    expect((await runner.runTool("web_search", "{}", "t1")).content).toBe("ran web_search");
+    const early = await runner.runTool("atlas_open", '{"page":"/compare"}', "t2");
+    expect(early.isError).toBe(true);
+    expect(early.content).toContain("has not been approved");
+    expect(calls.map((c) => c.name)).toEqual(["web_search"]);
+
+    await calls[0].ctx.proposePlan!("1. Open the page");
+    expect(plan.planning).toBe(false);
+    expect((await runner.runTool("atlas_open", '{"page":"/compare"}', "t3")).content).toBe("ran atlas_open");
+  });
+
+  it("does not count the time the person thinks about it", async () => {
+    let now = 0;
+    const budget = new BuildBudget(limitsFor(true), () => now);
+    const { calls, executeTool } = recorder();
+    const plan = createPlanGate({
+      ask: async () => {
+        now += 600_000;
+        return { approved: true };
+      },
+    });
+    const o = options({ plan, ports: { executeTool } });
+    const runner = makeChatToolRunner({ ...o, turn: { ...o.turn, budget } });
+    await runner.runTool("web_search", "{}", "t1");
+    await calls[0].ctx.proposePlan!("1. Wait");
+    expect(budget.elapsedMs).toBe(0);
   });
 });

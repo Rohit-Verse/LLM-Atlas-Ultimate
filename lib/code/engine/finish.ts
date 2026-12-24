@@ -11,7 +11,7 @@
  * Pure.
  */
 
-import { claimsChange } from "@/lib/agent-core/replies";
+import { claimsChange, looksLikePlan } from "@/lib/agent-core/replies";
 import type { PermissionMode } from "./permissions";
 
 export interface FinishState {
@@ -21,12 +21,6 @@ export interface FinishState {
   todos: readonly { content: string; status: "pending" | "in_progress" | "completed" }[];
   /** Plan mode can ask the user for approval. */
   canPropose: boolean;
-}
-
-/** Text that is a plan: steps, and enough of it to act on. */
-export function looksLikePlan(text: string): boolean {
-  const steps = text.match(/^\s*(?:\d+[.)]|[-*]\s+\*\*|#{2,4}\s)/gm)?.length ?? 0;
-  return text.trim().length >= 240 && steps >= 3;
 }
 
 /** Lines of code in fenced blocks, leaving out shell commands and output. */

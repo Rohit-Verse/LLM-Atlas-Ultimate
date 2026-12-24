@@ -234,7 +234,7 @@ const STRATEGY_TEXT: Record<RepairStrategy, string> = {
   isolate:
     "The direct fix did not hold, so the cause is probably not the line the error names. Remove or stub the smallest subsystem that could produce it — the chart, the animation, the icon set — and confirm the rest of the page renders. Then reintroduce that piece correctly. If the page rendered nothing at all, start from a plain heading and add the real content back.",
   simplify:
-    "Two attempts have failed. Rewrite the file using only React, plain CSS and the preloaded globals, dropping any library that is not essential. A simpler artifact that runs is worth more than a richer one that does not.",
+    "Two attempts have failed. Rewrite the file using only React, plain CSS and the preloaded globals, dropping any library that is not essential. A simpler page that runs is worth more than a richer one that does not.",
 };
 
 /**
@@ -268,8 +268,9 @@ export function repairInstruction(
   return [
     formatArtifactErrors(messages),
     frames.length ? `Frames from the stack:\n${frames.join("\n")}` : "",
-    `The file to change is \`${path}\`.`,
+    `It ran from ${path}. The cause can be in any file it uses.`,
     STRATEGY_TEXT[strategy],
+    "Send only the parts that change, with `str_replace` of the `workspace` tool. If you cannot use it, write the whole corrected file in one fenced code block with its path.",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -283,23 +284,23 @@ export function repairInstruction(
  */
 export function describeGiveUp(state: RepairState): string {
   const n = state.surviving.length;
-  const errs = `${n} ${n === 1 ? "error" : "errors"}`;
+  const it = n === 1 ? "a fault" : `${n} faults`;
   switch (state.gaveUpBecause) {
     case "unfixable":
-      return `Atlas could not run this artifact — it needs something the preview does not provide. This is a limitation of the preview, not a mistake in the code.`;
+      return "Part of the preview did not load, so Atlas could not try this out. Reload the preview to see it.";
     case "repeat":
-      return `Atlas tried to fix ${errs} and hit the same failure again, so it stopped rather than keep spending.`;
+      return `Atlas tried to fix ${it} and the same thing went wrong again, so it stopped.`;
     case "attempts":
-      return `Atlas could not fix ${errs} in ${state.attempts.length} ${state.attempts.length === 1 ? "attempt" : "attempts"}.`;
+      return `Atlas could not fix ${it} in ${state.attempts.length === 1 ? "one try" : `${state.attempts.length} tries`}.`;
     case "no-progress":
-      return `Atlas tried to fix ${errs} but the artifact did not change.`;
+      return `Atlas tried to fix ${it}, but nothing changed.`;
     case "budget":
-      return `Atlas stopped fixing this artifact at its spend limit for the turn. ${errs} remain.`;
+      return `Atlas stopped fixing at the limit you set for it. It still has ${it}.`;
     case "aborted":
-      return `Stopped before the artifact was fixed. ${errs} remain.`;
+      return `Stopped before it was fixed. It still has ${it}.`;
     case "errored":
-      return `The repair attempt itself failed. ${errs} remain.`;
+      return `Atlas could not try to fix ${it}. Ask it again in a moment.`;
     default:
-      return `${errs} remain in this artifact.`;
+      return `This still has ${it}.`;
   }
 }

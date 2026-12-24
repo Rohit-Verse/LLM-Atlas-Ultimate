@@ -29,7 +29,7 @@ export function queryTerms(query: string): string[] {
       query
         .toLowerCase()
         .split(/[^\p{L}\p{N}_.#+-]+/u)
-        .map((t) => t.replace(/^[.\-]+|[.\-]+$/g, ""))
+        .map((t) => t.replace(/^[.-]+|[.-]+$/g, ""))
         .filter((t) => t.length >= 2),
     ),
   ];

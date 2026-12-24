@@ -1,3 +1,4 @@
+import { replaceCitations } from "@/lib/chat/citation-links";
 import type { WebSource } from "@/lib/chat/types";
 
 /**
@@ -17,11 +18,11 @@ import type { WebSource } from "@/lib/chat/types";
  * appearance, and the markers are renumbered to match. What the user sees under
  * the answer is then exactly what the answer cites, in the order it cites them.
  *
+ * Code is not part of any of this. An answer that looked something up and then
+ * built it used to lose every `[0]` in its code, and the indentation with it.
+ *
  * Pure and free of React so the rules can be tested directly.
  */
-
-/** `[1]`, `[12]`, and the `[1][2]` runs models write. Not `[foo]`. */
-const CITATION_RE = /\[(\d{1,3})\]/g;
 
 export interface ReconciledAnswer {
   /** The answer with markers renumbered and invalid ones removed. */
@@ -36,17 +37,16 @@ export interface ReconciledAnswer {
 
 /** Every distinct citation number in `text`, in order of first appearance. */
 export function citedNumbers(text: string): number[] {
-  const out: number[] = [];
   const seen = new Set<number>();
-  for (const m of text.matchAll(CITATION_RE)) {
-    const n = Number(m[1]);
-    if (!seen.has(n)) {
-      seen.add(n);
-      out.push(n);
-    }
-  }
-  return out;
+  replaceCitations(text, (ns) => {
+    for (const n of ns) seen.add(n);
+    return null;
+  });
+  return [...seen];
 }
+
+/** Stands where a marker was, until the space around it is closed. */
+const GONE = "\u0000";
 
 /**
  * Reconcile an answer with the sources it was given.
@@ -60,50 +60,32 @@ export function reconcileCitations(
   answer: string,
   available: WebSource[],
 ): ReconciledAnswer {
-  const used = citedNumbers(answer);
-  const invalid: number[] = [];
-  const keep: number[] = [];
-
-  for (const n of used) {
-    // 1-indexed, as the context block presents them.
-    if (n >= 1 && n <= available.length) keep.push(n);
-    else invalid.push(n);
-  }
-
-  // old number -> new number, assigned in order of first citation.
+  const invalid = new Set<number>();
+  /** Its number in the answer -> its number in the list, in order of first citation. */
   const renumber = new Map<number, number>();
-  keep.forEach((oldN, i) => renumber.set(oldN, i + 1));
 
-  const text = answer.replace(CITATION_RE, (whole, digits: string) => {
-    const next = renumber.get(Number(digits));
-    // An invalid marker is removed outright. Leaving it would keep pointing at
-    // nothing; rewriting it to a valid number would invent a citation the model
-    // never made, which is the worse of the two.
-    return next === undefined ? "" : `[${next}]`;
+  const text = replaceCitations(answer, (ns, { word }) => {
+    // 1-indexed, as the context block presents them.
+    const real = ns.filter((n) => n >= 1 && n <= available.length);
+    // `items[0]` in a sentence is an index.
+    if (!real.length && word) return null;
+    for (const n of ns) {
+      if (!real.includes(n)) invalid.add(n);
+      else if (!renumber.has(n)) renumber.set(n, renumber.size + 1);
+    }
+    // One that points at nothing is removed outright. Rewriting it to a real
+    // number would invent a citation the model never made.
+    return real.length ? real.map((n) => `[${renumber.get(n)}]`).join("") : GONE;
   });
+  const keep = [...renumber.keys()];
 
   return {
-    text: tidySpacing(text),
+    // eslint-disable-next-line no-control-regex -- the stand-in above
+    text: text.replace(/[ \t]*\(\u0000+\)|[ \t]*\u0000(?:[ \t]+(?=[.,;:!?)]))?/g, "").trim(),
     sources: keep.map((n) => available[n - 1]),
-    invalid,
+    invalid: [...invalid],
     uncited: keep.length === 0,
   };
-}
-
-/**
- * Clean up the gaps removing a marker leaves behind.
- *
- * Only whitespace and the stray space-before-punctuation case — nothing that
- * could change wording. Rewriting an answer's prose to tidy it up would be a
- * different and much less defensible operation than deleting a bad marker.
- */
-function tidySpacing(s: string): string {
-  return s
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/[ \t]+([.,;:!?)])/g, "$1")
-    .replace(/\(\s+\)/g, "")
-    .replace(/[ \t]+\n/g, "\n")
-    .trim();
 }
 
 /**

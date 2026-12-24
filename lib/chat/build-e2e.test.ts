@@ -1,660 +1,223 @@
-import { describe, it, expect, beforeEach } from "vitest";
 import "fake-indexeddb/auto";
-import { IDBFactory } from "fake-indexeddb";
 import * as Babel from "@babel/standalone";
-
-import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
-import { snapshotEvents, type SnapshotCallbacks } from "@/lib/agent-core/snapshots";
-import type { AgentLoopDeps } from "@/lib/agent-core/loop";
-
-const runLoop = (start: LoopMessage[], deps: AgentLoopDeps, cb: SnapshotCallbacks) =>
-  runAgentLoop(start, deps, snapshotEvents(cb));
-import { executeTool, toolDefsFor, type ToolAvailability } from "./tools";
-import { bindWorkspace } from "./workspace/fs";
-import { resetWorkspaceRepo, workspaceSnapshot } from "./workspace/repo";
-import { resetWorkspaceDb } from "./workspace/repo-idb";
-import { buildWorkspaceContext } from "./workspace/context";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { call, filesNow, freshStores, historyNow, openChat, text, write } from "./__fixtures__/chat-harness";
+import type { Transform } from "./artifact-bundle";
+import { buildArtifactDoc, verifyEntryOf } from "./artifact-doc";
+import { listArtifactsForConversation, pathOf } from "./artifact-repo";
 import { applyFold, planCompaction } from "./compact";
-import { bundleModules, type Transform } from "./artifact-bundle";
-import { BuildBudget, limitsFor } from "./build-budget";
-import { classifyRound } from "./progress";
-import { extractArtifacts } from "./artifact-extract";
-import { toWorkspacePath } from "./workspace/fs";
-import { entryPathOf, mirrorInputs } from "./workspace/mirror";
-import {
-  getArtifactByPath,
-  listArtifactsForConversation,
-  listVersions,
-  pathOf,
-  recordVersion,
-  resetArtifactDb,
-} from "./artifact-repo";
-import type { ChatMessage } from "./types";
-import type { ToolDef } from "@/lib/router";
+import { fileKind } from "./file-kinds";
+import { madeFiles } from "./made-files";
+import { workspaceSnapshot } from "./workspace/repo";
 
-/**
- * A whole build, end to end, through the real modules.
- *
- * Every piece of this has unit tests. What none of them cover is the thing the
- * user actually asked for: can Atlas carry a multi-file build from "make me a
- * landing page" to a rendered artifact, survive compaction, and still know what
- * it is doing afterwards. That is a property of the *composition*, and it is
- * exactly the kind of thing that passes in pieces and fails assembled.
- *
- * GAP-REPORT records P10, P11 and P12 as shipped with "no real model has driven
- * it". No real model drives this either — but the seam stubbed here is the SSE
- * stream and nothing else. The tool registry, the filesystem, the ledger, the
- * budget, compaction and the bundler are all the real implementations, wired the
- * way `chat-client.tsx` wires them.
- */
+/** What Atlas makes in a chat, from the question to the thing itself, over several turns. */
 
-const CONV = "conv-build-1";
-const transform = Babel.transform as unknown as Transform;
+beforeEach(freshStores);
 
-function fakeLocalStorage() {
-  const map = new Map<string, string>();
-  return {
-    getItem: (k: string) => map.get(k) ?? null,
-    setItem: (k: string, v: string) => void map.set(k, String(v)),
-    removeItem: (k: string) => void map.delete(k),
-    clear: () => map.clear(),
-    key: (i: number) => Array.from(map.keys())[i] ?? null,
-    get length() {
-      return map.size;
-    },
-  } as Storage;
-}
+const PAGE = '<!DOCTYPE html><html><head><title>Coffee</title><link rel="stylesheet" href="styles.css"></head><body><h1>Coffee</h1></body></html>';
+const PLAN = (...done: string[]) => call("todo_write", { todos: ["Write the page", "Write the styles"].map((content) => ({ content, status: done.includes(content) ? "completed" : "pending" })) });
 
-beforeEach(() => {
-  globalThis.indexedDB = new IDBFactory();
-  globalThis.localStorage = fakeLocalStorage();
-  resetWorkspaceDb();
-  resetWorkspaceRepo();
-  resetArtifactDb();
-});
-
-const AVAILABILITY: ToolAvailability = {
-  webSearch: false,
-  hasProject: false,
-  memory: false,
-  hasSkills: false,
-  github: false,
-  codeExecution: false,
-  hasArtifact: false,
-  hasFoldedContext: false,
-  subagents: false,
-  buildMode: true,
-};
-
-/** A tool call as the wire delivers it. */
-const call = (id: string, name: string, args: unknown): WireEvent => ({
-  type: "tool_call",
-  id,
-  name,
-  arguments: JSON.stringify(args),
-});
-
-/** Drive the loop with a scripted model. */
-async function drive(rounds: WireEvent[][], deps: { toolDefs: ToolDef[]; run: (n: string, a: string) => Promise<{ content: string; isError?: boolean }> }) {
-  let i = 0;
-  const stream = () => {
-    const events = rounds[Math.min(i, rounds.length - 1)] ?? [];
-    i++;
-    return (async function* () {
-      for (const e of events) yield e;
-    })();
-  };
-  const start: LoopMessage[] = [
-    { role: "system", content: "sys" },
-    { role: "user", content: "Build me a landing page" },
-  ];
-  return runAgentLoop(start, { stream, runTool: deps.run, toolDefs: deps.toolDefs, maxRounds: 20 });
-}
-
-describe("a multi-file build, end to end", () => {
-  it("plans, writes several files, and reports progress the model can read back", async () => {
-    const stores = await bindWorkspace(CONV);
-    const ctx = { workspace: stores.files, tasks: stores.ledger };
-    const run = (name: string, args: string) => executeTool(name, args, ctx);
-
-    const outcome = await drive(
-      [
-        [
-          call("1", "tasks", {
-            command: "plan",
-            goal: "A landing page for a coffee subscription",
-            steps: ["Write the page", "Write the styles", "Wire the signup form"],
-          }),
-        ],
-        [
-          call("2", "tasks", { command: "start", step: "1" }),
-          call("3", "workspace", {
-            command: "create",
-            path: "/workspace/index.html",
-            file_text: '<!DOCTYPE html><html><head><link rel="stylesheet" href="./styles.css"></head><body><h1>Coffee</h1></body></html>',
-          }),
-          call("4", "tasks", { command: "complete", step: "1", note: "hero + sections" }),
-        ],
-        [
-          call("5", "workspace", {
-            command: "create",
-            path: "/workspace/styles.css",
-            file_text: "body { margin: 0 }",
-          }),
-          call("6", "tasks", { command: "complete", step: "2" }),
-        ],
-        [{ type: "delta", text: "Built the page and its stylesheet." }],
-      ],
-      { toolDefs: toolDefsFor(AVAILABILITY), run },
-    );
-
-    expect(outcome.errored).toBe(false);
-    expect(outcome.content).toContain("Built the page");
-
-    const snap = await workspaceSnapshot(CONV);
-    expect(snap.goal).toBe("A landing page for a coffee subscription");
-    expect(snap.files.map((f) => f.path).sort()).toEqual([
-      "/workspace/index.html",
-      "/workspace/styles.css",
+describe("asking for a page and then for a change", () => {
+  it("writes the files, keeps the list, and knows both the next time", async () => {
+    const chat = openChat();
+    const first = await chat.say("Build me a landing page for a coffee shop", [
+      [PLAN(), write("index.html", PAGE)],
+      [write("/workspace/styles.css", "body { background: white }"), PLAN("Write the page", "Write the styles")],
+      [text("Built the page and its stylesheet.")],
     ]);
-    expect(snap.tasks.filter((t) => t.status === "done")).toHaveLength(2);
+    expect(first.turn.buildMode).toBe(true);
+    expect(first.reply.content).toBe("Built the page and its stylesheet.");
+    expect(first.changed.sort()).toEqual(["index.html", "styles.css"]);
+    expect(madeFiles(first.reply)).toEqual(["index.html", "styles.css"]);
+    expect(await historyNow()).toEqual({ "index.html": [PAGE], "styles.css": ["body { background: white }"] });
 
-    // The block the model sees next turn: goal, ledger, inventory — no contents.
-    const block = buildWorkspaceContext(snap);
-    expect(block).toContain("coffee subscription");
-    expect(block).toContain("2/3 done");
-    expect(block).toContain("/workspace/index.html");
-    expect(block).not.toContain("<h1>Coffee</h1>");
+    const second = await chat.say(
+      "make it blue",
+      [[call("workspace", { command: "str_replace", path: "styles.css", old_str: "white", new_str: "blue" })], [text("It is blue now.")]],
+      { openFile: "index.html" },
+    );
+    const { system } = second.turn;
+    expect(system).toContain("- index.html (1 line), open on the person's screen");
+    expect(system).toContain("2 of 2 done");
+    expect(system).toContain(PAGE);
+    expect(second.changed).toEqual(["styles.css"]);
+    expect(await historyNow()).toEqual({ "index.html": [PAGE], "styles.css": ["body { background: white }", "body { background: blue }"] });
   });
 
-  // The output-limit answer: a file longer than one reply, assembled in chunks.
-  it("assembles a file across several appends", async () => {
-    const stores = await bindWorkspace(CONV);
-    const ctx = { workspace: stores.files, tasks: stores.ledger };
-    const run = (name: string, args: string) => executeTool(name, args, ctx);
+  it("changes a page that stands in a reply, and does not show the model the old one again", async () => {
+    const chat = openChat();
+    const page = PAGE.replace('<link rel="stylesheet" href="styles.css">', "").replace("><", ">\n<");
+    const long = `${page}\n${"<p>x</p>\n".repeat(20)}`;
+    const first = await chat.say("Write a page about coffee", [[text(`Here it is.\n\n\`\`\`html\n${long}\`\`\`\n\nEnjoy.`)]]);
+    expect(first.changed).toEqual(["index.html"]);
 
-    await drive(
-      [
-        [
-          call("1", "workspace", {
-            command: "create",
-            path: "/workspace/page.html",
-            file_text: "<!DOCTYPE html>\n<html>\n<body>\n",
-          }),
-        ],
-        [
-          call("2", "workspace", {
-            command: "append",
-            path: "/workspace/page.html",
-            append_text: "<section>one</section>\n",
-          }),
-        ],
-        [
-          call("3", "workspace", {
-            command: "append",
-            path: "/workspace/page.html",
-            append_text: "</body>\n</html>",
-          }),
-        ],
-        [{ type: "delta", text: "done" }],
-      ],
-      { toolDefs: toolDefsFor(AVAILABILITY), run },
-    );
+    const second = await chat.say("Call it Tea", [[call("workspace", { command: "str_replace", path: "index.html", old_str: "<h1>Coffee</h1>", new_str: "<h1>Tea</h1>" })], [text("Done.")]], { openFile: "index.html" });
+    expect(second.bodies[0].tools?.map((t) => t.function.name)).toContain("workspace");
+    expect((await filesNow())["index.html"]).toContain("<h1>Tea</h1>");
+    expect((await historyNow())["index.html"]).toHaveLength(2);
 
-    const snap = await workspaceSnapshot(CONV);
-    const page = snap.files.find((f) => f.path === "/workspace/page.html")!;
-    expect(page.content).toBe(
-      "<!DOCTYPE html>\n<html>\n<body>\n<section>one</section>\n</body>\n</html>",
-    );
+    const third = await chat.say("What does the heading say?", [[text("Tea.")]], { openFile: "index.html" });
+    expect(JSON.stringify(third.bodies[0].messages)).not.toContain("<h1>Coffee</h1>");
+    expect(JSON.stringify(third.bodies[0].messages)).toContain("<h1>Tea</h1>");
+    expect(third.changed).toEqual([]);
   });
 
-  it("patches an existing file without re-sending it", async () => {
-    const stores = await bindWorkspace(CONV);
-    const ctx = { workspace: stores.files, tasks: stores.ledger };
-    const run = (name: string, args: string) => executeTool(name, args, ctx);
-
-    await drive(
-      [
-        [
-          call("1", "workspace", {
-            command: "create",
-            path: "/workspace/index.html",
-            file_text: "<h1>Old headline</h1>",
-          }),
-        ],
-        [
-          call("2", "workspace", {
-            command: "str_replace",
-            path: "/workspace/index.html",
-            old_str: "Old headline",
-            new_str: "New headline",
-          }),
-        ],
-        [{ type: "delta", text: "changed the headline" }],
-      ],
-      { toolDefs: toolDefsFor(AVAILABILITY), run },
-    );
-
-    const snap = await workspaceSnapshot(CONV);
-    expect(snap.files[0].content).toBe("<h1>New headline</h1>");
-  });
-});
-
-/**
- * The acceptance test named in the plan: force compaction, then confirm the
- * model can still continue the build.
- */
-describe("the build survives compaction", () => {
-  it("keeps the goal, the ledger and the inventory after every message is folded", async () => {
-    const stores = await bindWorkspace(CONV);
-    const ctx = { workspace: stores.files, tasks: stores.ledger };
-    const run = (name: string, args: string) => executeTool(name, args, ctx);
-
-    await drive(
-      [
-        [
-          call("1", "tasks", {
-            command: "plan",
-            goal: "A four-screen habit tracker",
-            steps: ["Shell", "Home", "Stats", "Settings"],
-          }),
-          call("2", "workspace", {
-            command: "create",
-            path: "/workspace/App.jsx",
-            file_text: "export default function App(){ return null; }",
-          }),
-          call("3", "tasks", { command: "complete", step: "Shell" }),
-        ],
-        [{ type: "delta", text: "shell done" }],
-      ],
-      { toolDefs: toolDefsFor(AVAILABILITY), run },
-    );
-
-    // A long thread, then compaction folds all of it away.
-    const messages: ChatMessage[] = Array.from({ length: 30 }, (_, i) => ({
-      id: `m${i}`,
-      role: i % 2 === 0 ? "user" : "assistant",
-      content: `turn ${i} discussing the tracker`,
-      parentId: i === 0 ? null : `m${i - 1}`,
-      createdAt: 1000 + i,
-    }));
-    const plan = planCompaction(messages)!;
-    const folded = messages.map((m) =>
-      plan.foldIds.includes(m.id) ? { ...m, folded: true } : m,
-    );
-    const sent = applyFold(folded);
-
-    // The transcript shrank...
-    expect(sent.length).toBeLessThan(messages.length);
-    // ...but the build did not. This is the whole point: workspace state is
-    // keyed by conversation, and compaction no longer changes the conversation.
-    const snap = await workspaceSnapshot(CONV);
-    expect(snap.goal).toBe("A four-screen habit tracker");
-    expect(snap.files).toHaveLength(1);
-    expect(snap.tasks.filter((t) => t.status === "done")).toHaveLength(1);
-
-    const block = buildWorkspaceContext(snap);
-    expect(block).toContain("habit tracker");
-    expect(block).toContain("1/4 done");
-    expect(block).toContain("/workspace/App.jsx");
-  });
-
-  it("lets the build continue after the fold, with the ledger still advancing", async () => {
-    const stores = await bindWorkspace(CONV);
-    const ctx = { workspace: stores.files, tasks: stores.ledger };
-    const run = (name: string, args: string) => executeTool(name, args, ctx);
-
-    await drive(
-      [[call("1", "tasks", { command: "plan", goal: "g", steps: ["A", "B"] })], [{ type: "delta", text: "ok" }]],
-      { toolDefs: toolDefsFor(AVAILABILITY), run },
-    );
-
-    // A later turn, as if every earlier message had been folded away.
-    await drive(
-      [
-        [call("2", "tasks", { command: "complete", step: "B", note: "after fold" })],
-        [{ type: "delta", text: "finished B" }],
-      ],
-      { toolDefs: toolDefsFor(AVAILABILITY), run },
-    );
-
-    const snap = await workspaceSnapshot(CONV);
-    const b = snap.tasks.find((t) => t.title === "B")!;
-    expect(b.status).toBe("done");
-    expect(b.note).toBe("after fold");
-  });
-});
-
-/** What the workspace produced has to actually render. */
-describe("the workspace feeds the bundler", () => {
-  it("bundles a multi-file React app written through the tools", async () => {
-    const stores = await bindWorkspace(CONV);
-    const ctx = { workspace: stores.files, tasks: stores.ledger };
-    const run = (name: string, args: string) => executeTool(name, args, ctx);
-
-    await drive(
-      [
-        [
-          call("1", "workspace", {
-            command: "create",
-            path: "/workspace/App.jsx",
-            file_text: `import Nav from "./Nav";\nimport "./app.css";\nexport default function App(){ return Nav; }`,
-          }),
-          call("2", "workspace", {
-            command: "create",
-            path: "/workspace/Nav.jsx",
-            file_text: `export default function Nav(){ return "nav"; }`,
-          }),
-          call("3", "workspace", {
-            command: "create",
-            path: "/workspace/app.css",
-            file_text: `body { background: #000 }`,
-          }),
-        ],
-        [{ type: "delta", text: "app ready" }],
-      ],
-      { toolDefs: toolDefsFor(AVAILABILITY), run },
-    );
-
-    const snap = await workspaceSnapshot(CONV);
-    // The bundler is addressed by workspace-relative path, the way the panel
-    // addresses it.
-    const files = new Map(
-      snap.files.map((f) => [f.path.replace("/workspace/", ""), f.content]),
-    );
-    const bundle = bundleModules("App.jsx", files, transform);
-
-    expect(bundle.errors).toEqual([]);
-    expect(bundle.order).toEqual(expect.arrayContaining(["Nav.jsx", "App.jsx", "app.css"]));
-    expect(bundle.css).toContain("background: #000");
-    expect(bundle.code).toContain('"Nav.jsx"');
-  });
-});
-
-/**
- * The fence fallback (R12).
- *
- * The prompt asks the model to call `workspace`. Models frequently write the
- * fence instead, and a build that only persists when the model remembers a tool
- * is a build that intermittently loses itself.
- */
-describe("named fences reach the workspace without the tool", () => {
-  it("mirrors every path-tagged block a reply contains", async () => {
-    const stores = await bindWorkspace(CONV);
-    const reply = [
-      "Here it is.",
-      '```html path="index.html"',
-      "<h1>Hi</h1>",
-      "```",
-      '```css path="styles.css"',
-      "body { margin: 0 }",
-      "```",
-      "```bash",
-      "npm run dev",
-      "```",
-    ].join("\n");
-
-    // Exactly what chat-client does after a turn.
-    const named = extractArtifacts(reply).filter(
-      (a) => a.path && a.complete !== false && a.code.trim(),
-    );
-    for (const a of named) {
-      const abs = toWorkspacePath(a.path!);
-      if (abs) await stores.files.write(abs, a.code);
-    }
-
-    const snap = await workspaceSnapshot(CONV);
-    expect(snap.files.map((f) => f.path).sort()).toEqual([
-      "/workspace/index.html",
-      "/workspace/styles.css",
+  it("puts a file together that is longer than one reply", async () => {
+    const chat = openChat();
+    const { changed } = await chat.say("Build me a long web page", [
+      [write("page.html", "<!DOCTYPE html>\n<html>\n<body>\n")],
+      [call("workspace", { command: "append", path: "page.html", append_text: "<section>one</section>\n" })],
+      [call("workspace", { command: "append", path: "page.html", append_text: "</body>\n</html>" })],
+      [text("done")],
     ]);
-    // The untagged snippet is not a deliverable and must not become a file.
-    expect(snap.files.some((f) => f.content.includes("npm run dev"))).toBe(false);
+    expect(changed).toEqual(["page.html"]);
+    // One version for the reply, not one for each part of it.
+    expect(await historyNow()).toEqual({ "page.html": ["<!DOCTYPE html>\n<html>\n<body>\n<section>one</section>\n</body>\n</html>"] });
+  });
+
+  it("keeps the files that stand in a reply by name, and not the examples beside them", async () => {
+    const chat = openChat();
+    await chat.say("Build a page with its own stylesheet", [[text(['```html path="index.html"', "<h1>Hi</h1>", "```", '```css path="styles.css"', "body { margin: 0 }", "```", "```bash", "npm run dev", "```"].join("\n"))]]);
+    expect(await filesNow()).toEqual({ "index.html": "<h1>Hi</h1>", "styles.css": "body { margin: 0 }" });
+  });
+
+  it("knows its files and its list when the messages about them are folded away", async () => {
+    const chat = openChat();
+    await chat.say("Build a habit tracker app", [[PLAN("Write the page"), write("App.jsx", "export default function App() { return null }")], [text("shell done")]]);
+    for (let i = 0; i < 14; i++) await chat.say(`turn ${i} about the tracker`, [[text(`answer ${i}`)]]);
+    const plan = planCompaction(chat.thread())!;
+    const folded = chat.thread().map((m) => (plan.foldIds.includes(m.id) ? { ...m, folded: true } : m));
+    expect(applyFold(folded).length).toBeLessThan(folded.length);
+    chat.replace(folded);
+
+    const { turn } = await chat.say("go on", [[text("ok")]]);
+    expect(turn.system).toContain("- App.jsx (1 line)");
+    expect(turn.system).toContain("1. [x] Write the page\n2. [ ] Write the styles");
+    expect(turn.stores).not.toBeNull();
   });
 });
 
-/**
- * The regression that made build mode useless on its own.
- *
- * `recordVersion` was reachable from three places — the fence backfill, the
- * `artifact` tool's patch, and the post-turn scan of the reply text — and none
- * of them knew the filesystem existed. A model that did exactly what the BUILD
- * prompt asks, writing every deliverable through `workspace.create`, filled the
- * workspace and rendered nothing, because the panel is fed by artifacts.
- */
-describe("workspace files become renderable artifacts", () => {
-  it("mirrors every file written through the tools", async () => {
-    const stores = await bindWorkspace(CONV);
-    const ctx = { workspace: stores.files, tasks: stores.ledger };
-    const run = (name: string, args: string) => executeTool(name, args, ctx);
-
-    await drive(
+describe("what comes out of it", () => {
+  it("is an app of several files that can be run", async () => {
+    const chat = openChat();
+    await chat.say("Build a React app with a nav", [
       [
-        [
-          call("1", "workspace", {
-            command: "create",
-            path: "/workspace/index.html",
-            file_text: "<h1>Coffee</h1>",
-          }),
-          call("2", "workspace", {
-            command: "create",
-            path: "/workspace/styles.css",
-            file_text: "body{margin:0}",
-          }),
-        ],
-        [{ type: "delta", text: "built it" }],
+        write("App.jsx", 'import Nav from "./Nav";\nimport "./app.css";\nexport default function App() { return <Nav />; }'),
+        write("Nav.jsx", 'export default function Nav() { return "nav"; }'),
+        write("app.css", "body { background: #000 }"),
       ],
-      { toolDefs: toolDefsFor(AVAILABILITY), run },
-    );
-
-    // Exactly what chat-client does after a build turn.
-    const snap = await workspaceSnapshot(CONV);
-    for (const m of mirrorInputs(snap.files)) {
-      await recordVersion({ conversationId: CONV, ...m });
-    }
-
-    const recs = await listArtifactsForConversation(CONV);
-    expect(recs.map(pathOf).sort()).toEqual(["index.html", "styles.css"]);
-    // The HTML is renderable; the CSS is a file of the build, not a document.
-    expect(recs.find((r) => pathOf(r) === "index.html")!.kind).toBe("html");
-    expect(recs.find((r) => pathOf(r) === "styles.css")!.kind).toBe("code");
-
-    const page = await getArtifactByPath(CONV, "index.html");
-    expect((await listVersions(page!.id))[0].code).toBe("<h1>Coffee</h1>");
+      [text("app ready")],
+    ]);
+    const { files } = await workspaceSnapshot(chat.id);
+    const target = verifyEntryOf(files.map((f) => ({ path: f.path.replace("/workspace/", ""), versions: [{ code: f.content, type: fileKind(f.path).kind }] })))!;
+    expect(target.entry).toBe("App.jsx");
+    const built = buildArtifactDoc({ ...target, origin: "https://atlas.test", transform: Babel.transform as unknown as Transform });
+    expect(built.errors).toEqual([]);
+    expect(built.doc).toContain("background: #000");
+    expect(built.doc).toContain('"Nav.jsx"');
   });
 
-  it("adds a version rather than a duplicate when a file is edited", async () => {
-    const stores = await bindWorkspace(CONV);
-    const ctx = { workspace: stores.files, tasks: stores.ledger };
-    const run = (name: string, args: string) => executeTool(name, args, ctx);
-
-    await drive(
-      [
-        [call("1", "workspace", { command: "create", path: "/workspace/a.html", file_text: "<p>v1</p>" })],
-        [{ type: "delta", text: "one" }],
-      ],
-      { toolDefs: toolDefsFor(AVAILABILITY), run },
-    );
-    for (const m of mirrorInputs((await workspaceSnapshot(CONV)).files)) {
-      await recordVersion({ conversationId: CONV, ...m });
-    }
-
-    await drive(
-      [
-        [
-          call("2", "workspace", {
-            command: "str_replace",
-            path: "/workspace/a.html",
-            old_str: "v1",
-            new_str: "v2",
-          }),
-        ],
-        [{ type: "delta", text: "two" }],
-      ],
-      { toolDefs: toolDefsFor(AVAILABILITY), run },
-    );
-    for (const m of mirrorInputs((await workspaceSnapshot(CONV)).files)) {
-      await recordVersion({ conversationId: CONV, ...m });
-    }
-
-    expect(await listArtifactsForConversation(CONV)).toHaveLength(1);
-    const rec = await getArtifactByPath(CONV, "a.html");
-    const versions = await listVersions(rec!.id);
-    expect(versions.map((v) => v.code)).toEqual(["<p>v1</p>", "<p>v2</p>"]);
-  });
-
-  it("skips a placeholder file so a blank version is never revertable-to", async () => {
-    const stores = await bindWorkspace(CONV);
-    await stores.files.write("/workspace/todo.html", "   ");
-    for (const m of mirrorInputs((await workspaceSnapshot(CONV)).files)) {
-      await recordVersion({ conversationId: CONV, ...m });
-    }
-    expect(await listArtifactsForConversation(CONV)).toHaveLength(0);
-  });
-
-  // Two of the four target deliverables are prose. They have to become the
-  // paginated, printable kinds, not ordinary markdown blocks.
-  it("mirrors a report as a document and a deck as slides", async () => {
-    const stores = await bindWorkspace(CONV);
-    const ctx = { workspace: stores.files, tasks: stores.ledger };
-    const run = (name: string, args: string) => executeTool(name, args, ctx);
-
-    await drive(
-      [
-        [
-          call("1", "workspace", {
-            command: "create",
-            path: "/workspace/research.md",
-            file_text: "# Findings\n\nBody.",
-          }),
-          call("2", "workspace", {
-            command: "create",
-            path: "/workspace/pitch.slides.md",
-            file_text: "# Slide one\n\n---\n\n# Slide two",
-          }),
-        ],
-        [{ type: "delta", text: "written" }],
-      ],
-      { toolDefs: toolDefsFor(AVAILABILITY), run },
-    );
-
-    for (const m of mirrorInputs((await workspaceSnapshot(CONV)).files)) {
-      await recordVersion({ conversationId: CONV, ...m });
-    }
-
-    const recs = await listArtifactsForConversation(CONV);
-    expect(recs.find((r) => pathOf(r) === "research.md")!.kind).toBe("document");
-    expect(recs.find((r) => pathOf(r) === "pitch.slides.md")!.kind).toBe("slides");
-  });
-
-  it("opens a build on its entry point, not on whatever sorts last", () => {
-    expect(entryPathOf(["app.css", "index.html", "util.js"])).toBe("index.html");
-    expect(entryPathOf(["styles.css", "App.jsx", "Nav.jsx"])).toBe("App.jsx");
-    expect(entryPathOf(["a.css", "b.js"])).toBe("a.css");
-    expect(entryPathOf([])).toBeNull();
+  it("is a report or slides, laid out in pages", async () => {
+    const chat = openChat();
+    await chat.say("Write a report and a slide deck about it", [[write("research.md", "# Findings\n\nBody."), write("pitch.slides.md", "# One\n\n---\n\n# Two")], [text("written")]]);
+    const kinds = Object.fromEntries((await listArtifactsForConversation(chat.id)).map((r) => [pathOf(r), [r.kind, r.title]]));
+    expect(kinds).toEqual({ "research.md": ["document", "Findings"], "pitch.slides.md": ["slides", "One"] });
   });
 });
 
-/** Budget behaviour over a realistic run. */
-describe("budget over a build", () => {
-  it("halts a model that stops making progress, before the round cap", async () => {
-    const budget = new BuildBudget(limitsFor(true));
-    const stores = await bindWorkspace(CONV);
-    const ctx = { workspace: stores.files, tasks: stores.ledger };
+describe("a model that gets nowhere", () => {
+  it("is told, then refused, then stopped", async () => {
+    const chat = openChat();
+    // The same look at the same file, again and again. It is the repetition that says so, not that nothing is written.
+    const again = () => [call("workspace", { command: "view", path: "a.html" })];
+    const { reply, bodies } = await chat.say("Build me a page", [[write("a.html", "<p>a</p>")], ...Array.from({ length: 30 }, again)]);
+    expect(reply.stopReason).toBe("looping");
+    expect(bodies.length).toBeLessThan(14);
+    expect(reply.toolCalls?.some((c) => /same/i.test(c.result ?? ""))).toBe(true);
+    // What it made before that is kept.
+    expect(await historyNow()).toEqual({ "a.html": ["<p>a</p>"] });
+  });
+});
 
-    let i = 0;
-    const rounds: WireEvent[][] = [
-      [call("1", "workspace", { command: "create", path: "/workspace/a.html", file_text: "<p>a</p>" })],
-      // The same read, over and over — the shape of a model that has lost the
-      // thread. Repetition, not absence of writes, is what identifies it.
-      [call("2", "workspace", { command: "view", path: "/workspace/a.html" })],
-    ];
-    const stream = () => {
-      const events = rounds[Math.min(i, rounds.length - 1)] ?? [];
-      i++;
-      return (async function* () {
-        for (const e of events) yield e;
-      })();
-    };
+describe("a file is written in the reply and changed with the tool", () => {
+  const block = (path: string, code: string) => text(`\`\`\`${path.split(".").pop()} path="${path}"\n${code}\n\`\`\`\n`);
+  const offered = (b: { tools?: { function: { name: string } }[] }) => b.tools?.map((t) => t.function.name) ?? [];
+  const css = Array.from({ length: 40 }, (_, i) => `.r${i} { margin: ${i}px }`).join("\n");
 
-    const outcome = await runLoop(
-      [{ role: "user", content: "build" }],
-      {
-        stream,
-        runTool: (n, a) => executeTool(n, a, ctx),
-        toolDefs: toolDefsFor(AVAILABILITY),
-        maxRounds: budget.limits.maxRounds,
-        shouldStop: () => budget.stop(),
-      },
-      {
-        onRoundComplete: (calls) => {
-          budget.completeRound(classifyRound(calls));
-        },
-      },
-    );
-
-    // Told about it first, then refused the call, then stopped.
-    expect(outcome.stopReason).toBe("loop");
-    expect(outcome.toolCalls.some((c) => /same/i.test(c.result ?? ""))).toBe(true);
-    expect(outcome.rounds).toBeLessThan(12);
+  it("has nothing to change before there is one, and can change it in the same turn", async () => {
+    const chat = openChat();
+    const { bodies, turn, reply, changed } = await chat.say("Build a page with its own stylesheet and check it", [
+      [block("index.html", PAGE), PLAN("Write the page")],
+      [block("styles.css", css), call("workspace", { command: "str_replace", path: "index.html", old_str: "<h1>Coffee</h1>", new_str: "<h1>Tea</h1>" }), PLAN("Write the page", "Write the styles")],
+      [text("Both are there.")],
+    ]);
+    expect(turn.system).not.toContain("- workspace");
+    expect(turn.system).not.toContain("str_replace");
+    expect(offered(bodies[0])).not.toContain("workspace");
+    expect(offered(bodies[1])).toContain("workspace");
+    expect(changed.sort()).toEqual(["index.html", "styles.css"]);
+    expect(madeFiles(reply)).toEqual(["index.html", "styles.css"]);
+    // One version for the reply, with what the tool did to it.
+    expect(await historyNow()).toEqual({ "index.html": [PAGE.replace("Coffee</h1>", "Tea</h1>")], "styles.css": [css] });
   });
 
-  /**
-   * The regression that motivated the rewrite of round accounting.
-   *
-   * The old classifier counted only writes as progress, so `web_search`,
-   * `read_project_file`, `github`, `memory` and every connector call were
-   * "barren" — and two research rounds halted the build with "no file written".
-   * Research, then build, is the normal shape of an end-to-end task, so the
-   * guard fired on exactly the runs it existed to protect.
-   */
-  it("lets a build research for several rounds before it writes anything", async () => {
-    const budget = new BuildBudget(limitsFor(true));
-    const stores = await bindWorkspace(CONV);
-    const ctx = {
-      workspace: stores.files,
-      tasks: stores.ledger,
-      search: async (q: string) => ({
-        sources: [{ title: q, url: `https://x.test/${q}`, snippet: "s" }],
-      }),
-    };
+  it("is not replaced by a part of it, and the model is told", async () => {
+    const chat = openChat();
+    await chat.say("Make a stylesheet", [[block("styles.css", css)]]);
+    const { bodies, reply, changed } = await chat.say("Make the first rule red", [
+      [text("I changed the rule:\n\n"), block("styles.css", ".r0 { color: red }")],
+      [call("workspace", { command: "str_replace", path: "styles.css", old_str: ".r0 { margin: 0px }", new_str: ".r0 { color: red }" })],
+      [text("Now it is red.")],
+    ]);
+    expect(JSON.stringify(bodies[1].messages.at(-1))).toContain("a part of styles.css");
+    expect(changed).toEqual(["styles.css"]);
+    expect((await filesNow())["styles.css"]).toBe(css.replace(".r0 { margin: 0px }", ".r0 { color: red }"));
+    expect(reply.excerpts).toEqual(["styles.css#18"]);
+  });
 
-    let i = 0;
-    const rounds: WireEvent[][] = [
-      [call("1", "web_search", { search_query: "css grid layout" })],
-      [call("2", "web_search", { search_query: "accessible colour contrast" })],
-      [call("3", "web_search", { search_query: "print stylesheet basics" })],
-      [call("4", "workspace", { command: "create", path: "/workspace/i.html", file_text: "<p>x</p>" })],
-      [{ type: "delta", text: "Done." }],
-    ];
-    const stream = () => {
-      const events = rounds[Math.min(i, rounds.length - 1)] ?? [];
-      i++;
-      return (async function* () {
-        for (const e of events) yield e;
-      })();
-    };
+  it("may be shown in part in an answer to a question", async () => {
+    const chat = openChat();
+    await chat.say("Make a stylesheet", [[block("styles.css", css)]]);
+    const { bodies, reply, changed } = await chat.say("What does the first rule do?", [[text("It sets the margin:\n\n"), block("styles.css", ".r0 { margin: 0px }")]]);
+    expect(bodies).toHaveLength(1);
+    expect(changed).toEqual([]);
+    expect(madeFiles(reply)).toEqual([]);
+    expect((await filesNow())["styles.css"]).toBe(css);
+  });
+});
 
-    const outcome = await runLoop(
-      [{ role: "user", content: "research then build" }],
-      {
-        stream,
-        runTool: (n, a) => executeTool(n, a, ctx),
-        toolDefs: toolDefsFor(AVAILABILITY),
-        maxRounds: budget.limits.maxRounds,
-        shouldStop: () => budget.stop(),
-      },
-      {
-        onRoundComplete: (calls) => {
-          budget.completeRound(classifyRound(calls));
+describe("a page in the middle of an answer", () => {
+  it("is kept with its last line, before the rest of the answer is there", async () => {
+    let then: Record<string, string> = {};
+    const { reply } = await openChat().say("Build a coffee page", [
+      [
+        text('```html path="index.html"\n'),
+        text(PAGE),
+        text("\n```\n"),
+        async () => {
+          await vi.waitFor(async () => expect(Object.keys((then = await filesNow()))).toHaveLength(1));
         },
-      },
-    );
+        text("It has a menu and opening hours."),
+      ],
+    ]);
+    expect(then).toEqual({ "index.html": PAGE });
+    expect(reply.content).toContain("opening hours");
+    expect(await historyNow()).toEqual({ "index.html": [PAGE] });
+  });
+});
 
-    expect(outcome.stoppedBy).toBeUndefined();
-    expect(outcome.content).toContain("Done.");
-    expect((await workspaceSnapshot(CONV)).files.some((f) => f.path === "/workspace/i.html")).toBe(
-      true,
-    );
+describe("a few lines of a file, under its name", () => {
+  it("are a change that was not made, when the answer says it was", async () => {
+    const css = Array.from({ length: 30 }, (_, i) => `.r${i} { margin: ${i}px }`).join("\n");
+    const chat = openChat();
+    await chat.say("Make a stylesheet", [[text(`\`\`\`css styles.css\n${css}\n\`\`\`\n`)]]);
+    expect(await filesNow()).toEqual({ "styles.css": css });
+    const { bodies } = await chat.say("Make the first rule red", [
+      [text("I changed the first rule:\n\n```css styles.css\n.r0 { color: red }\n```\n")],
+      [call("workspace", { command: "str_replace", path: "styles.css", old_str: ".r0 { margin: 0px }", new_str: ".r0 { color: red }" })],
+      [text("Now it is red.")],
+    ]);
+    expect(JSON.stringify(bodies[1].messages.at(-1))).toContain("a part of styles.css");
+    expect((await filesNow())["styles.css"]).toBe(css.replace(".r0 { margin: 0px }", ".r0 { color: red }"));
   });
 });

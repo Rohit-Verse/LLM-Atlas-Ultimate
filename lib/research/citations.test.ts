@@ -318,3 +318,36 @@ describe("canonicalUrl / dedupeSources", () => {
     expect(canonicalUrl("not a url")).toBe("not a url");
   });
 });
+
+describe("code in an answer that has sources", () => {
+  const available = [src(1), src(2)];
+  const code = ["```python path=\"a.py\"", "def f(items):", "    first = items[0]", "    return first  # [9] stays", "```"].join("\n");
+
+  it("is left exactly as it was written", () => {
+    const r = reconcileCitations(`As the docs say [2]:\n\n${code}\n\nUse \`items[7]\` too.`, available);
+    expect(r.text).toBe(`As the docs say [1]:\n\n${code}\n\nUse \`items[7]\` too.`);
+    expect(r.invalid).toEqual([]);
+    expect(r.sources).toEqual([available[1]]);
+  });
+
+  it("does not cost a nested list its levels, or a table its columns", () => {
+    const text = "- one [1]\n    - two\n        - three\n\n| a  | b |\n|----|---|";
+    expect(reconcileCitations(text, available).text).toBe(text);
+  });
+
+  it("does not take an index in a sentence for a citation", () => {
+    const r = reconcileCitations("The first is items[0], see [1].", available);
+    expect(r.text).toBe("The first is items[0], see [1].");
+    expect(r.invalid).toEqual([]);
+  });
+});
+
+describe("several sources in one marker", () => {
+  const available = [src(1), src(2), src(3)];
+  it("count each, and lose only those that are not there", () => {
+    expect(citedNumbers("a [3, 1] b [2; 3]")).toEqual([3, 1, 2]);
+    const r = reconcileCitations("Both agree [3, 1]. One is made up [2, 9]. All of it is ([8]).", available);
+    expect(r.text).toBe("Both agree [1][2]. One is made up [3]. All of it is.");
+    expect(r.invalid).toEqual([9, 8]);
+  });
+});

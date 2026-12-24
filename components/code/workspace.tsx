@@ -43,16 +43,18 @@ import { FilesPane } from "@/components/code/panes/files";
 import { ProcessesPane } from "@/components/code/panes/processes";
 import { TerminalPane } from "@/components/code/panes/terminal";
 import { PublishDialog } from "@/components/code/publish-dialog";
-import { clearStart, peekStart, taskHref, useCodeShell } from "@/components/code/shell";
+import { clearStart, peekStart, useCodeShell } from "@/components/code/shell";
 import { Starting } from "@/components/code/starting";
 import { CodeThread } from "@/components/code/thread";
 import { popEscalation } from "@/lib/chat/escalate";
 import { describeApproval } from "@/lib/code/approval-text";
+import { taskHref } from "@/lib/code/links";
 import { downloadProject } from "@/lib/code/project/actions";
 import { updateProject } from "@/lib/code/project/repo";
 import { howItRuns } from "@/lib/code/project/run";
 import { useDraft } from "@/lib/hooks/use-draft";
 import { useIsolation } from "@/lib/hooks/use-isolation";
+import { refreshQuota } from "@/lib/hooks/use-quota";
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
 import { useCodeIndex } from "@/lib/store/code-index-store";
 import { useCodeStore } from "@/lib/store/code-store";
@@ -195,6 +197,8 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
   React.useEffect(() => {
     const ended = wasRunning.current && !running;
     wasRunning.current = running;
+    // It may have used up part of the free allowance.
+    if (ended) refreshQuota();
     const s = useCodeStore.getState();
     if (!ended || !s.sessionId || shownFor.current === s.sessionId || s.previewUrl || window.innerWidth < 1024) return;
     if (!Object.keys(s.changedMap).some((p) => /\.(html?|css|m?js|jsx|tsx?|svg)$/i.test(p))) return;

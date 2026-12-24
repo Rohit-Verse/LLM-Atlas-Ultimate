@@ -75,6 +75,23 @@ describe("arguments", () => {
     expect(repairNote(r.notes)).toContain('called "path", not "file_path"');
   });
 
+  it("knows both names of a changed text, whichever the tool has", () => {
+    const defs = [
+      def("workspace", {
+        command: { type: "string", enum: ["str_replace", "rename"] },
+        path: { type: "string" },
+        old_str: { type: "string" },
+        new_str: { type: "string" },
+        old_path: { type: "string" },
+        new_path: { type: "string" },
+        edits: { type: "array", items: { type: "object", properties: { old_str: { type: "string" }, new_str: { type: "string" } } } },
+      }),
+    ];
+    expect(args(repairCall("workspace", '{"command":"str_replace","file":"a.ts","old_string":"a","new_string":"b"}', defs))).toEqual({ command: "str_replace", path: "a.ts", old_str: "a", new_str: "b" });
+    expect(args(repairCall("workspace", '{"command":"str_replace","path":"a","edits":[{"old_string":"a","new_string":"b"}]}', defs)).edits).toEqual([{ old_str: "a", new_str: "b" }]);
+    expect(args(repairCall("workspace", '{"command":"rename","from":"a","to":"b"}', defs))).toEqual({ command: "rename", old_path: "a", new_path: "b" });
+  });
+
   it("converts types where only one reading exists", () => {
     expect(args(repairCall("read_file", '{"path":"a","offset":"10","limit":null}', DEFS))).toEqual({ path: "a", offset: 10 });
     expect(args(repairCall("bash", '{"command":"x","run_in_background":"true","timeout":60}', DEFS))).toEqual({

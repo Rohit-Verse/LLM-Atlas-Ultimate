@@ -26,7 +26,7 @@ const BASE: ToolAvailability = {
   memory: false,
   hasSkills: false,
   github: false,
-  hasArtifact: false,
+  hasFiles: false,
   buildMode: false,
   codeExecution: false,
   hasFoldedContext: false,

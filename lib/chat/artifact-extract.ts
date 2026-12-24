@@ -1,8 +1,13 @@
 import type { Artifact, ArtifactType } from "./artifact-sandbox";
 import { documentTitle } from "./document";
+import { defaultPath, fileKind } from "./file-kinds";
+import { linkedFrom } from "./page-files";
 
 /**
- * Finding the renderable artifact inside an assistant message.
+ * Finding the files a reply holds.
+ *
+ * What someone will want to keep and look at is a file; code that explains
+ * something is part of the answer, and stays in it. `isFile` draws the line.
  *
  * This used to live inside `components/chat/artifact-panel.tsx` as a single
  * regex, `/```(\w+)?\n([\s\S]*?)```/g`, and that regex is why Atlas could not
@@ -22,6 +27,10 @@ import { documentTitle } from "./document";
  *    content that itself contains a fence.
  *  - **Every block is returned**, not just the first — a reply can contain a
  *    page and a snippet, and the page is not always first.
+ *  - **A name counts wherever it was put.** Asked for `path="styles.css"`,
+ *    models also write ```css styles.css, ```css:styles.css, a bold name on the
+ *    line above, or a comment on the first line. One that says nothing at all is
+ *    still found when the page beside it asks for a stylesheet nobody wrote.
  *
  * Pure and DOM-free so it can be tested from the node-only suite, unlike the
  * client component it came from.
@@ -43,30 +52,40 @@ export interface RawBlock {
    * model actually said so — see `parseFenceInfo`.
    */
   path?: string;
+  /** A name it has without being asked for one that way: beside its language, on the line above, in its first comment. */
+  near?: string;
   /** An explicit `title="…"`, which overrides the derived one. */
   titleAttr?: string;
 }
 
-/** An artifact plus where it came from, so the block can be stripped or replaced. */
+/** A file plus where it came from, so its block can be taken out or replaced. */
 export interface ArtifactMatch extends Artifact {
+  path: string;
   start: number;
   end: number;
-}
-
-/** Every artifact in a message, with source ranges. */
-export function extractArtifactMatches(content: string): ArtifactMatch[] {
-  return extractArtifacts(content);
 }
 
 // The third group is CommonMark's "info string" remainder: everything after the
 // language word. It used to be required to be empty, which meant a fence
 // carrying any metadata at all was not recognised as a fence.
-const OPEN_FENCE = /^ {0,3}(`{3,})[ \t]*([A-Za-z0-9_+#.-]*)[ \t]*([^\r\n]*?)[ \t]*\r?$/;
+// It cannot hold a backtick: ```npm install``` on one line is not a block.
+const OPEN_FENCE = /^ {0,3}(`{3,})[ \t]*([A-Za-z0-9_+#.-]*)([^`\r\n]*?)[ \t]*\r?$/;
 const CLOSE_FENCE = /^ {0,3}(`{3,})[ \t]*\r?$/;
 
 /** `path="src/App.jsx"`, `path=index.html`, and the same for `title`. */
-const ATTR = /\b(path|title)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g;
+const ATTR = /\b(path|file|file_?name|title)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/gi;
 
+const SOURCE =
+  /\.(?:html?|css|s[ac]ss|less|[cm]?jsx?|[cm]?tsx?|json|md|markdown|txt|svg|xml|csv|tsv|ya?ml|toml|ini|py|ipynb|rb|go|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|php|sql|sh|ps1|bat|vue|svelte|astro|mmd|lua|dart|scala|graphql|proto|tex|conf)$/i;
+/** "### Node.js" above some code is a heading about it, not its name. */
+const PRODUCT =
+  /^(?:node|next|nuxt|vue|react|express|three|d3|chart|p5|ember|backbone|alpine|moment|day|nest|solid|anime|matter|tone|discord|electron|angular|pixi|babylon|phaser|tensorflow|plotly|leaflet|marked|highlight|prism|swiper)\.js$/i;
+
+/** A name in a place that was not made for one, so it has to look like a source file. */
+export function sourceName(raw: string | undefined): string | undefined {
+  const p = validFencePath((raw ?? "").replace(/^\.?\//, ""));
+  return p && SOURCE.test(p) ? p : undefined;
+}
 /**
  * A path a fence is allowed to name.
  *
@@ -79,10 +98,6 @@ const ATTR = /\b(path|title)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g;
  * Traversal is rejected here as well as by `resolveConfinedPath` later. This is
  * a filter, not the boundary; the boundary still runs.
  *
- * Exported because the `artifact` tool now names paths too (§P14), and the two
- * entry points must agree on what a path is: a file the model can create by
- * writing a fence but not by calling the tool — or the reverse — is a bug
- * waiting for someone to hit it.
  */
 export function validFencePath(raw: string): string | undefined {
   const p = raw.trim();
@@ -96,21 +111,57 @@ export function validFencePath(raw: string): string | undefined {
   return p;
 }
 
-/** Pull `path` and `title` out of a fence's info string. Unknown tokens ignored. */
-export function parseFenceInfo(info: string): { path?: string; titleAttr?: string } {
+/** Pull a name and a title out of a fence's info string. Unknown tokens ignored. */
+export function parseFenceInfo(info: string): Pick<RawBlock, "path" | "near" | "titleAttr"> {
   if (!info) return {};
-  const out: { path?: string; titleAttr?: string } = {};
+  const out: Pick<RawBlock, "path" | "near" | "titleAttr"> = {};
   for (const m of info.matchAll(ATTR)) {
     const value = m[2] ?? m[3] ?? m[4] ?? "";
-    if (m[1] === "path") {
+    if (m[1].toLowerCase() !== "title") {
       const p = validFencePath(value);
-      if (p) out.path = p;
-    } else if (value.trim()) {
-      out.titleAttr = value.trim().slice(0, 120);
-    }
+      if (p) out.path ??= p;
+    } else if (sourceName(value)) out.near = sourceName(value);
+    else if (value.trim()) out.titleAttr = value.trim().slice(0, 120);
   }
+  // On its own, as in ```css styles.css
+  const first = info.replace(ATTR, " ").trim().split(/\s+/)[0];
+  const near = out.path ? undefined : (out.near ?? sourceName(first));
+  if (near) out.near = near;
   return out;
 }
+
+/** ```css:styles.css and ```src/App.jsx, where a language should be. */
+function parseHead(word: string, rest: string): { lang: string } & Pick<RawBlock, "path" | "near" | "titleAttr"> {
+  const lang = word.toLowerCase();
+  const joined = /^[:/][^\s]*/.exec(rest)?.[0] ?? "";
+  const info = parseFenceInfo(rest.slice(joined.length).trim());
+  if (info.path) return { lang, ...info };
+  if (joined.startsWith(":")) {
+    const near = sourceName(joined.slice(1));
+    return { lang, ...info, ...(near ? { near } : {}) };
+  }
+  const near = sourceName(word + joined);
+  return near ? { lang: near.split(".").pop()!.toLowerCase(), ...info, near } : { lang, ...info };
+}
+
+const COMMENTED = /^\s*(?:\/\/|\/\*+|#(?!!)|<!--|--)\s*(?:(?:file(?:name)?|path)\s*:\s*)?([\w./-]+)\s*(?:\*\/|-->)?\s*$/i;
+const ALONE = /^(?:(?:file(?:name)?|path)\s*:?\s*)?([\w./-]+)\s*(?:\([^)]{0,80}\))?\s*:?(?:\s*[–—-]\s.{0,100})?$/i;
+const TOLD = /\b(?:save|saved|put|paste|create|called|named)\b[^.]{0,60}?\s([\w./-]+)\s*:?$/i;
+
+/** The name in the line above a block: a heading, an item of a list, or "Save it as rename.py:". */
+function nameAbove(line: string): string | undefined {
+  const bare = line
+    .replace(/[*`"'“”]/g, "")
+    .replace(/^[\s>#+-]*(?:\d+[.)]\s*)?/, "")
+    .trim();
+  return sourceName(ALONE.exec(bare)?.[1]) ?? sourceName(TOLD.exec(bare)?.[1]);
+}
+
+const SAME: Record<string, string> = { javascript: "js", mjs: "js", cjs: "js", node: "js", typescript: "ts", react: "jsx", python: "py", python3: "py", markdown: "md", htm: "html", yml: "yaml", shell: "sh", bash: "sh", zsh: "sh", powershell: "ps1", rust: "rs", golang: "go", ruby: "rb", csharp: "cs", "c++": "cpp", kotlin: "kt", mermaid: "mmd", plaintext: "txt", text: "txt" };
+const family = (s: string) => SAME[s] ?? s;
+const extOf = (path: string) => family(path.split(".").pop()!.toLowerCase());
+/** Whether a block in this language can be that file. */
+const fits = (path: string, lang: string) => !lang || extOf(path) === family(lang) || (/^[jt]sx?$/.test(extOf(path)) && /^[jt]sx?$/.test(family(lang)));
 
 /**
  * Split a message into its fenced code blocks.
@@ -130,6 +181,8 @@ export function scanFences(content: string): RawBlock[] {
 
   const out: RawBlock[] = [];
   let i = 0;
+  /** The line the last block ended on. */
+  let after = -1;
   while (i < lines.length) {
     const open = OPEN_FENCE.exec(lines[i]);
     if (!open) {
@@ -137,8 +190,7 @@ export function scanFences(content: string): RawBlock[] {
       continue;
     }
     const marker = open[1];
-    const lang = open[2].toLowerCase();
-    const info = parseFenceInfo(open[3] ?? "");
+    const { lang, ...info } = parseHead(open[2], open[3] ?? "");
     const body: string[] = [];
     let j = i + 1;
     let closed = false;
@@ -151,6 +203,12 @@ export function scanFences(content: string): RawBlock[] {
       body.push(lines[j]);
       j++;
     }
+    if (!info.path && !info.near) {
+      let k = i - 1;
+      while (k > after && !lines[k].trim()) k--;
+      const near = [sourceName(COMMENTED.exec(body[0] ?? "")?.[1]), k > after ? nameAbove(lines[k]) : undefined].find((p) => p && fits(p, lang));
+      if (near) info.near = near;
+    }
     out.push({
       lang,
       code: body.join("\n").trim(),
@@ -161,208 +219,199 @@ export function scanFences(content: string): RawBlock[] {
     });
     // An unterminated block runs to the end of the message by definition, so
     // there is nothing after it to scan.
+    after = j;
     i = closed ? j + 1 : lines.length;
   }
   return out;
 }
 
-function make(b: RawBlock, type: ArtifactType, lang: string, title: string): ArtifactMatch {
+// Prose is opted into by the language of the block. Deliberately explicit: an
+// ordinary ```markdown block is still just a markdown block, and taking every
+// one of them for a document would put a three-line example behind a card.
+const SLIDE_LANGS = new Set(["slides", "slide", "deck", "presentation"]);
+const DOC_LANGS = new Set(["document", "doc", "report", "sheet", "research"]);
+const COMPONENT_LANGS = new Set(["jsx", "tsx", "react"]);
+
+/** Drawn in the answer itself, where the words around them need them. */
+const DRAWN = new Set(["chart", "visual", "mermaid"]);
+
+const STARTS_A_PAGE = /^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype html|<html[\s>])/i;
+const IS_SVG = /^\s*<svg[\s>]/i;
+
+/**
+ * Something to keep, rather than an example in an explanation.
+ *
+ * A name in the place for it settles it. Without one it has to look whole: a
+ * page from its first line on, or a component that is exported. "How do I
+ * center a div?" is answered with five lines of HTML, and those belong in the
+ * answer.
+ */
+function looksWhole(b: RawBlock): boolean {
+  if (!b.code) return false;
+  if (SLIDE_LANGS.has(b.lang) || DOC_LANGS.has(b.lang) || b.lang === "svg" || IS_SVG.test(b.code)) return true;
+  const lines = b.code.split("\n").length;
+  if (STARTS_A_PAGE.test(b.code)) return lines >= 15;
+  if (COMPONENT_LANGS.has(b.lang)) return lines >= 40 || (lines >= 15 && /^\s*export\s+default\b/m.test(b.code));
+  return b.lang === "html" && lines >= 40;
+}
+
+const NONE: readonly string[] = [];
+
+/** Names one block of a reply, for a message that remembers some of them. */
+export const blockKey = (f: Pick<ArtifactMatch, "path" | "code">) => `${f.path}#${f.code.length}`;
+
+/** "The rest stays as it is", in a comment. */
+const ELIDED = /(?:\/\/|\/\*|<!--|#)\s*\[?(?:\.{3}|…|(?:the )?(?:rest|existing|unchanged|remaining|same as|previous)\b)/i;
+
+/**
+ * A part of a file shown under its name, not the file.
+ *
+ * "Change this rule in styles.css", with eight lines of the three hundred it
+ * has, must not leave a stylesheet of eight lines.
+ */
+export function isExcerpt(code: string, now: string): boolean {
+  const lines = (s: string) => s.trim().split("\n").length;
+  const had = lines(now);
+  if (had < 12 || lines(code) >= had) return false;
+  if (ELIDED.test(code) && !ELIDED.test(now)) return true;
+  if (STARTS_A_PAGE.test(now)) return !STARTS_A_PAGE.test(code);
+  return lines(code) * 4 < had;
+}
+
+/** What a page, a picture or a component calls itself. */
+export function titleIn(path: string, code: string): string | undefined {
+  const { kind } = fileKind(path);
+  if (kind === "document" || kind === "slides") return documentTitle(code, "") || undefined;
+  if (kind !== "html" && kind !== "svg" && kind !== "react") return undefined;
+  const said =
+    /<title[^>]*>\s*([^<]{2,80}?)\s*<\/title>/i.exec(code)?.[1] ??
+    /<h1[^>]*>\s*([^<{]{2,80}?)\s*<\/h1>/i.exec(code)?.[1] ??
+    /export\s+default\s+(?:async\s+)?(?:function|class)\s+([A-Z]\w+)/.exec(code)?.[1]?.replace(/([a-z\d])([A-Z])/g, "$1 $2");
+  return said?.replace(/&amp;/g, "&").replace(/\s+/g, " ").trim() || undefined;
+}
+
+/** What the block says it is, for one that has no name. */
+function kindSaid(b: RawBlock): { kind: ArtifactType; lang: string } {
+  if (SLIDE_LANGS.has(b.lang)) return { kind: "slides", lang: "markdown" };
+  if (DOC_LANGS.has(b.lang)) return { kind: "document", lang: "markdown" };
+  if (b.lang === "svg" || IS_SVG.test(b.code)) return { kind: "svg", lang: "svg" };
+  if (COMPONENT_LANGS.has(b.lang)) return { kind: "react", lang: b.lang === "tsx" ? "tsx" : "jsx" };
+  return { kind: "html", lang: "html" };
+}
+
+function nameOf(b: RawBlock, taken: ReadonlySet<string>): string {
+  const { kind, lang } = kindSaid(b);
+  const said = b.path ?? (b.near && (kind === "slides" || kind === "document" || fileKind(b.near).kind === kind) ? b.near : undefined);
+  if (!said) {
+    const path = defaultPath(kind, lang);
+    // Two pages in one reply are two pages.
+    for (let n = 2; ; n++) {
+      const next = n === 2 ? path : path.replace(".", `-${n - 1}.`);
+      if (!taken.has(next)) return next;
+    }
+  }
+  if ((kind !== "slides" && kind !== "document") || fileKind(said).kind === kind) return said;
+  // Markdown, whatever it was called: a `report.docx` full of it would open in nothing.
+  return said.replace(/(\.slides|\.deck)?\.[A-Za-z0-9]+$/i, "") + (kind === "slides" ? ".slides.md" : ".md");
+}
+
+interface Found {
+  files: ArtifactMatch[];
+  /** Blocks that go by the name of a file and are too little to be it. */
+  shown: { path: string; code: string }[];
+}
+
+function find(content: string): Found {
+  // What changed in a file is not the file.
+  const blocks = scanFences(content).filter((b) => b.lang !== "diff" && b.lang !== "patch" && (b.path || !DRAWN.has(b.lang)));
+  const files = new Map<RawBlock, ArtifactMatch>();
+  const taken = new Set<string>();
+  const take = (b: RawBlock, path: string) => {
+    files.set(b, toFile(b, path));
+    taken.add(path);
+  };
+  for (const b of blocks) if (b.path || looksWhole(b)) take(b, nameOf(b, taken));
+  const sure = files.size;
+
+  const wanted = () => [...files.values()].filter((f) => f.type === "html").flatMap((f) => linkedFrom(f.path, f.code)).filter((p) => !taken.has(p));
+  const shown: Found["shown"] = [];
+  const rest = blocks.filter((b) => !files.has(b));
+  for (const b of rest) {
+    if (!b.near || !fits(b.near, b.lang)) continue;
+    const lines = b.code.split("\n").length;
+    if (wanted().includes(b.near) || (!PRODUCT.test(b.near) && (lines >= 15 || (sure > 0 && lines >= 3)))) take(b, b.near);
+    else if (b.code) shown.push({ path: b.near, code: b.code });
+  }
+  // Without any name it is what the page beside it is missing.
+  for (const b of rest) {
+    if (files.has(b) || !b.lang || (b.near && fits(b.near, b.lang))) continue;
+    const path = wanted().find((p) => fits(p, b.lang));
+    if (path) take(b, path);
+  }
+  return { files: blocks.flatMap((b) => files.get(b) ?? []), shown };
+}
+
+function toFile(b: RawBlock, path: string): ArtifactMatch {
+  const { kind, lang } = fileKind(path);
   return {
-    type,
+    type: kind,
     lang,
     code: b.code,
-    // An explicit `title=` wins over the derived one; a `path=` is a better
-    // default title than "HTML preview" because it is what the file is called.
-    title: b.titleAttr || b.path || title,
+    // What the model called it, what it calls itself, and only then its name.
+    title: b.titleAttr || titleIn(path, b.code) || path,
     complete: b.closed,
     start: b.start,
     end: b.end,
-    path: b.path,
+    path,
   };
 }
 
-// Prose artifacts are opted into by fence language. Deliberately explicit: an
-// ordinary ```markdown block is still just a markdown block, and promoting every
-// one of them to a paginated document would take a three-line example out of the
-// transcript and put it behind a panel.
-const SLIDE_LANGS = ["slides", "slide", "deck", "presentation"];
-const DOC_LANGS = ["document", "doc", "report", "sheet", "research"];
+// Asked for the whole message on every flush while it is written (~48ms), and
+// for the whole thread again on a redraw. A pure function of a string, so
+// nearly every call repeats one already answered. Bounded, oldest out first.
+const known = new Map<string, Found>();
+const KNOWN_MAX = 200;
+const NOTHING: Found = { files: [], shown: [] };
 
-/** The type a block renders as, if it is one of the visual/interactive kinds. */
-function classify(b: RawBlock): ArtifactMatch | null {
-  const { lang, code } = b;
-  if (lang === "html" || /^<!DOCTYPE/i.test(code) || /<html[\s>]/i.test(code))
-    return make(b, "html", "html", "HTML preview");
-  if (lang === "svg" || code.startsWith("<svg")) return make(b, "svg", "svg", "SVG");
-  if (lang === "mermaid") return make(b, "mermaid", "mermaid", "Diagram");
-  if (["jsx", "tsx", "react"].includes(lang)) return make(b, "react", lang, "React component");
-  if (SLIDE_LANGS.includes(lang))
-    return make(b, "slides", "markdown", documentTitle(code, "Slide deck"));
-  if (DOC_LANGS.includes(lang))
-    return make(b, "document", "markdown", documentTitle(code, "Document"));
-  return null;
+function look(content: string): Found {
+  if (!content.includes("```")) return NOTHING;
+  const had = known.get(content);
+  if (had) return had;
+  const found = find(content);
+  if (known.size >= KNOWN_MAX) known.delete(known.keys().next().value!);
+  known.set(content, found);
+  return found;
 }
 
-/**
- * What a file's extension says it is, for a file created with no fence to
- * classify (§P14).
- *
- * `classify` reads the fence's language word and, failing that, the source
- * itself. The `artifact` tool's `create` has neither — the model names a path
- * and hands over code — so the extension is the only signal, and it is a good
- * one: a build's files are named by convention, not arbitrarily.
- *
- * Kept deliberately parallel to `classify`, and anything unrecognized lands on
- * `code`, which is what a `path=`-tagged fence of an unknown language already
- * produces.
- */
-export function kindAndLangForPath(path: string): { kind: ArtifactType; lang: string } {
-  const ext = /\.([A-Za-z0-9]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
-  switch (ext) {
-    case "html":
-    case "htm":
-      return { kind: "html", lang: "html" };
-    case "svg":
-      return { kind: "svg", lang: "svg" };
-    case "mmd":
-    case "mermaid":
-      return { kind: "mermaid", lang: "mermaid" };
-    case "jsx":
-      return { kind: "react", lang: "jsx" };
-    case "tsx":
-      return { kind: "react", lang: "tsx" };
-    case "md":
-    case "markdown":
-      return { kind: "document", lang: "markdown" };
-    default:
-      return { kind: "code", lang: ext || "text" };
-  }
-}
+/** Every file in a text, in the order they were written. */
+export const filesIn = (content: string): ArtifactMatch[] => look(content).files;
+
+/** A few lines under the name of a file, which stay in the answer: "In styles.css, change this". */
+export const shownIn = (content: string): Found["shown"] => look(content).shown;
 
 /**
- * Every block in the message that renders as a visual or interactive artifact.
+ * The text without its files.
  *
- * A block the model named with `path=` counts even when its language is not one
- * of the renderable kinds: `styles.css` and `app.js` are files of the build, and
- * refusing them because CSS is not previewable on its own would mean a
- * multi-file page could only ever be written as one file.
+ * The conversation shows a card for them: six hundred lines of source between
+ * two sentences is not something anyone reads. What the model says around them
+ * is the part worth reading, and stays.
  */
-export function extractArtifacts(content: string): ArtifactMatch[] {
-  const out: ArtifactMatch[] = [];
-  for (const b of scanFences(content)) {
-    if (!b.code) continue; // an opening fence with nothing after it yet
-    const art = classify(b) ?? (b.path ? make(b, "code", b.lang || "text", b.path) : null);
-    if (art) out.push(art);
+export function withoutFiles(content: string, excerpts: readonly string[] = NONE): string {
+  const files = filesIn(content).filter((f) => !excerpts.includes(blockKey(f)));
+  return files.length ? joinAround(content, files) : content;
+}
+
+/** The text with some of its files put differently. `null` leaves one as it is. */
+export function replaceFiles(content: string, by: (file: ArtifactMatch) => string | null): string {
+  let out = content;
+  for (const f of [...filesIn(content)].reverse()) {
+    const text = by(f);
+    if (text !== null) out = out.slice(0, f.start) + text + out.slice(f.end);
   }
   return out;
 }
 
-// The panel scans a whole message per render, and again over the thread on every
-// streaming flush (~48ms). It is a pure function of a string, and while a
-// response streams only the newest message differs, so nearly every call repeats
-// one already answered. Bounded so a long session cannot grow it without limit;
-// insertion order makes the oldest key the first one Map iteration yields.
-const matchCache = new Map<string, ArtifactMatch | null>();
-const CACHE_MAX = 200;
-
-/** The best artifact in a message, with its source range. */
-export function extractArtifactMatch(content: string): ArtifactMatch | null {
-  if (matchCache.has(content)) return matchCache.get(content)!;
-  const result = compute(content);
-  if (matchCache.size >= CACHE_MAX) {
-    const oldest = matchCache.keys().next().value;
-    if (oldest !== undefined) matchCache.delete(oldest);
-  }
-  matchCache.set(content, result);
-  return result;
-}
-
-function compute(content: string): ArtifactMatch | null {
-  const blocks = scanFences(content).filter((b) => b.code);
-  // Preference order, unchanged from the original: visual and interactive first,
-  // then a substantial code listing, then a standalone document.
-  for (const b of blocks) {
-    const art = classify(b);
-    if (art) return art;
-  }
-  for (const b of blocks) {
-    if (b.code.split("\n").length >= 12)
-      return make(b, "code", b.lang || "text", `${b.lang || "code"} snippet`);
-  }
-  for (const b of blocks) {
-    if ((b.lang === "markdown" || b.lang === "md") && b.code.length > 200)
-      return make(b, "markdown", "markdown", "Document");
-  }
-  return null;
-}
-
-/** The best artifact in a message. */
-export function extractArtifact(content: string): Artifact | null {
-  const m = extractArtifactMatch(content);
-  if (!m) return null;
-  const { start: _s, end: _e, ...art } = m;
-  return art;
-}
-
-/**
- * The message body with its artifact blocks removed.
- *
- * The transcript shows a card instead of the code, so the several hundred lines
- * that produced it should not also scroll past above it. The surrounding prose
- * is kept — a model usually explains what it built, and that explanation is the
- * part worth reading inline.
- *
- * Only *artifact* blocks are removed. A twelve-line snippet the model included
- * to illustrate a point is not an artifact and stays in the transcript, which is
- * why this uses `extractArtifacts` (classified or `path=`-tagged) rather than
- * `extractArtifactMatch`, whose fallback tiers deliberately promote any long
- * code block so that *something* is previewable.
- */
-export function stripArtifactBlock(content: string): string {
-  const matches = extractArtifacts(content);
-  if (matches.length === 0) {
-    // Nothing was classified, so fall back to the single best block — that is
-    // the pre-multi-file behaviour, and it is what makes a bare ```html page
-    // with no attributes still leave the transcript clean.
-    const m = extractArtifactMatch(content);
-    if (!m) return content;
-    return joinAround(content, [m]);
-  }
-  return joinAround(content, matches);
-}
-
-/** One artifact as the turn should file it. */
-export interface RecordableArtifact extends ArtifactMatch {
-  /** The fence never closed, so `code` is a fragment. */
-  truncated: boolean;
-}
-
-/**
- * What a finished turn should write to the artifact repo.
- *
- * Pure, exported and tested because the decision it encodes was previously one
- * `.filter()` inside `chat-client.tsx` — and `vitest.config.ts` only reaches
- * `lib/**`, so the single most consequential line in the artifact path had no
- * coverage at all. It was wrong for months and nothing could have caught it.
- *
- * The rule: **at turn end, an unclosed fence is truncated, not unfinished.**
- * `complete` answers a different question depending on when it is asked. While
- * the stream is open it means "still arriving", and recording then would put a
- * half-written document in the revert history — the concern the old filter was
- * protecting. Once the turn is over it can only mean "the provider stopped",
- * and discarding it there is how a fully-written page ends up with no artifact,
- * no preview and no panel: `artifactCount` never moves, so `autoOpen` never
- * fires.
- *
- * So nothing is dropped; the fragment is flagged instead. Call this only when
- * the turn has actually ended.
- */
-export function artifactsToRecord(finalText: string): RecordableArtifact[] {
-  if (!finalText) return [];
-  return extractArtifacts(finalText).map((a) => ({ ...a, truncated: a.complete === false }));
-}
-
-/** Remove several ranges, back to front so earlier offsets stay valid. */
+/** Take several ranges out, back to front so earlier offsets stay valid. */
 function joinAround(content: string, ranges: { start: number; end: number }[]): string {
   let out = content;
   for (const r of [...ranges].sort((a, b) => b.start - a.start)) {

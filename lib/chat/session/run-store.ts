@@ -17,8 +17,6 @@ export interface RunMeters {
   maxUsd: number;
   /** Characters on the wire this round, after trimming. 0 between turns. */
   contextChars: number;
-  /** One sentence about the finished run, for the panel footer. */
-  summary?: string;
   /** What the run is held up by. `until` is when it tries again. */
   waiting?: { text: string; until?: number };
 }
@@ -34,7 +32,6 @@ export const EMPTY_RUN_METERS: RunMeters = {
   spentUsd: 0,
   maxUsd: 0,
   contextChars: 0,
-  summary: undefined,
 };
 
 export const EMPTY_RUN_CLOCK: RunClock = { startedAt: 0, elapsedMs: 0 };
@@ -46,13 +43,18 @@ export const NO_CONVERSATION = "__none__";
 const MAX_PROGRESS_CHARS = 16_000;
 
 interface ChatRunState {
-  /** conversation id → the assistant message being written. Present while running. */
+  /**
+   * conversation id → the assistant message being written. Present from the
+   * moment something is asked; empty until there is a reply to write to.
+   */
   running: Record<string, string>;
   meters: Record<string, RunMeters>;
   clocks: Record<string, RunClock>;
   /** conversation id → tool-call id → live output. */
   progress: Record<string, Record<string, string>>;
   begin: (conversationId: string, asstId: string, ctrl: AbortController, meters: RunMeters) => void;
+  /** What was being got ready now writes to this reply. Nothing if it is no longer the one registered. */
+  write: (conversationId: string, asstId: string, ctrl: AbortController, meters: RunMeters) => void;
   /** Ends the run only if `ctrl` is still the one registered — a newer run is left alone. */
   end: (conversationId: string, ctrl: AbortController) => void;
   setMeters: (conversationId: string, update: (m: RunMeters) => RunMeters) => void;
@@ -79,6 +81,11 @@ export const useChatRunStore = create<ChatRunState>()((set) => ({
       clocks: { ...s.clocks, [conversationId]: { startedAt: Date.now(), elapsedMs: 0 } },
       progress: { ...s.progress, [conversationId]: {} },
     }));
+  },
+
+  write(conversationId, asstId, ctrl, meters) {
+    if (controllers.get(conversationId) !== ctrl) return;
+    set((s) => ({ running: { ...s.running, [conversationId]: asstId }, meters: { ...s.meters, [conversationId]: meters } }));
   },
 
   end(conversationId, ctrl) {

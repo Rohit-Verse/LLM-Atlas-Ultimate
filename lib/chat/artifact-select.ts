@@ -122,16 +122,15 @@ export function selectionEditPrompt(
   snippet: string,
   instruction: string,
 ): string {
-  const where = path ? ` in \`${path}\`` : "";
   return [
-    `Update the artifact${where}. Replace exactly this text:`,
+    `Change ${path ?? "the file"}. This part of it:`,
     "",
     "```",
     snippet,
     "```",
     "",
-    `Change requested: ${instruction}`,
+    instruction,
     "",
-    "Use the `artifact` tool's patch command with this exact string as `old_str`. Change nothing else.",
+    "Change nothing else.",
   ].join("\n");
 }

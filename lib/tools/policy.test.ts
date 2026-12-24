@@ -76,9 +76,9 @@ describe("offerable / refusedTools", () => {
 
   it("lists refusals in stable order", () => {
     let policy: ApprovalPolicy = setToolRule({}, "run_python", "never");
-    policy = setToolRule(policy, "artifact", "never");
+    policy = setToolRule(policy, "atlas_open", "never");
     policy = setToolRule(policy, "memory", "always");
-    expect(refusedTools(policy)).toEqual(["artifact", "run_python"]);
+    expect(refusedTools(policy)).toEqual(["atlas_open", "run_python"]);
   });
 
   it("offers everything when nothing is refused", () => {
@@ -117,7 +117,7 @@ describe("gatedInChat", () => {
     // Twenty dialogs in a twenty-round build, for capabilities the person
     // switched on thirty seconds earlier. A gate people learn to click through
     // is worse than no gate, because it still looks like one.
-    for (const n of ["artifact", "workspace", "tasks", "memory", "run_python", "spawn_subagents"]) {
+    for (const n of ["workspace", "memory", "run_python", "spawn_subagents"]) {
       expect(gatedInChat(n), n).toBe(false);
     }
   });

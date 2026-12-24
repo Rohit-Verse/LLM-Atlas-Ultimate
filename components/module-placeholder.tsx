@@ -42,7 +42,7 @@ const FEATURES: Record<string, string[]> = {
     "Long-form research documents",
     "Embed live model runs and citations inline",
     "Save Compare results directly into a notebook",
-    "Shareable, exportable research artifacts",
+    "Research you can share and export",
   ],
   news: [
     "Hourly-syncing, de-duplicated AI news feed",

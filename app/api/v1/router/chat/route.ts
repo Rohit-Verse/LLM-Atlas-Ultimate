@@ -71,6 +71,8 @@ interface Body {
   frequencyPenalty?: number;
   presencePenalty?: number;
   reasoningEffort?: StreamParams["reasoningEffort"];
+  /** The most a free model may think before it answers. See `StreamParams`. */
+  thinkingTokens?: number;
   responseFormat?: StreamParams["responseFormat"];
   tools?: StreamParams["tools"];
   toolChoice?: StreamParams["toolChoice"];
@@ -196,6 +198,7 @@ export async function POST(req: NextRequest) {
           frequencyPenalty: body.frequencyPenalty,
           presencePenalty: body.presencePenalty,
           reasoningEffort: body.reasoningEffort,
+          thinkingTokens: typeof body.thinkingTokens === "number" && body.thinkingTokens > 0 ? Math.round(body.thinkingTokens) : undefined,
           responseFormat: body.responseFormat,
           tools: body.tools,
           toolChoice: body.toolChoice,

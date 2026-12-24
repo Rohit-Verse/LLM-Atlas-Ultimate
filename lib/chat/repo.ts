@@ -2,9 +2,8 @@
 
 import { getSupabaseBrowser, remotePersistenceReady } from "@/lib/supabase/client";
 import { idbAvailable } from "./idb";
-import { isIncognito } from "./incognito";
 import { makeIdbRepo } from "./repo-idb";
-import { readOnlyRepo } from "./repo-private";
+import { guardedRepo } from "./repo-private";
 import { idbAttachmentStore, withAttachmentFiles } from "./attachment-files";
 import type { ChatMessage, Conversation, StoredToolCall, Attachment } from "./types";
 
@@ -49,9 +48,9 @@ export interface ChatRepo {
    * this feature exists to serve. An unknown id is skipped, not an error.
    *
    * On the interface rather than as a loop at the call site, deliberately:
-   * `readOnlyRepo` is an explicit object literal, so a write method that is not
-   * added there is a type error. That is the property incognito relies on to
-   * block writes added by later phases that never heard of it.
+   * `guardedRepo` is an explicit object literal, so a write method that is not
+   * added there is a type error. That is what keeps temporary chats out of
+   * writes added by later phases that never heard of them.
    */
   updateMessages(
     conversationId: string,
@@ -326,13 +325,10 @@ let cached: Promise<ChatRepo> | null = null;
  *
  * Resolved once and reused; call `resetChatRepo()` after an auth change.
  *
- * In incognito the resolved driver is wrapped read-only (see repo-private.ts).
- * The wrap happens on every call rather than being baked into the cached promise
- * so the mode can be toggled mid-session — the driver selection is cached, the
- * write policy is not.
+ * Wrapped so that nothing of a temporary chat is written (see repo-private.ts).
  */
 export function chatRepo(): Promise<ChatRepo> {
-  return baseChatRepo().then((r) => (isIncognito() ? readOnlyRepo(r) : r));
+  return baseChatRepo().then(guardedRepo);
 }
 
 function baseChatRepo(): Promise<ChatRepo> {

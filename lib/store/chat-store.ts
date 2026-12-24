@@ -16,7 +16,7 @@ import {
   type Tree,
 } from "@/lib/chat/tree";
 import { clearBranchState, loadBranchState } from "@/lib/chat/branch-state";
-import { isIncognito } from "@/lib/chat/incognito";
+import { isIncognito, markSaved, markTemporary } from "@/lib/chat/incognito";
 import { paidUsd } from "@/lib/chat/paid";
 import { overlayInflight } from "@/lib/chat/session/inflight";
 
@@ -33,17 +33,9 @@ interface ChatState {
   /** Derived active path — what the thread renders. */
   messages: ChatMessage[];
   hydrated: boolean;
+  /** The conversation whose messages are being read, so "empty" is not said of one that is not. */
+  reading: string | null;
   remote: boolean;
-  /**
-   * Per-conversation answer to "should this be a build?", when the user has
-   * given one.
-   *
-   * In memory only, and deliberately. It exists so that declining an auto-build
-   * ("Just answer") is not re-asked by the same heuristic three messages later —
-   * a session-scoped correction to a session-scoped guess. Persisting it would
-   * turn one impatient click into a permanent property of the conversation.
-   */
-  agenticOverrides: Record<string, boolean>;
 
   init: () => Promise<void>;
   select: (id: string) => Promise<void>;
@@ -92,19 +84,10 @@ interface ChatState {
   selectSibling: (id: string) => void;
   /** Remember which branch is being viewed, on the conversation itself. */
   persistActiveLeaf: (conversationId: string) => Promise<void>;
-  /** Copy history up to `messageId` into a new conversation. Returns its id. */
+  /** Copy history up to `messageId` into a new conversation, with the files as they were then. Returns its id. */
   forkConversation: (messageId: string) => Promise<string | null>;
-  /**
-   * Open a new, empty conversation under a given title, and switch to it.
-   *
-   * Distinct from `ensureConversation`, which reuses the active conversation and
-   * names it after a first message. Remix has no first message — it carries a
-   * build across and nothing else — so it needs a conversation that exists
-   * before anything is said in it.
-   */
-  startConversation: (title: string, modelId?: string, projectId?: string | null) => Promise<string>;
-  /** Pin this conversation to build or to chat, overriding auto-detection. */
-  setAgenticOverride: (conversationId: string, build: boolean | null) => void;
+  /** A new conversation with the files of this one and none of its messages. Returns its id. */
+  startFromFiles: (conversationId: string) => Promise<string | null>;
   /** Discard in-memory-only conversations created in incognito. */
   dropTemporary: () => void;
   rename: (id: string, title: string) => Promise<void>;
@@ -119,6 +102,25 @@ function bumpConversation(list: Conversation[], id: string): Conversation[] {
   return list
     .map((c) => (c.id === id ? { ...c, updatedAt: now } : c))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+}
+
+/** What a chat made belongs to it, so a copy needs its own: with only the words it would talk about files it does not have. */
+async function bringFiles(from: string, to: string, messages?: ReadonlyMap<string, string>): Promise<void> {
+  try {
+    await (await import("@/lib/chat/workspace/copy")).copyFiles(from, to, messages);
+  } catch (e) {
+    console.warn("[chat] the files of a copied chat did not come along", e);
+  }
+}
+
+/** A new chat is a saved one or a temporary one, and stays that wherever the person goes next. */
+function begin(id: string): { temporary?: true } {
+  if (isIncognito()) {
+    markTemporary(id);
+    return { temporary: true };
+  }
+  markSaved([id]);
+  return {};
 }
 
 /** Fold in a derived cost once tokens are known (kept alongside the node). */
@@ -147,13 +149,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
   tree: emptyTree(),
   messages: [],
   hydrated: false,
+  reading: null,
   remote: false,
-  agenticOverrides: {},
 
   async init() {
     if (get().hydrated) return;
     try {
       const conversations = await (await repo()).listConversations();
+      markSaved(conversations.map((c) => c.id));
       const remote = (await repo()).remote;
       set({
         conversations: conversations.sort(
@@ -188,7 +191,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   async select(id) {
     if (get().activeId === id) return;
-    set({ activeId: id, tree: emptyTree(), messages: [] });
+    set({ activeId: id, tree: emptyTree(), messages: [], reading: id });
     try {
       // A reply still being written in the background is newer than its last
       // save, so its live copy wins over the row on disk.
@@ -204,9 +207,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
         ...base,
         active: Object.keys(fromLeaf).length ? fromLeaf : loadBranchState(id),
       };
-      set({ tree, messages: activePath(tree) });
+      set({ tree, messages: activePath(tree), reading: null });
     } catch (e) {
       console.warn("[chat] failed to load messages", e);
+      set((s) => (s.reading === id ? { reading: null } : s));
     }
   },
 
@@ -224,10 +228,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       title: titleFrom(firstText),
       modelId,
       projectId: projectId ?? null,
-      // Marked so the history rail can hide it and leaving incognito can discard
-      // it. The repo write below is a no-op in incognito (see repo-private.ts);
-      // this flag is only about what the UI does with the in-memory copy.
-      ...(isIncognito() ? { temporary: true } : {}),
+      ...begin(id),
       createdAt: now,
       updatedAt: now,
     };
@@ -240,21 +241,23 @@ export const useChatStore = create<ChatState>((set, get) => ({
     return id;
   },
 
-  async startConversation(title, modelId, projectId) {
+  async startFromFiles(conversationId) {
+    const from = get().conversations.find((c) => c.id === conversationId);
+    if (!from) return null;
+    const { modelId, projectId = null } = from;
+    const title = `${from.title} (copy)`;
     const id = uuid();
     const now = Date.now();
     const conv: Conversation = {
       id,
       title,
       modelId,
-      projectId: projectId ?? null,
-      // Same flag and same reason as `ensureConversation`: the repo write below
-      // is already a no-op in incognito, this is only about what the rail does
-      // with the in-memory copy.
-      ...(isIncognito() ? { temporary: true } : {}),
+      projectId,
+      ...begin(id),
       createdAt: now,
       updatedAt: now,
     };
+    await bringFiles(conversationId, id);
     set((s) => ({
       conversations: [conv, ...s.conversations],
       activeId: id,
@@ -455,7 +458,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const source = conversations.find((c) => c.id === activeId);
     const newId = uuid();
     const now = Date.now();
-    const title = `${source?.title ?? titleFrom(prefix[0].content)} (fork)`;
+    const title = `${source?.title ?? titleFrom(prefix[0].content)} (copy)`;
 
     // Rewrite parent links onto the new ids as we copy.
     const idMap = new Map<string, string>();
@@ -475,12 +478,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
       title,
       modelId: source?.modelId,
       projectId: source?.projectId ?? null,
+      // A copy of a chat that is not saved is not saved either.
+      ...begin(newId),
       activeLeafId: copies[copies.length - 1].id,
       createdAt: now,
       updatedAt: now,
     };
 
     set((s) => ({ conversations: [conv, ...s.conversations] }));
+    if (activeId) await bringFiles(activeId, newId, idMap);
     try {
       const r = await repo();
       await r.createConversation({
@@ -502,22 +508,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
       messages: activePath(forked),
     });
     return newId;
-  },
-
-  /**
-   * Pin a conversation to build or to chat.
-   *
-   * `null` hands it back to auto-detection, which is what the composer's Agent
-   * control does when the user moves it off an explicit choice.
-   */
-  setAgenticOverride(conversationId, build) {
-    set((s) => {
-      if (build === null) {
-        const { [conversationId]: _drop, ...rest } = s.agenticOverrides;
-        return { agenticOverrides: rest };
-      }
-      return { agenticOverrides: { ...s.agenticOverrides, [conversationId]: build } };
-    });
   },
 
   /**

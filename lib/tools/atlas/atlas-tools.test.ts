@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { installSnapshot, resetSnapshot } from "@/lib/catalog/snapshot";
-import { makeSnapshot } from "@/lib/catalog/__fixtures__/snapshots";
+import { makeModel, makeSnapshot } from "@/lib/catalog/__fixtures__/snapshots";
 import { MINI_MODELS, miniGraph } from "@/lib/graph/__fixtures__/mini-catalog";
 import { nodeId } from "@/lib/graph/types";
 import type { NewsArticle, NewsCluster, Verification } from "@/lib/news/types";
@@ -420,3 +420,60 @@ describe("catalog tool tolerates an obvious mis-call", () => {
   });
 });
 
+describe("what a tool shows the person", () => {
+  const rated = (id: string, score: number, price: number, over = {}) =>
+    makeModel({
+      id,
+      name: id.toUpperCase(),
+      benchmarks: [{ key: "aa-intelligence", score, source: "t", sourceUrl: "https://t", measuredAt: "2026-01-01" }],
+      pricing: { inputPerM: price, outputPerM: price, effectiveFrom: "2026-01-01" },
+      ...over,
+    });
+  const run = <T,>(fn: () => T): T => {
+    installSnapshot(makeSnapshot([rated("cheap", 30, 0.5), rated("best", 60, 9), rated("closed", 50, 0.9, { license: "proprietary" }), makeModel({ id: "unrated" })], { version: "cards" }));
+    try {
+      return fn();
+    } finally {
+      resetSnapshot();
+    }
+  };
+
+  it("ranks by the independent score, under a price, and says how many fit", () => {
+    const r = run(() => runCatalogTool({ command: "rank", max_price: 1, max_results: 5 }));
+    expect(r.content).toContain("The strongest 2 of 2 rated models that fit (up to $1/M)");
+    expect(r.content.indexOf("CLOSED")).toBeLessThan(r.content.indexOf("CHEAP"));
+    expect(r.content).not.toContain("BEST");
+    expect(r.content).not.toContain("unrated");
+    expect(r.card).toEqual({ kind: "ranking", maxPrice: 1, license: null, freeHere: false });
+  });
+
+  it("counts every model that fits, not only the ones it lists", () => {
+    expect(run(() => runCatalogTool({ command: "rank", max_results: 1 })).content).toContain("The strongest 1 of 3 rated models.");
+  });
+
+  it("names nobody when nothing fits", () => {
+    const r = run(() => runCatalogTool({ command: "rank", max_price: 0.01, max_results: 5 }));
+    expect(r.content).toContain("No rated model fits");
+    expect(r.card).toBeUndefined();
+  });
+
+  it("does not guess what is free here", () => {
+    expect(run(() => runCatalogTool({ command: "rank", free_here: true, max_results: 5 })).isError).toBe(true);
+  });
+
+  it("shows one model on its own and several beside each other", () => {
+    expect(run(() => runCatalogTool({ command: "get", model_ids: ["best"], max_results: 5 })).card).toEqual({ kind: "model", id: "best" });
+    expect(run(() => runCatalogTool({ command: "compare", model_ids: ["best", "cheap"], max_results: 5 })).card).toEqual({ kind: "compare", ids: ["best", "cheap"] });
+    expect(run(() => runCatalogTool({ command: "get", model_ids: ["nobody"], max_results: 5 })).card).toBeUndefined();
+  });
+
+  it("gives the cost card the volume the text was worked out with", () => {
+    const r = run(() => runCostTool({ command: "estimate", model_ids: ["best"], requests_per_day: 200, cached_ratio: 0.5 }));
+    expect(r.content).toContain("At 200 requests/day, 900 in / 350 out per request (50% cached)");
+    expect(r.card).toEqual({ kind: "cost", ids: ["best"], perDay: 200, input: 900, output: 350, cached: 0.5 });
+  });
+
+  it("assumes a small service when nobody said how much", () => {
+    expect(run(() => runCostTool({ command: "estimate", model_ids: ["best"] })).card).toMatchObject({ perDay: 1_000, cached: 0 });
+  });
+});

@@ -87,20 +87,18 @@ export function offerable(policy: ApprovalPolicy, names: readonly string[]): str
  *
  * `needsApproval` answers "would running this change something the user owns",
  * and for all of these the answer is yes. It is not, on its own, the right
- * question for the chat page, because every one of them is already behind a
- * composer toggle the person set for this conversation: `artifact` and
- * `workspace` under Build, `run_python` under Code execution, `memory` under
- * Memory, `spawn_subagents` under Build plus a dollar ceiling and a live meter.
+ * question for the chat page. `workspace` writes only what the person asked
+ * for and sees beside the chat, with every earlier version kept; `run_python`
+ * is under Code execution, `memory` under Memory, and `spawn_subagents` under a
+ * build with a dollar ceiling and a live meter.
  *
  * Prompting per call on top of that would mean twenty dialogs in a twenty-round
- * build, for capabilities the person switched on thirty seconds earlier - and a
+ * build, for something the person asked for thirty seconds earlier - and a
  * gate people learn to click through is worse than no gate, because it still
  * looks like one.
  */
 const TOGGLE_BACKED = new Set([
-  "artifact",
   "workspace",
-  "tasks",
   "memory",
   "run_python",
   "spawn_subagents",

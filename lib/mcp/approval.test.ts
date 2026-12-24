@@ -281,3 +281,12 @@ describe("connectorsIndexBlock", () => {
     expect(connectorsIndexBlock([{ ...CAL, enabled: false }])).toBe("");
   });
 });
+
+describe("a refusal in words", () => {
+  it("hands on what to do instead, and does not say to give up", () => {
+    const r = deniedResult(CREATE, "use the test calendar");
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("use the test calendar");
+    expect(r.content).not.toContain("Do not retry");
+  });
+});

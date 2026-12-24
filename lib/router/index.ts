@@ -611,6 +611,11 @@ export interface StreamParams {
   presencePenalty?: number;
   /** Thinking budget for reasoning models that support it. */
   reasoningEffort?: "low" | "medium" | "high";
+  /**
+   * The most a free model may think before it answers, in tokens; see
+   * `lib/agent-core/thinking.ts`. Ignored for a model that somebody pays for.
+   */
+  thinkingTokens?: number;
   /** text / JSON object / JSON schema output constraint. */
   responseFormat?:
     | { type: "text" }
@@ -659,6 +664,17 @@ const UNSUPPORTED_PARAMS: Partial<Record<ProviderId, readonly string[]>> = {
 };
 
 /**
+ * How each provider is told to think no longer than this; the others cannot be.
+ * Measured: both keep to it within a few words, and a model that does not know
+ * the field names it in its refusal, so `adaptRequest` sends it on without.
+ */
+const THINK_AT_MOST: Partial<Record<ProviderId, (tokens: number) => Record<string, unknown>>> = {
+  nvidia: (tokens) => ({ reasoning_budget: tokens }),
+  // It takes a length or an effort, not both.
+  openrouter: (tokens) => ({ reasoning: { max_tokens: tokens }, reasoning_effort: undefined }),
+};
+
+/**
  * `rejectsTools` — whether a 400/422 is the provider objecting to `tools` — is
  * the counterpart of `adaptRequest` in `./adapt`, with the same remedy: re-queue
  * the route with the offending field removed rather than burning it. It lives in `lib/chat/tool-support.ts` because the client needs the same verdict
@@ -691,6 +707,7 @@ function buildBody(
   if (p.frequencyPenalty !== undefined) body.frequency_penalty = p.frequencyPenalty;
   if (p.presencePenalty !== undefined) body.presence_penalty = p.presencePenalty;
   if (p.reasoningEffort) body.reasoning_effort = p.reasoningEffort;
+  if (p.thinkingTokens) Object.assign(body, THINK_AT_MOST[route.provider]?.(p.thinkingTokens));
   if (p.responseFormat) body.response_format = p.responseFormat;
   if (!omitTools && p.tools && p.tools.length) {
     body.tools = p.tools;
@@ -1094,10 +1111,11 @@ export async function* streamChatEvents(
     const textTools = !!item.textTools;
     // In text mode the transcript itself has to change: a route that will not
     // take `tools` will not take `tool_calls` or `role: "tool"` messages either.
-    const attemptParams: StreamParams =
-      textTools && params.tools?.length
-        ? { ...params, messages: toTextTranscript(params.messages, params.tools) }
-        : params;
+    const attemptParams: StreamParams = {
+      ...params,
+      ...(textTools && params.tools?.length ? { messages: toTextTranscript(params.messages, params.tools) } : {}),
+      thinkingTokens: freeHere && cand.model.capabilities.reasoning ? params.thinkingTokens : undefined,
+    };
     const started = Date.now();
     let stopped = false;
     const record = (patch: Partial<RouteAttempt>) => {

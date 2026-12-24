@@ -65,8 +65,28 @@ describe("resolveConfinedPath under a second root", () => {
     "/workspace/../../etc/passwd",
     "/workspace/a/../../outside",
     "/memories/notes.md",
-    "/workspacebutnot/x",
+    "/memories",
+    "https://example.com/x.js",
+    "C:/Users/x.js",
   ])("rejects %s", (bad) => {
+    expect(resolveConfinedPath(bad, ROOT)).toHaveProperty("error");
+  });
+
+  // Models write them this way whatever they were told, and a refusal cost a round.
+  it.each([
+    ["index.html", "/workspace/index.html"],
+    ["/index.html", "/workspace/index.html"],
+    ["./src/App.jsx", "/workspace/src/App.jsx"],
+    ["workspace/index.html", "/workspace/index.html"],
+    ["src/../index.html", "/workspace/index.html"],
+    // Another folder of that name is just a folder here.
+    ["/workspacebutnot/x", "/workspace/workspacebutnot/x"],
+    ["memories/x.md", "/workspace/memories/x.md"],
+  ])("takes %s for the one in the root", (raw, path) => {
+    expect(resolveConfinedPath(raw, ROOT)).toEqual({ path });
+  });
+
+  it.each(["../x", "a/../../x", "./../x"])("rejects %s", (bad) => {
     expect(resolveConfinedPath(bad, ROOT)).toHaveProperty("error");
   });
 
@@ -247,5 +267,39 @@ describe("fsDirectoryBlock", () => {
     const block = fsDirectoryBlock(many, { lead: "Files:", maxEntries: 10 });
     expect(block.split("\n")).toHaveLength(12); // lead + 10 entries + the remainder line
     expect(block).toContain("and 190 more");
+  });
+});
+
+describe("several changes in one call", () => {
+  const run = (store: FsStore, input: object) => runFsCommand(input as never, store, LIMITS);
+
+  it("are made in order, each on what the one before left", async () => {
+    const { store, files } = fakeStore({ "/workspace/a.css": "a{color:red}\nb{color:red}\nc{}" });
+    const r = await run(store, { command: "str_replace", path: "/workspace/a.css", edits: [{ old_str: "a{color:red}", new_str: "a{color:blue}" }, { old_str: "color:blue", new_str: "color:green" }, { old_str: "\nc{}" }] });
+    expect(r).toEqual({ content: "Edited /workspace/a.css in 3 places." });
+    expect(files.get("/workspace/a.css")!.text).toBe("a{color:green}\nb{color:red}");
+  });
+
+  it("are made all or not at all, and it says which one does not fit", async () => {
+    const { store, files } = fakeStore({ "/workspace/a.css": "a{}\nb{}" });
+    const r = await run(store, { command: "str_replace", path: "/workspace/a.css", edits: [{ old_str: "a{}", new_str: "x{}" }, { old_str: "nowhere", new_str: "y" }] });
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("None of the 2 changes was made, because number 2 does not fit.");
+    expect(files.get("/workspace/a.css")!.text).toBe("a{}\nb{}");
+  });
+
+  it("can stand beside one change, and one of the two is needed", async () => {
+    const { store, files } = fakeStore({ "/workspace/a.css": "a{}\nb{}" });
+    await run(store, { command: "str_replace", path: "/workspace/a.css", old_str: "a{}", new_str: "x{}", edits: [{ old_str: "b{}", new_str: "y{}" }] });
+    expect(files.get("/workspace/a.css")!.text).toBe("x{}\ny{}");
+    expect((await run(store, { command: "str_replace", path: "/workspace/a.css" })).content).toContain("old_str");
+  });
+});
+
+describe("rename", () => {
+  it("takes the file from path when that is where the model put it", async () => {
+    const { store, files } = fakeStore({ "/workspace/a.css": "a" });
+    expect(await runFsCommand({ command: "rename", path: "/workspace/a.css", new_path: "/workspace/b.css" }, store, LIMITS)).toEqual({ content: "Renamed /workspace/a.css to /workspace/b.css." });
+    expect([...files.keys()]).toEqual(["/workspace/b.css"]);
   });
 });

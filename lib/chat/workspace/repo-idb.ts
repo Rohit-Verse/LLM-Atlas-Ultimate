@@ -14,7 +14,7 @@ import {
   putMany,
 } from "../idb";
 import type { WorkspaceRepo } from "./repo";
-import type { WorkspaceFile, WorkspaceMeta, WorkspaceTask } from "./types";
+import type { WorkspaceFile, WorkspaceTask } from "./types";
 
 /**
  * IndexedDB driver for the workspace (DB v8).
@@ -94,33 +94,20 @@ export function makeIdbWorkspaceRepo(): WorkspaceRepo {
       );
     },
 
-    async getMeta(conversationId) {
-      return get<WorkspaceMeta>(await db(), WORKSPACE_META, conversationId);
-    },
-
-    async setGoal(conversationId, goal) {
-      const row: WorkspaceMeta = { conversationId, goal, updatedAt: Date.now() };
-      await put(await db(), WORKSPACE_META, row);
-    },
-
     async snapshot(conversationId) {
       const d = await db();
-      const [files, tasks, meta] = await Promise.all([
+      const [files, tasks] = await Promise.all([
         getAllByIndex<WorkspaceFile>(d, WORKSPACE_FILES, BY_CONVERSATION, conversationId),
         getAllByIndex<WorkspaceTask>(d, WORKSPACE_TASKS, BY_CONVERSATION, conversationId),
-        get<WorkspaceMeta>(d, WORKSPACE_META, conversationId),
       ]);
-      return {
-        goal: meta?.goal ?? "",
-        files,
-        tasks: tasks.sort((a, b) => a.order - b.order),
-      };
+      return { files, tasks: tasks.sort((a, b) => a.order - b.order) };
     },
 
     async clear(conversationId) {
       const d = await db();
       await deleteByIndex(d, WORKSPACE_FILES, BY_CONVERSATION, conversationId);
       await deleteByIndex(d, WORKSPACE_TASKS, BY_CONVERSATION, conversationId);
+      // From when a build also kept a sentence about itself.
       await del(d, WORKSPACE_META, conversationId);
     },
   };

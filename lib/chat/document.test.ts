@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   documentTitle,
+  downloadName,
   escapeHtml,
   fileSlug,
   firstHeading,
@@ -156,5 +157,19 @@ describe("fileSlug", () => {
 
   it("caps the length", () => {
     expect(fileSlug("a ".repeat(80)).length).toBeLessThanOrEqual(60);
+  });
+});
+
+describe("downloadName", () => {
+  it("names a file that nobody named after its title", () => {
+    expect(downloadName("index.html", "Tip Calculator")).toBe("tip-calculator.html");
+    expect(downloadName("App.jsx", "Habit tracker")).toBe("habit-tracker.jsx");
+    expect(downloadName("presentation.slides.md", "Q3 review")).toBe("q3-review.slides.md");
+  });
+
+  it("leaves a name somebody chose, and one without a title that could be a name", () => {
+    expect(downloadName("src/pages/about.html", "About us")).toBe("about.html");
+    expect(downloadName("index.html", "index.html")).toBe("index.html");
+    expect(downloadName("index.html", "計算機")).toBe("index.html");
   });
 });

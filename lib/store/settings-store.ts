@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { AgenticMode } from "@/lib/chat/agentic";
+import { WHAT_LOADS } from "@/lib/chat/page-libs";
 import { setToolRule } from "@/lib/tools/policy";
 import type { ApprovalPolicy, ApprovalRule } from "@/lib/tools/policy";
 
@@ -75,9 +76,8 @@ interface SettingsState {
   displayName: string;
   style: StyleId;
   /**
-   * Composer toggles. On models the capability registry marks `toolUse`, these
-   * also decide which tools are offered — `webSearch` gates the `web_search`
-   * tool, so turning it off genuinely prevents the model from searching.
+   * Whether Atlas may search the web. On, a model that can call tools decides
+   * for itself when to; off, it is not offered the tool at all, so it cannot.
    */
   webSearch: boolean;
   memory: boolean;
@@ -211,7 +211,7 @@ export const useSettingsStore = create<SettingsState>()(
       responseGuidance: "",
       displayName: "",
       style: "default",
-      webSearch: false,
+      webSearch: true,
       memory: true,
       skills: true,
       // Off by default: research spends several outbound requests per turn, so
@@ -239,7 +239,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: "atlas-chat-settings",
-      version: 2,
+      version: 3,
       /**
        * `buildMode: boolean` became `agenticMode`.
        *
@@ -257,6 +257,9 @@ export const useSettingsStore = create<SettingsState>()(
         // Code execution sat behind a feature flag that was off, so the switch
         // did nothing for anyone; it is switched on once, with the feature.
         if (version < 2) s.codeExecution = true;
+        // Off was only ever the starting value, and it left a question about
+        // today to be answered from memory. Switched on once, with the reasons.
+        if (version < 3) s.webSearch = true;
         return s as unknown as SettingsState;
       },
     },
@@ -282,13 +285,13 @@ export interface SystemContext {
   connectorsIndex?: string;
   /** True when the session is temporary and nothing will be saved (§4.7). */
   incognito?: boolean;
-  /**
-   * The build workspace: goal, task ledger and file inventory, already bounded
-   * by `buildWorkspaceContext`. Present only in build mode, and only once the
-   * build has something in it.
-   */
+  /** The chat's files by name and its checklist, already bounded by `buildWorkspaceContext`. */
   workspaceContext?: string;
-  /** Build mode is on, so the long-horizon conventions below apply. */
+  /** The text of the file on screen, so changing it needs no look at it first. */
+  openFile?: string;
+  /** The files are at hand: the `workspace` tool is offered. */
+  files?: boolean;
+  /** The turn makes something. */
   buildMode?: boolean;
   /**
    * Earlier turns have been folded out of the request and can be read back with
@@ -297,59 +300,42 @@ export interface SystemContext {
   hasFoldedContext?: boolean;
 }
 
-/**
- * What changes when the user turns Build on.
- *
- * Everything here exists because of a specific way long builds used to fail:
- *
- *  - Deliverables went into the reply, so compaction lost them. Now they go into
- *    the workspace, which outlives the messages.
- *  - A page longer than the output limit was truncated mid-fence and abandoned.
- *    Now it is appended in chunks, which has no such ceiling.
- *  - Editing meant re-emitting the whole file, which was slow and changed things
- *    nobody asked to change. Now it is a patch.
- *  - The model had nowhere to record progress, so a resumed build restarted.
- *    Now there is a ledger, and it is read back on every turn.
- *
- * Stated as rules rather than suggestions because a model that treats them as
- * optional produces exactly the old behaviour.
- */
-const BUILD = [
-  "BUILD MODE is on. You are working on something too large for one reply, so work like an engineer, not like a chat.",
-  "Before writing anything substantial, call `tasks` with `plan` and the full list of steps plus a one-sentence `goal`. Then `start` each step as you begin it and `complete` it when it is done. This ledger is shown back to you every turn and is how you know where you are after earlier messages are no longer visible.",
-  "Put every deliverable in the workspace with the `workspace` tool, one file per thing: `index.html`, `styles.css`, `app.js`, `src/App.jsx`. Files there persist for the whole conversation; text in your reply does not.",
-  "Written deliverables are files too. A report, brief or research sheet is a `.md` file — it renders as a paginated document the user can save as PDF. A slide deck is a `*.slides.md` file with slides separated by a line containing only `---`; that extension is what makes it print one slide per page instead of one long page.",
-  "If a file is longer than you can send in one reply, `create` the first chunk and then `append` the rest across several calls. Never stop partway through a file and never leave a placeholder section.",
-  "To change an existing file, `view` it and then `str_replace` the part that changes. Do not re-send a whole file to edit one line.",
-  "Name files in the fence when you show one, like ```html path=\"index.html\", so it is previewed as that file. A multi-file page is entry `index.html` plus whatever it links to; relative `<link href>`, `<script src>` and ES `import` between workspace files all resolve.",
-  "When the build is finished, say what you made and what each file is for. Do not paste the whole source back.",
+// A file is written in the reply and changed with the tool, never both. In the
+// reply it can be watched as it grows. Several hosts hold a tool call back until
+// it is whole, and told to do both, a model wrote a page of three hundred lines
+// with the tool and then all of it again.
+//
+// A page runs in a frame that reaches nothing but Atlas (lib/chat/artifact-sandbox.ts),
+// so what loads there is said by the list that loads it (lib/chat/page-libs.ts).
+const BASE = [
+  "You are Atlas, a helpful, precise AI assistant inside LLM Atlas. Use clean markdown.",
+  "What the person will want to keep or try is a file: a page, an app, a component, a script, a report, a deck. It opens beside the chat while you write it. An explanation, an example or a snippet is part of your answer instead.",
+  'Write a file in your reply, as a fenced code block with its name, like ```html path="packing-list.html" or ```jsx path="App.jsx". Several files are several blocks, each with its own name. Write all of each, without placeholders, and keep going until everything is finished. Then say in two or three sentences what you made and how to use it. The person already sees the files, and a page is already running beside the chat, so never tell them to open or save one, and do not explain their code unless they ask.',
+  "A report, brief or spec to keep is markdown in one fenced ```document block that starts with a `# Title`: it is laid out in pages and can be saved as a PDF. A slide deck is markdown in one fenced ```slides block, with a line of only `---` between slides, and a heading and a few lines on each.",
+  `A page runs in a frame without a network. ${WHAT_LOADS} So write sample data into the page, draw what matters with inline SVG, CSS or canvas, and write what is not there yourself. Make a page look finished: one clear accent colour, generous spacing, controls that react to hover and focus, a layout that also fits a phone, and one theme, light or dark, that does not follow the system's.`,
+  "Several components in several files work as in a Vite project, with @/ for its root. The `next/*` packages are stand-ins: there is no routing by folder, no server component and no data fetching. A shadcn/ui component is there once you have written its file.",
+  "Tailwind classes work as they are, with `tailwind.config` when a page needs one. A page can keep what the person entered with `await storage.set(key, value)`, `await storage.get(key)`, `await storage.delete(key)` and `await storage.list(prefix)`.",
+  'When numbers read better as a picture, put a chart in the answer: a fenced ```chart block holding JSON such as {"type":"bar","title":"Sales by year","unit":"$","data":[{"label":"2024","Sales":12},{"label":"2025","Sales":18}]}. The type is bar, line or scatter; every key besides label is one series, three at most; a scatter names two number keys, as in "x":"Price","y":"Score". Only use numbers from the conversation, a tool or a source, never made-up ones.',
+  "When trying something teaches more than reading about it, put one small interactive drawing in the answer: a fenced ```visual block of plain HTML with its own <style> and <script>, under 120 lines, with no libraries, no network and no background of its own. Colour it only with var(--text), var(--muted), var(--line), var(--surface), var(--accent) and var(--chart-1) to var(--chart-4), so it fits light and dark. Keep it usable at 340px wide. A control may call atlas.ask('a follow-up question') to put that question in the message box. An app or page the person wants to keep is a file instead.",
 ].join(" ");
 
-// The artifact rules are specific because the sandbox is strict: the frame runs
-// at an opaque origin under a CSP with `connect-src 'none'` and no remote hosts
-// (see lib/chat/artifact-sandbox.ts). Code that reaches for a CDN or fetches an
-// API silently fails to render, so the model is told the actual constraints
-// rather than being left to discover them.
-const BASE = [
-  "You are Atlas, a helpful, precise AI assistant inside the LLM Atlas workspace. Use clean markdown.",
-  "When asked to build a UI or page, return a single fenced ```html code block (or ```jsx for a React component) so it renders as an artifact.",
-  "Artifacts run fully sandboxed and OFFLINE. Do not load anything from a CDN, and do not fetch() or call external APIs — network requests are blocked and will fail silently.",
-  "You may `import` from exactly these, and nothing else: react, react-dom, framer-motion, lucide-react, recharts, d3, three, mathjs, papaparse, clsx, tailwind-merge, next/link, next/image, next/navigation, next/font/google. They are preloaded from Atlas's own origin.",
-  // Named as a hard boundary rather than left to be discovered, because the
-  // failure is total: one unavailable specifier fails the whole bundle and the
-  // page renders nothing at all. Models reach for gsap, react-icons, axios,
-  // @react-three/fiber and shadcn/ui by habit, and each one blanked the artifact.
-  "Any other package — gsap, axios, react-icons, @react-three/fiber, styled-components, a shadcn/ui path — is NOT available. There is no npm and no network. A single unavailable import fails the entire artifact and it renders as a blank page, so write the code inline instead of importing something that is not on that list.",
-  "The `next/*` entries are thin stand-ins for a preview: <Link> renders an <a>, <Image> renders an <img>, and useRouter() is a no-op. There is no routing, no server component and no data fetching — build one page that renders on its own.",
-  "Tailwind CSS works in artifacts — write utility classes normally. A <style> block and inline styles work too. Do not add a Tailwind CDN script tag; it is already loaded.",
-  "For a page or landing page, write one complete self-contained HTML document and keep going until it is finished — do not stop partway or leave placeholder sections.",
-  "Artifacts may persist state across reloads with `await storage.set(key, value)`, `await storage.get(key)`, `await storage.delete(key)` and `await storage.list(prefix)`.",
-  "For a written deliverable — a report, a research sheet, a brief, a spec — return markdown in a single fenced ```document block. It renders as a paginated document the user can save as PDF. Start it with a `# Title`.",
-  "For a slide deck, return markdown in a single fenced ```slides block and separate the slides with a line containing only `---`. Give each slide a heading and keep it to a few lines; it prints one slide per page.",
-  "Use ```document and ```slides only for a real deliverable. An ordinary explanation belongs in the reply itself, not in a fence.",
-  // The tool could only ever reach the file on screen until P14, so the prompt
-  // told the model to re-emit fences for the rest. It can address them now.
-  "A build can hold several files: name them in the fence, like ```html path=\"index.html\" and ```css path=\"styles.css\". To change one afterwards, use the `artifact` tool with that `path` — `list` to see the files, `read` one, `update` to patch it, `create` to add another, `rename` to move one and `delete` to drop one. Do not re-send a file to edit one line of it.",
+/** For a turn that has the files of the chat at hand. */
+const FILES =
+  "This chat's files are at hand through the `workspace` tool. To change one, send only the parts that change with `str_replace`, all of them in one call; `view` it first unless its text is in front of you. What you changed that way must not be printed in your reply again. A new file, or one that changes nearly everywhere, is written whole in your reply. The person sees every file beside the chat, so call them by their names, such as index.html, and never mention where they are stored.";
+
+/**
+ * For a turn that makes something.
+ *
+ * Each sentence is there because of a way long work used to fail: deliverables
+ * lost when the reply that held them was summarised, a page cut off at the
+ * output limit and left like that, and a build that was picked up again and
+ * started over because nothing said how far it had got.
+ */
+const BUILD = [
+  "This turn makes something: the person wants a thing that works, not a description of it. Make it now.",
+  "Up to six files or so are written straight away, one after another in one reply, without a list of steps. Only for more than that, or when one part has to work before the next can start, list the steps first with `todo_write` and keep the list up to date: it is shown back to you, and is how you know where you are when earlier messages are no longer visible.",
+  "A site of several files starts at `index.html`; relative <link href>, <script src> and ES `import` between the files all work. Name a report `something.md` and a deck `something.slides.md`.",
+  "Never stop partway through a file. One that is cut off because it is long is carried on where it stopped.",
 ].join(" ");
 
 /**
@@ -414,6 +400,7 @@ export function buildSystemPrompt(ctx: SystemContext): string {
 
   // Immediately after BASE: these rules change how every later instruction is
   // carried out, so they must not read as an afterthought appended to the end.
+  if (ctx.files) parts.push({ text: FILES, priority: 0 });
   if (ctx.buildMode) parts.push({ text: BUILD, priority: 0 });
   // Priority 0, and for the same reason as the workspace block: the model cannot
   // ask about turns it does not know were removed. Without this sentence it
@@ -454,6 +441,8 @@ export function buildSystemPrompt(ctx: SystemContext): string {
   // order to ask about it. Dropping this is what re-creates the failure the
   // workspace was built to fix.
   push(ctx.workspaceContext, 0);
+  // The tool can read it, so it goes before anything the person wrote does.
+  push(ctx.openFile, 3);
   // The user's own words about what they want remembered, so it is stated
   // before the individual facts rather than left to be inferred from them.
   push(

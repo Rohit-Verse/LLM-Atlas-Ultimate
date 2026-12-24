@@ -133,7 +133,7 @@ interface KeyTestResult {
  * same ones the pickers show — a Vault that promises "62 free models" while the
  * switcher offers 28 is worse than one that promises nothing.
  */
-function useAccessCounts(): { free: number; byok: number } {
+function useAccessCounts(): { free: number; own: number } {
   const snapshot = useCatalogSnapshot();
   const env = useRouteEnv();
   return React.useMemo(
@@ -404,9 +404,9 @@ function ProvidersPanel() {
               {counts.free} models run free
             </span>{" "}
             on Atlas&apos;s own provider keys, within each lane&apos;s free allowance, with no key from you.{" "}
-            {counts.byok > 0 && (
+            {counts.own > 0 && (
               <>
-                Connecting your own key adds {counts.byok} more, billed to your
+                Connecting your own key adds {counts.own} more, billed to your
                 account.
               </>
             )}

@@ -94,6 +94,13 @@ export interface ChatMessage {
   /** Derived USD cost for this turn (input+output), when tokens are known. */
   costUsd?: number;
   error?: boolean;
+  /**
+   * Why the reply stopped before it was finished, when what it had written
+   * stands. `error` is for a reply that has nothing but the reason.
+   */
+  cutShort?: string;
+  /** What does not hold up about the sources, e.g. that the answer cites none of them. */
+  sourceNote?: string;
   pinned?: boolean;
   /**
    * Folded by compaction: still in the transcript, no longer sent to the model.
@@ -181,6 +188,8 @@ export interface ChatMessage {
    * Transient, like the fields above: the store is the durable record, and a
    * reload lists it from there.
    */
+  /** Blocks of its text that only show a part of a file (`blockKey`). They are read where they stand. */
+  excerpts?: string[];
   producedFiles?: { path: string; size: number; mime: string }[];
   /**
    * Tree parent (previous turn on this branch), or null/undefined for a root.

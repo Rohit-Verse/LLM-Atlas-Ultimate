@@ -254,23 +254,30 @@
    * exactly the shape the call site expects: `Orbitron({ subsets: ["latin"] })`
    * returning something with a `className`.
    *
-   * The returned className is empty rather than a generated one: there is no font
-   * to serve (`connect-src 'none'`), so the honest result is that the element
-   * keeps the document's own font stack instead of silently rendering in a
-   * fallback the page did not choose.
+   * The well-known fonts are served from here (lib/chat/page-libs.ts puts their
+   * files into the page), and every other one falls back to the system's.
    */
-  function fontLoader() {
-    return { className: "", style: { fontFamily: "inherit" }, variable: "" };
+  var fontRules;
+  function fontLoader(name) {
+    var family = String(name || "").replace(/_/g, " ");
+    var id = "atlas-font-" + family.toLowerCase().replace(/\W+/g, "-");
+    var stack = (family ? '"' + family + '", ' : "") + (/mono|code/i.test(family) ? "monospace" : "system-ui, sans-serif");
+    return function (options) {
+      var variable = options && options.variable;
+      if (!fontRules) document.head.appendChild((fontRules = document.createElement("style")));
+      fontRules.textContent += "." + id + "{font-family:" + stack + "}" + (variable ? "." + id + "-v{" + variable + ":" + stack + "}" : "");
+      return { className: id, style: { fontFamily: stack }, variable: variable ? id + "-v" : "" };
+    };
   }
 
-  var fontModule = new Proxy(ns({ default: fontLoader }), {
+  var fontModule = new Proxy(ns({ default: fontLoader("") }), {
     get: function (target, prop) {
       if (prop in target) return target[prop];
       if (typeof prop !== "string") return undefined;
       // Font exports are capitalized (`Inter`, `Space_Grotesk`); anything else is
       // a runtime probe (`then`, `Symbol.toStringTag`) that must stay undefined
       // so the value is not mistaken for a thenable.
-      return /^[A-Z]/.test(prop) ? fontLoader : undefined;
+      return /^[A-Z]/.test(prop) ? fontLoader(prop) : undefined;
     },
   });
 
@@ -284,6 +291,60 @@
   function Head() { return null; }
   function Script() { return null; }
 
+  // ── next/dynamic ───────────────────────────────────────────────────────────
+
+  function dynamic(load, options) {
+    var R = window.React;
+    var Later = R.lazy(function () {
+      return Promise.resolve(load()).then(function (m) { return m && m.default ? m : { default: m }; });
+    });
+    var Loading = options && options.loading;
+    return function (props) {
+      return R.createElement(R.Suspense, { fallback: Loading ? R.createElement(Loading) : null }, R.createElement(Later, props));
+    };
+  }
+
+  // ── react-icons, @heroicons/react ──────────────────────────────────────────
+  //
+  // Dozens of sets with thousands of icons between them. Lucide has nearly all
+  // of the ones pages use, mostly under the same name, and a ring stands in for
+  // the rest: one unknown icon used to leave the whole page blank.
+
+  var LUCIDE_NAME = {
+    MagnifyingGlass: "Search", Bars: "Menu", Bars3: "Menu", BarsStaggered: "Menu", XMark: "X", Times: "X", Close: "X", Cog: "Settings", Cog6Tooth: "Settings", Cog8Tooth: "Settings", Gear: "Settings",
+    Envelope: "Mail", Email: "Mail", MapMarker: "MapPin", MapMarkerAlt: "MapPin", LocationOn: "MapPin", LocationDot: "MapPin", ShoppingBasket: "ShoppingCart", CartShopping: "ShoppingCart", Trash: "Trash2", TrashAlt: "Trash2", Delete: "Trash2",
+    Edit: "Pencil", PencilSquare: "SquarePen", PenToSquare: "SquarePen", Add: "Plus", Remove: "Minus", Done: "Check", CheckCircle: "CircleCheck", TimesCircle: "CircleX", XCircle: "CircleX", ExclamationTriangle: "TriangleAlert", ExclamationCircle: "CircleAlert", InformationCircle: "Info", InfoCircle: "Info", QuestionCircle: "CircleHelp",
+    ChevronBarLeft: "ChevronLeft", AngleLeft: "ChevronLeft", AngleRight: "ChevronRight", AngleDown: "ChevronDown", AngleUp: "ChevronUp", LongArrowAltRight: "ArrowRight", ArrowForward: "ArrowRight", ArrowBack: "ArrowLeft",
+    CalendarDays: "Calendar", CalendarAlt: "Calendar", ClockIcon: "Clock", UserCircle: "CircleUser", UserGroup: "Users", People: "Users", Person: "User", BuildingOffice: "Building", BuildingStorefront: "Store", ChartBar: "ChartColumn", ChartLine: "ChartLine", ChartPie: "ChartPie",
+    LinkedinIn: "Linkedin", FacebookF: "Facebook", XTwitter: "Twitter", LogoGithub: "Github", ArrowTopRightOnSquare: "ExternalLink", ExternalLinkAlt: "ExternalLink", ArrowDownTray: "Download", ArrowUpTray: "Upload", ArrowPath: "RefreshCw", SyncAlt: "RefreshCw", Redo: "RefreshCw",
+    LightBulb: "Lightbulb", Bolt: "Zap", Fire: "Flame", ComputerDesktop: "Monitor", Desktop: "Monitor", DevicePhoneMobile: "Smartphone", Mobile: "Smartphone", LockClosed: "Lock", ShieldAlt: "Shield", ShieldHalved: "Shield", SpeakerWave: "Volume2", VolumeUp: "Volume2", VolumeMute: "VolumeX", PaperAirplane: "Send", PaperPlane: "Send", HandThumbUp: "ThumbsUp", CommentDots: "MessageCircle", ChatBubbleLeft: "MessageSquare", Comments: "MessagesSquare", CreditCardAlt: "CreditCard", Dollar: "DollarSign", CurrencyDollar: "DollarSign", Rocket: "Rocket", RocketLaunch: "Rocket", Squares2X2: "LayoutGrid", Funnel: "Filter", EllipsisVertical: "EllipsisVertical", EllipsisHorizontal: "Ellipsis",
+  };
+
+  function iconNamed(prop) {
+    var icons = window.LucideReact || {};
+    var name = prop
+      .replace(/^(Fa|Md|Io|Hi|Bi|Ai|Fi|Ri|Si|Tb|Bs|Gi|Go|Im|Lu|Pi|Cg|Di|Fc|Gr|Sl|Ti|Vsc|Wi)(?=[A-Z])/, "")
+      .replace(/^(Outline|Ios|Md|Reg|Solid|Regular|Fill|Logo)(?=[A-Z])/, "")
+      .replace(/(Icon|Outlined|Outline|Filled|Fill|Solid|Line|Sharp|Rounded|Round|Bold|Alt)+$/, "");
+    return icons[LUCIDE_NAME[name]] || icons[name] || icons[name + "2"] || icons.Circle;
+  }
+
+  var iconModule = new Proxy(ns({}), {
+    get: function (target, prop) {
+      if (prop in target || typeof prop !== "string") return target[prop];
+      return /^[A-Z]/.test(prop) ? iconNamed(prop) : undefined;
+    },
+  });
+
+  // ── uuid ───────────────────────────────────────────────────────────────────
+
+  function uuid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, function (c) {
+      return (c ^ ((Math.random() * 16) >> (c / 4))).toString(16);
+    });
+  }
+
   window.AtlasShims = {
     clsx: ns({ default: clsx, clsx: clsx }),
     twMerge: ns({ default: twMerge, twMerge: twMerge, twJoin: clsx, cn: twMerge }),
@@ -294,5 +355,12 @@
     nextFont: fontModule,
     nextHead: ns({ default: Head }),
     nextScript: ns({ default: Script }),
+    nextDynamic: ns({ default: dynamic }),
+    next: ns({}),
+    icons: iconModule,
+    uuid: ns({
+      v1: uuid, v4: uuid, v7: uuid,
+      validate: function (s) { return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s); },
+    }),
   };
 })();

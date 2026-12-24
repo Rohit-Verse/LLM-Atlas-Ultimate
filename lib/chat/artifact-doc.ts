@@ -1,195 +1,74 @@
-import {
-  bundleModules,
-  inlineHtmlAssets,
-  isHtmlEntry,
-  buildBundledDoc,
-  type FileMap,
-  type Transform,
-} from "./artifact-bundle";
-import {
-  cspFor,
-  isExecutable,
-  optionalLibTags,
-  withCsp,
-  type Artifact,
-  type ArtifactType, stripTailwindCdn } from "./artifact-sandbox";
-import { entryPathOf } from "./workspace/mirror";
+import type { Transform } from "./artifact-bundle";
+import { isExecutable, withCsp, type Artifact, type ArtifactType } from "./artifact-sandbox";
+import { entryPathOf } from "./file-kinds";
+import { isHtmlEntry, type FileMap } from "./page-files";
+import { assemblePage, pageNeedsBabel } from "./page-html";
+import { frameShims } from "./page-shims";
 
 /**
- * The one place an artifact document is built.
+ * The one place the document of a page is built.
  *
- * Doc construction used to live in the panel's effect, which was fine while the
- * panel was the only thing that rendered an artifact. It stopped being fine the
- * moment anything else needed to *run* one: a verifier that builds its own
- * document is not verifying what the user sees, it is verifying a plausible
- * lookalike, and every verdict it produces is fiction. So the panel and the
- * headless runner call this, and the only thing they are allowed to differ on is
- * the `head` they inject.
+ * The preview, a tab of its own and the hidden try-out all call this. The only
+ * thing they may differ in is the `head` they put in. A check that builds a
+ * document of its own does not check what the person sees.
  *
- * Pure — no React, no DOM, Babel injected — so the fidelity claim above is a unit
- * test rather than a comment.
+ * Pure: no React, no DOM, and Babel is handed in, so that this holds is a test
+ * and not a comment.
  */
 
 export interface DocInput {
-  /** Every file of the build, newest version of each, keyed by relative path. */
+  /** Every file of the project, newest version of each, by its path in it. */
   files: FileMap;
-  /** Which file to render. */
+  /** Which of them is shown. */
   entry: string;
-  /** The entry's type, used to pick markup / module / wrapper handling. */
   artifact: Pick<Artifact, "type" | "code">;
-  /** Absolute origin — an opaque-origin frame cannot resolve `'self'`. */
+  /** An absolute address: the frame has none of its own to complete one from. */
   origin: string;
-  /** Markup injected right after the CSP: the error shim, storage, print. */
+  /** Goes before anything of the page: error reports, storage, print. */
   head?: string;
-  /**
-   * Babel. Omitted only by callers that know the entry is not a module graph;
-   * a module entry without it is an error rather than a silently empty doc.
-   */
+  /** Babel, when `needsTransform` says so. */
   transform?: Transform;
 }
 
-export type DocMode = "module" | "html" | "svg" | "none";
-
 export interface DocResult {
-  /** The full document, or "" when `errors` is non-empty. */
+  /** The whole document, or "" when there are `errors`. */
   doc: string;
-  /** Fatal build problems. Non-empty means `doc` must not be run. */
+  /** Why it cannot be shown at all. */
   errors: string[];
   /**
-   * Problems the document was built in spite of.
+   * What is wrong with it although it is shown.
    *
-   * A page that links to a stylesheet nobody has written yet still renders —
-   * unstyled, which is exactly what a browser does with a 404 — so blanking the
-   * preview over it destroyed the only part of the build that existed. The
-   * distinction is load-bearing during a build, because a model plans the entry
-   * before the files it links to, and it is permanent for a build the provider
-   * cut short. Still reported: the file really is missing and the model really
-   * should write it, so this reaches the panel's fix channel unchanged.
+   * A page is written before the files it names, and a browser shows one whose
+   * stylesheet is missing. So does this, and the model is told what is missing.
    */
   warnings: string[];
-  mode: DocMode;
 }
 
-/**
- * A single file, as a one-entry workspace.
- *
- * This is the whole fix for the single-file path. `buildReactDoc` rendered a lone
- * component by **deleting every `import … from` line** and hoping the names
- * resolved as globals. They did not: `import { Rocket } from "lucide-react"`
- * became a reference to an undeclared `Rocket`, and the page died with
- * "Rocket is not defined" — an error that read as the model's mistake and was
- * ours. Treating one file as a one-file project routes it through the same Babel
- * CommonJS transform and `require` registry that multi-file builds already use,
- * so imports resolve by the same rules whether a build has one file or ten.
- */
-export function singleFileMap(entry: string, code: string): FileMap {
-  return new Map([[entry, code]]);
-}
+/** Whether the file is a page itself, or a module that draws one. */
+const isMarkup = (entry: string, type: ArtifactType, files: FileMap) => isHtmlEntry(entry) || (type === "html" && files.size <= 1);
 
-/** A plausible filename for an artifact that never had one. */
-function entryNameFor(type: ArtifactType): string {
-  if (type === "html") return "index.html";
-  if (type === "svg") return "image.svg";
-  return "App.jsx";
-}
-
-/**
- * Whether this artifact's entry is a module graph, and so needs Babel.
- *
- * Exported because the caller has to answer it *before* calling
- * `buildArtifactDoc` — Babel is ~3MB and is imported on demand, so a chat that
- * only ever renders HTML pages should never pay for it. Two copies of this
- * predicate would drift, and the failure when they drift is bad in both
- * directions: markup handed to Babel dies with a syntax error nobody expects,
- * and a module graph without a transform does not build at all.
- */
-export function needsTransform(
-  entry: string,
-  type: ArtifactType,
-  fileCount: number,
-): boolean {
+/** Whether Babel has to be there. It is 3 MB, so it is loaded for those that need it. */
+export function needsTransform(entry: string, type: ArtifactType, files: FileMap): boolean {
   if (!isExecutable(type) || type === "svg") return false;
-  if (isHtmlEntry(entry)) return false;
-  if (type === "html" && fileCount <= 1) return false;
-  return true;
+  return isMarkup(entry, type, files) ? pageNeedsBabel(entry, files.get(entry) ?? "", files) : true;
 }
 
-/**
- * Build the document for one artifact, single-file or multi-file alike.
- *
- * Three shapes, decided by the entry rather than by the file count, because the
- * count does not tell you what kind of thing you have:
- *
- *  - **markup** (`.html`): the entry is a page. Its relative `<link>` and
- *    `<script src>` are inlined, because the frame is at an opaque origin with
- *    `connect-src 'none'` and has nothing to fetch them from. Feeding markup to
- *    Babel would try to parse it as JavaScript.
- *  - **module** (`.jsx`/`.tsx`/`.js`/`.ts`): a module graph, transformed and
- *    assembled.
- *  - **svg**: neither; wrapped in a centring document.
- */
-export function buildArtifactDoc(input: DocInput): DocResult {
-  const { files, entry, artifact, origin, head = "", transform } = input;
+/** An empty page around a component. White, which is what a browser starts with and what models count on. */
+const around = (entry: string) =>
+  `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;font-family:system-ui,sans-serif}</style></head><body><div id="root"></div><script type="text/babel" data-type="module" src="/${entry}"></script></body></html>`;
 
-  if (!isExecutable(artifact.type)) return { doc: "", errors: [], warnings: [], mode: "none" };
+const picture = (svg: string) =>
+  `<html><head><style>html,body{margin:0;height:100%;display:grid;place-items:center;background:#fff}svg{max-width:100%;max-height:100vh}</style></head><body>${svg.replace(/^\s*<\?xml[^>]*\?>/, "")}</body></html>`;
 
-  if (artifact.type === "svg") {
-    return {
-      doc: withCsp(
-        `<!DOCTYPE html><html><head><style>html,body{margin:0;height:100%;display:grid;place-items:center;background:#101112}</style></head><body>${artifact.code}</body></html>`,
-        origin,
-        head,
-      ),
-      errors: [],
-      warnings: [],
-      mode: "svg",
-    };
-  }
+export function buildArtifactDoc({ files, entry, artifact, origin, head = "", transform }: DocInput): DocResult {
+  if (!isExecutable(artifact.type)) return { doc: "", errors: [], warnings: [] };
+  const shims = frameShims(entry, files) + head;
+  if (artifact.type === "svg") return { doc: withCsp(picture(artifact.code), origin, shims), errors: [], warnings: [] };
 
-  if (isHtmlEntry(entry) || (artifact.type === "html" && files.size <= 1)) {
-    // A lone HTML artifact has no siblings to inline, but it goes through the
-    // same call so that gaining a sibling is not a change of code path.
-    const { html, errors, warnings } = files.has(entry)
-      ? inlineHtmlAssets(entry, files)
-      : { html: artifact.code, errors: [] as string[], warnings: [] as string[] };
-    if (errors.length) return { doc: "", errors, warnings, mode: "html" };
-    return {
-      // Detected on the page as written, served without its CDN tag: Atlas's own
-      // Tailwind replaces it (see `stripTailwindCdn`).
-      doc: withCsp(stripTailwindCdn(html), origin, head + optionalLibTags(html, origin)),
-      errors: [],
-      warnings,
-      mode: "html",
-    };
-  }
-
-  if (!transform) {
-    return {
-      doc: "",
-      errors: [`Cannot build "${entry}": no JavaScript transform was provided.`],
-      warnings: [],
-      mode: "module",
-    };
-  }
-
-  const bundle = bundleModules(entry, files, transform);
-  if (bundle.errors.length)
-    return { doc: "", errors: bundle.errors, warnings: [], mode: "module" };
-
-  return {
-    doc: buildBundledDoc({
-      bundle,
-      origin,
-      head,
-      // Detection reads every file, not just the entry: a chart lives in the
-      // component that draws it, and loading Recharts because only the entry
-      // mentioned it would miss most real projects.
-      detectSource: [...files.values()].join("\n"),
-    }),
-    errors: [],
-    warnings: [],
-    mode: "module",
-  };
+  const markup = isMarkup(entry, artifact.type, files);
+  const page = assemblePage({ entry, html: markup ? (files.get(entry) ?? artifact.code) : around(entry), files, origin, transform, mount: markup ? undefined : entry });
+  if (page.errors.length) return { doc: "", errors: page.errors, warnings: page.warnings };
+  return { doc: withCsp(page.html, origin, shims + page.head), errors: [], warnings: page.warnings };
 }
 
 /** One file of a build, with its version history. Mirrors the panel's shape. */
@@ -212,11 +91,13 @@ export interface VerifyTarget {
  * have no runtime to fail in, so verifying them would be spending a frame to
  * learn nothing.
  *
+ * `prefer` is the one that is meant when there are several pages.
+ *
  * Only the newest version of each file is considered. A build's history is per
  * file, and mixing version 3 of one file with version 1 of another would produce
  * a combination that never existed.
  */
-export function verifyEntryOf(files: ArtifactFileLike[]): VerifyTarget | null {
+export function verifyEntryOf(files: ArtifactFileLike[], prefer?: string): VerifyTarget | null {
   const latest = new Map<string, { code: string; type: ArtifactType; complete?: boolean }>();
   for (const f of files) {
     const v = f.versions[f.versions.length - 1];
@@ -232,7 +113,7 @@ export function verifyEntryOf(files: ArtifactFileLike[]): VerifyTarget | null {
   const runnable = [...latest.entries()].filter(([, v]) => isExecutable(v.type));
   if (runnable.length === 0) return null;
 
-  const entry = entryPathOf(runnable.map(([p]) => p));
+  const entry = runnable.some(([p]) => p === prefer) ? prefer : entryPathOf(runnable.map(([p]) => p));
   if (!entry) return null;
   const artifact = latest.get(entry);
   if (!artifact) return null;
@@ -246,21 +127,3 @@ export function verifyEntryOf(files: ArtifactFileLike[]): VerifyTarget | null {
   };
 }
 
-/**
- * A verify target for a single artifact that has no path of its own.
- *
- * The unnamed artifact — one fence, no `path=` — predates multi-file builds and
- * is still the common case in ordinary chat.
- */
-export function verifyTargetOf(artifact: Artifact): VerifyTarget | null {
-  if (!isExecutable(artifact.type) || artifact.complete === false) return null;
-  const entry = artifact.path || entryNameFor(artifact.type);
-  return {
-    files: singleFileMap(entry, artifact.code),
-    entry,
-    artifact: { type: artifact.type, code: artifact.code },
-  };
-}
-
-/** Re-exported so callers building a doc do not also need the sandbox module. */
-export { cspFor, isExecutable };

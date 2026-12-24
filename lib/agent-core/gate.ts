@@ -20,6 +20,9 @@ import type { AgentToolResult } from "./types";
 
 export type GateDecision = "allow" | "ask" | "deny";
 
+/** Yes, no, or no with what to do instead. */
+export type ApprovalAnswer = boolean | { instead: string };
+
 export type RunTool = (name: string, args: string, callId: string) => Promise<AgentToolResult>;
 
 export interface GateOptions {
@@ -31,7 +34,7 @@ export interface GateOptions {
    * Ask the user. Absent means there is nobody to ask, so "ask" is refused —
    * silently allowing it would turn the strictest setting into the loosest.
    */
-  requestApproval?: (name: string, args: string, callId: string) => Promise<boolean>;
+  requestApproval?: (name: string, args: string, callId: string) => Promise<ApprovalAnswer>;
   /** Runs after a successful call. Its text is appended to what the model sees. */
   postHook?: (name: string, args: string, result: AgentToolResult) => Promise<string | undefined>;
   signal?: AbortSignal;
@@ -48,8 +51,10 @@ export const refusal = {
     isError: true,
     display: "blocked by hook",
   }),
-  declined: (name: string): AgentToolResult => ({
-    content: `The user declined this ${name} call. Do not retry it verbatim — adjust your approach or finish with what you have.`,
+  declined: (name: string, instead?: string): AgentToolResult => ({
+    content: instead
+      ? `The user did not allow this ${name} call and said what to do instead: ${instead}`
+      : `The user declined this ${name} call. Do not retry it verbatim — adjust your approach or finish with what you have.`,
     isError: true,
     display: "declined by user",
   }),
@@ -69,10 +74,10 @@ export function withGate(run: RunTool, gate: GateOptions): RunTool {
     if (blocked) return refusal.blocked(blocked.reason);
 
     if (decision === "ask") {
-      const approved = (await gate.requestApproval?.(name, args, callId)) ?? false;
+      const answer = (await gate.requestApproval?.(name, args, callId)) ?? false;
       // The user may have pressed Stop while the prompt was open.
       throwIfAborted(gate.signal);
-      if (!approved) return refusal.declined(name);
+      if (answer !== true) return refusal.declined(name, answer ? answer.instead : undefined);
     }
 
     const result = await run(name, args, callId);

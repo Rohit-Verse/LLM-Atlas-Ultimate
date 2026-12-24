@@ -12,9 +12,10 @@
  * It does no UI work. The caller decides what to show from what comes back.
  */
 import { VOICE_PROMPT } from "@/lib/voice/speech-plan";
+import { thinkingTokens } from "@/lib/agent-core/thinking";
 import { getModelById } from "@/lib/catalog";
 import { applyFold, hasFoldedContext, type FoldSummary } from "@/lib/chat/compact";
-import { detectBuildIntent, resolveAgentic, type AgenticMode } from "@/lib/chat/agentic";
+import { detectBuildIntent, isBuild, type AgenticMode } from "@/lib/chat/agentic";
 import { BuildBudget, limitsFor, maxMsFor } from "@/lib/chat/build-budget";
 import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecRuntime } from "@/lib/chat/exec/runtime";
@@ -26,7 +27,7 @@ import { toolProtocolFor, toolSupportFor } from "@/lib/chat/tool-support";
 import { toolDefsFor, type ToolAvailability } from "@/lib/chat/tools";
 import { ACTIONS_BUDGET } from "@/lib/chat/turn-actions";
 import type { ChatMessage, WebSource } from "@/lib/chat/types";
-import { buildWorkspaceContext } from "@/lib/chat/workspace/context";
+import { buildWorkspaceContext, openFileContext, withoutOldCode } from "@/lib/chat/workspace/context";
 import type { BuildStores } from "@/lib/chat/workspace/fs";
 import type { WorkspaceSnapshot } from "@/lib/chat/workspace/types";
 import { connectorToolDefs, connectorsIndexBlock, type BridgeConnector } from "@/lib/mcp/bridge";
@@ -36,6 +37,7 @@ import { skillsIndexBlock } from "@/lib/skills/disclosure";
 import { buildSystemPrompt, type ReasoningEffort, type StyleId } from "@/lib/store/settings-store";
 import { toolIndexBlock } from "@/lib/tools/spec";
 import type { ToolDef } from "@/lib/router";
+import { PLAN_FIRST_NOTE } from "./plan-first";
 
 /** The settings a turn reads. The settings store satisfies this as it is. */
 export interface TurnSettings {
@@ -51,18 +53,6 @@ export interface TurnSettings {
   atlasTools: boolean;
   agenticMode: AgenticMode;
   reasoningEffort: ReasoningEffort;
-}
-
-/** The file of a build that is open in the artifact panel, latest version. */
-export interface OpenArtifactSnapshot {
-  path: string;
-  artifact: { code: string; title: string; lang: string; type: string };
-}
-
-/** One artifact file and its versions, oldest first. */
-export interface ArtifactFileSnapshot {
-  path: string;
-  versions: { code: string; lang: string; title?: string; type?: string }[];
 }
 
 export interface ProjectSnapshot {
@@ -83,8 +73,8 @@ export interface PrepareTurnInput {
   foldSummary: FoldSummary | null;
   /** Sources found by a pre-search, when one ran. Otherwise the last user turn's. */
   searchSources?: WebSource[];
-  /** A plan step, framed for execution. Rides on the system prompt. */
-  stepInstruction?: string;
+  /** Show a plan and wait for a yes before anything changes. */
+  planFirst?: boolean;
   /** Instruction for a turn that resumes a build that ran out of rounds. */
   resumeInstruction?: string;
   /**
@@ -98,8 +88,6 @@ export interface PrepareTurnInput {
   voice?: boolean;
   /** "" when there is no conversation yet. */
   conversationId: string;
-  /** The per-conversation "Just answer" / "Build" override, if set. */
-  agenticOverride: boolean | null;
   settings: TurnSettings;
   memItems: MemoryItem[];
   memorySummary?: string;
@@ -107,8 +95,8 @@ export interface PrepareTurnInput {
   project: ProjectSnapshot | null;
   connectors: BridgeConnector[];
   skillCount: number;
-  openArtifact: OpenArtifactSnapshot | null;
-  artifactFiles: ArtifactFileSnapshot[];
+  /** The file on screen, by name. */
+  openFile?: string;
   toolSupport: { negatives: Record<string, number>; viaText: Record<string, number> };
   now: number;
 }
@@ -118,6 +106,8 @@ export interface PrepareTurnPorts {
   flag: (name: TurnFlag) => boolean;
   /** Whether the user's plan includes parallel sub-agents. Absent: it does. */
   subagentsAllowed?: () => boolean;
+  /** Puts what is only in the history of the files among them; see `workspace/sync.ts`. */
+  adoptFiles?: (conversationId: string) => Promise<void>;
   workspaceSnapshot: (conversationId: string) => Promise<WorkspaceSnapshot>;
   bindWorkspace: (conversationId: string) => Promise<BuildStores>;
   listMemoryFiles: () => Promise<MemoryFile[]>;
@@ -133,10 +123,12 @@ export interface PreparedTurn {
   sources: WebSource[] | undefined;
   /** Whether turns were folded away, which offers `recall_context`. */
   foldedContext: boolean;
+  /** The turn makes something: more rounds, more room, a checklist that is kept. */
   buildMode: boolean;
-  /** Set when detection, not the user, put the turn into build mode. */
-  autoBuild: { reasons: string[] } | null;
-  buildStores: BuildStores | null;
+  /** The chat had files before this turn. */
+  hasFiles: boolean;
+  /** The chat's files, when the turn may change them. */
+  stores: BuildStores | null;
   system: string;
   routerMessages: RouterMsg[];
   toolAvailability: ToolAvailability;
@@ -144,11 +136,10 @@ export interface PreparedTurn {
   offeredDefs: ToolDef[];
   toolProtocol: ReturnType<typeof toolProtocolFor>;
   reasoningEffort: Exclude<ReasoningEffort, "off"> | undefined;
+  /** The most a free model may think before it writes. */
+  thinkingTokens: number | undefined;
   budget: BuildBudget;
   exec: ExecRuntime | undefined;
-  openArtifact: OpenArtifactSnapshot["artifact"] | null;
-  openArtifactPath: string | undefined;
-  openArtifactFiles: { path: string; code: string; lang: string }[];
 }
 
 /** Build this turn's wire messages. Shared with the context meter. */
@@ -183,7 +174,7 @@ export async function prepareTurn(
   const { settings, conversationId, modelId } = input;
   // Folded turns are replaced by one derived summary in their chronological
   // place. The transcript is unaffected — this only shrinks the request.
-  const history = applyFold(
+  let history = applyFold(
     input.path.filter((m) => m.id !== input.asstId),
     input.foldSummary,
   );
@@ -224,36 +215,28 @@ export async function prepareTurn(
       undefined
     : undefined;
 
-  // The build workspace is read whenever one exists, not only in build mode: a
-  // conversation that built something and then left build mode still has to
-  // see what it built. An empty workspace adds nothing to the prompt.
-  let workspaceContext: string | undefined;
-  let workspaceFileCount = 0;
+  // What the chat has made, whatever this turn turns out to be: a question about
+  // a page is answered from the page.
+  let files: WorkspaceSnapshot = { files: [], tasks: [] };
   if (conversationId) {
-    const snapshot = await optional(() => ports.workspaceSnapshot(conversationId));
-    if (snapshot) {
-      workspaceFileCount = snapshot.files.length;
-      workspaceContext = buildWorkspaceContext(snapshot) || undefined;
-    }
+    await optional(async () => ports.adoptFiles?.(conversationId));
+    files = (await optional(() => ports.workspaceSnapshot(conversationId))) ?? files;
   }
+  const hasFiles = files.files.length > 0;
 
   // Decided here rather than at the composer, so regenerate and edit-branch
   // inherit the verdict of the send they came from.
   const intent = detectBuildIntent({
     text: query,
     attachments: lastUser?.attachments?.map((a) => ({ kind: a.kind, name: a.name })),
-    workspaceFileCount,
-    hasOpenArtifact: !!input.openArtifact,
+    workspaceFileCount: files.files.length,
   });
-  const agentic = resolveAgentic(settings.agenticMode, input.agenticOverride, intent);
-  const buildMode = agentic.build && !!conversationId;
-
-  // Knowing the build is there is context; being able to write to it is a
-  // capability, so the stores are bound only in build mode.
-  const buildStores =
-    buildMode && conversationId
+  const buildMode = isBuild(settings.agenticMode, intent) && !!conversationId;
+  const stores =
+    (buildMode || hasFiles) && conversationId
       ? ((await optional(() => ports.bindWorkspace(conversationId))) ?? null)
       : null;
+  history = withoutOldCode(history, files.files);
 
   const base = buildSystemPrompt({
     style: settings.style,
@@ -268,17 +251,11 @@ export async function prepareTurn(
     connectorsIndex: connectorsIndexBlock(input.connectors) || undefined,
     incognito: input.incognito,
     buildMode,
-    workspaceContext,
+    files: !!stores && hasFiles,
+    workspaceContext: buildWorkspaceContext(files, input.openFile) || undefined,
+    openFile: openFileContext(files.files, input.openFile, history) || undefined,
     hasFoldedContext: foldedContext,
   });
-
-  const openArtifact = input.openArtifact?.artifact ?? null;
-  const openArtifactFiles = input.artifactFiles
-    .map((f) => {
-      const v = f.versions[f.versions.length - 1];
-      return v ? { path: f.path, code: v.code, lang: v.lang } : null;
-    })
-    .filter((f): f is { path: string; code: string; lang: string } => f != null);
 
   const toolAvailability: ToolAvailability = {
     webSearch: settings.webSearch,
@@ -286,7 +263,7 @@ export async function prepareTurn(
     memory: settings.memory,
     hasSkills: settings.skills && input.skillCount > 0,
     github: settings.github,
-    hasArtifact: !!openArtifact,
+    hasFiles: !!stores,
     buildMode,
     codeExecution: settings.codeExecution && !!conversationId,
     hasFoldedContext: foldedContext,
@@ -294,6 +271,7 @@ export async function prepareTurn(
     // it is offered only where a dollar ceiling and its meter are already shown.
     subagents: buildMode && (ports.subagentsAllowed?.() ?? true),
     atlasTools: settings.atlasTools,
+    plan: input.planFirst,
   };
 
   // The interpreter's download happens on first use, not here.
@@ -309,7 +287,7 @@ export async function prepareTurn(
     toolDefsFor(toolAvailability).length > 0 || connectorToolDefs(input.connectors).length > 0;
   if (usesTools) {
     toolAvailability.askUser = true;
-    toolAvailability.todos = !buildMode;
+    toolAvailability.todos = true;
   }
   const offeredDefs = [...toolDefsFor(toolAvailability), ...connectorToolDefs(input.connectors)];
   // The learned state only picks which protocol to try first; the router
@@ -324,11 +302,10 @@ export async function prepareTurn(
   );
   // Connector names are left out: `connectorsIndex` already names them.
   const toolIndex = offeredDefs.length
-    ? toolIndexBlock(offeredDefs.map((d) => d.function.name).filter((n) => !isMcpToolName(n)))
+    ? toolIndexBlock(offeredDefs.map((d) => d.function.name).filter((n) => !isMcpToolName(n) && (hasFiles || n !== "workspace")))
     : "";
   // Riders go on the system prompt, not into the thread: they are machinery.
-  const rider = input.stepInstruction ?? input.resumeInstruction;
-  const system = [base, toolIndex, rider, input.voice ? VOICE_PROMPT : ""]
+  const system = [base, toolIndex, input.resumeInstruction, input.planFirst ? PLAN_FIRST_NOTE : "", input.voice ? VOICE_PROMPT : ""]
     .filter(Boolean)
     .join("\n\n");
   const routerMessages = buildRequest(
@@ -346,24 +323,23 @@ export async function prepareTurn(
     limitsFor(buildMode, { maxMs: maxMsFor(getModelById(modelId), limitsFor(buildMode)) }),
   );
 
+  const effort = settings.reasoningEffort === "off" ? undefined : settings.reasoningEffort;
   return {
     history,
     lastUser,
     sources,
     foldedContext,
     buildMode,
-    autoBuild: agentic.auto ? { reasons: intent.reasons } : null,
-    buildStores,
+    hasFiles,
+    stores,
     system,
     routerMessages,
     toolAvailability,
     offeredDefs,
     toolProtocol,
-    reasoningEffort: settings.reasoningEffort !== "off" ? settings.reasoningEffort : undefined,
+    reasoningEffort: effort,
+    thinkingTokens: thinkingTokens(buildMode ? "building" : "answering", effort),
     budget,
     exec,
-    openArtifact,
-    openArtifactPath: input.openArtifact?.path,
-    openArtifactFiles,
   };
 }

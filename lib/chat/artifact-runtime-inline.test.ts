@@ -6,9 +6,11 @@ import {
   runtimeFilesIn,
   runtimeUrl,
 } from "./artifact-runtime-inline";
-import { buildReactDoc, optionalLibTags } from "./artifact-sandbox";
 
 const ORIGIN = "http://localhost:3000";
+const tag = (file: string) => `<script src="${ORIGIN}/artifact-runtime/${file}"></script>`;
+/** A document with a whole runtime set, as a component gets one. */
+const REACT_DOC = `<head>${tag("react.js")}${tag("react-dom.js")}${tag("atlas-shims.js")}${tag("framer-motion.js")}</head><body><div id="root"></div></body>`;
 
 describe("needsInlineRuntime", () => {
   it.each([
@@ -42,18 +44,12 @@ describe("needsInlineRuntime", () => {
 });
 
 describe("runtimeFilesIn", () => {
-  it("finds the shim a plain page gets", () => {
-    expect(runtimeFilesIn(optionalLibTags("<p>hi</p>", ORIGIN))).toEqual(["atlas-shims.js"]);
+  it("finds the one a page has", () => {
+    expect(runtimeFilesIn(tag("atlas-shims.js"))).toEqual(["atlas-shims.js"]);
   });
 
   it("reads a React document's whole runtime set in load order", () => {
-    const doc = buildReactDoc("const App = () => <Motion.div/>;", ORIGIN);
-    const files = runtimeFilesIn(doc);
-    // Shims first: lucide-react reads `window.react` at parse time.
-    expect(files[0]).toBe("react.js");
-    expect(files).toContain("atlas-shims.js");
-    expect(files).toContain("babel.js");
-    expect(files.indexOf("atlas-shims.js")).toBeLessThan(files.indexOf("babel.js"));
+    expect(runtimeFilesIn(REACT_DOC)).toEqual(["react.js", "react-dom.js", "atlas-shims.js", "framer-motion.js"]);
   });
 
   it("ignores scripts that are not the vendored runtime", () => {
@@ -62,7 +58,7 @@ describe("runtimeFilesIn", () => {
   });
 
   it("does not repeat a file linked twice", () => {
-    const twice = optionalLibTags("<p>a</p>", ORIGIN) + optionalLibTags("<p>b</p>", ORIGIN);
+    const twice = tag("atlas-shims.js") + tag("atlas-shims.js");
     expect(runtimeFilesIn(twice)).toEqual(["atlas-shims.js"]);
   });
 });
@@ -86,7 +82,7 @@ describe("escapeScriptBody", () => {
 });
 
 describe("inlineRuntimeScripts", () => {
-  const doc = `<head>${optionalLibTags("<p>hi</p>", ORIGIN)}</head>`;
+  const doc = `<head>${tag("atlas-shims.js")}</head>`;
 
   it("replaces a linked tag with the file's code", () => {
     const out = inlineRuntimeScripts(doc, new Map([["atlas-shims.js", "window.AtlasShims = {};"]]));
@@ -119,9 +115,8 @@ describe("inlineRuntimeScripts", () => {
   });
 
   it("inlines every tag of a React document", () => {
-    const react = buildReactDoc("const App = () => <div/>;", ORIGIN);
-    const sources = new Map(runtimeFilesIn(react).map((f) => [f, `/* ${f} */`]));
-    const out = inlineRuntimeScripts(react, sources);
+    const sources = new Map(runtimeFilesIn(REACT_DOC).map((f) => [f, `/* ${f} */`]));
+    const out = inlineRuntimeScripts(REACT_DOC, sources);
     expect(out).not.toContain("/artifact-runtime/");
     for (const f of sources.keys()) expect(out).toContain(`/* ${f} */`);
   });

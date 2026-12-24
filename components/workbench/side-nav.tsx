@@ -146,17 +146,27 @@ export function NavRow({
   );
 }
 
-function ExploreMenu() {
+/** A row that opens a menu beside it. */
+export function NavMenu({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: React.ReactNode }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" className={cn(ROW, "data-[state=open]:bg-surface-2")}>
-          <Compass className="size-4 shrink-0" aria-hidden />
-          More from Atlas
+          <Icon className="size-4 shrink-0" aria-hidden />
+          {label}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="right" align="start" className="max-h-[80vh] w-60 overflow-y-auto">
-        {MODULE_GROUPS.map((g, i) => {
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function ExploreMenu() {
+  return (
+    <NavMenu icon={Compass} label="More from Atlas">
+      {MODULE_GROUPS.map((g, i) => {
           const items = modulesByGroup(g).filter((m) => m.id !== "chat" && m.id !== "code" && m.status === "live");
           if (!items.length) return null;
           return (
@@ -181,8 +191,7 @@ function ExploreMenu() {
             Docs and help
           </Link>
         </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    </NavMenu>
   );
 }
 

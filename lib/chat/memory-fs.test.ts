@@ -69,9 +69,8 @@ describe("resolveMemoryPath", () => {
     "/memories/../../etc/passwd",
     "/memories/a/../../outside.md",
     "/../memories/x",
-    "/etc/passwd",
-    "/memorie",
-    "/memoriesbutnot/x.md",
+    "/workspace/index.html",
+    "../notes.md",
   ])("rejects %s", (bad) => {
     const r = resolveMemoryPath(bad);
     expect(r).toHaveProperty("error");
@@ -84,9 +83,10 @@ describe("resolveMemoryPath", () => {
     });
   });
 
-  it("rejects relative paths", () => {
-    expect(resolveMemoryPath("memories/x.md")).toHaveProperty("error");
-    expect(resolveMemoryPath("notes.md")).toHaveProperty("error");
+  it("takes a relative path from the memory folder, and can never leave it", () => {
+    expect(resolveMemoryPath("memories/x.md")).toEqual({ path: "/memories/x.md" });
+    expect(resolveMemoryPath("notes.md")).toEqual({ path: "/memories/notes.md" });
+    expect(resolveMemoryPath("/etc/passwd")).toEqual({ path: "/memories/etc/passwd" });
   });
 
   it("rejects backslashes rather than translating them", () => {

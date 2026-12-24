@@ -1,4 +1,5 @@
 import type { RouteEnv } from "@/lib/catalog/availability";
+import type { AnswerCard } from "@/lib/chat/blocks";
 import type { AtlasGraph } from "@/lib/graph/types";
 import { catalogToolSchema, runCatalogTool } from "./catalog-tool";
 import { costToolSchema, runCostTool } from "./cost-tool";
@@ -45,6 +46,8 @@ export interface AtlasToolResult {
   content: string;
   sources?: { title: string; url: string; snippet: string }[];
   isError?: boolean;
+  /** What it found, for a surface that can draw it. See `lib/chat/blocks.ts`. */
+  card?: AnswerCard;
 }
 
 /**
@@ -73,9 +76,11 @@ export const ATLAS_TOOLS: AtlasTool[] = [
   {
     name: "atlas_catalog",
     description:
-      "Look up models in the Atlas catalog: search by name or description, read full detail " +
-      "including prices and benchmark scores with their sources, compare models, or check whether " +
-      "the user can actually run one right now. Always prefer this over recalling a model's specs.",
+      "Look up models in the Atlas catalog: rank the best ones under a price, search by name or " +
+      "description, read full detail including prices and scores with their sources, compare models, or " +
+      "check whether the user can run one right now. Always prefer this over recalling a model's specs. " +
+      "The person sees what rank, get and compare find as a live card above your answer, so say " +
+      "what you would pick and why instead of repeating the numbers in a table.",
     schema: catalogToolSchema,
     run: (input, ports) => runCatalogTool(input, { routeEnv: ports.routeEnv }),
   },
@@ -83,7 +88,9 @@ export const ATLAS_TOOLS: AtlasTool[] = [
     name: "atlas_cost",
     description:
       "Run the Atlas cost engine: monthly API cost for models at a workload, self-hosting cost, " +
-      "and the volume where self-hosting becomes cheaper. Uses the same arithmetic as the Cost page.",
+      "and the volume where self-hosting becomes cheaper. Uses the same arithmetic as the Cost page. " +
+      "The person sees an estimate as a live card with a slider for the volume, so give the answer in a " +
+      "sentence instead of repeating every row.",
     schema: costToolSchema,
     run: (input) => runCostTool(input),
   },
@@ -92,7 +99,8 @@ export const ATLAS_TOOLS: AtlasTool[] = [
     description:
       "Search Atlas News - recent AI news from ~37 first-party, research and press feeds, " +
       "de-duplicated across publishers and scored for provenance. Use it before saying anything " +
-      "about recent releases; every result links to the original.",
+      "about recent releases; every result links to the original. The person sees the first stories " +
+      "as cards, so say what matters about them instead of listing them again.",
     schema: newsToolSchema,
     run: (input, ports) => runNewsTool(input, ports.news?.() ?? null, ports.now?.()),
   },

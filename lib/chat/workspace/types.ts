@@ -8,16 +8,18 @@
  * every durable thing in chat was scoped to a single artifact, a single message,
  * or a single React component.
  *
- * Three pieces close that, and they are deliberately small:
+ * Two pieces close that, and they are deliberately small:
  *
  *  - **Files.** What has actually been built, addressable by path.
- *  - **A task ledger.** What the build is for and how far it has got.
- *  - **A goal.** One paragraph the model wrote when the work started.
+ *  - **A checklist.** What the build is for and how far it has got.
  *
- * All three are re-projected into the system prompt every turn at bounded cost
+ * Both are re-projected into the system prompt every turn at bounded cost
  * (see `context.ts`), so they survive the three things that used to end a long
  * build: the provider's output limit, the tool-round cap, and compaction. The
  * conversation can lose every message and the build still knows what it is.
+ *
+ * It is the one place for a chat's files. What a reply writes itself ends up
+ * here too, and each file's earlier versions are kept beside it (`sync.ts`).
  *
  * Scoped per conversation rather than per project because a build *is* the
  * conversation — two different asks in one project should not share a file tree.
@@ -64,29 +66,10 @@ export interface WorkspaceTask {
   order: number;
 }
 
-export interface WorkspaceMeta {
-  conversationId: string;
-  /** The build's north star, in the model's own words. */
-  goal: string;
-  updatedAt: number;
-}
-
 /** Everything the prompt builder and the UI need, in one read. */
 export interface WorkspaceSnapshot {
-  goal: string;
   files: WorkspaceFile[];
   tasks: WorkspaceTask[];
 }
 
-export const EMPTY_SNAPSHOT: WorkspaceSnapshot = { goal: "", files: [], tasks: [] };
-
-/**
- * Ceiling on ledger size.
- *
- * `lib/agent/plan.ts` caps a chat plan at 8, and that is right for a plan the
- * user approves in one glance. A build ledger is a different object: it is the
- * durable record, it is read by the model rather than approved by the user, and
- * a real page has more than eight steps in it. 24 is enough for a multi-screen
- * app and still small enough to print in full on every turn.
- */
-export const MAX_TASKS = 24;
+export const EMPTY_SNAPSHOT: WorkspaceSnapshot = { files: [], tasks: [] };

@@ -27,6 +27,8 @@ export interface ComposerBoxProps {
   onStop?: () => void;
   /** There is something to send besides text (a file, a note). */
   hasExtras?: boolean;
+  /** Why it cannot be sent just yet, though it can be typed: a file is still being read. */
+  hold?: string;
   disabled?: boolean;
   placeholder: string;
   label?: string;
@@ -114,7 +116,7 @@ export function ComposerBox(p: ComposerBoxProps) {
     });
   };
 
-  const canSend = !p.disabled && (!!value.trim() || !!p.hasExtras);
+  const canSend = !p.disabled && !p.hold && (!!value.trim() || !!p.hasExtras);
   const send = () => {
     if (!canSend) return;
     if (dictation.listening) dictation.toggle();
@@ -132,22 +134,20 @@ export function ComposerBox(p: ComposerBoxProps) {
           className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 overflow-y-auto rounded-xl border border-border bg-popover p-1 text-left shadow-float"
         >
           {menu.items.map((item, i) => (
-            <li key={item.id} role="option" aria-selected={i === at} id={`${listId}-${i}`}>
-              <button
-                type="button"
-                tabIndex={-1}
-                // Before the box loses focus, or the caret it is measured from goes.
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  pick(item);
-                }}
-                onMouseEnter={() => setActive(i)}
-                className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm", i === at && "bg-surface-2")}
-              >
-                {item.icon && <span className="shrink-0 text-muted-foreground [&_svg]:size-4">{item.icon}</span>}
-                <span className="shrink-0 text-foreground">{item.label}</span>
-                {item.hint && <span className="min-w-0 truncate text-xs text-muted-foreground">{item.hint}</span>}
-              </button>
+            <li
+              key={item.id}
+              role="option"
+              aria-selected={i === at}
+              id={`${listId}-${i}`}
+              // The box keeps the focus, or the caret this is measured from goes.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pick(item)}
+              onMouseEnter={() => setActive(i)}
+              className={cn("flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm", i === at && "bg-surface-2")}
+            >
+              {item.icon && <span className="shrink-0 text-muted-foreground [&_svg]:size-4">{item.icon}</span>}
+              <span className="shrink-0 text-foreground">{item.label}</span>
+              {item.hint && <span className="min-w-0 truncate text-xs text-muted-foreground">{item.hint}</span>}
             </li>
           ))}
         </ul>
@@ -247,13 +247,13 @@ export function ComposerBox(p: ComposerBoxProps) {
               </IconButton>
             )}
             {(!p.running || canSend) &&
-              (p.onVoice && dictation.supported && !canSend && !p.running ? (
+              (p.onVoice && dictation.supported && !canSend && !p.hold && !p.running ? (
                 <IconButton label="Talk with Atlas" side="top" onClick={p.onVoice} className="size-9 rounded-full bg-surface-3 text-foreground">
                   <AudioLines />
                 </IconButton>
               ) : (
                 <IconButton
-                  label={p.running ? "Send when it is done" : "Send message"}
+                  label={p.hold ?? (p.running ? "Send when it is done" : "Send message")}
                   side="top"
                   onClick={send}
                   disabled={!canSend}
@@ -320,21 +320,21 @@ export function Chip({
 export function BoxNotice({
   icon,
   children,
-  action,
+  actions = [],
 }: {
   icon?: React.ReactNode;
   children: React.ReactNode;
-  action?: { label: string; onClick: () => void };
+  actions?: { label: string; onClick: () => void }[];
 }) {
   return (
-    <div className="flex items-center gap-2 border-b border-border px-4 py-2 text-xs text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0">
+    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-2 text-sm text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0">
       {icon}
-      <span className="min-w-0 flex-1">{children}</span>
-      {action && (
-        <button type="button" onClick={action.onClick} className="shrink-0 font-medium text-foreground hover:text-action">
-          {action.label}
+      <span className="min-w-0 flex-1 basis-48">{children}</span>
+      {actions.map((a) => (
+        <button key={a.label} type="button" onClick={a.onClick} className="shrink-0 py-1 font-medium text-foreground underline-offset-4 hover:underline">
+          {a.label}
         </button>
-      )}
+      ))}
     </div>
   );
 }

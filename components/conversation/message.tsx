@@ -87,7 +87,7 @@ export function UserMessage({
     <div className="group/msg flex flex-col items-end">
       {attachments && <div className="mb-1.5 flex max-w-[85%] flex-wrap justify-end gap-1.5">{attachments}</div>}
       {text && (
-        <div className="max-w-[85%] rounded-2xl bg-surface-3/80 px-4 py-2.5 text-body text-foreground">
+        <div className="max-w-[86%] rounded-[1.125rem] rounded-br-md bg-surface-2 px-4 py-2.5 text-body text-foreground">
           <p className={cn("whitespace-pre-wrap break-words", long && !open && "line-clamp-[12]")}>{text}</p>
           {long && (
             <button type="button" onClick={() => setOpen((v) => !v)} className="mt-1 text-sm font-medium text-muted-foreground hover:text-foreground">
@@ -96,7 +96,8 @@ export function UserMessage({
           )}
         </div>
       )}
-      <div className="mt-0.5 flex h-8 items-center gap-0.5 transition-opacity focus-within:opacity-100 sm:opacity-0 sm:group-hover/msg:opacity-100">
+      {/* It lies half in the space before the answer, which is there anyway. */}
+      <div className="-mb-3 mt-0.5 flex h-8 items-center gap-0.5 transition-opacity focus-within:opacity-100 sm:opacity-0 sm:group-hover/msg:opacity-100">
         {note && <span className="mr-1 text-2xs text-faint">{note}</span>}
         {versions && versions.count > 1 && <Versions {...versions} />}
         <CopyButton text={text} />

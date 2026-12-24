@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   BUILD_THRESHOLD,
   detectBuildIntent,
-  resolveAgentic,
+  isBuild,
   WEIGHTS,
   type BuildSignal,
 } from "./agentic";
@@ -87,10 +87,6 @@ describe("an existing build keeps the conversation in build mode", () => {
     }
   });
 
-  it("counts an open artifact as well as workspace files", () => {
-    expect(detectBuildIntent({ text: "make it dark", hasOpenArtifact: true }).verdict).toBe("build");
-  });
-
   // A genuine question in a build conversation is still a question: the -0.4
   // penalty has to be able to pull it back under the line.
   it("does not drag a plain question into build mode", () => {
@@ -134,28 +130,12 @@ describe("reasons", () => {
   });
 });
 
-describe("resolveAgentic", () => {
+describe("isBuild", () => {
   const build: BuildSignal = { score: 1, reasons: [], verdict: "build" };
   const chat: BuildSignal = { score: 0, reasons: [], verdict: "chat" };
 
-  it("off never builds, whatever the detector says", () => {
-    expect(resolveAgentic("off", null, build)).toEqual({ build: false, auto: false });
-    expect(resolveAgentic("off", true, build)).toEqual({ build: false, auto: false });
-  });
-
-  it("always builds without claiming the decision was automatic", () => {
-    expect(resolveAgentic("always", null, chat)).toEqual({ build: true, auto: false });
-  });
-
-  it("auto follows the detector and flags that it decided", () => {
-    expect(resolveAgentic("auto", null, build)).toEqual({ build: true, auto: true });
-    expect(resolveAgentic("auto", null, chat)).toEqual({ build: false, auto: false });
-  });
-
-  // "Just answer" has to mean it. A user who declined once must not be asked
-  // again by the same heuristic three messages later.
-  it("lets a per-conversation override beat the detector", () => {
-    expect(resolveAgentic("auto", false, build)).toEqual({ build: false, auto: false });
-    expect(resolveAgentic("auto", true, chat)).toEqual({ build: true, auto: false });
+  it("does what the person set, and goes by the message when it is left to Atlas", () => {
+    expect([isBuild("off", build), isBuild("always", chat)]).toEqual([false, true]);
+    expect([isBuild("auto", build), isBuild("auto", chat)]).toEqual([true, false]);
   });
 });

@@ -9,41 +9,46 @@
  */
 export const CITE_PREFIX = "#cite-";
 
-const MARKER = /\[(\d{1,3})\]/g;
+/** `[3]`, and `[1, 5, 8]`, which models write as often as `[1][5][8]`. With the space before it. */
+const MARKER = /([ \t]*)\[(\d{1,3}(?:[ \t]*[,;][ \t]*\d{1,3})*)\]/g;
 
 /**
  * Whether the marker at `at` is a citation rather than link syntax. Not one if
- * it is escaped, an image, a link's text (`[1](…)`), a definition (`[1]: …`),
+ * it is escaped, an image, a link's text (`[1](…)`), a definition (a line that starts with `[1]: …`),
  * or the reference half of `[text][1]` — though `[1][2]` is two citations.
  */
 function isCitation(seg: string, at: number, len: number): boolean {
   const before = seg[at - 1];
   const after = seg[at + len];
-  if (after === "(" || after === ":") return false;
+  if (after === "(" || (after === ":" && !seg.slice(0, at).trim())) return false;
   if (before === "\\" || before === "!") return false;
   if (before === "]") return /\[\d{1,3}\]$/.test(seg.slice(0, at));
   return true;
 }
 
-function rewriteLine(line: string, count: number): string {
+/** What a citation becomes. Null leaves it as it is. `word`: it stands directly at a word, as an index would. */
+type Rewrite = (numbers: number[], at: { word: boolean }) => string | null;
+
+function rewriteLine(line: string, by: Rewrite): string {
   // Split on inline code so `arr[1]` inside backticks is untouched.
   return line
     .split(/(`+[^`]*`+)/)
     .map((seg, i) =>
       i % 2 === 1
         ? seg
-        : seg.replace(MARKER, (m, n: string, at: number) => {
-            const k = Number(n);
-            return k >= 1 && k <= count && isCitation(seg, at, m.length)
-              ? `[${n}](${CITE_PREFIX}${n})`
-              : m;
+        : seg.replace(MARKER, (m, space: string, list: string, from: number) => {
+            const at = from + space.length;
+            if (!isCitation(seg, at, m.length - space.length)) return m;
+            const out = by(list.split(/[,;]/).map(Number), { word: /\w/.test(seg[at - 1] ?? "") });
+            return out === null ? m : space + out;
           }),
     )
     .join("");
 }
 
-export function linkCitations(markdown: string, count: number): string {
-  if (count < 1 || !markdown.includes("[")) return markdown;
+/** Every citation of a text put differently. Code, links and definitions hold none. */
+export function replaceCitations(markdown: string, by: Rewrite): string {
+  if (!markdown.includes("[")) return markdown;
   let fence: string | null = null;
   return markdown
     .split("\n")
@@ -54,10 +59,13 @@ export function linkCitations(markdown: string, count: number): string {
         else if (f[1][0] === fence) fence = null;
         return line;
       }
-      return fence ? line : rewriteLine(line, count);
+      return fence ? line : rewriteLine(line, by);
     })
     .join("\n");
 }
+
+export const linkCitations = (markdown: string, count: number): string =>
+  count < 1 ? markdown : replaceCitations(markdown, (ns) => (ns.every((n) => n >= 1 && n <= count) ? ns.map((n) => `[${n}](${CITE_PREFIX}${n})`).join("") : null));
 
 /** `#cite-3` → 3; anything else → null. */
 export function citationIndex(href: string | undefined): number | null {

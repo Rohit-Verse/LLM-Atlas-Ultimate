@@ -102,8 +102,8 @@ describe("parseFoldSummary", () => {
     expect(parseFoldSummary("   ", 10_000)).toEqual({ ok: false, reason: "empty" });
   });
 
-  it("rejects a refusal, using the same sentinel as plan mode", () => {
-    expect(parseFoldSummary("NO PLAN", 10_000)).toEqual({ ok: false, reason: "declined" });
+  it("rejects a refusal", () => {
+    expect(parseFoldSummary("I cannot summarise this.", 10_000)).toEqual({ ok: false, reason: "headingless" });
   });
 
   /**

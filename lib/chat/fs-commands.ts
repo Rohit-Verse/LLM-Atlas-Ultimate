@@ -41,6 +41,8 @@ export interface FsStore {
   read(path: string): Promise<FsFile | undefined>;
   write(path: string, text: string): Promise<void>;
   remove(path: string): Promise<void>;
+  /** For a store that keeps something about a file besides its text. Without it a file is written anew and the old one removed. */
+  move?(from: string, to: string): Promise<void>;
 }
 
 export interface FsResult {
@@ -71,11 +73,16 @@ export interface FsLimits {
    * can send a command it was never offered.
    */
   allowAppend?: boolean;
+  /** Call files by their path from the root, as a person would: `src/app.js`. */
+  relative?: boolean;
 }
 
 const DEFAULT_VIEW_CHARS = 32 * 1024;
 
 // ── path confinement ────────────────────────────────────────────────────────
+
+/** Both filesystems, by name. */
+const ROOTS = new Set(["memories", "workspace"]);
 
 /**
  * Resolve a model-supplied path, or explain why it is rejected.
@@ -86,6 +93,11 @@ const DEFAULT_VIEW_CHARS = 32 * 1024;
  * the prefix check — checking the prefix first and normalising after is the
  * classic ordering bug, since `/memories/../secret` passes a naive
  * `startsWith` and then escapes.
+ *
+ * `index.html` and `/index.html` both mean the one in the root. Models write
+ * them that way whatever they were told, and refusing it cost a whole round: a
+ * page of three hundred lines was written twice to add ten characters to its
+ * name. What names another root stays refused.
  */
 export function resolveConfinedPath(
   raw: string,
@@ -104,17 +116,21 @@ export function resolveConfinedPath(
   if (/[\u0000-\u001f\u007f]/.test(raw)) {
     return { error: "Path contains control characters." };
   }
-  if (!raw.startsWith("/")) {
-    return { error: `Path must be absolute and start with ${root}/.` };
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw.trim())) {
+    return { error: "Path must name a file here, not an address." };
   }
 
   // Normalise: collapse empty segments and resolve . / .. arithmetically.
-  const out: string[] = [];
+  const home = root.slice(1);
+  const first = raw.split("/").find((s) => s !== "" && s !== ".") ?? "";
+  // One that names a root is taken from the top, any other from this root.
+  const out: string[] = first === home || (raw.startsWith("/") && ROOTS.has(first)) ? [] : [home];
+  const floor = out.length;
   for (const seg of raw.split("/")) {
     if (seg === "" || seg === ".") continue;
     if (seg === "..") {
       // A `..` that would pop past the root is an escape attempt, not a no-op.
-      if (out.length === 0) return { error: "Path escapes the root directory." };
+      if (out.length === floor) return { error: "Path escapes the root directory." };
       out.pop();
       continue;
     }
@@ -141,6 +157,9 @@ export const FS_COMMANDS = [
   "rename",
 ] as const;
 
+/** What is left when files are written another way and this only changes them. */
+const FS_COMMANDS_FOR_CHANGES = ["view", "str_replace", "insert", "delete", "rename"] as const;
+
 /** The workspace variant. `append` is what makes a file longer than one turn. */
 export const FS_COMMANDS_WITH_APPEND = [...FS_COMMANDS, "append"] as const;
 
@@ -163,23 +182,61 @@ const pathField = z.string().min(1).max(512);
  * `requireFields` below. That turns out to be an improvement: the model gets
  * `create requires file_text` instead of a Zod union-discrimination error.
  */
-export function fsCommandSchema(opts: {
+export function fsCommandSchema(opts: SchemaOptions) {
+  const base = fields(opts);
+  if (!opts.append) return z.object(base);
+
+  return z.object({
+    ...base,
+    edits: EDITS,
+    append_text: z
+      .string()
+      .max(opts.maxFileBytes)
+      .optional()
+      .describe(
+        "append: text added to the end of the file exactly as given, with no separator " +
+          "inserted. Include the leading newline yourself. Creates the file if it does not " +
+          "exist. Use this to write a file longer than one response can hold.",
+      ),
+  });
+}
+
+/**
+ * What a model is told of a root whose files it writes in its reply: only how
+ * to change one. The others are still understood.
+ */
+export function fsChangeSchema(opts: SchemaOptions) {
+  const { file_text: _whole, ...base } = fields(opts);
+  return z.object({ ...base, command: z.enum(FS_COMMANDS_FOR_CHANGES).describe("Which operation to perform."), edits: EDITS });
+}
+
+/** On a slow model a round is five seconds, so ten small changes should not be ten of them. */
+const EDITS = z
+  .array(z.object({ old_str: z.string().min(1), new_str: z.string().optional() }))
+  .max(60)
+  .optional()
+  .describe("str_replace: several changes to the same file in one call, made in this order, instead of one old_str and new_str. If one does not fit, none is made.");
+
+interface SchemaOptions {
   root: string;
   maxFileBytes: number;
   append?: boolean;
-}) {
-  const { root, maxFileBytes, append = false } = opts;
-  const commands = append ? FS_COMMANDS_WITH_APPEND : FS_COMMANDS;
+  relative?: boolean;
+}
 
-  const base = {
+function fields({ root, maxFileBytes, append = false, relative = false }: SchemaOptions) {
+  const commands = append ? FS_COMMANDS_WITH_APPEND : FS_COMMANDS;
+  return {
     command: z
       .enum(commands as unknown as [FsCommandName, ...FsCommandName[]])
       .describe("Which operation to perform."),
     path: pathField
       .optional()
       .describe(
-        `Target file for view/create/str_replace/insert/delete${append ? "/append" : ""}. ` +
-          `Defaults to ${root}, which lists the directory.`,
+        relative
+          ? "The file, by its path, such as index.html or src/app.js. Leave it out with view to list the files."
+          : `Target file for view/create/str_replace/insert/delete${append ? "/append" : ""}. ` +
+            `Defaults to ${root}, which lists the directory.`,
       ),
     file_text: z
       .string()
@@ -205,21 +262,6 @@ export function fsCommandSchema(opts: {
     old_path: pathField.optional().describe("rename: the file to move."),
     new_path: pathField.optional().describe("rename: the new path."),
   };
-
-  if (!append) return z.object(base);
-
-  return z.object({
-    ...base,
-    append_text: z
-      .string()
-      .max(maxFileBytes)
-      .optional()
-      .describe(
-        "append: text added to the end of the file exactly as given, with no separator " +
-          "inserted. Include the leading newline yourself. Creates the file if it does not " +
-          "exist. Use this to write a file longer than one response can hold.",
-      ),
-  });
 }
 
 /** The shape every root's schema parses to, from the executor's point of view. */
@@ -229,6 +271,7 @@ export interface FsCommandInput {
   file_text?: string;
   old_str?: string;
   new_str?: string;
+  edits?: { old_str: string; new_str?: string }[];
   insert_line?: number;
   insert_text?: string;
   old_path?: string;
@@ -249,7 +292,7 @@ const REQUIRED_FIELDS: Record<FsCommandName, string[]> = {
 
 function requireFields(input: FsCommandInput): string | null {
   const missing = REQUIRED_FIELDS[input.command].filter(
-    (f) => (input as unknown as Record<string, unknown>)[f] === undefined,
+    (f) => (input as unknown as Record<string, unknown>)[f] === undefined && !(f === "old_str" && input.edits?.length),
   );
   return missing.length ? `${input.command} requires ${missing.join(" and ")}.` : null;
 }
@@ -323,12 +366,15 @@ async function overTotal(
  * exception would abort the turn instead.
  */
 export async function runFsCommand(
-  input: FsCommandInput,
+  asked: FsCommandInput,
   store: FsStore,
   limits: FsLimits,
 ): Promise<FsResult> {
   const { root } = limits;
+  // The file to move is often named where every other command has it.
+  const input = asked.command === "rename" && asked.old_path === undefined ? { ...asked, old_path: asked.path } : asked;
   const viewChars = limits.maxViewChars ?? DEFAULT_VIEW_CHARS;
+  const named = (path: string) => (limits.relative && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path);
 
   if (input.command === "append" && !limits.allowAppend) {
     return { content: `append is not available in ${root}.`, isError: true };
@@ -359,16 +405,16 @@ export async function runFsCommand(
       if (path === root) {
         const files = await store.list();
         if (files.length === 0) {
-          return { content: `${root}/ is empty.` };
+          return { content: limits.relative ? "There are no files yet." : `${root}/ is empty.` };
         }
         const lines = files
           .slice()
           .sort((a, b) => a.path.localeCompare(b.path))
-          .map((f) => `${f.path} (${byteLength(f.text)} bytes)`);
-        return { content: `${root}/\n${lines.join("\n")}` };
+          .map((f) => `${named(f.path)} (${byteLength(f.text)} bytes)`);
+        return { content: limits.relative ? lines.join("\n") : `${root}/\n${lines.join("\n")}` };
       }
       const file = await store.read(path);
-      if (!file) return { content: `No such file: ${path}`, isError: true };
+      if (!file) return { content: `No such file: ${named(path)}`, isError: true };
       return { content: truncate(numbered(file.text), viewChars) };
     }
 
@@ -391,7 +437,7 @@ export async function runFsCommand(
       const overAll = await overTotal(store, path, fileText, limits);
       if (overAll) return overAll;
       await store.write(path, fileText);
-      return { content: `${existing ? "Overwrote" : "Created"} ${path}.` };
+      return { content: `${existing ? "Overwrote" : "Created"} ${named(path)}.` };
     }
 
     case "append": {
@@ -418,36 +464,42 @@ export async function runFsCommand(
       await store.write(path, next);
       const lines = next.split("\n").length;
       return {
-        content: `${existing ? "Appended to" : "Created"} ${path} (now ${lines} lines, ${byteLength(next)} bytes).`,
+        content: `${existing ? "Appended to" : "Created"} ${named(path)} (now ${lines} lines, ${byteLength(next)} bytes).`,
       };
     }
 
     case "str_replace": {
       const path = paths.path;
       const file = await store.read(path);
-      if (!file) return { content: `No such file: ${path}`, isError: true };
-      // Omitted new_str means "delete the matched text".
-      const edited = applyEditTo(file.text, { old_string: input.old_str!, new_string: input.new_str ?? "" }, path, CHAT_WORDS);
-      if (!edited.ok) return { content: edited.error, isError: true };
-      const next = edited.content;
+      if (!file) return { content: `No such file: ${named(path)}`, isError: true };
+      const edits = [...(input.old_str === undefined ? [] : [{ old_str: input.old_str, new_str: input.new_str }]), ...(input.edits ?? [])];
+      let next = file.text;
+      for (const [i, e] of edits.entries()) {
+        // Omitted new_str means "delete the matched text".
+        const edited = applyEditTo(next, { old_string: e.old_str, new_string: e.new_str ?? "" }, named(path), CHAT_WORDS);
+        if (!edited.ok) {
+          return { content: edits.length > 1 ? `None of the ${edits.length} changes was made, because number ${i + 1} does not fit. ${edited.error}` : edited.error, isError: true };
+        }
+        next = edited.content;
+      }
       const over = tooLarge(next, limits);
       if (over) return over;
       const overAll = await overTotal(store, path, next, limits);
       if (overAll) return overAll;
       await store.write(path, next);
-      return { content: `Edited ${path}.` };
+      return { content: `Edited ${named(path)}${edits.length > 1 ? ` in ${edits.length} places` : ""}.` };
     }
 
     case "insert": {
       const path = paths.path;
       const file = await store.read(path);
-      if (!file) return { content: `No such file: ${path}`, isError: true };
+      if (!file) return { content: `No such file: ${named(path)}`, isError: true };
       // Non-null: `requireFields` above already rejected an insert without them.
       const at = input.insert_line!;
       const lines = file.text === "" ? [] : file.text.split("\n");
       if (at > lines.length) {
         return {
-          content: `insert_line ${at} is past the end of ${path} (${lines.length} lines).`,
+          content: `insert_line ${at} is past the end of ${named(path)} (${lines.length} lines).`,
           isError: true,
         };
       }
@@ -458,7 +510,7 @@ export async function runFsCommand(
       const overAll = await overTotal(store, path, next, limits);
       if (overAll) return overAll;
       await store.write(path, next);
-      return { content: `Inserted ${inserted.length} line(s) into ${path} after line ${at}.` };
+      return { content: `Inserted ${inserted.length} line(s) into ${named(path)} after line ${at}.` };
     }
 
     case "delete": {
@@ -470,9 +522,9 @@ export async function runFsCommand(
         };
       }
       const file = await store.read(path);
-      if (!file) return { content: `No such file: ${path}`, isError: true };
+      if (!file) return { content: `No such file: ${named(path)}`, isError: true };
       await store.remove(path);
-      return { content: `Deleted ${path}.` };
+      return { content: `Deleted ${named(path)}.` };
     }
 
     case "rename": {
@@ -483,18 +535,21 @@ export async function runFsCommand(
         return { content: `${root} is the directory, not a file.`, isError: true };
       }
       const file = await store.read(from);
-      if (!file) return { content: `No such file: ${from}`, isError: true };
+      if (!file) return { content: `No such file: ${named(from)}`, isError: true };
       if (await store.read(to)) {
         return {
-          content: `${to} already exists. Delete it first or pick another name.`,
+          content: `${named(to)} already exists. Delete it first or pick another name.`,
           isError: true,
         };
       }
-      // Write-then-remove: an interruption between the two leaves a duplicate,
-      // which the user can see and clean up. The other order loses the file.
-      await store.write(to, file.text);
-      await store.remove(from);
-      return { content: `Renamed ${from} to ${to}.` };
+      if (store.move) await store.move(from, to);
+      else {
+        // Write-then-remove: an interruption between the two leaves a duplicate,
+        // which the user can see and clean up. The other order loses the file.
+        await store.write(to, file.text);
+        await store.remove(from);
+      }
+      return { content: `Renamed ${named(from)} to ${named(to)}.` };
     }
   }
 }

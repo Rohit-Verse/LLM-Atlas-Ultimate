@@ -137,11 +137,12 @@ export function formatArgsForReview(raw: string): string {
 }
 
 /** The tool result returned when a call is refused, in the model's own terms. */
-export function deniedResult(toolName: string): { content: string; isError: true } {
+export function deniedResult(toolName: string, instead?: string): { content: string; isError: true } {
   return {
-    content:
-      `The user declined the "${toolName}" call. Do not retry it. ` +
-      "Continue without it, or explain what you would need them to approve and why.",
+    content: instead
+      ? `The user did not allow the "${toolName}" call and said what to do instead: ${instead}`
+      : `The user declined the "${toolName}" call. Do not retry it. ` +
+        "Continue without it, or explain what you would need them to approve and why.",
     isError: true,
   };
 }

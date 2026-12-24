@@ -1,213 +1,127 @@
 "use client";
 
+/** How Atlas answers in Chat. What changes for one message is behind the "+" of the message box instead. */
+
 import * as React from "react";
-import { Sparkles } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
-import { Switch } from "@/components/ui/switch";
-import {
-  useSettingsStore,
-  STYLE_PRESETS,
-  type StyleId,
-} from "@/lib/store/settings-store";
-import { cn } from "@/lib/utils";
+import { Choice, Group, Row, SwitchRow, TextRow } from "@/components/settings/parts";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { AgenticMode } from "@/lib/chat/agentic";
+import { STYLE_PRESETS, useSettingsStore, type ReasoningEffort } from "@/lib/store/settings-store";
+import { classify } from "@/lib/tools/spec";
 
-export function SettingsDialog({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (v: boolean) => void;
-}) {
-  const s = useSettingsStore();
+const STYLES = STYLE_PRESETS.map((p) => ({ value: p.id, label: p.label }));
+const THINKING: { value: ReasoningEffort; label: string }[] = [
+  { value: "off", label: "As usual" },
+  { value: "low", label: "A little" },
+  { value: "medium", label: "More" },
+  { value: "high", label: "As long as it takes" },
+];
+const BUILDING: { value: AgenticMode; label: string }[] = [
+  { value: "auto", label: "When it fits" },
+  { value: "off", label: "Only when I choose it" },
+  { value: "always", label: "Every time" },
+];
+const FIXING = [
+  { value: 0 as const, label: "Only tell me" },
+  { value: 1 as const, label: "Try once" },
+  { value: 2 as const, label: "Try twice" },
+];
+const CARRYING_ON = [
+  { value: 0 as const, label: "Ask me" },
+  { value: 1 as const, label: "Once" },
+  { value: 2 as const, label: "Twice" },
+];
 
+export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="size-4 text-action" /> Personalize Atlas
-          </DialogTitle>
-          <DialogDescription>
-            Custom instructions and a response style are added to every chat. Stored
-            only in this browser.
-          </DialogDescription>
+      <DialogContent className="flex max-h-[85dvh] max-w-xl flex-col gap-0 p-0">
+        <DialogHeader className="shrink-0 border-b border-border px-6 py-4 pr-12">
+          <DialogTitle>Chat settings</DialogTitle>
+          <DialogDescription>Used in every chat. Kept in this browser.</DialogDescription>
         </DialogHeader>
-
-        <div className="space-y-5 py-1">
-          <Field label="What should Atlas call you?">
-            <input
-              value={s.displayName}
-              onChange={(e) => s.set({ displayName: e.target.value })}
-              placeholder="Your name"
-              className="h-9 w-full rounded-lg border border-border bg-surface-2/50 px-3 text-sm outline-none focus:border-action/40"
-            />
-          </Field>
-
-          <Field label="What should Atlas know about you?">
-            <textarea
-              value={s.aboutYou}
-              onChange={(e) => s.set({ aboutYou: e.target.value })}
-              placeholder="Role, stack, preferences, domain… e.g. 'Staff engineer, TypeScript + Rust, prefer pnpm.'"
-              rows={3}
-              className="w-full resize-none rounded-lg border border-border bg-surface-2/50 px-3 py-2 text-sm outline-none focus:border-action/40"
-            />
-          </Field>
-
-          <Field label="How should Atlas respond?">
-            <textarea
-              value={s.responseGuidance}
-              onChange={(e) => s.set({ responseGuidance: e.target.value })}
-              placeholder="e.g. 'Be direct. Show code first. Flag tradeoffs. Skip disclaimers.'"
-              rows={3}
-              className="w-full resize-none rounded-lg border border-border bg-surface-2/50 px-3 py-2 text-sm outline-none focus:border-action/40"
-            />
-          </Field>
-
-          <Field label="Response style">
-            <div className="grid grid-cols-3 gap-2">
-              {STYLE_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => s.set({ style: p.id as StyleId })}
-                  className={cn(
-                    "rounded-lg border px-2.5 py-2 text-left transition-colors",
-                    s.style === p.id
-                      ? "border-action/50 bg-action/10"
-                      : "border-border hover:border-border-strong",
-                  )}
-                >
-                  <div className="text-sm font-medium">{p.label}</div>
-                  <div className="text-2xs text-muted-foreground">{p.hint}</div>
-                </button>
-              ))}
-            </div>
-          </Field>
-
-          <label className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
-            <span className="min-w-0">
-              <span className="block text-sm font-medium">Read replies aloud</span>
-              <span className="block text-2xs text-muted-foreground">
-                Speak each response with your browser&apos;s voice.
-              </span>
-            </span>
-            <Switch
-              checked={s.voiceAutoRead}
-              onCheckedChange={() => s.toggle("voiceAutoRead")}
-            />
-          </label>
-
-          <label className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
-            <span className="min-w-0">
-              <span className="block text-sm font-medium">Show detailed activity</span>
-              <span className="block text-2xs text-muted-foreground">
-                Keep the thinking and tool steps expanded instead of collapsed to one line.
-              </span>
-            </span>
-            <Switch
-              checked={s.detailedActivity}
-              onCheckedChange={() => s.toggle("detailedActivity")}
-            />
-          </label>
-
-          {/* Two settings rather than one, because they cost different things.
-              Checking is free and local; fixing spends a model turn the user did
-              not ask for. Collapsing them into a single switch would make the
-              cheap, obviously-good half unavailable to anyone unwilling to pay
-              for the other. */}
-          <label className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
-            <span className="min-w-0">
-              <span className="block text-sm font-medium">Check artifacts before showing them</span>
-              <span className="block text-2xs text-muted-foreground">
-                Run each finished artifact out of sight and report what broke. Costs nothing —
-                it happens in your browser.
-              </span>
-            </span>
-            <Switch
-              checked={s.autoVerifyArtifacts}
-              onCheckedChange={() => s.toggle("autoVerifyArtifacts")}
-            />
-          </label>
-
-          {s.autoVerifyArtifacts && (
-            <Field
-              label="Fix broken artifacts automatically"
-              hint="Model turns Atlas may spend repairing its own artifact when the check finds a real error. Errors it cannot have caused never spend anything."
-            >
-              <div className="flex gap-1.5">
-                {([0, 1, 2] as const).map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => s.set({ autoRepairAttempts: n })}
-                    className={cn(
-                      "flex-1 rounded-lg border px-3 py-2 text-xs font-medium transition-colors",
-                      s.autoRepairAttempts === n
-                        ? "border-action/40 bg-action/10 text-foreground"
-                        : "border-border text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {n === 0 ? "Report only" : n === 1 ? "1 attempt" : "2 attempts"}
-                  </button>
-                ))}
-              </div>
-            </Field>
-          )}
-
-          {/* Off by default, and phrased so that is legible as a choice rather
-              than a disabled state. A build that stops at its round cap has not
-              failed — but resuming it spends money the user did not ask for a
-              second time, so it is opted into. Cost, time and no-progress stops
-              are never resumed automatically at any setting; see
-              `lib/chat/resume.ts`. */}
-          <Field
-            label="Continue automatically after the round cap"
-            hint="Only when a build runs out of tool rounds mid-work. A cost or time limit, or a build that stopped making progress, always waits for you."
-          >
-            <div className="flex gap-1.5">
-              {([0, 1, 2] as const).map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => s.set({ autoContinueRounds: n })}
-                  className={cn(
-                    "flex-1 rounded-lg border px-3 py-2 text-xs font-medium transition-colors",
-                    s.autoContinueRounds === n
-                      ? "border-action/40 bg-action/10 text-foreground"
-                      : "border-border text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {n === 0 ? "Ask me" : n === 1 ? "Once" : "Twice"}
-                </button>
-              ))}
-            </div>
-          </Field>
+        <div className="min-h-0 space-y-5 overflow-y-auto px-6 py-5">
+          <ChatSettings />
         </div>
       </DialogContent>
     </Dialog>
   );
 }
 
-function Field({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  /** One line under the label, for a setting whose cost is not self-evident. */
-  hint?: string;
-  children: React.ReactNode;
-}) {
+export function ChatSettings() {
+  const s = useSettingsStore();
+  const remembered = Object.entries(s.toolPolicy).filter(([, rule]) => rule !== "ask");
   return (
-    <div className="space-y-1.5">
-      <label className="text-xs font-medium text-muted-foreground">{label}</label>
-      {hint && <p className="text-2xs text-faint">{hint}</p>}
-      {children}
-    </div>
+    <>
+      <Group title="You">
+        <TextRow label="What should Atlas call you?" value={s.displayName} onChange={(displayName) => s.set({ displayName })} placeholder="Your name" />
+        <TextRow
+          label="What should Atlas know about you?"
+          value={s.aboutYou}
+          onChange={(aboutYou) => s.set({ aboutYou })}
+          placeholder="Your work, what you use, what you care about"
+          lines={3}
+        />
+      </Group>
+
+      <Group title="Answers">
+        <TextRow
+          label="How should Atlas answer?"
+          value={s.responseGuidance}
+          onChange={(responseGuidance) => s.set({ responseGuidance })}
+          placeholder="Short and direct. Show the code first."
+          lines={3}
+        />
+        <Row label="Style" note={STYLE_PRESETS.find((p) => p.id === s.style)?.hint} stacked>
+          <Choice label="Style" value={s.style} options={STYLES} onChange={(style) => s.set({ style })} />
+        </Row>
+        <Row label="Thinking before it answers" note="Longer is slower, and better for hard questions. Only some models can." stacked>
+          <Choice label="Thinking before it answers" value={s.reasoningEffort} options={THINKING} onChange={(reasoningEffort) => s.set({ reasoningEffort })} />
+        </Row>
+        <SwitchRow label="Read answers aloud" note="With your browser's own voice." on={s.voiceAutoRead} onChange={() => s.toggle("voiceAutoRead")} />
+        <SwitchRow label="Keep every step open" note="Otherwise the work behind an answer is one line you can open." on={s.detailedActivity} onChange={() => s.toggle("detailedActivity")} />
+      </Group>
+
+      <Group title="What Atlas may use">
+        <SwitchRow label="The web" note="To look things up when that helps." on={s.webSearch} onChange={() => s.toggle("webSearch")} />
+        <SwitchRow label="Memory" note="What it has learned about you in earlier chats." on={s.memory} onChange={() => s.toggle("memory")} />
+        <SwitchRow label="Skills" note="Instructions for particular kinds of work, read only when needed." on={s.skills} onChange={() => s.toggle("skills")} />
+        <SwitchRow
+          label="Python"
+          note="To calculate, read data and make files. It runs in this browser, and about 10 MB is loaded the first time."
+          on={s.codeExecution}
+          onChange={() => s.toggle("codeExecution")}
+        />
+        <SwitchRow label="Models, prices and news from Atlas" note="So answers about models come from the live list." on={s.atlasTools} onChange={() => s.toggle("atlasTools")} />
+      </Group>
+
+      <Group title="Building apps">
+        <Row label="Work on it in many steps" note="It keeps a checklist, and may take much longer than an answer." stacked>
+          <Choice label="Work on it in many steps" value={s.agenticMode} options={BUILDING} onChange={(agenticMode) => s.set({ agenticMode })} />
+        </Row>
+        <SwitchRow label="Try it out before saying it is done" note="In this browser, out of sight. It costs nothing." on={s.autoVerifyArtifacts} onChange={() => s.toggle("autoVerifyArtifacts")} />
+        {s.autoVerifyArtifacts && (
+          <Row label="When something in it is broken" stacked>
+            <Choice label="When something in it is broken" value={s.autoRepairAttempts} options={FIXING} onChange={(autoRepairAttempts) => s.set({ autoRepairAttempts })} />
+          </Row>
+        )}
+        <Row label="Carry on when a long build reaches its number of steps" note="A limit on money or time always waits for you." stacked>
+          <Choice label="Carry on by itself" value={s.autoContinueRounds} options={CARRYING_ON} onChange={(autoContinueRounds) => s.set({ autoContinueRounds })} />
+        </Row>
+      </Group>
+
+      {remembered.length > 0 && (
+        <Group title="What you decided for good">
+          {remembered.map(([tool, rule]) => (
+            <Row key={tool} label={classify(tool).title} note={rule === "always" ? "Allowed without asking" : "Never allowed"}>
+              <Button variant="outline" size="sm" onClick={() => s.setToolRule(tool, "ask")}>
+                Ask again
+              </Button>
+            </Row>
+          ))}
+        </Group>
+      )}
+    </>
   );
 }

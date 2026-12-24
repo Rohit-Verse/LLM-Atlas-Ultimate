@@ -1,4 +1,3 @@
-import { declinedToPlan } from "@/lib/agent/plan";
 import type { ChatMessage } from "./types";
 
 /**
@@ -106,7 +105,7 @@ export function buildSummaryRequest(folded: ChatMessage[]): SummaryRequest | nul
 }
 
 /** Why a summary was thrown away. Surfaced so a bad model is diagnosable. */
-export type SummaryRejection = "empty" | "declined" | "headingless" | "too-long";
+export type SummaryRejection = "empty" | "headingless" | "too-long";
 
 export type ParsedSummary =
   | { ok: true; body: string }
@@ -115,11 +114,8 @@ export type ParsedSummary =
 /**
  * Decide whether the model actually wrote a summary.
  *
- * Three rejections, each for a failure seen in practice:
+ * Two rejections, each for a failure seen in practice:
  *
- *  - **declined** — the model said it could not, using the same `NO PLAN`
- *    sentinel `draftPlan` already uses, so there is one refusal token in the
- *    codebase rather than two that drift.
  *  - **headingless** — the model answered the conversation instead of
  *    summarising it. Handing a chat transcript to a chat model and asking it not
  *    to reply is a genuinely hard instruction, and the result is fluent,
@@ -134,7 +130,6 @@ export type ParsedSummary =
 export function parseFoldSummary(raw: string, replacedChars: number): ParsedSummary {
   const body = raw.trim();
   if (!body) return { ok: false, reason: "empty" };
-  if (declinedToPlan(body)) return { ok: false, reason: "declined" };
 
   const found = FOLD_HEADINGS.filter((h) =>
     new RegExp(`^\\s*#{1,4}\\s*${h}\\b`, "im").test(body),

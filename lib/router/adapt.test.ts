@@ -10,6 +10,12 @@ describe("adaptRequest", () => {
     expect(adapt("Unsupported value: 'temperature' does not support 0.7 with this model.")?.omit).toEqual(["temperature"]);
   });
 
+  it("does without a limit on thinking where the model does not know one", () => {
+    const sent = { ...SENT, reasoning_budget: 1_000 };
+    expect(adapt("Validation: Unsupported parameter(s): `reasoning_budget`", sent)?.omit).toEqual(["reasoning_budget"]);
+    expect(adapt("reasoning.max_tokens is not supported for this model", { ...SENT, reasoning: { max_tokens: 1_000 } })?.omit).toEqual(["reasoning"]);
+  });
+
   it("does nothing about a field that was not sent, or another kind of failure", () => {
     expect(adapt("top_k is not supported")).toBeNull();
     expect(adapt("invalid role 'tool' in messages")).toBeNull();

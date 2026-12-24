@@ -10,8 +10,9 @@
  * Approval goes through `withGate` from the agent core — the same gate Code
  * uses — so the order of deny, ask and run is no longer written twice.
  */
-import { withGate } from "@/lib/agent-core/gate";
+import { withGate, type ApprovalAnswer } from "@/lib/agent-core/gate";
 import { createRecovery } from "@/lib/agent-core/recovery";
+import { THINKING } from "@/lib/agent-core/thinking";
 import type { AgentToolResult } from "@/lib/agent-core/types";
 import { getModelById } from "@/lib/catalog";
 import { BuildBudget } from "@/lib/chat/build-budget";
@@ -45,6 +46,7 @@ import {
   gatedInChat,
   type ApprovalPolicy,
 } from "@/lib/tools/policy";
+import type { PlanGate } from "./plan-first";
 import type { PreparedTurn, ProjectSnapshot } from "./prepare-turn";
 
 /** One request to the router. The host binds the URL, signal and key headers. */
@@ -55,8 +57,6 @@ export interface ChatToolHost {
   /** A produced binary was saved to the blob store. */
   onBlobWritten?: (file: { path: string; size: number; mime: string }) => void;
   onWorkspaceChanged?: () => void;
-  writeArtifact?: ToolContext["writeArtifact"];
-  moveArtifact?: ToolContext["moveArtifact"];
   onToolProgress?: (callId: string, chunk: string) => void;
   /** Put a question to the user; resolves with their answer ("" if none). */
   askUser?: ToolContext["askUser"];
@@ -86,12 +86,7 @@ export interface ChatToolRunnerOptions {
   /** "" when there is no conversation. */
   conversationId: string;
   signal: AbortSignal;
-  turn: Pick<
-    PreparedTurn,
-    "buildMode" | "buildStores" | "budget" | "exec" | "foldedContext" | "openArtifactFiles"
-  >;
-  /** The artifact open when the turn started, with the path it lives at. */
-  openArtifact: { code: string; title: string; lang: string; path: string } | null;
+  turn: Pick<PreparedTurn, "buildMode" | "stores" | "budget" | "exec" | "foldedContext">;
   settings: { webSearch: boolean; memory: boolean; github: boolean };
   project: ProjectSnapshot | null;
   githubToken?: string;
@@ -107,7 +102,9 @@ export interface ChatToolRunnerOptions {
   fallbackModels?: (modelId: string) => readonly string[];
   /** Read at call time, so a rule changed mid-turn applies to the next call. */
   toolPolicy: () => ApprovalPolicy;
-  requestApproval: (pending: PendingApproval) => Promise<boolean>;
+  requestApproval: (pending: PendingApproval) => Promise<ApprovalAnswer>;
+  /** The turn shows a plan first. Until it is approved, only looking is allowed. */
+  plan?: PlanGate;
   host?: ChatToolHost;
   ports?: Partial<ChatToolPorts>;
 }
@@ -120,8 +117,11 @@ export interface ChatToolRunner {
 
 export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner {
   const ports = { ...REAL_PORTS, ...opts.ports };
-  const { turn, signal, conversationId, host = {} } = opts;
+  const { turn, signal, conversationId, host = {}, plan } = opts;
   const projectFiles = opts.project?.files;
+  // What a person takes to answer is not charged to the turn's clock.
+  const askUser = host.askUser && ((q: Parameters<NonNullable<ToolContext["askUser"]>>[0]) => turn.budget.outside(() => host.askUser!(q)));
+  const requestApproval = (p: PendingApproval) => turn.budget.outside(() => opts.requestApproval(p));
 
   // A skill's `allowed-tools` applies from the moment it loads until the turn
   // ends. Plain state, because the very next call has to see it.
@@ -152,12 +152,13 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
           opts.post({
             modelId: model.modelId,
             messages,
+            thinkingTokens: THINKING.step,
             maxTokens: outputBudget(getModelById(model.modelId)?.maxOutput, 8_000),
             ...(toolDefs?.length ? { tools: toolDefs } : {}),
           }),
-        // Read-only by omission: no artifact writer, no exec, no memory store and
-        // no connectors are passed, so no prompt can reach them. The workspace is
-        // the one exception, and `readOnly` is enforced by the tool itself.
+        // Read-only by omission: no exec, no memory store and no connectors are
+        // passed, so no prompt can reach them. The files are the one exception,
+        // and `readOnly` is enforced by the tool itself.
         runTool: (name, rawArgs) =>
           ports.executeTool(name, rawArgs, {
             signal,
@@ -167,7 +168,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
             conversationId: conversationId || undefined,
             embed: lexicalEmbedder,
             githubToken: opts.githubToken,
-            workspace: turn.buildStores?.files,
+            workspace: turn.stores?.files,
             readOnly: true,
           }),
         toolDefs: toolDefsFor({
@@ -176,8 +177,8 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
           memory: opts.settings.memory,
           hasSkills: false,
           github: opts.settings.github,
-          hasArtifact: false,
-          buildMode: turn.buildMode,
+          hasFiles: !!turn.stores,
+          buildMode: false,
           codeExecution: false,
           hasFoldedContext: turn.foldedContext,
           // Absent from its own toolset: depth is structurally 1.
@@ -221,8 +222,8 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       host.onBlobWritten?.({ path: file.path, size: buf.byteLength, mime: mimeForPath(file.path) });
       return;
     }
-    // Text joins the workspace, and with it the preview and version history.
-    const stores = turn.buildStores ?? (await ports.bindWorkspace(conversationId));
+    // Text joins the other files, and with them the preview and the versions.
+    const stores = turn.stores ?? (await ports.bindWorkspace(conversationId));
     const abs = toWorkspacePath(file.path);
     if (abs) {
       await stores.files.write(abs, file.text ?? "");
@@ -236,7 +237,8 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       atlas: opts.atlas(),
       search: opts.search,
       fetchPage: opts.fetchPage,
-      askUser: host.askUser,
+      askUser,
+      proposePlan: plan && ((text) => turn.budget.outside(() => plan.propose(text))),
       onTodos: host.onTodos,
       exec: turn.exec,
       // Read at call time: a file written last round should be in the
@@ -265,15 +267,10 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       conversationId: conversationId || undefined,
       embed: lexicalEmbedder,
       githubToken: opts.githubToken,
-      artifact: opts.openArtifact
-        ? { ...opts.openArtifact, files: turn.openArtifactFiles }
-        : undefined,
-      writeArtifact: host.writeArtifact,
-      moveArtifact: host.moveArtifact,
-      // Bound to this conversation before the tool sees it; undefined outside
-      // build mode, where the tools refuse rather than write somewhere else.
-      workspace: turn.buildStores?.files,
-      tasks: turn.buildStores?.ledger,
+      // Bound to this conversation before the tool sees it.
+      workspace: turn.stores?.files,
+      // The checklist of an ordinary answer goes no further than the answer.
+      tasks: turn.buildMode ? turn.stores?.ledger : undefined,
       onWorkspaceChanged: host.onWorkspaceChanged,
       allowedTools: activeSkillTools,
       onSkillLoaded: (s) => {
@@ -282,7 +279,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       runMcpTool: (toolName, toolArgs) =>
         runMcpTool(toolName, toolArgs, {
           connectors: opts.connectors,
-          requestApproval: opts.requestApproval,
+          requestApproval,
           invoke: async (c, t, a) => {
             const full = opts.connectors.find((x) => x.id === c.id);
             if (!full) return { content: "Connector is no longer available.", isError: true };
@@ -294,24 +291,30 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
   // Atlas's own write tools ask first. Connector tools are excluded (the bridge
   // owns their gate) and so is anything already behind a composer switch: a
   // prompt on top of a toggle the person just set is one they learn to skip.
-  const runTool = withGate(run, {
+  const gated = withGate(run, {
     decide: (name) => (gatedInChat(name) ? decideToolApproval(opts.toolPolicy(), name) : "allow"),
     requestApproval: (name, args) => {
       const info = describePending(name, args);
-      return opts.requestApproval({
+      return requestApproval({
         surface: "atlas",
         toolName: name,
         connectorId: "atlas",
         connectorName: "Atlas",
         tool: name,
-        description: `${info.title} — this ${info.sideEffect}s something you own.`,
+        description: info.title,
         args: formatArgsForReview(args),
       });
     },
     signal,
   });
 
-  return { runTool: runTool as ChatToolRunner["runTool"], subagentTurn };
+  const runTool: ChatToolRunner["runTool"] = async (name, args, callId) => {
+    const no = plan?.refuse(name, args);
+    if (no) return { content: no, isError: true, display: "waiting for the plan" };
+    return gated(name, args, callId) as Promise<ToolResult>;
+  };
+
+  return { runTool, subagentTurn };
 }
 
 /** The tool definitions a turn offers, exported for the loop's `toolDefs`. */

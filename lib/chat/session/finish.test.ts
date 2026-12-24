@@ -23,3 +23,27 @@ describe("createBuildFinishCheck", () => {
     expect(said).not.toContain("Payments");
   });
 });
+
+describe("the last step of a list", () => {
+  const list = (last: string, status: WorkspaceTask["status"] = "active") => [task("Write index.html", "done"), task(last, status)];
+  const ask = (tasks: WorkspaceTask[], files = ["index.html", "css/styles.css"]) => createBuildFinishCheck()("The page is ready.", { changed: true, tasks, files });
+
+  it("ends with the answer it was written in", () => {
+    expect(ask(list("Review the files and sum up"))).toBeNull();
+    expect(ask(list("Write `styles.css`."))).toBeNull();
+  });
+
+  it("does not when it is about a file that is not there, or was never begun", () => {
+    expect(ask(list("Write script.js"))).toContain("- Write script.js");
+    expect(ask(list("Review the files and sum up", "pending"))).toContain("- Review");
+  });
+});
+
+describe("a part shown instead of a change", () => {
+  it("is sent back once, by name", () => {
+    const check = createBuildFinishCheck();
+    const state = { changed: false, tasks: [], parts: ["styles.css"] };
+    expect(check("I changed the colour:", state)).toContain("a part of styles.css, so the file has not changed");
+    expect(check("Done:\n```css\n```", state)).toBeNull();
+  });
+});

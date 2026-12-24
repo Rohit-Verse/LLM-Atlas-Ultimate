@@ -7,33 +7,56 @@
  * rewritten the paragraph:" is an answer there, not a claim about a file.
  */
 import { claimsChange } from "@/lib/agent-core/replies";
+import { sourceName } from "@/lib/chat/artifact-extract";
 import type { WorkspaceTask } from "@/lib/chat/workspace/types";
 
 export interface BuildFinishState {
-  /** A file, an artifact or a task changed in this turn. */
+  /** A file changed in this turn. */
   changed: boolean;
+  /** Files the reply shows a part of under their name, which changed nothing. */
+  parts?: readonly string[];
   tasks: readonly WorkspaceTask[];
+  /** The files there are, by path. */
+  files?: readonly string[];
+}
+
+/**
+ * The steps that are left.
+ *
+ * Not the last one, when the model was on it as it wrote its answer: "Sum up
+ * what was made" ends with that answer, and sending it back to tick the box
+ * costs a round and a second summary. A step that is about a file ends when
+ * that file is there.
+ */
+export function openSteps(tasks: readonly WorkspaceTask[], files: readonly string[] = []): WorkspaceTask[] {
+  const open = tasks.filter((t) => t.status === "pending" || t.status === "active");
+  if (open.length !== 1 || open[0].status !== "active") return open;
+  const named = open[0].title.split(/[\s,;:()"'`]+/).flatMap((w) => sourceName(w.replace(/[.]+$/, "")) ?? []);
+  return named.every((n) => files.some((f) => f === n || f.endsWith(`/${n}`))) ? [] : open;
 }
 
 export function createBuildFinishCheck(): (content: string, state: BuildFinishState) => string | null {
   const said = new Set<string>();
   const once = (key: string, text: string) => (said.has(key) ? null : (said.add(key), text));
-  return (content, { changed, tasks }) => {
-    // Code in the reply becomes an artifact, so it counts as delivered.
+  return (content, { changed, tasks, parts, files }) => {
+    if (parts?.length) {
+      return once("parts", `You showed a part of ${parts.join(" and ")}, so ${parts.length > 1 ? "these files have" : "the file has"} not changed. Make the change with str_replace in the workspace tool, or write the whole file.`);
+    }
+    // Code in the reply becomes a file, so it counts as delivered.
     if (!changed && !content.includes("```") && claimsChange(content)) {
       return once(
         "claim",
-        "You say you made or changed something, but nothing was written in this turn. Write it now with the tools, or say plainly that it was not done and why.",
+        "You say you made or changed something, but nothing was written in this turn. Write it now, or say plainly that it was not done and why.",
       );
     }
-    const open = tasks.filter((t) => t.status === "pending" || t.status === "active");
+    const open = openSteps(tasks, files);
     if (changed && open.length) {
       return once(
         "tasks",
-        `The plan still has ${open.length === 1 ? "an open step" : `${open.length} open steps`}:\n${open
+        `Your checklist still has ${open.length === 1 ? "an open step" : `${open.length} open steps`}:\n${open
           .slice(0, 8)
           .map((t) => `- ${t.title}`)
-          .join("\n")}\nCarry on with them now. Mark a step done with the tasks tool if it is, or blocked with a note if it cannot be.`,
+          .join("\n")}\nCarry on with them now. If they are done, say so with todo_write. If one cannot be done, leave it open and say why in your answer.`,
       );
     }
     return null;

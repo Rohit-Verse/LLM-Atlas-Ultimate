@@ -13,18 +13,14 @@ const mk = (name: string, args: unknown, result = "ok"): StoredToolCall => ({
 describe("classifyCall", () => {
   it("counts a write as productive", () => {
     expect(classifyCall(mk("workspace", { command: "create", path: "/a" }))).toBe("productive");
-    expect(classifyCall(mk("tasks", { command: "complete", step: "1" }))).toBe("productive");
-    expect(classifyCall(mk("artifact", { command: "update" }))).toBe("productive");
+    expect(classifyCall(mk("workspace", { command: "str_replace", path: "/a" }))).toBe("productive");
     expect(classifyCall(mk("memory", { command: "write", path: "/memories/a" }))).toBe("productive");
   });
 
   it("counts a read of the same tool as informative, not as a write", () => {
     expect(classifyCall(mk("workspace", { command: "view", path: "/a" }))).toBe("informative");
-    expect(classifyCall(mk("tasks", { command: "list" }))).toBe("informative");
-    expect(classifyCall(mk("artifact", { command: "read" }))).toBe("informative");
-    // A second bug in the old inline classifier: `artifact list` counted as a
-    // write, so a model listing its own files looked like it was building.
-    expect(classifyCall(mk("artifact", { command: "list" }))).toBe("informative");
+    // Listing its own files is not building.
+    expect(classifyCall(mk("workspace", { command: "view" }))).toBe("informative");
   });
 
   // THE regression. Every one of these used to count as getting nowhere, which

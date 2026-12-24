@@ -54,13 +54,28 @@ export interface Artifact {
   path?: string;
 }
 
+/** One file of what was built, with every version of it, oldest first. */
+export interface ArtifactFile {
+  path: string;
+  versions: Artifact[];
+}
+
 /**
- * The sandbox attribute every artifact frame must use.
+ * What the frame of a page may do.
  *
- * `allow-same-origin` is absent on purpose and must stay absent. Combining it
- * with `allow-scripts` lets the frame reach out of the sandbox entirely.
+ * `allow-same-origin` is absent on purpose and must stay absent: with
+ * `allow-scripts` it lets the frame reach out of the sandbox entirely. The
+ * others are what an ordinary page needs. Without `allow-forms` the browser
+ * does not even tell a page that its form was sent, so a to-do list with a form
+ * did nothing at all; nothing can be sent anywhere, because of `form-action`.
  */
-export const ARTIFACT_SANDBOX = "allow-scripts allow-popups allow-modals";
+export const ARTIFACT_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock";
+
+/** For the frame nobody sees, in which a page is tried out: no dialog and no download may come out of that. */
+export const TRIAL_SANDBOX = "allow-scripts allow-forms";
+
+/** What the frame of a page is trusted with beyond that. */
+export const ARTIFACT_ALLOW = "fullscreen; clipboard-write; autoplay; gamepad; accelerometer; gyroscope";
 
 /** Artifact types that execute code and therefore must render sandboxed. */
 export function isExecutable(t: ArtifactType): boolean {
@@ -96,9 +111,10 @@ export function printModeFor(t: ArtifactType): "frame" | "dom" | null {
  * excluded too, which is what §1.4 (zero telemetry) requires; the React/Babel
  * runtime is served from Atlas's own origin instead (scripts/vendor-artifact-runtime.mjs).
  *
- * `'unsafe-eval'` is unavoidable: Babel executes the transpiled component. It is
- * an acceptable cost here precisely because the frame is origin-isolated and has
- * `connect-src 'none'` — there is nothing to steal and nowhere to send it.
+ * `'unsafe-eval'` costs nothing here: the frame runs whatever the page says
+ * anyway, it has an origin of its own, and there is nothing to steal and nowhere
+ * to send it. Vue's and Alpine's templates and Tone need it. A worker from a
+ * `blob:` is under this same policy.
  *
  * `origin` must be an absolute origin. An opaque-origin document cannot resolve
  * `'self'` or a root-relative path back to Atlas.
@@ -114,229 +130,21 @@ export function cspFor(origin: string): string {
     "connect-src 'none'",
     "form-action 'none'",
     "base-uri 'none'",
+    "worker-src blob:",
     "frame-src 'none'",
     "object-src 'none'",
   ].join("; ");
 }
 
 /**
- * Put the CSP meta ahead of anything executable in a model-authored document,
- * followed by the `window.storage` shim.
+ * A page with its policy, and with what goes before anything of its own.
  *
- * A `<meta http-equiv>` policy only governs what follows it, so it has to lead
- * `<head>`; if the model omitted the boilerplate we synthesize just enough. The
- * shim goes immediately after, so artifact code can call `storage.get()` at top
- * level without waiting for anything.
+ * The policy only governs what comes after it and only counts in the head. So
+ * it is not put into the head the page writes, which can be missing, stand in a
+ * comment or be a `<header>`: it comes first in the document, where the browser
+ * opens a head for it, and what the page says about its own is added to that.
  */
-/**
- * Browser APIs an artifact expects but the sandbox withholds, stood in for.
- *
- * The frame has an opaque origin (that is the security boundary), so reading
- * `localStorage` or `sessionStorage` throws a SecurityError — and models reach
- * for `localStorage` in nearly every page that keeps state, so a working
- * counter rendered as a crash. In-memory stand-ins make those pages run. Where
- * the page has an artifact to save into, `localStorageScript` replaces the
- * first of them with one that lasts.
- *
- * `window.tailwind` is stubbed because pages written for the Tailwind Play CDN
- * assign `tailwind.config`; Atlas loads Tailwind v4 locally, which has no such
- * global, and the assignment would otherwise throw before the page renders.
- */
-export const SANDBOX_SHIMS = `<script>(function(){
-function mem(){var d=Object.create(null);return{
-get length(){return Object.keys(d).length},
-key:function(i){var k=Object.keys(d);return i<k.length?k[i]:null},
-getItem:function(k){k=String(k);return k in d?d[k]:null},
-setItem:function(k,v){d[String(k)]=String(v)},
-removeItem:function(k){delete d[String(k)]},
-clear:function(){d=Object.create(null)}}}
-["localStorage","sessionStorage"].forEach(function(n){
-var ok=false;try{ok=!!window[n]&&window[n].length>=0}catch(e){ok=false}
-if(!ok){try{Object.defineProperty(window,n,{value:mem(),configurable:true,enumerable:true})}catch(e){}}});
-if(!window.tailwind)window.tailwind={config:{}};
-})();<\/script>`;
-
 export function withCsp(html: string, origin: string, head = ""): string {
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${cspFor(origin)}">${SANDBOX_SHIMS}${head}`;
-  const headOpen = /<head[^>]*>/i.exec(html);
-  if (headOpen) {
-    const at = headOpen.index + headOpen[0].length;
-    return html.slice(0, at) + meta + html.slice(at);
-  }
-  const htmlOpen = /<html[^>]*>/i.exec(html);
-  if (htmlOpen) {
-    const at = htmlOpen.index + htmlOpen[0].length;
-    return `${html.slice(0, at)}<head>${meta}</head>${html.slice(at)}`;
-  }
-  return `<!DOCTYPE html><html><head>${meta}</head><body>${html}</body></html>`;
-}
-
-/** Class attributes in HTML or JSX, in any of the quoting styles models use. */
-const CLASS_ATTR = /\bclass(?:Name)?\s*=\s*(?:"[^"]*"|'[^']*'|\{`[^`]*`\}|\{"[^"]*"\})/g;
-
-/**
- * A Tailwind utility class: either a standalone keyword, a variant-prefixed
- * class, or one of the `prefix-value` families.
- */
-const TAILWIND_UTILITY =
-  /\b(?:flex|grid|hidden|block|inline-flex|inline-block|container|sr-only|antialiased|uppercase|italic|underline|truncate|(?:sm|md|lg|xl|2xl|hover|focus|active|dark|group-hover|motion-safe|motion-reduce):[a-z0-9/[\].#%_-]+|(?:bg|text|border|rounded|shadow|font|leading|tracking|opacity|p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|w|h|min-w|min-h|max-w|max-h|gap|space-x|space-y|justify|items|self|order|col-span|row-span|grid-cols|z|inset|top|left|right|bottom|translate-x|translate-y|rotate|scale|duration|ease|delay|transition|ring|outline|divide|backdrop|object|overflow|cursor|from|via|to)-[a-z0-9/[\].#%_-]+)\b/g;
-
-/**
- * Whether an artifact is written in Tailwind.
- *
- * Deliberately conservative — **three distinct utility classes**, inside class
- * attributes, not anywhere in the source. Tailwind v4 ships preflight, which
- * resets margins, list styles and heading sizes, so loading it onto a page that
- * wrote its own CSS would break that page's styling. One incidental
- * `class="block"` is not enough evidence to take that risk; a real Tailwind page
- * has dozens.
- */
-export function usesTailwind(code: string): boolean {
-  const attrs = code.match(CLASS_ATTR);
-  if (!attrs) return false;
-  const hits = new Set<string>();
-  for (const attr of attrs) {
-    for (const m of attr.matchAll(TAILWIND_UTILITY)) {
-      hits.add(m[0]);
-      if (hits.size >= 3) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * The pinned runtime set (spec §4), served from Atlas's own origin by
- * scripts/vendor-artifact-runtime.mjs.
- *
- * Loaded conditionally: the whole set is several megabytes, and shipping it to
- * every artifact would make a ten-line component slow to render. Most detectors
- * match the global the UMD build exposes, which is how artifact code refers to
- * these libraries anyway.
- *
- * Tailwind is here as of P10. It used to be excluded because the only
- * distribution was a third-party CDN, which §1.4 rules out — but
- * `@tailwindcss/browser` is an npm package, so it is vendored and served from
- * Atlas's own origin exactly like React is. It compiles in the page and makes no
- * network request of its own (verified: the bundle contains no `fetch` and no
- * `XMLHttpRequest`). Excluding it was itself a bug: models write landing pages in
- * Tailwind whatever the system prompt says, and the result rendered as unstyled
- * text.
- */
-/**
- * A Tailwind CDN `<script>` tag: the v3 Play CDN or a hosted v4 browser build.
- *
- * Models add one to almost every Tailwind page. Artifacts run offline, so it
- * can never load — it only ever produced a "Could not load" error for a library
- * Atlas already supplies from its own origin. It is removed, and its presence is
- * enough on its own to load the local copy.
- */
-const TAILWIND_CDN_TAG =
-  /<script\b[^>]*\bsrc\s*=\s*["']https?:\/\/(?:cdn\.tailwindcss\.com|(?:cdn\.jsdelivr\.net|unpkg\.com)\/npm\/@tailwindcss\/browser)[^"']*["'][^>]*>\s*<\/script>\s*/gi;
-
-export function hasTailwindCdn(code: string): boolean {
-  TAILWIND_CDN_TAG.lastIndex = 0;
-  return TAILWIND_CDN_TAG.test(code);
-}
-
-export function stripTailwindCdn(html: string): string {
-  return html.replace(TAILWIND_CDN_TAG, "");
-}
-
-export const RUNTIME_LIBS: { file: string; detect: (code: string) => boolean }[] = [
-  { file: "recharts.js", detect: (c) => /\bRecharts\b|<(Line|Bar|Area|Pie|Radar|Scatter)Chart\b/.test(c) },
-  { file: "d3.js", detect: (c) => /\bd3\s*\./.test(c) },
-  { file: "three.js", detect: (c) => /\bTHREE\s*\./.test(c) },
-  {
-    file: "mathjs.js",
-    detect: (c) => /\bmath\s*\.\s*(evaluate|parse|matrix|unit|chain|derivative|simplify)\b/.test(c),
-  },
-  { file: "papaparse.js", detect: (c) => /\bPapa\s*\./.test(c) },
-  { file: "lucide-react.js", detect: (c) => /\blucide\b|\bLucideReact\b/i.test(c) },
-  // Motion is the global framer-motion's UMD exposes. The bare specifier is
-  // matched too, because the import line survives into the bundled output as a
-  // `require` call and is the most reliable signal that the page wants it.
-  {
-    file: "framer-motion.js",
-    detect: (c) => /\bframer-motion\b|\bMotion\b|\bmotion\s*\.\s*[a-z]/.test(c),
-  },
-  { file: "tailwind.js", detect: (c) => usesTailwind(c) || hasTailwindCdn(c) },
-];
-
-/**
- * The shim bundle, which every artifact gets whether it asked or not.
- *
- * Two reasons it is unconditional rather than detected. It is small, so the
- * branch would save nothing measurable. And it carries the `window.react`
- * lowercase alias that lucide-react's UMD needs (see scripts/artifact-shims.js),
- * which means it has to be parsed *before* any detected library — a detector
- * could only ever match the same code that already decided lucide loads, so
- * ordering it first by construction is simpler than ordering it first by luck.
- */
-const SHIM_FILE = "atlas-shims.js";
-
-/**
- * Script tags for the shim bundle plus whichever optional libraries this
- * artifact actually references.
- *
- * Order is load-bearing: the shims come first because lucide-react reads its
- * React reference at parse time, and framer-motion and lucide-react both read
- * globals the earlier `react.js` tag defines.
- */
-export function optionalLibTags(code: string, origin: string): string {
-  const tag = (file: string) => `\n<script src="${origin}/artifact-runtime/${file}"></script>`;
-  return (
-    tag(SHIM_FILE) +
-    RUNTIME_LIBS.filter((l) => l.detect(code))
-      .map((l) => tag(l.file))
-      .join("")
-  );
-}
-
-/** Wrap a bare JSX/TSX component in a runnable document. */
-export function buildReactDoc(code: string, origin: string, head = ""): string {
-  const cleaned = code
-    .split("\n")
-    .filter((l) => !/^\s*import\s.+from\s+['"]/.test(l))
-    .join("\n")
-    .replace(/export\s+default\s+function/, "function")
-    .replace(/export\s+default\s+class/, "class")
-    .replace(/export\s+default\s+/, "window.__ATLAS_DEFAULT__ = ");
-  // No `crossorigin` attribute: the frame's origin is opaque, so a CORS-mode
-  // fetch would send `Origin: null` and be rejected. A plain no-cors script load
-  // is what we want, and the CSP already restricts where it may come from.
-  return `<!DOCTYPE html><html><head>
-<meta http-equiv="Content-Security-Policy" content="${cspFor(origin)}">${head}
-<script src="${origin}/artifact-runtime/react.js"></script>
-<script src="${origin}/artifact-runtime/react-dom.js"></script>${optionalLibTags(code, origin)}
-<script src="${origin}/artifact-runtime/babel.js"></script>
-<style>body{margin:0;font-family:system-ui,sans-serif;background:#101112;color:#E9E9EA;padding:16px}</style>
-</head><body><div id="root"></div>
-<script type="text/babel" data-presets="react,typescript">
-${cleaned}
-const __root = ReactDOM.createRoot(document.getElementById('root'));
-const __Comp = (typeof App !== 'undefined' && App) || window.__ATLAS_DEFAULT__;
-__root.render(__Comp ? React.createElement(__Comp) : React.createElement('pre', null, 'No <App/> or default export found.'));
-</script></body></html>`;
-}
-
-/**
- * The full document to hand an artifact iframe, or "" if the type isn't
- * executable.
- *
- * `head` is extra markup injected right after the CSP — used to inject the
- * `window.storage` shim. Passed in rather than imported so this module stays
- * free of the storage layer and remains testable in isolation.
- */
-export function docFor(a: Artifact, origin: string, head = ""): string {
-  // HTML artifacts can use the pinned libraries too — a plain page charting
-  // data with d3 is as common as a React one.
-  if (a.type === "html") return withCsp(a.code, origin, head + optionalLibTags(a.code, origin));
-  if (a.type === "react") return buildReactDoc(a.code, origin, head);
-  if (a.type === "svg")
-    return withCsp(
-      `<!DOCTYPE html><html><head><style>html,body{margin:0;height:100%;display:grid;place-items:center;background:#101112}</style></head><body>${a.code}</body></html>`,
-      origin,
-      head,
-    );
-  return "";
+  const page = html.replace(/^\s*(?:<\?xml[^>]*\?>\s*)?<!doctype[^>]*>/i, "");
+  return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${cspFor(origin)}">${head}${page}`;
 }

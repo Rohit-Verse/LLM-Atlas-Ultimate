@@ -107,14 +107,13 @@ describe("deleteBuild", () => {
   it("clears the /workspace filesystem as well", async () => {
     const repo = await workspaceRepo();
     await repo.writeFile("gone", "/workspace/index.html", "<p>one</p>");
-    await repo.setGoal("gone", "A page");
     await repo.replaceTasks("gone", [
       { id: "t1", conversationId: "gone", title: "Write it", status: "done", order: 0 },
     ]);
     await seed("gone");
 
     await deleteBuild("gone");
-    expect(await repo.snapshot("gone")).toEqual({ goal: "", files: [], tasks: [] });
+    expect(await repo.snapshot("gone")).toEqual({ files: [], tasks: [] });
   });
 
   it("leaves every other conversation alone", async () => {

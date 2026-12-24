@@ -56,7 +56,7 @@ export interface ToolClass {
 /**
  * The built-in tools, classified.
  *
- * `write` here means "changes something the user owns", which is why `artifact`,
+ * `write` here means "changes something the user owns", which is why
  * `workspace`, `memory` and `run_python` are writes even though every one of
  * them is already gated by an explicit composer toggle. The toggle and the class
  * answer different questions: the toggle is whether the capability is offered at
@@ -68,6 +68,7 @@ export const BUILTIN_CLASSES: Record<string, ToolClass> = {
   // Both touch only this reply: a question on screen, a checklist in the bubble.
   ask_user: { name: "ask_user", surface: "core", sideEffect: "read", title: "Ask you" },
   todo_write: { name: "todo_write", surface: "core", sideEffect: "read", title: "Checklist" },
+  exit_plan_mode: { name: "exit_plan_mode", surface: "core", sideEffect: "read", title: "Show you the plan" },
   list_project_files: {
     name: "list_project_files",
     surface: "core",
@@ -80,9 +81,7 @@ export const BUILTIN_CLASSES: Record<string, ToolClass> = {
     sideEffect: "read",
     title: "Read project file",
   },
-  artifact: { name: "artifact", surface: "core", sideEffect: "write", title: "Edit the build" },
-  workspace: { name: "workspace", surface: "core", sideEffect: "write", title: "Workspace files" },
-  tasks: { name: "tasks", surface: "core", sideEffect: "write", title: "Task ledger" },
+  workspace: { name: "workspace", surface: "core", sideEffect: "write", title: "Files of this chat" },
   memory: { name: "memory", surface: "core", sideEffect: "write", title: "Memory" },
   search_past_chats: {
     name: "search_past_chats",
@@ -181,13 +180,13 @@ export function classify(name: string): ToolClass {
  * whichever restriction happened to land first.
  */
 // A question waits for a person, and a checklist must not race its own update.
-const SERIAL_READS = new Set(["skill", "ask_user", "todo_write"]);
+const SERIAL_READS = new Set(["skill", "ask_user", "todo_write", "exit_plan_mode"]);
 
 /**
  * Calls that keep the user informed rather than doing the work. A round made
  * only of these is not charged against the turn's round cap.
  */
-const BOOKKEEPING = new Set(["todo_write", "ask_user"]);
+const BOOKKEEPING = new Set(["todo_write", "ask_user", "exit_plan_mode"]);
 
 export function isBookkeepingTool(name: string): boolean {
   return BOOKKEEPING.has(name);

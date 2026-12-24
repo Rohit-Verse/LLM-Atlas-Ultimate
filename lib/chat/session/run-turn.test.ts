@@ -4,6 +4,7 @@ import type { ChatMessage } from "@/lib/chat/types";
 import { EMPTY_SNAPSHOT } from "@/lib/chat/workspace/types";
 import { SSEHttpError } from "@/lib/sse-client";
 import { prepareTurn, type PrepareTurnInput } from "./prepare-turn";
+import { createPlanGate } from "./plan-first";
 import { EMPTY_RUN_METERS, type RunMeters } from "./run-store";
 import {
   INTERRUPTED_INSTRUCTION,
@@ -25,7 +26,6 @@ async function preparedTurn(over: Partial<PrepareTurnInput> = {}) {
       ],
       foldSummary: null,
       conversationId: "c1",
-      agenticOverride: null,
       settings: {
         style: "default",
         aboutYou: "",
@@ -45,8 +45,6 @@ async function preparedTurn(over: Partial<PrepareTurnInput> = {}) {
       project: null,
       connectors: [],
       skillCount: 0,
-      openArtifact: null,
-      artifactFiles: [],
       toolSupport: { negatives: {}, viaText: {} },
       now: 0,
       ...over,
@@ -91,7 +89,6 @@ function callbacks(over: Partial<TurnCallbacks> = {}) {
     onKeyRequired: vi.fn(),
     onToolsUnsupported: vi.fn(),
     onToolsViaText: vi.fn(),
-    onWorkspaceChanged: vi.fn(),
     onWarning: vi.fn(),
     onComplete: vi.fn(),
     ...over,
@@ -326,6 +323,18 @@ describe("runChatTurn when a request fails", () => {
     expect(s.node().error).toBeFalsy();
   });
 
+  it("keeps what was written when it breaks off, and says why, without turning red", async () => {
+    const { post } = scripted([
+      { type: "delta", text: "The first half" },
+      { type: "error", message: "Add a key", code: "key_required" },
+    ]);
+    const s = recordingSink();
+    await runChatTurn(await base(post, s));
+    expect(s.node().content).toBe("The first half");
+    expect(s.node().cutShort).toBe("Add a key");
+    expect(s.node().error).toBeFalsy();
+  });
+
   it("does not retry a failure that will repeat", async () => {
     const { post, bodies } = scripted([{ type: "error", message: "Add a key", code: "key_required" }]);
     const s = recordingSink();
@@ -387,5 +396,42 @@ describe("runChatTurn continuing a cut-off reply", () => {
     expect(sent.at(-2)).toEqual({ role: "assistant", content: "The first half, " });
     expect(sent.at(-1)?.content).toBe(INTERRUPTED_INSTRUCTION);
     expect(s.node().content).toBe("The first half, and that is the answer.");
+  });
+});
+
+describe("runChatTurn when a plan was asked for", () => {
+  const PLAN = `Goal: a one-page summary of the meeting that Sam can send today.
+
+1. Read the notes and list every decision, with who took it and by when.
+2. Write the summary: three short paragraphs, decisions first, open points last.
+3. Check the names and the dates against the notes, and fix what differs.
+
+At the end there is one page, ready to send.`;
+
+  it("puts a plan written as the answer to the person, and carries it out in the same turn", async () => {
+    const { post, bodies } = scripted(
+      [{ type: "delta", text: PLAN }, { type: "done", finishReason: "stop" }],
+      [{ type: "delta", text: "All done." }, { type: "done", finishReason: "stop" }],
+    );
+    const asked = vi.fn(async () => ({ approved: true }));
+    const s = recordingSink();
+    await runChatTurn({
+      asstId: "a1",
+      modelId: MODEL,
+      conversationId: "c1",
+      turn: await preparedTurn(),
+      resumeCount: 0,
+      ctrl: new AbortController(),
+      post,
+      runTool: async () => ({ content: "" }),
+      plan: createPlanGate({ ask: asked }),
+      trimTranscript: false,
+      sink: s.sink,
+      callbacks: callbacks().cb,
+    });
+    expect(asked).toHaveBeenCalledWith(expect.stringContaining("Write the summary"));
+    expect(bodies).toHaveLength(2);
+    expect(JSON.stringify(bodies[1].messages)).toContain("approved the plan");
+    expect(s.node().content).toBe("All done.");
   });
 });

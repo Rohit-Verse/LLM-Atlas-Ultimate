@@ -109,10 +109,11 @@ describe("anchorSelection", () => {
 describe("selectionEditPrompt", () => {
   it("quotes the snippet in full and names the file", () => {
     const p = selectionEditPrompt("index.html", "<h1>Hi</h1>", "make it bigger");
-    expect(p).toContain("index.html");
-    expect(p).toContain("<h1>Hi</h1>");
+    expect(p).toContain("Change index.html.");
+    expect(p).toContain("```\n<h1>Hi</h1>\n```");
     expect(p).toContain("make it bigger");
-    expect(p).toContain("old_str");
+    // It is read by the person as their own message.
+    expect(p).not.toContain("old_str");
   });
 
   it("works without a path", () => {

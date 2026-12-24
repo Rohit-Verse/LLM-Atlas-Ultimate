@@ -12,7 +12,7 @@ import {
   openChatDb,
   putMany,
 } from "./idb";
-import { isIncognito } from "./incognito";
+import { isPrivateChat } from "./incognito";
 import { uuid, type ChatMessage } from "./types";
 
 /**
@@ -112,7 +112,7 @@ export async function indexFoldedTurns(
   messages: ChatMessage[],
   embed: Embedder,
 ): Promise<number> {
-  if (isIncognito()) return 0;
+  if (isPrivateChat(conversationId)) return 0;
   const d = await db();
   if (!d) return 0;
 

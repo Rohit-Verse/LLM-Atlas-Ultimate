@@ -2,7 +2,19 @@
 
 import * as React from "react";
 import { ArrowDown, Paperclip } from "lucide-react";
+import { wantsCalm } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+
+const ToTop = React.createContext<((el: HTMLElement) => void) | null>(null);
+
+/**
+ * Puts an element at the top of the view and leaves the answer room to grow
+ * under it, so a reply is read from its beginning instead of being chased.
+ *
+ * The room is the `--room` variable: set `min-height: var(--room)` on the
+ * element that was put there.
+ */
+export const useToTop = () => React.useContext(ToTop);
 
 /**
  * The conversation column: turns that scroll, and the message box under them.
@@ -90,6 +102,9 @@ export function Thread({
   );
 }
 
+/** Space above what is put at the top of the view. */
+const GAP = 20;
+
 /** Follows the newest content until the reader scrolls up, and offers the way back. */
 function Scroller({ children, running, resetKey }: { children: React.ReactNode; running: boolean; resetKey: string }) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -101,7 +116,32 @@ function Scroller({ children, running, resetKey }: { children: React.ReactNode; 
    */
   const follow = React.useRef(true);
   const lastTop = React.useRef(0);
+  /** Something was put at the top, so the end is only followed once the reader goes there. */
+  const placed = React.useRef(false);
+  /** When the reader last scrolled by hand. Scrolling done here does not count as theirs. */
+  const touched = React.useRef(0);
   const [away, setAway] = React.useState(false);
+  const measure = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (el) setAway(!follow.current && el.scrollHeight - el.scrollTop - el.clientHeight > 60);
+  }, []);
+  const room = React.useCallback(() => {
+    const el = scrollRef.current;
+    contentRef.current?.style.setProperty("--room", placed.current && el ? `${el.clientHeight - GAP - 28}px` : "0px");
+  }, []);
+  const toTop = React.useCallback(
+    (target: HTMLElement) => {
+      const el = scrollRef.current;
+      if (!el) return;
+      placed.current = true;
+      follow.current = false;
+      room();
+      const top = el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top - GAP;
+      el.scrollTo({ top, behavior: wantsCalm() ? "auto" : "smooth" });
+      setAway(false);
+    },
+    [room],
+  );
 
   const pin = React.useCallback(() => {
     const el = scrollRef.current;
@@ -114,21 +154,29 @@ function Scroller({ children, running, resetKey }: { children: React.ReactNode; 
     pin();
   }, [pin]);
 
-  React.useLayoutEffect(toEnd, [resetKey, toEnd]);
+  React.useLayoutEffect(() => {
+    placed.current = false;
+    room();
+    toEnd();
+  }, [resetKey, toEnd, room]);
   React.useEffect(() => {
-    if (running) toEnd();
+    if (running && !placed.current) toEnd();
   }, [running, toEnd]);
   React.useEffect(() => {
     const content = contentRef.current;
     if (!content || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
+      room();
       if (follow.current) pin();
+      else measure();
     });
     ro.observe(content);
     // The column gets shorter when the message box grows, which moves the end too.
     if (scrollRef.current) ro.observe(scrollRef.current);
     return () => ro.disconnect();
-  }, [pin]);
+  }, [pin, room, measure]);
+
+  const byHand = () => void (touched.current = Date.now());
 
   return (
     <div className="relative min-h-0 flex-1">
@@ -137,18 +185,22 @@ function Scroller({ children, running, resetKey }: { children: React.ReactNode; 
         // `overflow-x-hidden` on purpose: with only one axis set the other
         // computes to `auto`, and anything that did not wrap scrolled it all.
         className="h-full overflow-y-auto overflow-x-hidden"
+        onWheel={byHand}
+        onTouchMove={byHand}
+        onPointerDown={byHand}
+        onKeyDown={byHand}
         onScroll={() => {
           const el = scrollRef.current;
           if (!el) return;
           const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-          if (gap < 60) follow.current = true;
+          if (gap < 60 && (!placed.current || Date.now() - touched.current < 800)) follow.current = true;
           else if (el.scrollTop < lastTop.current - 2) follow.current = false;
           lastTop.current = el.scrollTop;
-          setAway(!follow.current);
+          measure();
         }}
       >
         <div ref={contentRef} className="mx-auto max-w-3xl px-4 pb-6 pt-5 sm:px-5">
-          {children}
+          <ToTop.Provider value={toTop}>{children}</ToTop.Provider>
         </div>
       </div>
       {away && (

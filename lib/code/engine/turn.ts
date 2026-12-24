@@ -36,7 +36,8 @@ import { CODE_READ_TOOLS, CODE_TOOL_DEFS, CODE_TOOL_NAMES, GIT_TOOL_DEF, SeenFil
 import { parsePackage } from "../tools/commands";
 import type { ShellManager } from "../tools/shells";
 import type { Workspace } from "../workspace";
-import { createFinishCheck, looksLikePlan } from "./finish";
+import { looksLikePlan } from "@/lib/agent-core/replies";
+import { createFinishCheck } from "./finish";
 import {
   decide,
   matchPostHooks,

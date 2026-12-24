@@ -4,12 +4,19 @@ import * as React from "react";
 import { GitCompareArrows, Pencil, Pin, Plus, Search, Trash2, VenetianMask } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { RailAction } from "@/components/chat/history-rail";
 import { groupByRecency } from "@/lib/chat/history-groups";
 import { BAND_RGB } from "@/lib/compare/bands";
 import { describeSession, type CompareSession } from "@/lib/compare/session";
 import { bandFor } from "@/lib/compare/lanes";
 import { cn, timeAgo } from "@/lib/utils";
+
+function RailAction({ children, title, onClick }: { children: React.ReactNode; title: string; onClick: () => void }) {
+  return (
+    <button title={title} onClick={onClick} className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-surface-3 hover:text-foreground">
+      {children}
+    </button>
+  );
+}
 
 /**
  * Past comparison sessions.

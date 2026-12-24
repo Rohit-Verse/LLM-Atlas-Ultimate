@@ -1,120 +1,131 @@
 "use client";
 
+/** The files a reply made, offered where the person is reading. */
+
 import * as React from "react";
-import { Download, FileSpreadsheet, FileText, FileType, Image as ImageIcon, Loader2, Package } from "lucide-react";
+import { Download, FileSpreadsheet, FileText, FileType, Image as ImageIcon, Loader2, Package, type LucideIcon } from "lucide-react";
+import { IconButton } from "@/components/ui/icon-button";
 import { readBlob } from "@/lib/chat/files/blob-repo";
+import { fileName, saveProduced, sizeText } from "@/lib/chat/files/save";
 import { cn } from "@/lib/utils";
 
-/**
- * The files a turn produced, offered where the user is looking.
- *
- * `run_python` writes a real `.xlsx` or `.pdf` straight to IndexedDB, which is
- * what makes code execution worth having — and also what makes it invisible
- * unless something surfaces it. A spreadsheet that exists and cannot be reached
- * is the same outcome as not generating one.
- *
- * Bytes are read on click rather than held in state: a conversation may hold
- * sixteen megabytes of deliverables, and keeping those decoded in a React tree
- * to render a row of filenames would be a straightforward way to make scrolling
- * stutter.
- */
 export interface ProducedFile {
   path: string;
   size: number;
   mime: string;
 }
 
-function iconFor(path: string) {
-  if (/\.(xlsx?|csv|parquet)$/i.test(path)) return FileSpreadsheet;
+export const isPicture = (f: ProducedFile): boolean => f.mime.startsWith("image/");
+
+export function fileIcon(path: string): LucideIcon {
+  if (/\.(xlsx?|csv|tsv|parquet)$/i.test(path)) return FileSpreadsheet;
   if (/\.(docx?|pdf|txt|md)$/i.test(path)) return FileText;
   if (/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) return ImageIcon;
   if (/\.(zip|tar|gz)$/i.test(path)) return Package;
   return FileType;
 }
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+/**
+ * Saving a file a tool made. Its bytes are read when it is asked for, not
+ * held: a conversation can hold sixteen megabytes of them.
+ */
+export function useSaveProduced(conversationId: string, path: string) {
+  const [state, setState] = React.useState<"idle" | "busy" | "gone">("idle");
+  const save = () => {
+    setState("busy");
+    void saveProduced(conversationId, path)
+      .catch(() => false)
+      .then((ok) => setState(ok ? "idle" : "gone"));
+  };
+  return { state, save };
 }
 
-export function FileChip({
-  conversationId,
-  file,
-}: {
-  conversationId: string;
-  file: ProducedFile;
-}) {
-  const [busy, setBusy] = React.useState(false);
-  const [failed, setFailed] = React.useState(false);
-  const Icon = iconFor(file.path);
+/** An address for a stored file, for as long as it is on screen. Undefined while it is read, null when it is gone. */
+export function useProducedUrl(conversationId: string, path: string): string | null | undefined {
+  const [url, setUrl] = React.useState<string | null | undefined>(undefined);
+  React.useEffect(() => {
+    let made: string | null = null;
+    let current = true;
+    setUrl(undefined);
+    void readBlob(conversationId, path)
+      .catch(() => null)
+      .then((row) => {
+        if (!current) return;
+        made = row ? URL.createObjectURL(new Blob([row.bytes], { type: row.mime })) : null;
+        setUrl(made);
+      });
+    return () => {
+      current = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [conversationId, path]);
+  return url;
+}
 
-  async function download() {
-    setBusy(true);
-    setFailed(false);
-    try {
-      const row = await readBlob(conversationId, file.path);
-      if (!row) {
-        setFailed(true);
-        return;
-      }
-      const url = URL.createObjectURL(
-        new Blob([new Uint8Array(row.bytes) as unknown as BlobPart], { type: row.mime }),
-      );
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = file.path.split("/").pop() ?? file.path;
-      a.click();
-      // Revoked on the next frame rather than immediately: revoking before the
-      // navigation the click starts has actually landed cancels the download in
-      // some browsers.
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
-    }
-  }
+/** A picture a tool drew, such as a chart from Python. It is part of the answer, so it is shown. */
+function ProducedPicture({ conversationId, file }: { conversationId: string; file: ProducedFile }) {
+  const url = useProducedUrl(conversationId, file.path);
+  const { save } = useSaveProduced(conversationId, file.path);
+  if (url === null) return <FileChip conversationId={conversationId} file={file} />;
+  return (
+    <figure className="group/img relative w-full overflow-hidden rounded-xl border border-border bg-surface">
+      {url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt={fileName(file.path)} className="mx-auto block max-h-[32rem] max-w-full object-contain" />
+      ) : (
+        <div className="h-48" />
+      )}
+      <IconButton
+        label="Download"
+        side="top"
+        onClick={save}
+        // There is no hover on touch, so it is always there on a phone.
+        className="absolute right-2 top-2 border border-border bg-background transition-opacity focus-visible:opacity-100 sm:opacity-0 sm:group-hover/img:opacity-100"
+      >
+        <Download />
+      </IconButton>
+    </figure>
+  );
+}
 
+function FileChip({ conversationId, file }: { conversationId: string; file: ProducedFile }) {
+  const { state, save } = useSaveProduced(conversationId, file.path);
+  const Icon = fileIcon(file.path);
+  const gone = state === "gone";
   return (
     <button
-      onClick={download}
-      disabled={busy}
-      title={failed ? "That file is no longer stored" : `Download ${file.path}`}
+      type="button"
+      onClick={save}
+      disabled={state === "busy"}
+      title={file.path}
+      aria-label={`Download ${fileName(file.path)}`}
       className={cn(
-        "group/file inline-flex max-w-full items-center gap-2 rounded-xl border px-2.5 py-1.5 text-2xs transition-colors",
-        failed
-          ? "border-danger/40 text-danger"
-          : "border-border bg-surface-2/60 hover:border-action/40 hover:bg-surface-2",
+        "group/file inline-flex min-h-11 max-w-full items-center gap-3 rounded-xl border border-border bg-surface px-3 py-1.5 text-left text-sm transition-colors",
+        "hover:border-border-strong hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
       )}
     >
-      <Icon className={cn("size-3.5 shrink-0", failed ? "text-danger" : "text-action")} />
-      <span className="min-w-0 truncate font-medium">{file.path}</span>
-      <span className="tnum shrink-0 text-muted-foreground">{formatSize(file.size)}</span>
-      {busy ? (
-        <Loader2 className="size-3.5 shrink-0 animate-spin" />
+      <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0">
+        <span className="block truncate text-foreground">{fileName(file.path)}</span>
+        <span className={cn("tnum block text-2xs", gone ? "text-danger" : "text-muted-foreground")}>{gone ? "No longer stored in this browser" : sizeText(file.size)}</span>
+      </span>
+      {state === "busy" ? (
+        <Loader2 className="ml-1 size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden />
       ) : (
-        <Download className="size-3.5 shrink-0 text-muted-foreground group-hover/file:text-foreground" />
+        <Download className="ml-1 size-4 shrink-0 text-muted-foreground group-hover/file:text-foreground" aria-hidden />
       )}
     </button>
   );
 }
 
-export function FileChips({
-  conversationId,
-  files,
-  className,
-}: {
-  conversationId: string;
-  files: ProducedFile[];
-  className?: string;
-}) {
+export function FileChips({ conversationId, files }: { conversationId: string; files: ProducedFile[] }) {
   if (!files.length) return null;
   return (
-    <div className={cn("mt-2 flex flex-wrap gap-1.5", className)}>
-      {files.map((f) => (
-        <FileChip key={f.path} conversationId={conversationId} file={f} />
-      ))}
+    <div className="my-3 flex flex-wrap gap-2">
+      {files.map((f) => {
+        const Shown = isPicture(f) ? ProducedPicture : FileChip;
+        return <Shown key={f.path} conversationId={conversationId} file={f} />;
+      })}
     </div>
   );
 }

@@ -878,6 +878,7 @@ async function run(
         part.result = result.content;
         part.ms = ms;
         if (result.display) part.display = result.display;
+        if (result.card && !result.isError) part.card = result.card;
       }
       emit({ type: "tool_result", id: call.id, name: call.name, result, ms });
       return result;
@@ -913,7 +914,7 @@ async function run(
         }
         if (grew) emit({ type: "sources", sources: [...sources] });
       }
-      convo.push({ role: "tool", tool_call_id: call.id, content: result.content });
+      convo.push({ role: "tool", tool_call_id: call.id, content: result.note ? `${result.content}\n\n${result.note}` : result.content });
     });
 
     rounds++;

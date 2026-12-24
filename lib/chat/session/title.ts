@@ -6,6 +6,7 @@
  * the first reply does better, and runs after the turn so it never delays it.
  */
 import type { WireEvent } from "@/lib/agent-core/loop";
+import { THINKING } from "@/lib/agent-core/thinking";
 
 const MAX_TITLE = 60;
 
@@ -65,9 +66,10 @@ export async function generateTitle(
     for await (const ev of post({
       modelId,
       messages: titleMessages(user, answer),
-      // Room for a reasoning model to think briefly before it answers; a title
-      // itself is a dozen tokens.
-      maxTokens: 400,
+      // Room for a reasoning model to think before it answers: one that was cut
+      // off while thinking leaves no title at all. The title is a dozen tokens.
+      thinkingTokens: THINKING.aside,
+      maxTokens: 1_500,
     })) {
       if (ev.type === "delta") text += ev.text;
       else if (ev.type === "error") return null;

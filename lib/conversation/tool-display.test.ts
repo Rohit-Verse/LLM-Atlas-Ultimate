@@ -60,11 +60,23 @@ describe("describeToolCall", () => {
       status: "done",
     });
     expect(v.label).toBe("Wrote");
-    expect(v.target).toBe("/workspace/index.html");
+    expect(v.target).toBe("index.html");
     expect(v.detail).toMatchObject({ kind: "code", lang: "html", code: "<h1>Hi</h1>" });
     expect(describeToolCall({ name: "memory", arguments: '{"command":"view"}', status: "done" }).label).toBe(
       "Read memory",
     );
+  });
+
+  it("shows an edit of a chat's file as what went and what came", () => {
+    const edits = [
+      { old_str: "a", new_str: "b" },
+      { old_str: "c", new_str: "" },
+    ];
+    const v = describeToolCall({ name: "workspace", arguments: JSON.stringify({ command: "str_replace", path: "index.html", edits }), result: "Edited index.html in 2 places.", status: "done" });
+    expect(v).toMatchObject({ label: "Edited", target: "index.html" });
+    expect(v.detail).toEqual({ kind: "edits", edits: [{ before: "a", after: "b" }, { before: "c", after: "" }], output: undefined });
+    // Why it was not made is worth reading.
+    expect(describeToolCall({ name: "workspace", arguments: JSON.stringify({ command: "str_replace", path: "index.html", old_str: "a" }), result: "old_str was not found", status: "error" }).detail).toMatchObject({ kind: "edits", output: "old_str was not found" });
   });
 
   it("labels connector and Atlas tools readably, and falls back to raw JSON", () => {

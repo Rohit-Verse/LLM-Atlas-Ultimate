@@ -6,10 +6,10 @@ import {
   selfHostEstimate,
   tokensPerMonth,
   DEFAULT_SELFHOST,
-  DEFAULT_WORKLOAD,
   type SelfHostAssumptions,
   type Workload,
 } from "@/lib/cost/engine";
+import type { AnswerCard } from "@/lib/chat/blocks";
 import { formatUsd } from "@/lib/chat/cost";
 
 /**
@@ -37,9 +37,14 @@ export const costToolSchema = z.object({
     .max(6)
     .optional()
     .describe("Catalog model ids to price. Required for `estimate`."),
-  requests_per_day: z.number().min(0).max(100_000_000).optional(),
-  avg_input_tokens: z.number().min(0).max(2_000_000).optional(),
-  avg_output_tokens: z.number().min(0).max(2_000_000).optional(),
+  requests_per_day: z
+    .number()
+    .min(0)
+    .max(100_000_000)
+    .optional()
+    .describe("Only when the person said how many. Left out, 1,000 a day is assumed, and they can move it on the card."),
+  avg_input_tokens: z.number().min(0).max(2_000_000).optional().describe("Only when known. Left out, 900 is assumed."),
+  avg_output_tokens: z.number().min(0).max(2_000_000).optional().describe("Only when known. Left out, 350 is assumed."),
   cached_ratio: z.number().min(0).max(1).optional().describe("Share of input served from cache."),
   gpu_hourly: z.number().min(0).max(1000).optional().describe("For `selfhost`: $ per GPU-hour."),
   gpu_count: z.number().int().min(1).max(1024).optional(),
@@ -52,15 +57,19 @@ export type CostToolInput = z.output<typeof costToolSchema>;
 export interface CostToolResult {
   content: string;
   isError?: boolean;
+  card?: AnswerCard;
 }
+
+/** What is assumed when nobody said: a small service that answers questions. The card can be moved from there. */
+const ASSUMED: Workload = { requestsPerDay: 1_000, avgInputTokens: 900, avgOutputTokens: 350, cachedRatio: 0, peakFactor: 1 };
 
 export function workloadFrom(input: CostToolInput): Workload {
   return {
-    requestsPerDay: input.requests_per_day ?? DEFAULT_WORKLOAD.requestsPerDay,
-    avgInputTokens: input.avg_input_tokens ?? DEFAULT_WORKLOAD.avgInputTokens,
-    avgOutputTokens: input.avg_output_tokens ?? DEFAULT_WORKLOAD.avgOutputTokens,
-    cachedRatio: input.cached_ratio ?? DEFAULT_WORKLOAD.cachedRatio,
-    peakFactor: DEFAULT_WORKLOAD.peakFactor,
+    requestsPerDay: input.requests_per_day ?? ASSUMED.requestsPerDay,
+    avgInputTokens: input.avg_input_tokens ?? ASSUMED.avgInputTokens,
+    avgOutputTokens: input.avg_output_tokens ?? ASSUMED.avgOutputTokens,
+    cachedRatio: input.cached_ratio ?? ASSUMED.cachedRatio,
+    peakFactor: ASSUMED.peakFactor,
   };
 }
 
@@ -103,12 +112,14 @@ function estimate(input: CostToolInput, w: Workload): CostToolResult {
   if (ids.length === 0) return { content: "`estimate` needs at least one model id.", isError: true };
 
   const rows: string[] = [describeWorkload(w), ""];
+  const priced: string[] = [];
   for (const id of ids) {
     const m = getModelById(id);
     if (!m) {
       rows.push(`${id}: not in the catalog.`);
       continue;
     }
+    priced.push(m.id);
     const c = apiMonthlyCost(m, w);
     rows.push(
       `${m.name}: ${formatUsd(c.total)}/month (${formatUsd(c.input)} in + ${formatUsd(c.output)} out)` +
@@ -116,7 +127,12 @@ function estimate(input: CostToolInput, w: Workload): CostToolResult {
         (c.cacheSavings > 0 ? `, saving ${formatUsd(c.cacheSavings)} from cache` : ""),
     );
   }
-  return { content: rows.join("\n") };
+  return {
+    content: rows.join("\n"),
+    ...(priced.length && w.requestsPerDay > 0
+      ? { card: { kind: "cost" as const, ids: priced, perDay: w.requestsPerDay, input: w.avgInputTokens, output: w.avgOutputTokens, cached: w.cachedRatio } }
+      : {}),
+  };
 }
 
 function selfhost(input: CostToolInput, w: Workload): CostToolResult {

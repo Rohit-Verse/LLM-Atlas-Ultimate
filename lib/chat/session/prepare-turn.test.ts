@@ -16,7 +16,6 @@ function input(over: Partial<PrepareTurnInput> = {}): PrepareTurnInput {
     path: [msg("u1", "user", "What is the capital of France?"), msg("a1", "assistant", "")],
     foldSummary: null,
     conversationId: "c1",
-    agenticOverride: null,
     settings: {
       style: "default",
       aboutYou: "",
@@ -36,8 +35,6 @@ function input(over: Partial<PrepareTurnInput> = {}): PrepareTurnInput {
     project: null,
     connectors: [],
     skillCount: 0,
-    openArtifact: null,
-    artifactFiles: [],
     toolSupport: { negatives: {}, viaText: {} },
     now: 1_000_000,
     ...over,
@@ -65,7 +62,7 @@ describe("prepareTurn", () => {
     expect(t.routerMessages[0]).toMatchObject({ role: "system" });
     expect(t.routerMessages.at(-1)).toMatchObject({ role: "user" });
     expect(t.buildMode).toBe(false);
-    expect(t.autoBuild).toBeNull();
+    expect(t.stores).toBeNull();
   });
 
   it("offers no tools when every switch is off", async () => {
@@ -107,7 +104,7 @@ describe("prepareTurn", () => {
   });
 
   it("puts a plan step on the system prompt, not into the thread", async () => {
-    const t = await prepareTurn(input({ stepInstruction: "Now write styles.css only." }), ports());
+    const t = await prepareTurn(input({ resumeInstruction: "Now write styles.css only." }), ports());
     expect(t.system.endsWith("Now write styles.css only.")).toBe(true);
     expect(t.routerMessages.filter((m) => m.role === "user")).toHaveLength(1);
   });
@@ -125,15 +122,15 @@ describe("prepareTurn", () => {
       ports({ bindWorkspace: bind }),
     );
     expect(t.buildMode).toBe(true);
-    expect(t.autoBuild?.reasons.length).toBeGreaterThan(0);
     expect(bind).toHaveBeenCalledWith("c1");
+    expect(t.offeredDefs.map((d) => d.function.name)).toContain("workspace");
     expect(t.budget.limits.maxRounds).toBeGreaterThan(plain.budget.limits.maxRounds);
   });
 
-  it("respects the conversation's 'Just answer' override", async () => {
+  it("answers in one go when the person set it so", async () => {
     const t = await prepareTurn(
       input({
-        agenticOverride: false,
+        settings: { ...input().settings, agenticMode: "off" },
         path: [msg("u1", "user", "Build me a landing page with index.html"), msg("a1", "assistant", "")],
       }),
       ports(),
@@ -147,7 +144,7 @@ describe("prepareTurn", () => {
       ports(),
     );
     expect(t.buildMode).toBe(false);
-    expect(t.buildStores).toBeNull();
+    expect(t.stores).toBeNull();
   });
 
   it("starts the interpreter only when code execution is on", async () => {
@@ -191,29 +188,30 @@ describe("prepareTurn", () => {
     expect(on.system).toContain("loves France trivia");
   });
 
-  it("snapshots the latest version of every artifact file", async () => {
+  it("answers a question about a page from the page", async () => {
+    const adopt = vi.fn(async () => {});
+    const files = [{ conversationId: "c1", path: "/workspace/index.html", content: "<h1>v2</h1>", updatedAt: 1 }];
     const t = await prepareTurn(
       input({
-        openArtifact: {
-          path: "index.html",
-          artifact: { code: "<h1>v2</h1>", title: "Page", lang: "html", type: "html" },
-        },
-        artifactFiles: [
-          {
-            path: "index.html",
-            versions: [
-              { code: "<h1>v1</h1>", lang: "html" },
-              { code: "<h1>v2</h1>", lang: "html" },
-            ],
-          },
-          { path: "empty.css", versions: [] },
+        path: [
+          msg("u1", "user", "A page, please"),
+          msg("a1", "assistant", '```html path="index.html"\n<h1>v1</h1>\n```'),
+          msg("u2", "user", "What does the heading say?"),
+          msg("a2", "assistant", ""),
         ],
+        asstId: "a2",
+        openFile: "index.html",
       }),
-      ports(),
+      ports({ adoptFiles: adopt, workspaceSnapshot: async () => ({ files, tasks: [] }) }),
     );
-    expect(t.openArtifactFiles).toEqual([{ path: "index.html", code: "<h1>v2</h1>", lang: "html" }]);
-    expect(t.toolAvailability.hasArtifact).toBe(true);
-    expect(t.openArtifactPath).toBe("index.html");
+    expect(adopt).toHaveBeenCalledWith("c1");
+    expect(t.system).toContain("The text of index.html as it is now:\n```\n<h1>v2</h1>");
+    // What the page used to be is not left for the model to edit.
+    expect(JSON.stringify(t.routerMessages)).not.toContain("<h1>v1</h1>");
+    // Not a build, but it may still change the file.
+    expect(t.buildMode).toBe(false);
+    expect(t.stores).not.toBeNull();
+    expect(t.toolAvailability.hasFiles).toBe(true);
   });
 
   it("passes reasoning effort through unless it is off", async () => {

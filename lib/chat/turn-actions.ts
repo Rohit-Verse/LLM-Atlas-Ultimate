@@ -19,11 +19,9 @@
  * costs only its own characters, no provider can reject it, and it rides the
  * existing persistence because `toolCalls` are already stored on the message.
  *
- * Rendering reuses `run-model.ts`'s already-tested helpers, so the wire text and
- * the Run panel describe the same run in the same words.
  */
 
-import { detailFor, resultFailed } from "./run-model";
+import { readArgs } from "@/lib/conversation/tool-display";
 import type { StoredToolCall } from "./types";
 
 export interface ActionsBudget {
@@ -50,7 +48,24 @@ export const ACTIONS_BUDGET: ActionsBudget = {
   total: 2_000,
 };
 
-/** Past-tense verbs, matching the Run panel's own vocabulary. */
+/** The argument that says most about a call. One field, not the whole of it. */
+function detailFor(call: StoredToolCall): string | undefined {
+  const args = readArgs(call.arguments);
+  for (const key of ["search_query", "query", "path", "file_name", "repo", "step", "skill_id", "command"]) {
+    const v = args[key];
+    if (typeof v === "string" && v.trim()) return v.length > 64 ? `${v.slice(0, 64)}…` : v;
+  }
+  return undefined;
+}
+
+/** A result that reads as a failure. Kept in step with the refusals in tools.ts. */
+function resultFailed(result: string | undefined): boolean {
+  return /^(Unknown tool|Invalid arguments|Arguments for|Could not find|Tool "|Search unavailable|Web search is unavailable|The skill you are following|Connector tool|There are no files to work with|The Python sandbox)/i.test(result ?? "");
+}
+
+const VERBS_FOR_FILES: Record<string, string> = { view: "read", delete: "deleted", rename: "renamed" };
+
+/** Past-tense verbs. */
 const VERBS: Record<string, string> = {
   web_search: "searched",
   web_fetch: "read",
@@ -59,7 +74,7 @@ const VERBS: Record<string, string> = {
   memory: "used memory",
   skill: "loaded skill",
   github: "read GitHub",
-  artifact: "edited the artifact",
+  artifact: "edited",
   read_project_file: "read",
   list_project_files: "listed project files",
   workspace: "wrote",
@@ -75,9 +90,9 @@ function verbFor(name: string): string {
   return `ran ${name}`;
 }
 
-/** One call, rendered. Detail comes from the same field the Run panel shows. */
+/** One call, rendered. */
 export function renderCall(call: StoredToolCall, perCall: number): string {
-  const verb = verbFor(call.name);
+  const verb = (call.name === "workspace" && VERBS_FOR_FILES[String(readArgs(call.arguments).command)]) || verbFor(call.name);
   const detail = detailFor(call);
   const failed = resultFailed(call.result);
   // A failure is worth its characters: without it the model reads the line as a
@@ -87,7 +102,7 @@ export function renderCall(call: StoredToolCall, perCall: number): string {
   return text.length > perCall ? `${text.slice(0, perCall - 1)}…` : text;
 }
 
-/** Consecutive identical calls collapse: `×3 read /workspace/app.js`. */
+/** Consecutive identical calls collapse: `×3 read app.js`. */
 function collapse(rendered: string[]): string[] {
   const out: string[] = [];
   for (const item of rendered) {

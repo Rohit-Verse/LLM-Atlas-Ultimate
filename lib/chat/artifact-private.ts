@@ -1,5 +1,5 @@
 import { ARTIFACTS, ARTIFACT_STORAGE, ARTIFACT_VERSIONS, BY_ARTIFACT, BY_CONVERSATION } from "./idb";
-import { subscribeIncognito } from "./incognito";
+import { isIncognito, isPrivateChat, subscribeIncognito } from "./incognito";
 
 /**
  * Incognito enforcement for artifacts (§4.7, "incognito writes nothing").
@@ -22,14 +22,11 @@ import { subscribeIncognito } from "./incognito";
  * dropping writes because zustand already holds the conversation in memory —
  * artifacts have no such in-memory copy.
  *
- * So writes land in memory and reads check memory before disk. Within the
- * session a build behaves exactly as it always did; nothing reaches IndexedDB;
- * closing the tab erases it with the conversation it belonged to.
- *
- * Reads still fall through to disk, matching the rule the chat repo already
- * sets: entering incognito hides nothing that is already saved, so an older
- * conversation opened in a temporary session still shows its artifact and its
- * history.
+ * So what a temporary chat writes lands in memory, and reads check memory
+ * before disk. Within the session its files behave exactly as they always do;
+ * nothing reaches IndexedDB; closing the tab erases them with the conversation
+ * they belonged to. A saved chat that is still at work meanwhile writes to disk
+ * as ever: whose row it is decides, not the mode (see `isPrivateChat`).
  */
 
 /** The minimum surface `artifact-repo.ts` needs from a backing store. */
@@ -143,13 +140,17 @@ function tombstones(store: string): Set<string> {
   return t;
 }
 
-/**
- * Memory over `base`: writes stay in memory, reads prefer it, deletes tombstone.
- *
- * Applied per call rather than baked in, so the mode can be toggled mid-session
- * — the same split `workspaceRepo()` makes between the cached driver choice and
- * the write policy.
- */
+/** Whose a row is: its chat's, and for a version or a page's saved state, the chat its file belongs to. */
+async function staysInMemory(base: ArtifactStoreDriver, store: string, row: any): Promise<boolean> {
+  if (!row) return isIncognito();
+  if (store === ARTIFACTS) return isPrivateChat(row.conversationId);
+  const file =
+    (bucket(overlay.rows, ARTIFACTS).get(keyId(row.artifactId)) as { conversationId: string } | undefined) ??
+    (await base.get<{ conversationId: string }>(ARTIFACTS, row.artifactId));
+  return file ? isPrivateChat(file.conversationId) : isIncognito();
+}
+
+/** `base`, with everything a temporary chat writes kept in memory over it. */
 export function privateArtifactStore(base: ArtifactStoreDriver): ArtifactStoreDriver {
   return {
     async get<T>(store: string, key: IDBValidKey): Promise<T | undefined> {
@@ -204,6 +205,7 @@ export function privateArtifactStore(base: ArtifactStoreDriver): ArtifactStoreDr
     async put(store: string, value: unknown): Promise<void> {
       const shape = SHAPES[store];
       if (!shape) return;
+      if (!(await staysInMemory(base, store, value))) return base.put(store, value);
       const id = keyId(shape.key(value));
       tombstones(store).delete(id);
       bucket(overlay.rows, store).set(id, value);
@@ -211,6 +213,8 @@ export function privateArtifactStore(base: ArtifactStoreDriver): ArtifactStoreDr
 
     async del(store: string, key: IDBValidKey): Promise<void> {
       const id = keyId(key);
+      const row = bucket(overlay.rows, store).get(id) ?? (await base.get(store, key));
+      if (!(await staysInMemory(base, store, row))) return base.del(store, key);
       bucket(overlay.rows, store).delete(id);
       tombstones(store).add(id);
     },

@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { atlasGraph } from "@/lib/graph/atlas-graph";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
+import { navigateTo } from "@/lib/nav/document-routes";
 import { cachedNewsCorpus, primeNewsCorpus } from "@/lib/news/client-corpus";
 import { latest as latestPromptVersion, usePromptStore } from "@/lib/store/prompt-store";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
@@ -24,14 +25,11 @@ export function useAtlasPorts(enabled: boolean): React.MutableRefObject<AtlasToo
       graph: () => atlasGraph(),
       news: () => cachedNewsCorpus(),
       routeEnv: routeEnv ?? undefined,
-      // Both of these only ever run after the approval prompt in `runTool`
-      // below has been answered - `gatedInChat` covers every write with no
-      // switch of its own, which is exactly these two.
-      navigate: (href) => router.push(href as Parameters<typeof router.push>[0]),
+      // Both of these only run after the person said yes: `gatedInChat` covers
+      // every write with no switch of its own, which is exactly these two.
+      navigate: (href) => navigateTo(href, router.push),
       prompts: {
-        // Read through `getState()` rather than a subscription: this is called
-        // inside a tool call, not during a render, and subscribing would
-        // re-render a 3,900-line component whenever any prompt changed.
+        // Read when a tool asks, not subscribed to: a changed prompt redraws nothing.
         list: () =>
           usePromptStore.getState().prompts.map((p) => {
             const v = latestPromptVersion(p);

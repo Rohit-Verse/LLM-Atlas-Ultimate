@@ -34,6 +34,7 @@ export type StepStatus = "writing" | "running" | "done" | "error";
 export type StepDetail =
   | { kind: "sources"; sources: { title: string; url: string; snippet: string }[] }
   | { kind: "code"; lang: string; code: string; output?: string }
+  | { kind: "edits"; edits: { before: string; after: string }[]; output?: string }
   | { kind: "text"; text: string }
   | { kind: "json"; input: string; output?: string };
 
@@ -104,7 +105,7 @@ export function readArgs(raw: string | undefined): Record<string, unknown> {
   }
 }
 
-const LONG_FIELDS = new Set(["content", "file_text", "new_string", "new_str", "code", "html"]);
+const LONG_FIELDS = new Set(["content", "file_text", "append_text", "new_string", "new_str", "code", "html"]);
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
@@ -183,18 +184,32 @@ function fsStep(
 ): StepView {
   const command = str(args.command) ?? "view";
   const [running, done] = FS_VERBS[command] ?? ["Using", "Used"];
-  const path = str(args.path) ?? str(args.new_path);
-  const written = str(args.file_text) ?? str(args.code) ?? str(args.new_str) ?? str(args.content);
+  // Where a file is stored is nothing to the reader: its name is.
+  const path = (str(args.path) ?? str(args.new_path))?.replace(/^\/?workspace(\/|$)/, "") || undefined;
+  const edits = command === "str_replace" ? editsOf(args) : [];
+  const written = str(args.file_text) ?? str(args.append_text) ?? str(args.insert_text) ?? str(args.code) ?? str(args.new_str) ?? str(args.content);
   return {
     icon,
     label: tense(status, path ? running : `${running} ${noun}`, path ? done : `${done} ${noun}`),
     target: path,
     mono: !!path,
-    detail: written
-      ? { kind: "code", lang: langOf(path), code: written, output: result }
-      : { kind: "json", input: argsRaw ?? "", output: result },
+    detail: edits.length
+      ? // That it was made is what the line above says.
+        { kind: "edits", edits, output: status === "error" ? result : undefined }
+      : written
+        ? { kind: "code", lang: langOf(path), code: written, output: result }
+        : { kind: "json", input: argsRaw ?? "", output: result },
     tally: fileTally(done, path, noun),
   };
+}
+
+/** What a call replaces with what: one pair of texts, or a list of them. */
+function editsOf(args: Record<string, unknown>): { before: string; after: string }[] {
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  return [args, ...(Array.isArray(args.edits) ? (args.edits as unknown[]) : [])].flatMap((e) => {
+    const { old_str, new_str } = (e ?? {}) as Record<string, unknown>;
+    return typeof old_str === "string" && old_str ? [{ before: old_str, after: text(new_str) }] : [];
+  });
 }
 
 /** One of Code's file tools. */
@@ -242,7 +257,7 @@ const COMMANDS = new Set(["bash", "git", "run_python"]);
 const RAN: Pick<Tally, "key" | "verb" | "many"> = { key: "command", verb: "ran", many: "commands" };
 
 function describeRun(call: ToolCallLike): StepView {
-  const { name, status, result } = call;
+  const { name, status, result, display } = call;
   const args = readArgs(call.arguments);
   const json: StepDetail = { kind: "json", input: call.arguments ?? "", output: result };
   const textOr = (text: string | undefined): StepDetail => (text ? { kind: "text", text } : json);
@@ -316,7 +331,11 @@ function describeRun(call: ToolCallLike): StepView {
       };
     }
     case "exit_plan_mode":
-      return { icon: "tasks", ...said("Writing the plan", "Wrote the plan"), detail: textOr(str(args.plan)) };
+      return {
+        icon: "tasks",
+        ...said("Writing the plan", display === "approved" ? "You approved the plan" : "Wrote the plan"),
+        detail: textOr(str(args.plan)),
+      };
 
     // ── The web ──
     case "web_search": {
@@ -382,9 +401,10 @@ function describeRun(call: ToolCallLike): StepView {
       };
     }
     case "workspace":
-      return fsStep("file", "the workspace", args, status, call.arguments, result);
+      return fsStep("file", "the files", args, status, call.arguments, result);
+    // From before a chat had one tool for its files. Old replies still show it.
     case "artifact":
-      return fsStep("edit", "the artifact", args, status, call.arguments, result);
+      return fsStep("edit", "the page", args, status, call.arguments, result);
     case "memory":
       return fsStep("memory", "memory", args, status, call.arguments, result);
     case "search_past_chats":
@@ -506,6 +526,6 @@ export function summarizeCalls(calls: readonly { name: string; arguments?: strin
 /** Lines of a file the model has written so far, for a step still being written. */
 export function linesWritten(raw: string | undefined): number {
   const args = readArgs(raw);
-  const text = args.content ?? args.file_text ?? args.new_string ?? args.new_str ?? args.code;
+  const text = args.content ?? args.file_text ?? args.append_text ?? args.new_string ?? args.new_str ?? args.code;
   return typeof text === "string" && text ? text.split("\n").length : 0;
 }

@@ -2,6 +2,7 @@
 
 import { errorClientScript, storageStubScript } from "./artifact-bridge";
 import { needsTransform, type VerifyTarget } from "./artifact-doc";
+import { withRuntime } from "./artifact-runtime-load";
 import { verifyArtifact, type VerifyResult } from "./artifact-verify";
 import { runArtifactDoc } from "./artifact-verify-frame";
 import type { Transform } from "./artifact-bundle";
@@ -19,14 +20,17 @@ import type { Transform } from "./artifact-bundle";
  *    never downloads 3MB to check it.
  *  - `runArtifactDoc` rather than a fresh runner, so concurrent verifications
  *    queue instead of stacking three heavy frames at once.
+ *  - It gets its libraries the way the pane does. On a local address a frame
+ *    cannot fetch them, and every page with a web font or a chart used to be
+ *    "impossible to try out" there while it ran beside the chat.
  */
 export async function verifyArtifactInBrowser(
   target: VerifyTarget,
   origin: string,
 ): Promise<VerifyResult | null> {
   const head = errorClientScript() + storageStubScript();
-  const transform = needsTransform(target.entry, target.artifact.type, target.files.size)
+  const transform = needsTransform(target.entry, target.artifact.type, target.files)
     ? ((await import("@babel/standalone")).transform as unknown as Transform)
     : undefined;
-  return verifyArtifact({ target, origin, head, transform }, (doc) => runArtifactDoc(doc));
+  return verifyArtifact({ target, origin, head, transform }, async (doc) => runArtifactDoc(await withRuntime(doc, origin)));
 }

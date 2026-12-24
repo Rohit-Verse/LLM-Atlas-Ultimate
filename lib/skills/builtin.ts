@@ -58,17 +58,17 @@ plainly rather than manufacturing a finding.`,
 
   `---
 name: Data visualisation
-description: Use when the user asks for a chart, graph, dashboard, or any visual presentation of data. Produces a self-contained interactive artifact.
+description: Use when the user asks for a chart, graph, dashboard, or any visual presentation of data. Produces a small interactive page that needs nothing else.
 version: 1.0
 ---
 
-Return a single fenced \`jsx\` block so it renders as an artifact.
+For one chart in an answer, use a fenced \`chart\` block. For something to explore
+or keep, write one component as a file, like \`\`\`jsx path="Dashboard.jsx".
 
-Constraints of the sandbox, which are real and will bite silently:
+Constraints of the page, which are real and will bite silently:
 
-- No network. Do not fetch data — inline it in the component.
-- Recharts, d3 and React are preloaded as globals. Tailwind is NOT available, so
-  use inline styles or a \`<style>\` block.
+- No network. Do not fetch data: write it into the component.
+- \`import\` from recharts, d3 and react works. So do Tailwind classes.
 - Use \`await storage.set(...)\` / \`storage.get(...)\` if the view needs to remember
   a filter or selection across reloads.
 

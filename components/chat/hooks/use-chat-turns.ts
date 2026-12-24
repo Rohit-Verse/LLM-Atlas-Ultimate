@@ -1,28 +1,31 @@
 "use client";
 
 import * as React from "react";
-import type { ArtifactFile } from "@/components/chat/artifact-panel";
+import { refreshQuota } from "@/lib/hooks/use-quota";
 import { getModelById, modelAccess } from "@/lib/catalog";
-import { abortPlan, approvePlan, createPlan, declinedToPlan, isFinalStep, parsePlan, planPrompt, shouldPlan, stepPrompt, type ChatPlan } from "@/lib/agent/plan";
-import { runPlanSteps } from "@/lib/agent/run";
-import { detectBuildIntent } from "@/lib/chat/agentic";
-import { DEFAULT_PATH, listArtifactsForConversation, listVersions, recordVersion, renameArtifact, softDeleteArtifact } from "@/lib/chat/artifact-repo";
-import { kindAndLangForPath } from "@/lib/chat/artifact-extract";
 import { verifyEntryOf, type VerifyTarget } from "@/lib/chat/artifact-doc";
+import { isExecutable } from "@/lib/chat/artifact-sandbox";
 import { describeGiveUp, repairLimitsFor, type RepairState } from "@/lib/chat/artifact-repair";
 import { runArtifactRepair } from "@/lib/chat/artifact-repair-run";
 import { verifyArtifactInBrowser } from "@/lib/chat/artifact-verify-browser";
 import type { StopReason } from "@/lib/chat/build-budget";
 import { ancestorsOf, keepRecentFor, shouldAutoCompact, type FoldSummary } from "@/lib/chat/compact";
+import { entryPathOf, fileKind } from "@/lib/chat/file-kinds";
+import { filesInText, toolFiles } from "@/lib/chat/made-files";
 import { paidUsd } from "@/lib/chat/paid";
 import { extractMemory } from "@/lib/chat/memory";
+import { needsWeb } from "@/lib/chat/needs-web";
 import { resumeInstruction, shouldAutoResume } from "@/lib/chat/resume";
+import { holdQueue } from "@/lib/chat/queue";
 import { afterTurn } from "@/lib/chat/session/after-turn";
+import { ask } from "@/lib/chat/session/asks";
+import { partsOf } from "@/lib/chat/parts";
 import { proposeMemories } from "@/lib/chat/session/memory-proposals";
 import { browserTurnPorts } from "@/lib/chat/session/browser-ports";
-import { prepareTurn, type ProjectSnapshot } from "@/lib/chat/session/prepare-turn";
+import { createPlanGate } from "@/lib/chat/session/plan-first";
+import { prepareTurn, type PreparedTurn, type ProjectSnapshot } from "@/lib/chat/session/prepare-turn";
 import { runRepairTurn } from "@/lib/chat/session/repair-turn";
-import { EMPTY_RUN_METERS, NO_CONVERSATION, stopRun, useChatRunStore } from "@/lib/chat/session/run-store";
+import { EMPTY_RUN_METERS, isRunning, NO_CONVERSATION, stopRun, useChatRunStore } from "@/lib/chat/session/run-store";
 import { runChatTurn } from "@/lib/chat/session/run-turn";
 import { fallbackModelsFor } from "@/lib/catalog/fallback";
 import { getRouteEnv } from "@/lib/hooks/use-route-env";
@@ -32,13 +35,13 @@ import { shouldOfferTools, toolSupportFor } from "@/lib/chat/tool-support";
 import type { FetchedPage } from "@/lib/chat/tools";
 import type { WireEvent } from "@/lib/agent-core/loop";
 import { uuid, type Attachment, type ChatMessage, type WebSource } from "@/lib/chat/types";
+import { toRelativePath } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
-import type { WorkspaceSnapshot } from "@/lib/chat/workspace/types";
 import type { useTTS } from "@/lib/hooks/use-speech";
-import type { PendingApproval } from "@/lib/mcp/approval";
+import { resolveTool } from "@/lib/mcp/bridge";
 import type { Connector } from "@/lib/mcp/registry";
 import { featureAllowed } from "@/lib/store/entitlements-store";
-import { describeRun, runResearch, type RoundReport } from "@/lib/research/run";
+import { runResearch, type RoundReport } from "@/lib/research/run";
 import { localPlanner } from "@/lib/research/planner";
 import { announce } from "@/lib/atlas-events";
 import { postSSE } from "@/lib/sse-client";
@@ -52,8 +55,6 @@ import type { AtlasToolPorts } from "@/lib/tools/atlas";
 export interface ResearchView {
   rounds: RoundReport[];
   done: boolean;
-  summary?: string;
-  warning?: string | null;
 }
 
 /** Everything a turn reads from the page. Rebuilt every render; read at call time. */
@@ -76,33 +77,26 @@ export interface TurnContext {
   clearPendingProject: () => void;
   connectors: Connector[];
   skillCount: number;
-  requestApproval: (p: PendingApproval) => Promise<boolean>;
-  /** Refuse whatever is waiting for approval. */
-  dropApprovals: () => void;
-  openArtifact: { path: string; artifact: ArtifactFile["versions"][number] } | null;
-  artifactFiles: ArtifactFile[];
-  workspaceSnap: WorkspaceSnapshot;
-  bumpArtifacts: () => void;
-  bumpWorkspace: () => void;
-  bumpBlobs: () => void;
-  selectPath: (path: string | null) => void;
-  openRail: () => void;
-  railNewTurn: () => void;
+  /** The file of this chat that is on screen, by name. */
+  openFile?: string;
+  /** One of its files changed. */
+  refreshFiles: () => void;
+  /** A tool made a picture, a spreadsheet or the like. */
+  refreshProduced: () => void;
   foldSummary: React.MutableRefObject<FoldSummary | null>;
   compact: (auto?: boolean) => Promise<boolean>;
   stopSummary: () => void;
   clearFoldNotice: () => void;
-  contextUsage: number;
+  /** How full the model's memory of this conversation is, 0 to 1. */
+  contextUsage: () => number;
   atlasPorts: React.MutableRefObject<AtlasToolPorts>;
   search: (query: string, count?: number) => Promise<{ sources: WebSource[]; error?: string }>;
   tts: ReturnType<typeof useTTS>;
-  /** The composer is cleared once a send is accepted. */
-  clearComposer: () => void;
 }
 
 /**
- * The chat's turns: send, regenerate, edit, continue, resume, plan steps, and
- * the verify-and-repair pass after a build.
+ * The chat's turns: send, regenerate, edit, continue, resume, and the
+ * verify-and-repair pass after a build.
  *
  * The turn itself runs in `lib/chat/session/` and keeps going if the user
  * leaves; what lives here is choosing which turn to run and wiring its
@@ -112,58 +106,45 @@ export function useChatTurns(ctx: TurnContext) {
   const activeId = useChatStore((s) => s.activeId);
   const runKey = activeId ?? NO_CONVERSATION;
   const turnRunning = useChatRunStore((s) => runKey in s.running);
-  // Side jobs that are not a turn (drafting a plan) still mark themselves busy.
-  const [helperBusy, setHelperBusy] = React.useState(false);
-  const streaming = helperBusy || turnRunning;
+  /** Searching before the answer starts, for a model that cannot search itself. */
+  const [searching, setSearching] = React.useState(false);
+  const streaming = turnRunning;
 
-  const [plan, setPlan] = React.useState<ChatPlan | null>(null);
   const [research, setResearch] = React.useState<ResearchView | null>(null);
   const [repair, setRepair] = React.useState<RepairState | null>(null);
-  /** Set for the whole turn when detection, not the user, chose build mode. */
-  const [autoBuildTurn, setAutoBuildTurn] = React.useState<{
-    conversationId: string;
-    reasons: string[];
-  } | null>(null);
   const [systemChars, setSystemChars] = React.useState(0);
-  /**
-   * A question the model put to the user (`ask_user`), with the promise its
-   * tool call is parked on. Keyed by conversation, so it is shown only there.
-   */
-  const [question, setQuestion] = React.useState<PendingQuestion | null>(null);
-  const questionRef = React.useRef<PendingQuestion | null>(null);
-  questionRef.current = question;
-
-  /** Answer the open question. Empty means "no answer"; the model decides. */
-  const answerQuestion = React.useCallback((answer: string) => {
-    const q = questionRef.current;
-    if (!q) return;
-    setQuestion(null);
-    q.resolve(answer);
-  }, []);
-
+  /** The conversation whose answer has ended, while what it made is still saved, tried out and mended. */
+  const [settling, setSettling] = React.useState<string | null>(null);
   // Refs, not state: the loops that read them are already running when Stop is
   // pressed, and a state update would not reach them until a step later.
   const abortRef = React.useRef<AbortController | null>(null);
-  const planStopRef = React.useRef(false);
   const repairStopRef = React.useRef(false);
   const repairAbortRef = React.useRef<AbortController | null>(null);
-  // Whether the turn that produced the artifact was a build: the repair phase
-  // outlives it and must inherit the same budgets.
+  // Whether the turn was a build: the repair after it has the same budgets.
   const buildModeRef = React.useRef(false);
 
   // Everything here is per conversation.
   React.useEffect(() => {
     setResearch(null);
-    setAutoBuildTurn(null);
     setRepair(null);
   }, [activeId]);
 
   const c = ctx;
+  const onScreenKey = () => useChatStore.getState().activeId ?? NO_CONVERSATION;
+  /** As of now, not of the last render: two sends in one breath would both see that nothing runs. */
+  const busy = () => isRunning(onScreenKey());
   /**
-   * Settings as they are now, not as they were when this render captured them.
-   * "Just answer" switches the mode and re-sends in the same breath; a captured
-   * copy still said Auto, so the turn ran as a build.
+   * The conversation is taken from the moment of asking, not from the first
+   * request: in between a second answer could start, and Stop had nothing to stop.
    */
+  const take = (asstId = ""): AbortController => {
+    const ctrl = new AbortController();
+    useChatRunStore.getState().begin(onScreenKey(), asstId, ctrl, EMPTY_RUN_METERS);
+    return ctrl;
+  };
+  /** Ended before the model was asked. */
+  const letGo = (key: string, ctrl: AbortController) => useChatRunStore.getState().end(key, ctrl);
+  /** Settings as they are now, not as they were in the render that captured them. */
   const live = () => useSettingsStore.getState();
   const post = (signal: AbortSignal): ChatPost => (body) =>
     // A free model that stays silent may be stood in for by another free one;
@@ -182,13 +163,11 @@ export function useChatTurns(ctx: TurnContext) {
         onProgress: (report) =>
           setResearch((p) => ({ rounds: [...(p?.rounds ?? []), report], done: false })),
       });
-      setResearch({ rounds: result.rounds, done: true, summary: describeRun(result) });
+      setResearch({ rounds: result.rounds, done: true });
       return result.sources.length ? result.sources : undefined;
     }
-    if (!live().webSearch) return undefined;
     // A model that can call `web_search` itself decides when to search.
-    if (shouldOfferTools(toolSupportFor(getModelById(c.activeModelId), c.toolSupport.negatives)))
-      return undefined;
+    if (!live().webSearch || shouldOfferTools(toolSupportFor(getModelById(c.activeModelId), c.toolSupport.negatives)) || !needsWeb(text)) return undefined;
     const { sources } = await c.search(text, 5);
     return sources.length ? sources : undefined;
   }
@@ -198,11 +177,13 @@ export function useChatTurns(ctx: TurnContext) {
    * Null when the user pressed Stop or went to another conversation meanwhile:
    * there is no reply to start then.
    */
-  async function searchFor(userId: string, text: string): Promise<{ sources?: WebSource[] } | null> {
+  async function searchFor(userId: string, text: string, run: AbortController): Promise<{ sources?: WebSource[] } | null> {
+    if (run.signal.aborted) return null;
     const conversationId = useChatStore.getState().activeId;
     const ctrl = new AbortController();
+    run.signal.addEventListener("abort", () => ctrl.abort(), { once: true });
     abortRef.current = ctrl;
-    setHelperBusy(true);
+    setSearching(true);
     try {
       const found = await Promise.race([
         maybeSearch(text, ctrl.signal).then((sources) => ({ sources })),
@@ -222,23 +203,23 @@ export function useChatTurns(ctx: TurnContext) {
       return found;
     } finally {
       if (abortRef.current === ctrl) abortRef.current = null;
-      setHelperBusy(false);
+      setSearching(false);
     }
   }
 
   /**
    * Stream a completion into an existing assistant node. History, prompt,
    * memory and search context come from the active path, so this powers
-   * first-send, regenerate, edit, continue, resume and plan steps alike.
+   * first-send, regenerate, edit, continue and resume alike.
    */
   async function streamInto(
     asstId: string,
     modelId: string,
     searchSources?: WebSource[],
-    /** A plan step, framed for execution. Rides on the system prompt. */
-    stepInstruction?: string,
     opts?: {
-      /** Verify the artifact afterwards. Off for intermediate plan steps. */
+      /** The run this belongs to, when it was taken before there was a reply. */
+      run?: AbortController;
+      /** Try out what it made. On unless told otherwise. */
       verify?: boolean;
       /** Picking up a build that ran out of rounds; `count` spans the chain. */
       resume?: { count: number; instruction: string };
@@ -250,15 +231,22 @@ export function useChatTurns(ctx: TurnContext) {
       voice?: boolean;
     },
   ) {
-    const verify = opts?.verify ?? !stepInstruction;
+    const verify = opts?.verify ?? true;
     const resumeCount = opts?.resume?.count ?? 0;
     // Named once, here: everything after an await may run after the user has
     // switched conversation, and must file its results under this one.
     const conversationId = useChatStore.getState().activeId ?? "";
+    // A reply that carries something on is part of work already agreed to.
+    const planFirst = live().planMode && !opts?.resume && !opts?.continueFrom && !opts?.followUp && !opts?.voice;
     const titleAtStart = useChatStore
       .getState()
       .conversations.find((x) => x.id === conversationId)?.title;
 
+    // Registered by conversation, outside React, so it keeps its state — and
+    // keeps going — if the user switches conversation or leaves the page.
+    const key = conversationId || NO_CONVERSATION;
+    const ctrl = opts?.run ?? take(asstId);
+    const runs = useChatRunStore.getState();
     const turn = await prepareTurn(
       {
         asstId,
@@ -266,15 +254,11 @@ export function useChatTurns(ctx: TurnContext) {
         path: useChatStore.getState().messages,
         foldSummary: c.foldSummary.current,
         searchSources,
-        stepInstruction,
+        planFirst,
         resumeInstruction: opts?.resume?.instruction,
         followUp: opts?.followUp,
         voice: opts?.voice,
         conversationId,
-        // Read fresh: "Just answer" sets the override and re-runs at once.
-        agenticOverride: conversationId
-          ? (useChatStore.getState().agenticOverrides[conversationId] ?? null)
-          : null,
         settings: live(),
         memItems: c.memItems,
         memorySummary: c.memorySummary,
@@ -282,51 +266,48 @@ export function useChatTurns(ctx: TurnContext) {
         project: c.project,
         connectors: c.connectors,
         skillCount: c.skillCount,
-        openArtifact: c.openArtifact,
-        artifactFiles: c.artifactFiles,
+        openFile: c.openFile,
         toolSupport: c.toolSupport,
         now: Date.now(),
       },
       browserTurnPorts,
-    );
+    ).catch((e: Error) => {
+      useChatStore.getState().patchMessage(asstId, { content: `This could not be started: ${e.message}`, error: true });
+      return null;
+    });
+    if (!turn || ctrl.signal.aborted) {
+      letGo(key, ctrl);
+      void useChatStore.getState().persistMessage(asstId);
+      return;
+    }
     const { buildMode, budget } = turn;
     buildModeRef.current = buildMode;
-    // A mode the user did not ask for never runs unannounced.
-    setAutoBuildTurn(turn.autoBuild ? { conversationId, reasons: turn.autoBuild.reasons } : null);
     setSystemChars(turn.system.length);
-    const openArtifact = c.openArtifact?.artifact ?? null;
-    const openArtifactPath = c.openArtifact?.path;
 
-    // Registered by conversation, outside React, so it keeps its state — and
-    // keeps going — if the user switches conversation or leaves the page.
-    const key = conversationId || NO_CONVERSATION;
-    const ctrl = new AbortController();
-    const runs = useChatRunStore.getState();
-    runs.begin(key, asstId, ctrl, {
+    runs.write(key, asstId, ctrl, {
       ...EMPTY_RUN_METERS,
       maxRounds: budget.limits.maxRounds,
       maxUsd: budget.limits.maxUsd,
     });
-    // Before the first round: the meters' disclosure is worth nothing later.
-    if (buildMode) c.openRail();
     const sink = createTurnSink(conversationId, asstId);
     const send = post(ctrl.signal);
     const env = await getRouteEnv().catch(() => null);
     const fallbackModels = (id: string) => fallbackModelsFor(id, env);
 
+    const plan = planFirst
+      ? createPlanGate({
+          ask: (text) => ask(key, { kind: "plan", plan: text }, ctrl.signal),
+          connectorReads: (name) => resolveTool(c.connectors, name)?.tool.annotations?.readOnlyHint === true,
+          // As in Code: the yes ends plan mode, and the next message is an ordinary one.
+          onApproved: () => live().set({ planMode: false }),
+        })
+      : undefined;
     const toolRunner = makeChatToolRunner({
+      plan,
       modelId,
       conversationId,
       signal: ctrl.signal,
       turn,
-      openArtifact: openArtifact
-        ? {
-            code: openArtifact.code,
-            title: openArtifact.title,
-            lang: openArtifact.lang,
-            path: openArtifactPath ?? DEFAULT_PATH,
-          }
-        : null,
       settings: live(),
       project: c.project,
       githubToken: c.githubKey || undefined,
@@ -339,66 +320,22 @@ export function useChatTurns(ctx: TurnContext) {
       costOf: (u) => paidUsd(modelId, u.promptTokens, u.completionTokens, u.imageTokens),
       fallbackModels,
       toolPolicy: () => useSettingsStore.getState().toolPolicy,
-      requestApproval: c.requestApproval,
+      requestApproval: (pending) => ask(key, { kind: "approval", pending }, ctrl.signal),
       host: {
         onToolProgress: (callId, chunk) => runs.appendProgress(key, callId, chunk),
         // The run waits here until the user answers, or Stop is pressed.
-        askUser: ({ question: text, options }) =>
-          new Promise<string>((resolve) => {
-            const settle = (answer: string) => {
-              ctrl.signal.removeEventListener("abort", onAbort);
-              resolve(answer);
-            };
-            const onAbort = () => {
-              setQuestion((q) => (q?.asstId === asstId ? null : q));
-              settle("");
-            };
-            ctrl.signal.addEventListener("abort", onAbort, { once: true });
-            // A question already open is answered "" rather than stacked: two
-            // cards would make it ambiguous which one a reply answers.
-            questionRef.current?.resolve("");
-            setQuestion({ conversationId, asstId, question: text, options, resolve: settle });
-          }),
+        askUser: ({ question, options }) => ask(key, { kind: "question", question, options }, ctrl.signal),
         onTodos: (todos) => sink.patch({ todos }),
-        onWorkspaceChanged: c.bumpWorkspace,
+        onWorkspaceChanged: c.refreshFiles,
         // Pinned to the turn that made it, where the user is looking.
         onBlobWritten: (file) => {
-          c.bumpBlobs();
+          c.refreshProduced();
           sink.patch({
             producedFiles: [
               ...(sink.current()?.producedFiles ?? []).filter((f) => f.path !== file.path),
               file,
             ],
           });
-        },
-        writeArtifact: async (code, path) => {
-          if (!conversationId || !openArtifact) return;
-          // A named path may be an existing file of the build or a new one;
-          // a new `styles.css` beside an HTML page must not inherit "html".
-          const target = path ?? openArtifactPath;
-          const sibling = target ? c.artifactFiles.find((f) => f.path === target) : undefined;
-          const from = sibling?.versions[sibling.versions.length - 1];
-          await recordVersion({
-            conversationId,
-            path: target,
-            kind: from?.type ?? (path ? kindAndLangForPath(path).kind : openArtifact.type),
-            lang: from?.lang ?? (path ? kindAndLangForPath(path).lang : openArtifact.lang),
-            title: from?.title ?? path ?? openArtifact.title,
-            code,
-          });
-          c.bumpArtifacts();
-          c.openRail();
-        },
-        moveArtifact: async (from, to) => {
-          if (!conversationId) return { ok: false as const, reason: "unavailable" as const };
-          const result = to
-            ? await renameArtifact(conversationId, from, to)
-            : await softDeleteArtifact(conversationId, from);
-          if (result.ok) {
-            c.selectPath(to ?? null);
-            c.bumpArtifacts();
-          }
-          return result.ok ? { ok: true as const } : { ok: false as const, reason: result.reason };
         },
       },
     });
@@ -414,6 +351,7 @@ export function useChatTurns(ctx: TurnContext) {
         ctrl,
         post: send,
         runTool: toolRunner.runTool,
+        plan,
         trimTranscript: true,
         sink,
         fallbackModels,
@@ -422,11 +360,12 @@ export function useChatTurns(ctx: TurnContext) {
         callbacks: {
           onMeters: (update) => runs.setMeters(key, update),
           onClock: (update) => runs.setClock(key, update),
+          onFiles: c.refreshFiles,
           onKeyRequired: c.openKeyDialog,
           onToolsUnsupported: c.recordToolsUnsupported,
           onToolsViaText: c.recordToolsViaText,
-          onWorkspaceChanged: c.bumpWorkspace,
-          onWarning: (warning) => setResearch((p) => (p ? { ...p, warning } : p)),
+          // Asked to research, an answer that cites nothing has to say so.
+          onWarning: (warning) => live().research && sink.patch({ sourceNote: warning }),
           onComplete: (finalText) => {
             announce("Response complete");
             if (live().voiceAutoRead && finalText) c.tts.speak(asstId, finalText);
@@ -434,12 +373,44 @@ export function useChatTurns(ctx: TurnContext) {
         },
       });
       failed = !!result.failure;
+      if (failed) holdQueue(key);
     } finally {
+      setSettling(conversationId);
       runs.end(key, ctrl);
       sink.done();
     }
+    // It may have used up part of the free allowance.
+    refreshQuota();
+    try {
+      await settle({ asstId, modelId, conversationId, turn, reply: sink.current(), failed, titleAtStart, verify, resumeCount });
+    } finally {
+      setSettling((id) => (id === conversationId ? null : id));
+    }
+  }
 
-    const finalText = sink.current()?.content ?? "";
+  /** After an answer: keep what it made, name the chat, then try out what was built and mend it. */
+  async function settle({
+    asstId,
+    modelId,
+    conversationId,
+    turn,
+    reply,
+    failed,
+    titleAtStart,
+    verify,
+    resumeCount,
+  }: {
+    asstId: string;
+    modelId: string;
+    conversationId: string;
+    turn: PreparedTurn;
+    reply: ChatMessage | undefined;
+    failed: boolean;
+    titleAtStart: string | undefined;
+    verify: boolean;
+    resumeCount: number;
+  }) {
+    const finalText = reply?.content ?? "";
     const store = useChatStore.getState();
     const onScreen = store.activeId === conversationId;
     const nodes = Object.values(store.tree.nodes);
@@ -451,15 +422,15 @@ export function useChatTurns(ctx: TurnContext) {
       nodes.filter((n) => n.role === "user").length === 1 &&
       nodes.filter((n) => n.role === "assistant").length === 1;
     const conv = store.conversations.find((x) => x.id === conversationId);
-    await afterTurn(
+    const changed = await afterTurn(
       {
         convId: conversationId,
         asstId,
         modelId,
         finalText,
-        errored: failed || !!sink.current()?.error,
-        buildMode,
-        buildStores: turn.buildStores,
+        files: reply && !reply.error ? filesInText(reply) : undefined,
+        toolWrote: reply && toolFiles(partsOf(reply)),
+        errored: failed || !!reply?.error,
         title: firstExchange ? { user: turn.lastUser?.content ?? "", titleAtStart } : null,
         index:
           live().memory && onScreen && conv
@@ -474,10 +445,10 @@ export function useChatTurns(ctx: TurnContext) {
         post: post(AbortSignal.timeout(45_000)),
         currentTitle: (id) => useChatStore.getState().conversations.find((x) => x.id === id)?.title,
         rename: (id, title) => void useChatStore.getState().rename(id, title),
-        onArtifactChanged: c.bumpArtifacts,
-        onWorkspaceChanged: c.bumpWorkspace,
       },
     );
+    // Also when none was kept: what was last seen of a write that failed is still on screen.
+    c.refreshFiles();
 
     // Suggest what is worth remembering about the user. Only on screen, never
     // in incognito, and not when the user already said "remember …" this turn
@@ -505,18 +476,19 @@ export function useChatTurns(ctx: TurnContext) {
       });
     }
 
-    // Verification and repair act on the conversation on screen, so a turn
+    // Trying it out and mending it act on the conversation on screen, so a turn
     // that ended while the user was elsewhere stops here. They also run after
-    // the run has ended, so Stop and the composer are live while they do.
+    // the run has ended, so Stop and the composer are live while they do. What
+    // stopped halfway is not tried: its errors would say only that.
     if ((useChatStore.getState().activeId ?? "") !== conversationId) return;
-    if (verify) await maybeVerifyAndRepair(asstId, modelId);
+    if (verify && changed.length && !failed && !reply?.truncated && !reply?.cutShort) await tryAndMend(asstId, modelId, changed);
 
     // Pick the build back up, if the user allowed it: only a round-cap stop,
     // and only up to `autoContinueRounds`, which defaults to 0.
-    const stopped = useChatStore.getState().tree.nodes[asstId];
+    const ended = useChatStore.getState().tree.nodes[asstId];
     if (
-      stopped?.stopReason &&
-      shouldAutoResume(stopped.stopReason as StopReason, resumeCount, live().autoContinueRounds)
+      ended?.stopReason &&
+      shouldAutoResume(ended.stopReason as StopReason, resumeCount, live().autoContinueRounds)
     ) {
       await continueTurn(asstId, modelId);
     }
@@ -527,10 +499,12 @@ export function useChatTurns(ctx: TurnContext) {
    * one, because two turns genuinely happened and the first one's work is real.
    */
   async function continueTurn(stoppedId: string, modelId?: string) {
-    if (streaming) return;
+    if (busy()) return;
     const node = useChatStore.getState().tree.nodes[stoppedId];
     const convId = useChatStore.getState().activeId;
     if (!node || !convId) return;
+    const newId = uuid();
+    const run = take(newId);
     // The ledger says where the build got to; it survives compaction.
     let instruction = "Continue the build from where it stopped.";
     try {
@@ -539,43 +513,34 @@ export function useChatTurns(ctx: TurnContext) {
       /* fall back to the plain instruction; never block a resume on a read */
     }
     const model = modelId ?? node.model ?? c.activeModelId;
-    const newId = uuid();
     await useChatStore.getState().addMessage(
       { id: newId, role: "assistant", content: "", model, parentId: stoppedId, createdAt: Date.now() },
       false,
     );
-    await streamInto(newId, model, undefined, undefined, {
-      resume: { count: (node.resumeCount ?? 0) + 1, instruction },
-    });
+    await streamInto(newId, model, undefined, { run, resume: { count: (node.resumeCount ?? 0) + 1, instruction } });
   }
 
   /**
    * Pick up a reply that was cut off — the tab closed or the page reloaded
    * while it was being written.
    *
-   * Plain text carries on in the same bubble, stitched onto what is there. A
-   * build carries on from its workspace ledger as a new turn. Anything else
-   * (a reply cut off mid-tool) runs again, because a half-finished tool round
-   * cannot be continued honestly.
+   * Plain text carries on in the same bubble, stitched onto what is there. One
+   * that had written files carries on from those as a new turn. Anything else
+   * (cut off in the middle of a tool) runs again, because a half-finished tool
+   * round cannot be continued honestly.
    */
   async function resumeInterrupted(id: string) {
-    if (streaming) return;
+    if (busy()) return;
     const node = useChatStore.getState().tree.nodes[id];
     const convId = useChatStore.getState().activeId;
     if (!node || node.role !== "assistant" || !convId) return;
     const model = node.model ?? c.activeModelId;
     const ranTools = (node.toolCalls?.length ?? 0) > 0;
     if (!ranTools && node.content.trim() && !node.error) {
-      await streamInto(id, model, undefined, undefined, { continueFrom: node.content });
+      await streamInto(id, model, undefined, { continueFrom: node.content });
       return;
     }
-    let files = 0;
-    try {
-      files = (await workspaceSnapshot(convId)).files.length;
-    } catch {
-      /* treat as no build */
-    }
-    if (files > 0) {
+    if (toolFiles(partsOf(node)).length) {
       useChatStore.getState().patchMessage(id, { streamState: undefined });
       await continueTurn(id, model);
     } else {
@@ -584,26 +549,25 @@ export function useChatTurns(ctx: TurnContext) {
   }
 
   /**
-   * Run the artifact this turn produced, and fix it if it is broken. Silent on
-   * success; never silent on failure.
+   * Run what this turn made or changed, out of sight, and mend it if it is
+   * broken. Silent when it works, never when it does not.
    */
-  async function maybeVerifyAndRepair(asstId: string, modelId: string) {
+  async function tryAndMend(asstId: string, modelId: string, changed: string[]) {
     if (!live().autoVerifyArtifacts) return;
     const convId = useChatStore.getState().activeId;
     if (!convId || typeof window === "undefined") return;
 
-    // Straight from storage: the versions were written moments ago and React
-    // has not re-rendered.
-    const snapshot = async (): Promise<VerifyTarget | null> => {
-      const stored = await listArtifactsForConversation(convId);
-      const withVersions = await Promise.all(
-        stored.map(async (a) => ({
-          path: a.path ?? DEFAULT_PATH,
-          versions: (await listVersions(a.id)).map((v) => ({ code: v.code, type: v.kind })),
-        })),
+    // The page that changed. When only a part of one did, the one on screen.
+    const page = entryPathOf(changed.filter((p) => isExecutable(fileKind(p).kind))) ?? c.openFile;
+    // Straight from storage: they were written moments ago and React has not re-rendered.
+    const snapshot = async (): Promise<VerifyTarget | null> =>
+      verifyEntryOf(
+        (await workspaceSnapshot(convId)).files.map((f) => {
+          const path = toRelativePath(f.path);
+          return { path, versions: [{ code: f.content, type: fileKind(path).kind }] };
+        }),
+        page,
       );
-      return verifyEntryOf(withVersions);
-    };
     let target: VerifyTarget | null = null;
     try {
       target = await snapshot();
@@ -649,7 +613,7 @@ export function useChatTurns(ctx: TurnContext) {
                 displayName: live().displayName,
                 aboutYou: live().aboutYou,
                 responseGuidance: live().responseGuidance,
-                buildMode: buildModeRef.current,
+                files: true,
                 incognito: c.incognito,
               }),
               signal: ctrl.signal,
@@ -657,8 +621,7 @@ export function useChatTurns(ctx: TurnContext) {
             },
             {
               post: post(ctrl.signal),
-              onArtifactChanged: c.bumpArtifacts,
-              onSelectPath: c.selectPath,
+              onFilesChanged: c.refreshFiles,
               patchMessage: useChatStore.getState().patchMessage,
               costOf: paidUsd,
             },
@@ -673,71 +636,10 @@ export function useChatTurns(ctx: TurnContext) {
 
     setRepair(state);
     if (state.status === "gave_up" && state.surviving.length) {
-      // The transcript card can show a count without the panel being open.
-      useChatStore.getState().patchMessage(asstId, { artifactErrors: state.surviving });
+      // Its card shows how many, also when the pane is closed. What is Atlas's own fault is not a fault of the page.
+      if (state.gaveUpBecause !== "unfixable") useChatStore.getState().patchMessage(asstId, { artifactErrors: state.surviving });
       announce(describeGiveUp(state));
     }
-  }
-
-  /**
-   * Ask the model for a numbered plan: one plain completion with no tools.
-   * Null whenever there is nothing worth approving, and the caller then
-   * answers normally, so plan mode never turns a question into a dead end.
-   */
-  async function draftPlan(goal: string, modelId: string): Promise<ChatPlan | null> {
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    let raw = "";
-    let failed = false;
-    setHelperBusy(true);
-    try {
-      for await (const ev of post(ctrl.signal)({
-        modelId,
-        messages: [{ role: "user", content: planPrompt(goal) }],
-      })) {
-        if (ev.type === "delta") raw += ev.text;
-        else if (ev.type === "error") failed = true;
-      }
-    } catch {
-      failed = true;
-    } finally {
-      setHelperBusy(false);
-      abortRef.current = null;
-    }
-    if (failed || declinedToPlan(raw)) return null;
-    const steps = parsePlan(raw);
-    return shouldPlan(steps) ? createPlan(uuid(), goal, steps) : null;
-  }
-
-  /** Run an approved plan, one step per assistant turn. */
-  function approvePlanNow() {
-    if (!plan || plan.status !== "draft") return;
-    const approved = approvePlan(plan);
-    setPlan(approved);
-    planStopRef.current = false;
-    void runPlanSteps(approved, {
-      onPlan: setPlan,
-      shouldStop: () => planStopRef.current,
-      runStep: async (current, step) => {
-        const asstId = uuid();
-        await useChatStore.getState().addMessage(
-          { id: asstId, role: "assistant", content: "", model: c.activeModelId, createdAt: Date.now() },
-          false,
-        );
-        // Verified once, at the last step: an intermediate step legitimately
-        // leaves the page half-built.
-        await streamInto(asstId, c.activeModelId, undefined, stepPrompt(current, step), {
-          verify: isFinalStep(current, step.id),
-        });
-        return { error: !!useChatStore.getState().tree.nodes[asstId]?.error };
-      },
-    });
-  }
-
-  function stopPlan() {
-    planStopRef.current = true;
-    abortRef.current?.abort();
-    setPlan((p) => (p ? abortPlan(p) : p));
   }
 
   async function send(
@@ -745,7 +647,7 @@ export function useChatTurns(ctx: TurnContext) {
     atts: Attachment[],
     sendOpts?: { voice?: boolean },
   ) {
-    if ((!text.trim() && atts.length === 0) || streaming) return;
+    if ((!text.trim() && atts.length === 0) || busy()) return;
     c.stopSummary();
 
     if (c.needsKey(c.activeModelId)) {
@@ -753,10 +655,10 @@ export function useChatTurns(ctx: TurnContext) {
       return;
     }
 
-    c.clearComposer();
-    c.railNewTurn();
-    const store = useChatStore.getState();
-    await store.ensureConversation(text || atts[0]?.name || "New chat", c.activeModelId, c.pendingProjectId);
+    // It has its id at once; only saving it takes time.
+    const created = useChatStore.getState().ensureConversation(text || atts[0]?.name || "New chat", c.activeModelId, c.pendingProjectId);
+    const run = take();
+    const key = await created;
     c.clearPendingProject();
 
     if (live().memory) {
@@ -777,15 +679,15 @@ export function useChatTurns(ctx: TurnContext) {
       },
       true,
     );
-    const found = await searchFor(userId, text);
-    if (!found) return;
+    const found = await searchFor(userId, text, run);
+    if (!found) return letGo(key, run);
     const { sources } = found;
 
     // Compact between turns, never mid-turn: the user's message is recorded,
     // nothing is streaming, and the fold shows before the answer starts.
     if (
       shouldAutoCompact(
-        c.contextUsage,
+        c.contextUsage(),
         useChatStore.getState().messages,
         keepRecentFor(getModelById(c.activeModelId)?.contextWindow),
       )
@@ -793,24 +695,12 @@ export function useChatTurns(ctx: TurnContext) {
       await c.compact(true);
     }
 
-    // Plan mode: draft and stop; nothing runs on a plan the user has not seen.
-    if (live().planMode && text.trim()) {
-      const drafted = await draftPlan(text, c.activeModelId);
-      if (drafted) {
-        setPlan(drafted);
-        return;
-      }
-      setPlan(null);
-    }
-
     const asstId = uuid();
     await useChatStore.getState().addMessage(
       { id: asstId, role: "assistant", content: "", model: c.activeModelId, createdAt: Date.now() },
       false,
     );
-    await streamInto(asstId, c.activeModelId, sources, undefined, {
-      ...(sendOpts?.voice ? { voice: true, verify: false } : {}),
-    });
+    await streamInto(asstId, c.activeModelId, sources, { run, ...(sendOpts?.voice ? { voice: true, verify: false } : {}) });
   }
 
   /**
@@ -819,10 +709,11 @@ export function useChatTurns(ctx: TurnContext) {
    * either; the answer itself is untouched.
    */
   async function secondOpinion(answerId: string, modelId: string) {
-    if (streaming) return;
+    if (busy()) return;
     const answer = useChatStore.getState().tree.nodes[answerId];
     if (!answer || answer.role !== "assistant") return;
     const newId = uuid();
+    const run = take(newId);
     await useChatStore.getState().addMessage(
       {
         id: newId,
@@ -835,27 +726,26 @@ export function useChatTurns(ctx: TurnContext) {
       },
       false,
     );
-    await streamInto(newId, modelId, undefined, undefined, {
-      verify: false,
-      followUp: SECOND_OPINION_INSTRUCTION,
-    });
+    await streamInto(newId, modelId, undefined, { run, verify: false, followUp: SECOND_OPINION_INSTRUCTION });
   }
 
-  async function regenerate(asstId: string, modelId?: string) {
-    if (streaming) return;
-    const node = useChatStore.getState().tree.nodes[asstId];
+  /** Answer again, beside the first answer. Given the question itself, answer that: nothing came back the last time. */
+  async function regenerate(id: string, modelId?: string) {
+    if (busy()) return;
+    const node = useChatStore.getState().tree.nodes[id];
     if (!node) return;
     const model = modelId ?? node.model ?? c.activeModelId;
     const newId = uuid();
+    const run = take(newId);
     await useChatStore.getState().addMessage(
-      { id: newId, role: "assistant", content: "", model, parentId: node.parentId ?? null, createdAt: Date.now() },
+      { id: newId, role: "assistant", content: "", model, parentId: node.role === "user" ? node.id : (node.parentId ?? null), createdAt: Date.now() },
       false,
     );
-    await streamInto(newId, model);
+    await streamInto(newId, model, undefined, { run });
   }
 
   async function editUser(userId: string, newText: string) {
-    if (streaming || !newText.trim()) return;
+    if (busy() || !newText.trim()) return;
     const store = useChatStore.getState();
     const u = store.tree.nodes[userId];
     if (!u) return;
@@ -875,64 +765,58 @@ export function useChatTurns(ctx: TurnContext) {
       parentId: u.parentId ?? null,
       createdAt: Date.now(),
     };
+    const key = onScreenKey();
+    const run = take();
     await useChatStore.getState().addMessage(u2, true);
-    const found = await searchFor(u2.id, newText);
-    if (!found) return;
+    const found = await searchFor(u2.id, newText, run);
+    if (!found) return letGo(key, run);
     const asstId = uuid();
     await useChatStore.getState().addMessage(
       { id: asstId, role: "assistant", content: "", model: c.activeModelId, parentId: u2.id, createdAt: Date.now() },
       false,
     );
-    await streamInto(asstId, c.activeModelId, found.sources);
+    await streamInto(asstId, c.activeModelId, found.sources, { run });
   }
 
   /**
    * Stop what is running for the conversation on screen. `keepTurn` is for
-   * leaving it: the turn carries on in the background, while the side jobs
-   * around it (a plan's next step, a repair round, the fold summariser) belong
-   * to the screen and stop with it.
+   * leaving it: the turn carries on in the background, with whatever it is
+   * waiting for the person to answer, while the side jobs around it (a search,
+   * a repair round, the fold summariser) belong to the screen and stop with it.
    */
   function stop(opts?: { keepTurn?: boolean }) {
-    // Leaving a question open while switching away keeps it for when the user
-    // comes back; Stop means nobody will answer it.
-    if (!opts?.keepTurn) {
-      answerQuestion("");
-      c.dropApprovals();
-    }
-    planStopRef.current = true;
     abortRef.current?.abort();
-    if (!opts?.keepTurn) stopRun(useChatStore.getState().activeId ?? NO_CONVERSATION);
+    if (!opts?.keepTurn) {
+      const key = onScreenKey();
+      holdQueue(key);
+      stopRun(key);
+    }
     repairStopRef.current = true;
     repairAbortRef.current?.abort();
     c.stopSummary();
-    setHelperBusy(false);
+    setSearching(false);
   }
 
   return {
     streaming,
+    /** The same, as of now: for a callback that fires between two renders. */
+    busy,
     runKey,
     turnRunning,
+    searching,
     systemChars,
-    plan,
-    setPlan,
+    settling: settling === activeId && activeId !== null,
     research,
     setResearch,
     repair,
     setRepair,
-    autoBuildTurn,
-    setAutoBuildTurn,
     send,
     regenerate,
     secondOpinion,
     editUser,
     continueTurn,
     resumeInterrupted,
-    approvePlan: approvePlanNow,
-    stopPlan,
     stop,
-    /** The model's open question for the conversation on screen, if any. */
-    question: question && question.conversationId === (activeId ?? "") ? question : null,
-    answerQuestion,
   };
 }
 
@@ -942,14 +826,6 @@ export const SECOND_OPINION_INSTRUCTION =
   "Check it for factual errors, missing considerations and weak reasoning. Say plainly " +
   "where you agree and where you disagree, and why. Where you disagree, give the corrected " +
   "or better answer. Be concise, and do not repeat the parts that are right.";
-
-export interface PendingQuestion {
-  conversationId: string;
-  asstId: string;
-  question: string;
-  options?: string[];
-  resolve: (answer: string) => void;
-}
 
 /** Read one page through the guarded server route. Never throws. */
 async function fetchPage(url: string): Promise<FetchedPage | { error: string }> {

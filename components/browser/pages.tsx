@@ -1,0 +1,446 @@
+"use client";
+
+/**
+ * A page, whatever kind it is: one of the project being made, one of the web,
+ * or what a search found. No bar of its own: see `atlas-browser.tsx`, and the
+ * Preview pane in Chat.
+ *
+ * It does what a hosted web app can honestly do. A page of the project runs in
+ * the sandbox, and a link to another one is followed here, because the frame
+ * cannot. A page of the web is framed when its headers allow that. Most large
+ * sites do not: they are read through the server instead (the guarded route
+ * `web_fetch` uses), with the real one a click away. A page on the person's own
+ * machine is framed directly, since the server may not reach it and their
+ * browser can.
+ */
+
+import * as React from "react";
+import { BookOpen, ExternalLink, FileCode2, Globe } from "lucide-react";
+import { SCREEN_WIDTH } from "@/components/browser/size-menu";
+import type { PageView } from "@/components/browser/use-pages";
+import { useArtifactDoc, type ArtifactProject } from "@/components/chat/hooks/use-artifact-doc";
+import { Markdown } from "@/components/markdown";
+import { Empty } from "@/components/page/states";
+import { Button } from "@/components/ui/button";
+import { fallbackSearchUrl, isLocalUrl, resolveProjectLink, unwrapTrackingLink, type BrowserPage } from "@/lib/browser/address";
+import { attachArtifactBridge, attachArtifactErrorListener, savedLocalStorage } from "@/lib/chat/artifact-bridge";
+import { attachArtifactNavListener, navClientScript, sendFrameHash } from "@/lib/chat/artifact-nav";
+import { ARTIFACT_ALLOW, ARTIFACT_SANDBOX } from "@/lib/chat/artifact-sandbox";
+import { isShown } from "@/lib/chat/file-kinds";
+import type { WebSource } from "@/lib/chat/types";
+import { useKeysStore } from "@/lib/store/keys-store";
+import { useSettingsStore } from "@/lib/store/settings-store";
+import { cn } from "@/lib/utils";
+
+/**
+ * Pages of the open web are their own origin, so they get what a browser tab
+ * gives them. This is NOT the sandbox for what a model wrote: none of that ever
+ * runs here, only the site the person asked for, and a page of another origin
+ * cannot reach Atlas whatever its flags. Atlas's own origin is refused before
+ * it gets here, since `allow-scripts` with `allow-same-origin` on a document of
+ * the same origin would be no sandbox at all.
+ */
+const WEB_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
+
+export interface PagesProps {
+  view: PageView;
+  /** The project whose pages these are. Null where only the web is looked at. */
+  project: ArtifactProject | null;
+  origin: string;
+  /** Scripts for the head of a project's page: storage, errors, print. */
+  head: string;
+  /** What went wrong while the page was put together. */
+  onBuild?: (r: { errors: string[]; warnings: string[] }) => void;
+  /** What went wrong while it ran. */
+  onRuntimeErrors?: (errors: string[]) => void;
+}
+
+export function Pages({ view, project, origin, head, onBuild, onRuntimeErrors }: PagesProps) {
+  const { page, size } = view;
+  return (
+    <div className={cn("relative h-full min-h-0", size !== "full" && "grid justify-center overflow-auto bg-code p-4")}>
+      <div style={size === "full" ? undefined : { width: SCREEN_WIDTH[size] }} className={cn("h-full", size !== "full" && "min-h-[420px] overflow-hidden rounded-2xl border border-border-strong")}>
+        {page.kind === "project" && project ? (
+          <ProjectPage key={`${page.path}:${view.loads}`} project={project} page={page} view={view} origin={origin} head={head} onBuild={onBuild} onRuntimeErrors={onRuntimeErrors} />
+        ) : page.kind === "web" ? (
+          <WebPage key={`${page.url}:${view.loads}`} url={page.url} onGo={view.go} onTitle={view.setTitle} onRedirect={(url) => view.replace({ kind: "web", url })} />
+        ) : (
+          <SearchPage key={`${page.kind === "search" ? page.query : ""}:${view.loads}`} query={page.kind === "search" ? page.query : ""} onGo={view.go} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ProjectPage({
+  project,
+  page,
+  view,
+  origin,
+  head,
+  onBuild,
+  onRuntimeErrors,
+}: {
+  project: ArtifactProject;
+  page: Extract<BrowserPage, { kind: "project" }>;
+  view: PageView;
+  origin: string;
+  head: string;
+  onBuild?: PagesProps["onBuild"];
+  onRuntimeErrors?: PagesProps["onRuntimeErrors"];
+}) {
+  const fullHead = head + navClientScript();
+  const { frameDoc, errors, warnings, missing } = useArtifactDoc({
+    project,
+    page: page.path,
+    origin,
+    head: fullHead,
+    early: project.artifactId ? () => savedLocalStorage(project.artifactId!) : undefined,
+  });
+
+  // The listeners are bound once per document, and read the present through this.
+  const now = React.useRef({ page, view, onBuild, onRuntimeErrors });
+  now.current = { page, view, onBuild, onRuntimeErrors };
+
+  React.useEffect(() => {
+    now.current.onBuild?.({ errors, warnings });
+  }, [errors, warnings]);
+
+  const [frame, setFrame] = React.useState<HTMLIFrameElement | null>(null);
+  const { frame: known } = view;
+  const bindFrame = React.useCallback(
+    (el: HTMLIFrameElement | null) => {
+      known.current = el;
+      setFrame(el);
+    },
+    [known],
+  );
+
+  React.useEffect(() => {
+    if (!frame || !project.artifactId) return;
+    return attachArtifactBridge(frame, project.artifactId);
+  }, [frame, project.artifactId, frameDoc]);
+
+  React.useEffect(() => {
+    const found: string[] = [];
+    now.current.onRuntimeErrors?.([]);
+    if (!frame || !frameDoc) return;
+    return attachArtifactErrorListener(frame, (e) => {
+      const text = e.line ? `${e.message} (line ${e.line})` : e.message;
+      if (found.includes(text)) return;
+      found.push(text);
+      now.current.onRuntimeErrors?.([...found]);
+    });
+  }, [frame, frameDoc]);
+
+  React.useEffect(() => {
+    if (!frame) return;
+    return attachArtifactNavListener(frame, (m) => {
+      const { page, view } = now.current;
+      if (m.kind === "open") {
+        const next = resolveProjectLink(page.path, m.href);
+        if (next) view.go(next);
+        return;
+      }
+      if (m.title) view.setTitle(m.title);
+      if (m.initial) {
+        // A page just built starts at its top. This is where it was.
+        if (page.hash && m.hash !== page.hash) sendFrameHash(frame, page.hash);
+        return;
+      }
+      view.moved(m.hash);
+    });
+  }, [frame]);
+
+  if (missing) {
+    const pages = [...project.files.keys()].filter(isShown);
+    return (
+      <Notice
+        icon={FileCode2}
+        title={`There is no page called ${page.path}`}
+        actions={pages.slice(0, 6).map((p) => (
+          <Button key={p} variant="outline" size="sm" onClick={() => view.go({ kind: "project", path: p, hash: "" })}>
+            {p}
+          </Button>
+        ))}
+      >
+        A link pointed to it. {pages.length > 0 ? "These are here:" : "Ask Atlas to make it."}
+      </Notice>
+    );
+  }
+
+  if (!frameDoc) return <div className="h-full w-full bg-code" />;
+  return (
+    <iframe
+      ref={bindFrame}
+      title={project.title}
+      srcDoc={frameDoc}
+      // Never with `allow-same-origin`: that would hand what a model wrote the storage of this page. See `ARTIFACT_SANDBOX`.
+      sandbox={ARTIFACT_SANDBOX}
+      allow={ARTIFACT_ALLOW}
+      allowFullScreen
+      className="h-full w-full border-0 bg-white"
+    />
+  );
+}
+
+type WebState =
+  | { phase: "checking" }
+  | { phase: "frame"; url: string; local: boolean }
+  | { phase: "reader"; url: string; reason: string }
+  | { phase: "self" }
+  | { phase: "error"; message: string };
+
+function WebPage({ url, onGo, onTitle, onRedirect }: { url: string; onGo: (p: BrowserPage) => void; onTitle: (t: string) => void; onRedirect: (url: string) => void }) {
+  const [state, setState] = React.useState<WebState>({ phase: "checking" });
+  const cb = React.useRef({ onTitle, onRedirect });
+  cb.current = { onTitle, onRedirect };
+
+  React.useEffect(() => {
+    let alive = true;
+    let sameOrigin = false;
+    try {
+      sameOrigin = new URL(url).origin === window.location.origin;
+    } catch {
+      setState({ phase: "error", message: "That is not an address." });
+      return;
+    }
+    if (sameOrigin) {
+      setState({ phase: "self" });
+      return;
+    }
+    if (isLocalUrl(url)) {
+      setState({ phase: "frame", url, local: true });
+      return;
+    }
+    setState({ phase: "checking" });
+    void (async () => {
+      try {
+        const res = await fetch("/api/v1/browse", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        const j = (await res.json()) as { url?: string; frameable?: boolean; title?: string; error?: string };
+        if (!alive) return;
+        if (!res.ok) {
+          setState({ phase: "error", message: j.error ?? "The page could not be reached." });
+          return;
+        }
+        const final = j.url ?? url;
+        if (j.title) cb.current.onTitle(j.title);
+        if (final !== url) cb.current.onRedirect(final);
+        setState(j.frameable ? { phase: "frame", url: final, local: false } : { phase: "reader", url: final, reason: "This site does not let itself be shown inside another page." });
+      } catch {
+        if (alive) setState({ phase: "error", message: "The page could not be reached." });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [url]);
+
+  if (state.phase === "checking") return <Opening>Opening the page</Opening>;
+  if (state.phase === "self") {
+    return (
+      <Notice icon={Globe} title="That is Atlas itself" actions={<OwnTab url={url} />}>
+        Its pages open in a tab of their own.
+      </Notice>
+    );
+  }
+  if (state.phase === "error") {
+    return (
+      <Notice icon={Globe} title="This page did not open" actions={<OwnTab url={url} />}>
+        {state.message}
+      </Notice>
+    );
+  }
+  if (state.phase === "reader") return <ReaderPage url={state.url} reason={state.reason} onGo={onGo} />;
+  return (
+    <div className="flex h-full flex-col">
+      {state.local && (
+        <Above>
+          This page is on your own computer. If it stays blank, it does not let itself be shown here. <TabLink url={state.url}>Open it in a tab</TabLink>
+        </Above>
+      )}
+      <iframe title={url} src={state.url} sandbox={WEB_SANDBOX} allow="fullscreen; clipboard-write" allowFullScreen referrerPolicy="no-referrer" className="min-h-0 w-full flex-1 border-0 bg-white" />
+    </div>
+  );
+}
+
+/** Follow a link of a page that is read here, here. */
+function linkHandler(base: string, onGo: (p: BrowserPage) => void) {
+  return (e: React.MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!a) return;
+    let abs: URL;
+    try {
+      abs = new URL(a.getAttribute("href") ?? "", base);
+    } catch {
+      return;
+    }
+    if (abs.protocol !== "http:" && abs.protocol !== "https:") return;
+    e.preventDefault();
+    onGo({ kind: "web", url: unwrapTrackingLink(abs.toString()) });
+  };
+}
+
+function ReaderPage({ url, reason, onGo }: { url: string; reason: string; onGo: (p: BrowserPage) => void }) {
+  const [doc, setDoc] = React.useState<{ title: string; content: string } | { error: string } | null>(null);
+  React.useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const res = await fetch("/api/v1/fetch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        const j = (await res.json()) as { title?: string; content?: string; error?: string };
+        if (!alive) return;
+        setDoc(res.ok ? { title: j.title ?? "", content: j.content ?? "" } : { error: j.error ?? "It could not be read." });
+      } catch {
+        if (alive) setDoc({ error: "It could not be read." });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [url]);
+
+  return (
+    <div className="h-full overflow-auto bg-background">
+      <Above icon={<BookOpen aria-hidden />}>
+        {reason} This is its text. <TabLink url={url}>Open the real page</TabLink>
+      </Above>
+      {!doc ? (
+        <div className="h-40">
+          <Opening>Reading the page</Opening>
+        </div>
+      ) : "error" in doc ? (
+        <p className="p-6 text-sm text-muted-foreground">{doc.error}</p>
+      ) : (
+        <article className="prose-atlas mx-auto max-w-[46rem] px-5 py-6 text-body" onClick={linkHandler(url, onGo)}>
+          {doc.title && <h1 className="mb-4 text-title font-semibold">{doc.title}</h1>}
+          <Markdown>{doc.content || "This page has no text to read."}</Markdown>
+        </article>
+      )}
+    </div>
+  );
+}
+
+function SearchPage({ query, onGo }: { query: string; onGo: (p: BrowserPage) => void }) {
+  const provider = useSettingsStore((s) => s.searchProvider);
+  const searchKey = useKeysStore((s) => s.searchKey);
+  const [result, setResult] = React.useState<{ sources: WebSource[]; error?: string } | null>(null);
+  React.useEffect(() => {
+    if (!query) return;
+    let alive = true;
+    setResult(null);
+    void (async () => {
+      try {
+        const res = await fetch("/api/v1/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(searchKey ? { "x-search-key": searchKey } : {}) },
+          body: JSON.stringify({ query, count: 10, provider }),
+        });
+        const j = (await res.json()) as { sources?: WebSource[]; error?: string };
+        if (alive) setResult({ sources: Array.isArray(j.sources) ? j.sources : [], error: j.error });
+      } catch {
+        if (alive) setResult({ sources: [], error: "The search did not come through." });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [query, provider, searchKey]);
+
+  if (!query) {
+    return (
+      <Notice icon={Globe} title="Nothing open yet">
+        Type an address, a page on your own computer such as localhost:5173, or something to search for.
+      </Notice>
+    );
+  }
+  if (!result) return <Opening>Searching</Opening>;
+
+  // The search that needs no key is a page read by the server, which search
+  // engines refuse more and more often, so "nothing" mostly means "refused".
+  // Bing lets its results be framed, and then it is the person's own browser
+  // that asks: real results, and nothing read behind anyone's back.
+  if (!result.sources.length) {
+    return (
+      <div className="flex h-full flex-col">
+        <Above>{result.error ?? "Atlas’s own search found nothing for this."} These are Bing’s results. A search key in Settings gives Atlas its own.</Above>
+        <div className="min-h-0 flex-1">
+          <WebPage url={fallbackSearchUrl(query)} onGo={onGo} onTitle={noop} onRedirect={noop} />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full overflow-auto bg-background">
+      <ol className="mx-auto max-w-[46rem] space-y-5 px-5 py-5">
+        {result.sources.map((s) => (
+          <li key={s.url}>
+            <button type="button" onClick={() => onGo({ kind: "web", url: s.url })} className="text-left text-body font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:underline">
+              {s.title || s.url}
+            </button>
+            <p className="truncate text-xs text-muted-foreground">{s.url}</p>
+            {s.snippet && <p className="mt-1 text-sm text-muted-foreground">{s.snippet}</p>}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function noop() {}
+
+/** One line about the page under it. */
+function Above({ icon, children }: { icon?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <p className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1.5 text-xs text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0">
+      {icon}
+      <span className="min-w-0 flex-1">{children}</span>
+    </p>
+  );
+}
+
+function TabLink({ url, children }: { url: string; children: React.ReactNode }) {
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="whitespace-nowrap font-medium text-foreground hover:underline">
+      {children}
+    </a>
+  );
+}
+
+function OwnTab({ url }: { url: string }) {
+  return (
+    <Button asChild variant="outline" size="sm">
+      <a href={url} target="_blank" rel="noreferrer">
+        Open in a tab <ExternalLink />
+      </a>
+    </Button>
+  );
+}
+
+function Opening({ children }: { children: React.ReactNode }) {
+  return (
+    <div role="status" className="grid h-full place-items-center bg-background text-sm">
+      <span className="atlas-live-text">{children}</span>
+    </div>
+  );
+}
+
+function Notice({ icon, title, children, actions }: { icon: typeof Globe; title: string; children: React.ReactNode; actions?: React.ReactNode }) {
+  return (
+    <div className="grid h-full place-items-center overflow-auto bg-background">
+      <Empty icon={icon} title={title} actions={actions}>
+        {children}
+      </Empty>
+    </div>
+  );
+}

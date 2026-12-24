@@ -84,7 +84,7 @@ export function resumeInstruction(snapshot: WorkspaceSnapshot): string {
   }
   if (snapshot.files.length) {
     lines.push(
-      `${snapshot.files.length} file${snapshot.files.length === 1 ? "" : "s"} already exist in the workspace; read before rewriting.`,
+      snapshot.files.length === 1 ? "One file is already there; read it before you rewrite it." : `${snapshot.files.length} files are already there; read one before you rewrite it.`,
     );
   }
 

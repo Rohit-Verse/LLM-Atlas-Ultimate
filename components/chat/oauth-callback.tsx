@@ -62,9 +62,10 @@ export function OAuthCallback() {
             <XCircle className="mx-auto mb-3 size-6 text-danger" aria-hidden />
             <p className="text-sm font-medium">Sign-in did not finish</p>
             <p className="mt-1 text-xs text-muted-foreground">{state.message}</p>
-            <a href="/chat" className="mt-4 inline-block text-xs font-medium text-action hover:underline">
+            {/* This window has its own page load, and the sign-in must not stay in its history. */}
+            <button type="button" onClick={() => window.location.replace("/chat")} className="mt-4 inline-block text-xs font-medium text-action hover:underline">
               Back to Atlas
-            </a>
+            </button>
           </>
         )}
       </div>

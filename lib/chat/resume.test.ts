@@ -12,7 +12,6 @@ const task = (p: Partial<WorkspaceTask>): WorkspaceTask => ({
 });
 
 const snapshot = (p: Partial<WorkspaceSnapshot> = {}): WorkspaceSnapshot => ({
-  goal: "",
   files: [],
   tasks: [],
   ...p,
@@ -103,8 +102,7 @@ describe("resumeInstruction", () => {
         ],
       }),
     );
-    expect(text).toContain("2 files");
-    expect(text).toContain("read before rewriting");
+    expect(text).toContain("2 files are already there; read one before you rewrite it.");
   });
 
   it("uses the singular for one file", () => {
@@ -113,7 +111,7 @@ describe("resumeInstruction", () => {
         files: [{ conversationId: "c", path: "/workspace/a.html", content: "x", updatedAt: 0 }],
       }),
     );
-    expect(text).toContain("1 file already");
+    expect(text).toContain("One file is already there; read it before you rewrite it.");
   });
 
   // Inventing a next step would be worse than saying there is none: the model

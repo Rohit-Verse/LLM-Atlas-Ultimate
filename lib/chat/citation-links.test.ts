@@ -28,3 +28,10 @@ describe("citationIndex", () => {
     expect(citationIndex("#cite-x")).toBeNull();
   });
 });
+
+describe("several numbers in one marker", () => {
+  it("become a chip each, when every one of them is a source", () => {
+    expect(linkCitations("As shown [1, 3].", 3)).toBe("As shown [1](#cite-1)[3](#cite-3).");
+    expect(linkCitations("The point [1, 7] lies outside.", 3)).toBe("The point [1, 7] lies outside.");
+  });
+});

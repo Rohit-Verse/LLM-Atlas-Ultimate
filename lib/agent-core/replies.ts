@@ -61,6 +61,12 @@ export const NUDGE: Record<Exclude<ReplyKind, "answer">, string> = {
     "You said what you would do next but did not call a tool, so it has not happened. Do it now. If the task is already finished, say so and stop.",
 };
 
+/** Text that is a plan: steps, and enough of it to act on. */
+export function looksLikePlan(text: string): boolean {
+  const steps = text.match(/^\s*(?:\d+[.)]|[-*]\s+\*\*|#{2,4}\s)/gm)?.length ?? 0;
+  return text.trim().length >= 240 && steps >= 3;
+}
+
 /** A reply that says files were changed. Checked against whether any were. */
 export function claimsChange(content: string): boolean {
   const text = content.slice(0, 4_000);

@@ -274,3 +274,27 @@ describe("stop wording outside a build", () => {
     );
   });
 });
+
+describe("time that belongs to the person", () => {
+  it("does not count while a question or an approval is open", async () => {
+    const c = clock();
+    const budget = new BuildBudget(limitsFor(false), c.now);
+    c.advance(1_000);
+    await budget.outside(async () => void c.advance(3_600_000));
+    c.advance(1_000);
+    expect(budget.elapsedMs).toBe(2_000);
+  });
+
+  it("starts counting again when the wait ends badly", async () => {
+    const c = clock();
+    const budget = new BuildBudget(limitsFor(false), c.now);
+    await expect(
+      budget.outside(async () => {
+        c.advance(60_000);
+        throw new Error("stopped");
+      }),
+    ).rejects.toThrow("stopped");
+    c.advance(500);
+    expect(budget.elapsedMs).toBe(500);
+  });
+});

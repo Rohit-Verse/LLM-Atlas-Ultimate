@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AlertTriangle } from "lucide-react";
+import { CircleAlert } from "lucide-react";
 import { AtlasBrowser } from "@/components/browser/atlas-browser";
 import type { ArtifactProject } from "@/components/chat/hooks/use-artifact-doc";
 import { errorClientScript, storageClientScript } from "@/lib/chat/artifact-bridge";
@@ -9,17 +9,15 @@ import { loadTabPayload, tabKey, type ArtifactTabPayload } from "@/lib/chat/arti
 import { printClientScript } from "@/lib/chat/print";
 
 /**
- * Full-page host for the artifact panel's "Open in a new tab".
+ * What a chat made, in a browser tab of its own.
  *
- * The project still renders inside the same sandboxed, CSP-constrained frame it
- * does in the panel — opening a blob: URL directly would inherit Atlas's origin
- * and run the model's code with full access to the user's stored API keys —
- * but now inside the Atlas browser, so a multi-page site can be clicked
- * through, resized to a phone, reloaded and shown full screen.
+ * It runs in the same sandboxed frame as beside the chat. Opened as a `blob:`
+ * address it would inherit Atlas's origin, and run what a model wrote with
+ * access to the person's stored keys.
  *
- * The project arrives through localStorage under the id in the URL (see
- * `lib/chat/artifact-tab.ts`), which survives a reload of this tab, and a
- * `storage` event brings each new version the model writes in the chat.
+ * The files arrive through this browser's storage under the id in the address
+ * (`lib/chat/artifact-tab.ts`), which survives a reload of this tab, and a
+ * `storage` event brings each new version from the chat.
  */
 export function ArtifactPreviewShell() {
   const [payload, setPayload] = React.useState<ArtifactTabPayload | null>(null);
@@ -32,19 +30,19 @@ export function ArtifactPreviewShell() {
     setOrigin(window.location.origin);
     const id = new URLSearchParams(window.location.search).get("id");
     if (!id) {
-      setError("No artifact to preview. Open one from the chat's artifact panel.");
+      setError("There is nothing to show at this address. Open it again from its chat.");
       return;
     }
     let storage: Storage;
     try {
       storage = window.localStorage;
     } catch {
-      setError("This browser is blocking site storage, so the artifact could not be loaded.");
+      setError("This browser does not let sites store anything, so the page could not be handed over.");
       return;
     }
     const first = loadTabPayload(id, storage);
     if (!first) {
-      setError("This preview has expired. Open it again from the chat's artifact panel.");
+      setError("This is no longer kept in this browser. Open it again from its chat.");
       return;
     }
     setPayload(first);
@@ -61,9 +59,8 @@ export function ArtifactPreviewShell() {
   // and would otherwise win over a title set during it.
   React.useEffect(() => {
     if (!payload) return;
-    const title = `${payload.title} · Atlas`;
-    document.title = title;
-    const t = setTimeout(() => (document.title = title), 300);
+    document.title = payload.title;
+    const t = setTimeout(() => (document.title = payload.title), 300);
     return () => clearTimeout(t);
   }, [payload]);
 
@@ -75,7 +72,6 @@ export function ArtifactPreviewShell() {
             types: new Map(payload.types),
             lang: payload.lang,
             title: payload.title,
-            streaming: false,
             artifactId: payload.artifactId,
           }
         : null,
@@ -101,6 +97,7 @@ export function ArtifactPreviewShell() {
   return (
     <main className="flex h-dvh flex-col bg-background">
       <AtlasBrowser
+        alone
         project={project}
         start={start}
         origin={origin}
@@ -110,12 +107,12 @@ export function ArtifactPreviewShell() {
         className="min-h-0 flex-1"
       />
       {all.length > 0 && (
-        <details className="shrink-0 border-t border-danger/25 bg-danger/10 px-3 py-1.5 text-2xs text-danger">
-          <summary className="flex cursor-pointer items-center gap-1.5">
-            <AlertTriangle className="size-3.5" />
-            {all.length === 1 ? "1 error" : `${all.length} errors`} — fix them from the chat
+        <details className="shrink-0 border-t border-border bg-surface px-3 py-2 text-sm text-muted-foreground">
+          <summary className="flex cursor-pointer items-center gap-2">
+            <CircleAlert className="size-4 text-danger" aria-hidden />
+            {all.length === 1 ? "This page has an error." : `This page has ${all.length} errors.`} Its chat can fix {all.length === 1 ? "it" : "them"}.
           </summary>
-          <ul className="mt-1 space-y-0.5 font-mono">
+          <ul className="mt-1.5 space-y-0.5 font-mono text-xs">
             {all.slice(0, 8).map((e) => (
               <li key={e} className="truncate" title={e}>
                 {e}

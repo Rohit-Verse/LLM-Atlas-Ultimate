@@ -6,6 +6,7 @@
  * Pure: the caller reads the files, this module decides what to say.
  */
 
+import { WHAT_LOADS } from "@/lib/chat/page-libs";
 import { isTextPath } from "../project/files";
 import { numberLines } from "../tools";
 import type { PermissionMode } from "./permissions";
@@ -183,7 +184,7 @@ export function buildSystemPrompt(p: PromptInput): string {
     `You are Atlas Code, an autonomous coding agent working on the user's project "${p.projectName}". ${p.runtime === "local" ? "It is a folder on the user's own computer." : "The project lives in the user's browser and every file you write is saved."} You do the work yourself, with tools, until the task is finished.`,
     `# Environment
 - Runtime: ${runtime}
-${p.runtime === "local" ? "- Files are the user's own; leave anything unrelated to the task alone." : "- Dependencies (node_modules) are not saved with the project and are reinstalled when it is opened.\n- A dev server started in the background opens a live preview the user can see."}${p.shells ? `\n- Still running in the background:\n${p.shells}` : ""}`,
+${p.runtime === "local" ? "- Files are the user's own; leave anything unrelated to the task alone." : "- Dependencies (node_modules) are not saved with the project and are reinstalled when it is opened.\n- A dev server started in the background opens a live preview the user can see.\n- Pages of plain HTML, CSS and JavaScript need no server and no build: index.html is shown as soon as it exists. " + WHAT_LOADS}${p.shells ? `\n- Still running in the background:\n${p.shells}` : ""}`,
     `# How to work
 1. Find the relevant code before changing it: glob and grep to locate, read_file to read. Ask for several files at once when you need several.
 2. For work with three or more steps, keep a todo_write checklist and update it as each step is done.

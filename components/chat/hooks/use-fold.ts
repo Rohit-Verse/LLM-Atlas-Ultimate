@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import type { FoldNoticeState } from "@/components/chat/shell/notices";
 import { getModelById } from "@/lib/catalog";
 import { keepRecentFor, planCompaction, type FoldSummary } from "@/lib/chat/compact";
 import { paidUsd } from "@/lib/chat/paid";
@@ -10,9 +9,17 @@ import { loadFoldSummary, saveFoldSummary } from "@/lib/chat/fold-repo";
 import { indexFoldedTurns } from "@/lib/chat/recall";
 import { runFoldSummary } from "@/lib/chat/summarize-run";
 import type { WireEvent } from "@/lib/agent-core/loop";
+import { THINKING } from "@/lib/agent-core/thinking";
 import { postSSE } from "@/lib/sse-client";
 import { useChatStore } from "@/lib/store/chat-store";
 import { useUIStore } from "@/lib/store/ui-store";
+
+export interface FoldNoticeState {
+  count: number;
+  ids: string[];
+  /** Atlas did it, to make room, rather than the person. */
+  auto: boolean;
+}
 
 /**
  * Folding earlier turns out of what the model sees, in place.
@@ -79,6 +86,7 @@ export function useFold(activeId: string | null, keyHeaders: Record<string, stri
               {
                 modelId,
                 freeSwap: true,
+                thinkingTokens: THINKING.aside,
                 messages: [
                   { role: "system", content: system },
                   { role: "user", content: user },

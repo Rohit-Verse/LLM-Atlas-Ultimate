@@ -1,56 +1,46 @@
+import { isPrivateChat } from "./incognito";
 import type { ChatRepo } from "./repo";
-import type { ChatMessage } from "./types";
 
 /**
- * A ChatRepo that reads but never writes — the enforcement mechanism for
- * incognito mode.
+ * A ChatRepo that writes nothing of a temporary chat.
  *
- * Wrapping the repo is what makes "incognito writes nothing" *provable* rather
+ * Wrapping the repo is what makes "nothing of it is kept" *provable* rather
  * than merely intended. Every persistence path in the app goes through the
- * `ChatRepo` interface, so blocking the interface blocks all of them at once —
- * including any write added later by a phase that never heard of incognito. The
- * alternative, an `if (isIncognito()) return` at each of the ~8 call sites in
- * chat-store, would be one forgotten branch away from leaking a conversation the
- * user explicitly asked not to keep.
+ * `ChatRepo` interface, so deciding here decides for all of them at once,
+ * including any write added later by a phase that never heard of temporary
+ * chats. The alternative, a check at each of the call sites in chat-store,
+ * would be one forgotten branch away from keeping a conversation the user
+ * explicitly asked not to keep.
  *
- * Reads pass through unchanged: entering incognito hides nothing that is already
- * saved, so existing history stays browsable. The current conversation lives in
- * the zustand store's in-memory state, which is why the session still works with
- * every write dropped — and why closing the tab is what erases it.
- *
- * Deletes are blocked too. That may read as over-broad, but a delete is a
- * durable mutation of saved data, and the guarantee being made is about the
- * *storage layer*, not about intent. A user who wants to delete history can
- * leave incognito first; a bug that deletes history because incognito relaxed
- * the rule for one method is unrecoverable.
+ * Reads pass through unchanged: a temporary chat hides nothing that is already
+ * saved. The chat itself lives in the store's in-memory state, which is why it
+ * still works with every write dropped, and why closing the tab erases it.
  */
-export function readOnlyRepo(base: ChatRepo): ChatRepo {
+export function guardedRepo(base: ChatRepo): ChatRepo {
+  const kept = (conversationId: string) => !isPrivateChat(conversationId);
   return {
-    // Surfaced as-is: the UI's "synced" indicator should keep describing where
-    // the data it is *reading* comes from, not claim to be local.
     remote: base.remote,
 
     listConversations: () => base.listConversations(),
-    listMessages: (conversationId: string, opts?: { withFiles?: boolean }): Promise<ChatMessage[]> =>
-      base.listMessages(conversationId, opts),
+    listMessages: (conversationId, opts) => base.listMessages(conversationId, opts),
 
-    async createConversation() {
-      /* incognito: dropped */
+    async createConversation(input) {
+      if (kept(input.id)) await base.createConversation(input);
     },
-    async updateConversation() {
-      /* incognito: dropped */
+    async updateConversation(id, patch) {
+      if (kept(id)) await base.updateConversation(id, patch);
     },
-    async deleteConversation() {
-      /* incognito: dropped */
+    async deleteConversation(id) {
+      if (kept(id)) await base.deleteConversation(id);
     },
-    async addMessage() {
-      /* incognito: dropped */
+    async addMessage(conversationId, msg) {
+      if (kept(conversationId)) await base.addMessage(conversationId, msg);
     },
-    async updateMessage() {
-      /* incognito: dropped */
+    async updateMessage(conversationId, id, patch) {
+      if (kept(conversationId)) await base.updateMessage(conversationId, id, patch);
     },
-    async updateMessages() {
-      /* incognito: dropped */
+    async updateMessages(conversationId, patches) {
+      if (kept(conversationId)) await base.updateMessages(conversationId, patches);
     },
   };
 }

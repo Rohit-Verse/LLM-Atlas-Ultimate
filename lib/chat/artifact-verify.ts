@@ -1,4 +1,3 @@
-import { GLOBALS } from "./artifact-bundle";
 import { buildArtifactDoc, type VerifyTarget } from "./artifact-doc";
 import type { Transform } from "./artifact-bundle";
 import type { ArtifactRuntimeError } from "./artifact-bridge";
@@ -12,12 +11,9 @@ import type { ArtifactRuntimeError } from "./artifact-bridge";
  * is Atlas's own fault.
  *
  * The last of those three is the one that matters most, and it is easy to leave
- * out. A two-way fatal/cosmetic split makes `Cannot resolve module 'framer-motion'`
- * fatal — which it is, to the user — and therefore worth a repair turn. But the
- * model wrote correct code; Atlas simply could not run it. Every artifact that
- * touched an unvendored library would spend money asking the model to fix a bug
- * in the host, forever, and it would never converge because there is nothing on
- * the model's side to change.
+ * out. When a library that is served from here does not load, the page is broken
+ * to the person and right to the model. Asking for a repair then costs money
+ * every time and never ends, because there is nothing to change.
  */
 
 /** How long to wait after `load` before concluding. */
@@ -61,19 +57,20 @@ export type DocRunner = (doc: string) => Promise<DocRun>;
 
 // ── Classification ──────────────────────────────────────────────────────────
 
+/** One of the files served from here did not arrive. */
+const RUNTIME_DOWN = /could not load <\w+> \S*\/artifact-runtime\//i;
+
 /**
- * Failures caused by the host, not the artifact.
+ * Failures of Atlas, not of the page.
  *
- * `Cannot resolve module '<bare name>'` is the important one. The bundler only
- * emits it for a specifier that IS in `GLOBALS` — an unknown specifier is caught
- * at build time with a different message — so reaching it at runtime means the
- * vendored file did not load or the global name is wrong. Both are ours.
+ * An `import` of something that is not here is found while the page is put
+ * together, and said in other words. So a module that cannot be resolved while
+ * it runs is a library that is here and did not load.
  */
-export const HOST_PATTERNS: RegExp[] = [
-  /cannot resolve module ['"]([^'"./][^'"]*)['"]/i,
-  /could not load[^.]*\/artifact-runtime\//i,
-  /\b(React|ReactDOM|Babel|Recharts|THREE|Papa|LucideReact|Motion|AtlasShims)\b is not defined/,
-];
+export const HOST_PATTERNS: RegExp[] = [/cannot resolve module ['"]([^'"./][^'"]*)['"]/i, RUNTIME_DOWN];
+
+/** What a page meets because a preview has no network. Mending it would take the real data out of a page that is right. */
+const NO_NETWORK = /The preview has no network/;
 
 /** Crashes. The page is broken and the model wrote the reason. */
 export const FATAL_PATTERNS: RegExp[] = [
@@ -122,6 +119,8 @@ export const BENIGN_PATTERNS: RegExp[] = [
   /\[Violation\]/,
   /width\(0\) and height\(0\) of chart should be greater than 0/,
   /Warning: ReactDOM\.render is no longer supported/,
+  // Sound that waits for the first click, and layout that settles by itself.
+  /play\(\)|AudioContext was not allowed|ResizeObserver loop/,
 ];
 
 /** A `<script>` or `<link>` failing is fatal; a decorative `<img>` is not. */
@@ -134,7 +133,7 @@ export function classifyArtifactError(e: ArtifactRuntimeError): Severity {
   // else, but `React is not defined` would otherwise be caught as fatal.
   for (const re of HOST_PATTERNS) if (re.test(m)) return "host";
 
-  if (BENIGN_PATTERNS.some((re) => re.test(m))) return "warning";
+  if (NO_NETWORK.test(m) || BENIGN_PATTERNS.some((re) => re.test(m))) return "warning";
 
   switch (e.kind) {
     case "bundle":
@@ -150,23 +149,6 @@ export function classifyArtifactError(e: ArtifactRuntimeError): Severity {
     default:
       return FATAL_PATTERNS.some((re) => re.test(m)) ? "fatal" : "warning";
   }
-}
-
-/**
- * Whether a bundle error names a package Atlas never offered.
- *
- * That is the model's mistake and is fixable — it should pick something on the
- * list. A bundle error about a *relative* path is likewise the model's (it
- * referenced a file it did not write). So build failures are fatal by default,
- * and only the runtime "cannot resolve module" case is host.
- */
-function bundleErrorSeverity(message: string): Severity {
-  const m = /cannot resolve import ["']([^"']+)["']/i.exec(message);
-  if (!m) return "fatal";
-  const spec = m[1];
-  const bare = !spec.startsWith(".") && !spec.startsWith("/");
-  // A bare specifier that IS in the table should never have failed to build.
-  return bare && spec in GLOBALS ? "host" : "fatal";
 }
 
 // ── Signature ───────────────────────────────────────────────────────────────
@@ -213,10 +195,12 @@ export function triageArtifactErrors(
   const all: Classified[] = [];
 
   for (const raw of opts.bundleErrors ?? []) {
-    all.push({ kind: "bundle", message: raw, severity: bundleErrorSeverity(raw) });
+    all.push({ kind: "bundle", message: raw, severity: "fatal" });
   }
 
-  for (const e of errors) all.push({ ...e, severity: classifyArtifactError(e) });
+  // Without its library, a page fails in ways that look like its own.
+  const down = errors.some((e) => RUNTIME_DOWN.test(e.message));
+  for (const e of errors) all.push({ ...e, severity: down && /is not defined|of undefined/.test(e.message) ? "host" : classifyArtifactError(e) });
 
   // A page that never fired `load` reported nothing, and "reported nothing" must
   // not read as "clean" — a module graph stuck in an infinite loop at import time

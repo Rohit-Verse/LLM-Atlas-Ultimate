@@ -9,8 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
 import { ProviderBanner } from "@/components/provider-banner";
 import { ConsolePanel } from "@/components/chat/console/console-panel";
-import { TurnSteps } from "@/components/chat/turn/turn-steps";
+import { Steps } from "@/components/conversation/steps";
+import { Working } from "@/components/conversation/working";
 import { needsProviderBanner } from "@/lib/agent/dock-errors";
+import { AnswerCards } from "@/components/chat/blocks";
+import { replyView } from "@/lib/chat/reply-view";
 import { atlasGraph } from "@/lib/graph/atlas-graph";
 import { cachedNewsCorpus, primeNewsCorpus } from "@/lib/news/client-corpus";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
@@ -34,8 +37,8 @@ import { cn } from "@/lib/utils";
  * routing to `/chat` to ask them loses the thing that prompted the question.
  *
  * It does not mount the chat page. The turn is `lib/agent/ask-turn.ts`, on the
- * same agent loop, gate and tools chat runs on, and its steps render with chat's
- * own `TurnSteps`; a panel with a conversation tree and an artifact workspace
+ * same agent loop, gate and tools chat runs on, and its steps render with the
+ * same `Steps` chat and code use; a panel with a conversation tree and an artifact workspace
  * inside it would be a second chat page, not a panel.
  *
  * ### The panel does not own its trigger
@@ -71,6 +74,7 @@ export function AgentDock({
   const pendingRef = React.useRef(pending);
   pendingRef.current = pending;
   const [streaming, setStreaming] = React.useState(false);
+  const [startedAt, setStartedAt] = React.useState(0);
   const [error, setError] = React.useState<{ message: string; code?: string } | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
   const reduced = usePrefersReducedMotion();
@@ -127,6 +131,7 @@ export function AgentDock({
     setInput("");
     setError(null);
     setStreaming(true);
+    setStartedAt(Date.now());
     setTurns((t) => [...t, { role: "user", content: question }, { role: "assistant", content: "" }]);
 
     const ctrl = new AbortController();
@@ -274,13 +279,18 @@ export function AgentDock({
                   </p>
                 ) : (
                   <div key={i}>
-                    {(!!t.parts?.length || (streaming && i === turns.length - 1)) && (
-                      <TurnSteps
-                        parts={t.parts}
-                        streaming={streaming && i === turns.length - 1}
-                        answering={!!t.content}
-                      />
+                    {replyView({ id: String(i), role: "assistant", content: t.content, parts: t.parts, createdAt: 0 }).blocks.map((b) =>
+                      b.kind === "cards" ? (
+                        <AnswerCards key={b.id} cards={b.cards} />
+                      ) : b.kind === "steps" ? (
+                        <Steps key={b.id} steps={b.steps} live={streaming && i === turns.length - 1 && !t.content} />
+                      ) : (
+                        <div key={b.id} className="prose-atlas my-2 text-sm">
+                          <Markdown>{b.text}</Markdown>
+                        </div>
+                      ),
                     )}
+                    {streaming && i === turns.length - 1 && <Working startedAt={startedAt} />}
                     {t.content ? (
                       <div className="prose-atlas text-body">
                         <Markdown streaming={streaming && i === turns.length - 1}>{t.content}</Markdown>

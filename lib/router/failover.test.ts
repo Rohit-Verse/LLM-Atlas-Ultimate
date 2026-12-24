@@ -953,3 +953,45 @@ describe("freeSwap", () => {
     expect(await drain(stream("lone", { freeSwap: true }))).toContainEqual({ type: "token", text: "stand-in" });
   });
 });
+
+describe("a limit on thinking", () => {
+  const thinks = { toolUse: true, structuredOutput: false, reasoning: true, caching: false };
+  const bodies = (fn: ReturnType<typeof scriptFetch>["fn"]) => fn.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+
+  it("is said the way each provider understands it", async () => {
+    resetSnapshot();
+    installSnapshot(makeSnapshot([{ ...twoRoute, capabilities: thinks }]));
+    const { fn } = scriptFetch([fail(404), ok()]);
+    await drain(stream("two-route", { thinkingTokens: 900, reasoningEffort: "medium" }));
+    const [nvidia, openrouter] = bodies(fn);
+    expect(nvidia.reasoning_budget).toBe(900);
+    expect(nvidia.reasoning_effort).toBe("medium");
+    expect(openrouter.reasoning).toEqual({ max_tokens: 900 });
+    expect(openrouter).not.toHaveProperty("reasoning_effort");
+    expect(openrouter).not.toHaveProperty("reasoning_budget");
+  });
+
+  it("is left out where the model does not know it, and the answer still comes from there", async () => {
+    resetSnapshot();
+    installSnapshot(makeSnapshot([{ ...twoRoute, capabilities: thinks }]));
+    const { fn, seen } = scriptFetch([fail(400, '{"message":"Validation: Unsupported parameter(s): `reasoning_budget`"}'), ok("yes"), ok("again")]);
+    expect(await drain(stream("two-route", { thinkingTokens: 900 }))).toContainEqual({ type: "token", text: "yes" });
+    expect(seen[1]).toBe(seen[0]);
+    expect(bodies(fn)[1]).not.toHaveProperty("reasoning_budget");
+    // And it is not tried again.
+    await drain(stream("two-route", { thinkingTokens: 900 }));
+    expect(bodies(fn)[2]).not.toHaveProperty("reasoning_budget");
+  });
+
+  it("is for free models that think: never for one that somebody pays for", async () => {
+    resetSnapshot();
+    installSnapshot(makeSnapshot([twoRoute, { ...meteredOnly, capabilities: thinks }]));
+    const { fn } = scriptFetch([ok(), ok()]);
+    await drain(stream("two-route", { thinkingTokens: 900 }));
+    await drain(stream("metered-only", { thinkingTokens: 900, reasoningEffort: "low", userKeys: { openrouter: "sk-or-v1-user" } }));
+    const [plain, paid] = bodies(fn);
+    expect(plain).not.toHaveProperty("reasoning_budget");
+    expect(paid).not.toHaveProperty("reasoning");
+    expect(paid.reasoning_effort).toBe("low");
+  });
+});

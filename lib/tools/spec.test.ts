@@ -71,7 +71,7 @@ describe("needsApproval", () => {
   });
 
   it("gates writes and spends", () => {
-    for (const n of ["memory", "artifact", "run_python", "spawn_subagents"]) {
+    for (const n of ["memory", "workspace", "run_python", "spawn_subagents"]) {
       expect(needsApproval(n)).toBe(true);
     }
   });
@@ -120,7 +120,7 @@ describe("isConcurrencySafeTool", () => {
   });
 
   it("makes anything that writes or spends wait its turn", () => {
-    for (const name of ["workspace", "artifact", "memory", "tasks", "run_python", "spawn_subagents", "atlas_open"]) {
+    for (const name of ["workspace", "memory", "run_python", "spawn_subagents", "atlas_open"]) {
       expect(isConcurrencySafeTool(name), name).toBe(false);
     }
   });

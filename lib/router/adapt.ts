@@ -34,6 +34,8 @@ const OPTIONAL = [
   "frequency_penalty",
   "presence_penalty",
   "reasoning_effort",
+  "reasoning_budget",
+  "reasoning",
   "tool_choice",
 ];
 

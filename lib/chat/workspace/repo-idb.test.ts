@@ -9,14 +9,14 @@ import {
   openChatDb,
 } from "../idb";
 import { makeIdbWorkspaceRepo, resetWorkspaceDb } from "./repo-idb";
-import { planTasks, setTaskStatus } from "./tasks";
+import { tasksFrom } from "./tasks";
 import { runFsCommand } from "../fs-commands";
 import { WORKSPACE_LIMITS, workspaceFsStore } from "./fs";
 
 /**
  * The storage half of the workspace, against a real (faked) IndexedDB.
  *
- * The pure logic is covered in `workspace.test.ts`; what needs a database is
+ * The pure logic is covered in `tasks.test.ts`; what needs a database is
  * the DB v8 upgrade actually creating the stores, the composite key behaving
  * per-conversation, and the ledger's delete-then-insert replace not leaking
  * rows between conversations.
@@ -35,6 +35,8 @@ function fakeLocalStorage() {
     },
   } as Storage;
 }
+
+const steps = (id: string, ...titles: string[]) => tasksFrom(id, titles.map((content) => ({ content, status: "pending" })));
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -113,16 +115,15 @@ describe("workspace files", () => {
 describe("task ledger", () => {
   it("round-trips in order", async () => {
     const repo = makeIdbWorkspaceRepo();
-    const { tasks } = planTasks("c1", ["Design", "Build", "Ship"]);
-    await repo.replaceTasks("c1", tasks);
+    await repo.replaceTasks("c1", steps("c1", "Design", "Build", "Ship"));
     expect((await repo.listTasks("c1")).map((t) => t.title)).toEqual(["Design", "Build", "Ship"]);
   });
 
   // delete-then-insert must not leave the old rows behind.
   it("replaces rather than accumulating", async () => {
     const repo = makeIdbWorkspaceRepo();
-    await repo.replaceTasks("c1", planTasks("c1", ["A", "B", "C"]).tasks);
-    await repo.replaceTasks("c1", planTasks("c1", ["X"]).tasks);
+    await repo.replaceTasks("c1", steps("c1", "A", "B", "C"));
+    await repo.replaceTasks("c1", steps("c1", "X"));
     const after = await repo.listTasks("c1");
     expect(after).toHaveLength(1);
     expect(after[0].title).toBe("X");
@@ -130,46 +131,32 @@ describe("task ledger", () => {
 
   it("does not disturb another conversation's ledger", async () => {
     const repo = makeIdbWorkspaceRepo();
-    await repo.replaceTasks("c1", planTasks("c1", ["A"]).tasks);
-    await repo.replaceTasks("c2", planTasks("c2", ["B"]).tasks);
-    await repo.replaceTasks("c1", planTasks("c1", ["A2"]).tasks);
+    await repo.replaceTasks("c1", steps("c1", "A"));
+    await repo.replaceTasks("c2", steps("c2", "B"));
+    await repo.replaceTasks("c1", steps("c1", "A2"));
     expect((await repo.listTasks("c2")).map((t) => t.title)).toEqual(["B"]);
-  });
-
-  it("persists a status change with its note", async () => {
-    const repo = makeIdbWorkspaceRepo();
-    const { tasks } = planTasks("c1", ["Design", "Build"]);
-    await repo.replaceTasks("c1", tasks);
-    const moved = setTaskStatus(await repo.listTasks("c1"), "1", "done", "agreed").tasks;
-    await repo.replaceTasks("c1", moved);
-    const after = await repo.listTasks("c1");
-    expect(after[0].status).toBe("done");
-    expect(after[0].note).toBe("agreed");
   });
 });
 
 describe("snapshot and clear", () => {
-  it("returns goal, files and tasks together", async () => {
+  it("returns files and tasks together", async () => {
     const repo = makeIdbWorkspaceRepo();
-    await repo.setGoal("c1", "A coffee landing page");
     await repo.writeFile("c1", "/workspace/index.html", "<h1>x</h1>");
-    await repo.replaceTasks("c1", planTasks("c1", ["Design"]).tasks);
+    await repo.replaceTasks("c1", steps("c1", "Design"));
     const snap = await repo.snapshot("c1");
-    expect(snap.goal).toBe("A coffee landing page");
     expect(snap.files).toHaveLength(1);
     expect(snap.tasks).toHaveLength(1);
   });
 
   it("empties one conversation and leaves the other", async () => {
     const repo = makeIdbWorkspaceRepo();
-    await repo.setGoal("c1", "g1");
     await repo.writeFile("c1", "/workspace/a", "a");
-    await repo.replaceTasks("c1", planTasks("c1", ["A"]).tasks);
+    await repo.replaceTasks("c1", steps("c1", "A"));
     await repo.writeFile("c2", "/workspace/a", "a");
 
     await repo.clear("c1");
     const gone = await repo.snapshot("c1");
-    expect(gone).toEqual({ goal: "", files: [], tasks: [] });
+    expect(gone).toEqual({ files: [], tasks: [] });
     expect(await repo.listFiles("c2")).toHaveLength(1);
   });
 });
@@ -177,8 +164,8 @@ describe("snapshot and clear", () => {
 /**
  * The seam that matters most: the shared command layer driving real storage.
  *
- * `workspace.test.ts` proves the commands are correct against a fake store and
- * `fs-commands.test.ts` proves the limits are enforced; this proves the adapter
+ * `fs-commands.test.ts` proves the commands and their limits against a fake
+ * store; this proves the adapter
  * between them and IndexedDB does not drop anything on the way.
  */
 describe("fs commands over the IndexedDB driver", () => {

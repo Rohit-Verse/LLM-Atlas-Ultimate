@@ -1,6 +1,6 @@
 "use client";
 
-import { ARTIFACT_SANDBOX } from "./artifact-sandbox";
+import { TRIAL_SANDBOX } from "./artifact-sandbox";
 import { attachArtifactErrorListener, type ArtifactRuntimeError } from "./artifact-bridge";
 import { VERIFY_SETTLE_MS, VERIFY_TIMEOUT_MS, type DocRun } from "./artifact-verify";
 
@@ -151,10 +151,7 @@ export function createDocRunner(env?: Partial<VerifyEnv>) {
       options.signal?.addEventListener("abort", onAbort);
 
       frame = d.createElement("iframe");
-      // The same sandbox the panel uses. `allow-same-origin` is absent here for
-      // the same reason it is absent there, and additionally because this frame
-      // runs without the user having asked to see anything.
-      frame.setAttribute("sandbox", ARTIFACT_SANDBOX);
+      frame.setAttribute("sandbox", TRIAL_SANDBOX);
       frame.setAttribute("aria-hidden", "true");
       frame.setAttribute("tabindex", "-1");
       frame.style.cssText = "width:100%;height:100%;border:0";

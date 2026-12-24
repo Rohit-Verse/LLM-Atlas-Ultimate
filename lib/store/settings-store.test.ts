@@ -131,17 +131,21 @@ describe("buildSystemPrompt", () => {
 describe("build mode", () => {
   const base = { style: "default" as const };
 
-  it("adds nothing when build mode is off", () => {
-    const out = buildSystemPrompt(base);
-    expect(out).not.toContain("BUILD MODE");
+  const BUILD = "This turn makes something";
+
+  it("says how to make something only in a turn that does", () => {
+    expect(buildSystemPrompt(base)).not.toContain(BUILD);
+    const out = buildSystemPrompt({ ...base, buildMode: true });
+    expect(out).toContain(BUILD);
+    expect(out).toContain("Never stop partway");
+    expect(out).toContain("todo_write");
   });
 
-  it("states the build conventions when on", () => {
-    const out = buildSystemPrompt({ ...base, buildMode: true });
-    expect(out).toContain("BUILD MODE");
-    expect(out).toContain("append");
+  it("says how to change a file only when there are some", () => {
+    expect(buildSystemPrompt(base)).not.toContain("str_replace");
+    const out = buildSystemPrompt({ ...base, files: true, openFile: "The text of index.html as it is now:" });
     expect(out).toContain("str_replace");
-    expect(out).toContain("tasks");
+    expect(out).toContain("The text of index.html as it is now:");
   });
 
   it("carries the workspace context through", () => {
@@ -196,7 +200,7 @@ describe("system prompt budget", () => {
       connectorsIndex: big(11000),
     });
     expect(out).toContain("You are Atlas");
-    expect(out).toContain("BUILD MODE");
+    expect(out).toContain("This turn makes something");
     expect(out).toContain("SENTINEL_GOAL");
     expect(out.length).toBeLessThanOrEqual(SYSTEM_PROMPT_MAX_CHARS);
   });

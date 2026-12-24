@@ -11,14 +11,12 @@ import {
   recordVersion,
   renameArtifact,
   resetArtifactDb,
-  revertToVersion,
   softDeleteArtifact,
   storageDelete,
   storageGet,
   storageList,
   storageSet,
 } from "./artifact-repo";
-import { artifactsToRecord } from "./artifact-extract";
 
 function fakeLocalStorage() {
   const map = new Map<string, string>();
@@ -121,27 +119,6 @@ describe("recordVersion", () => {
 
   it("returns null for a conversation with no artifact", async () => {
     expect(await getArtifactForConversation("nope")).toBeNull();
-  });
-});
-
-describe("revertToVersion", () => {
-  it("moves the pointer back without destroying later versions", async () => {
-    await recordVersion(v("<p>one</p>", "m1"));
-    const second = await recordVersion(v("<p>two</p>", "m2"));
-    const art = await revertToVersion(second!.artifactId, 1);
-    expect(art?.currentVersion).toBe(1);
-    // v2 must still be recoverable — revert is not delete.
-    expect(await listVersions(second!.artifactId)).toHaveLength(2);
-  });
-
-  it("ignores a version number that doesn't exist", async () => {
-    const first = await recordVersion(v("<p>one</p>", "m1"));
-    const art = await revertToVersion(first!.artifactId, 99);
-    expect(art?.currentVersion).toBe(1);
-  });
-
-  it("returns null for an unknown artifact", async () => {
-    expect(await revertToVersion("ghost", 1)).toBeNull();
   });
 });
 
@@ -278,18 +255,12 @@ describe("multi-artifact by path", () => {
     expect(await listArtifactsForConversation("c1")).toHaveLength(1);
   });
 
-  it("reverts one file without touching another", async () => {
-    await recordVersion(at("index.html", "v1"));
-    await recordVersion(at("index.html", "v2"));
-    await recordVersion(at("styles.css", "css1"));
-
-    const page = await getArtifactByPath("c1", "index.html");
-    await revertToVersion(page!.id, 1);
-
-    expect((await getArtifactByPath("c1", "index.html"))!.currentVersion).toBe(1);
-    expect((await getArtifactByPath("c1", "styles.css"))!.currentVersion).toBe(1);
-    // Reverting never deletes: v2 is still recoverable.
-    expect(await listVersions(page!.id)).toHaveLength(2);
+  // Two writes that start together would each find no record and make one of their own.
+  it("keeps one history when several versions are recorded at once", async () => {
+    await Promise.all([1, 2, 3].map((n) => recordVersion(at("index.html", `v${n}`))));
+    const files = await listArtifactsForConversation("c1");
+    expect(files).toHaveLength(1);
+    expect((await listVersions(files[0].id)).map((v) => [v.versionNumber, v.code])).toEqual([[1, "v1"], [2, "v2"], [3, "v3"]]);
   });
 
   it("keeps two conversations apart", async () => {
@@ -346,13 +317,12 @@ describe("multi-artifact by path", () => {
       expect(await storageGet(after.id, "draft")).toEqual({ keep: true });
     });
 
-    it("refuses to remove the only file", async () => {
+    it("removes the only file as well, and can bring it back", async () => {
       await recordVersion(at("index.html", "page"));
-      expect(await softDeleteArtifact("c1", "index.html")).toEqual({
-        ok: false,
-        reason: "last-file",
-      });
-      expect(await listArtifactsForConversation("c1")).toHaveLength(1);
+      expect(await softDeleteArtifact("c1", "index.html")).toMatchObject({ ok: true });
+      expect(await listArtifactsForConversation("c1")).toHaveLength(0);
+      await recordVersion(at("index.html", "again"));
+      expect(await listVersions((await getArtifactByPath("c1", "index.html"))!.id)).toHaveLength(2);
     });
 
     it("reports a path that is not there", async () => {
@@ -474,52 +444,3 @@ describe("truncated versions", () => {
   });
 });
 
-/**
- * The reported bug, reproduced through both modules.
- *
- * "The developed landing page didn't open in Artifact automatically." The panel
- * opens on `artifactCount` increasing (`autoOpen` in lib/chat/rail-state.ts), so
- * "did not open" and "was never recorded" are the same fact. This walks the real
- * path a finished turn takes — reply text in, artifact rows out — and asserts the
- * count moves, which is the thing the user actually saw fail.
- */
-describe("a stalled build still reaches the panel", () => {
-  const REPLY = [
-    "I cannot render Artifacts — this environment has no preview pane.",
-    "",
-    "## Complete HTML — Copy & Save as `index.html`",
-    "",
-    "```html",
-    "<!DOCTYPE html>",
-    '<html lang="en">',
-    "<head><title>NASA - Explore the Universe</title></head>",
-    "<body>",
-    '  <header class="hero"><h1>Reach for the Stars</h1></header>',
-  ].join("\n");
-
-  it("records the page and moves the count that opens the rail", async () => {
-    const before = (await listArtifactsForConversation("c1")).length;
-
-    for (const art of artifactsToRecord(REPLY)) {
-      await recordVersion({
-        conversationId: "c1",
-        messageId: art.path ? undefined : "m1",
-        path: art.path,
-        kind: art.type,
-        lang: art.lang,
-        title: art.title,
-        code: art.code,
-        ...(art.truncated ? { truncated: true } : {}),
-      });
-    }
-
-    const after = await listArtifactsForConversation("c1");
-    expect(after.length).toBe(before + 1);
-    expect(after[0].kind).toBe("html");
-
-    const versions = await listVersions(after[0].id);
-    expect(versions).toHaveLength(1);
-    expect(versions[0].truncated).toBe(true);
-    expect(versions[0].code).toContain("Reach for the Stars");
-  });
-});

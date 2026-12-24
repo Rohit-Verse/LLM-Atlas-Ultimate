@@ -2,7 +2,7 @@
 
 import type { FoldSummary } from "./compact";
 import { del, FOLD_SUMMARIES, get, idbAvailable, openChatDb, put } from "./idb";
-import { isIncognito } from "./incognito";
+import { isPrivateChat } from "./incognito";
 
 /**
  * Storage for the model-written fold summary: one row per conversation.
@@ -44,11 +44,10 @@ export async function loadFoldSummary(conversationId: string): Promise<FoldSumma
 }
 
 export async function saveFoldSummary(summary: FoldSummary): Promise<void> {
-  // An incognito conversation is folded in memory for the session, which is all
-  // it ever gets. Persisting the summary would outlive the thread it describes —
-  // and it is a *model-written* description of a temporary chat, which is the
-  // most quotable thing in it.
-  if (isIncognito()) return;
+  // A temporary chat is folded in memory for the session, which is all it ever
+  // gets. Persisting the summary would outlive the thread it describes, and it
+  // is a *model-written* description of it, the most quotable thing there is.
+  if (isPrivateChat(summary.conversationId)) return;
   const d = await db();
   if (!d) return;
   try {

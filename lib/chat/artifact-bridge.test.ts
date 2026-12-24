@@ -379,7 +379,7 @@ describe("error client shim", () => {
   });
 
   it("reports a page that rendered nothing, which throws no error at all", () => {
-    expect(src).toContain("The artifact rendered nothing");
+    expect(src).toContain("The page shows nothing");
   });
 
   // The single most common way a generated page fails: a CDN script tag the
@@ -387,7 +387,7 @@ describe("error client shim", () => {
   // used to surface as the literal string "undefined".
   it("names a blocked resource and says why it could not load", () => {
     expect(src).toContain("Could not load");
-    expect(src).toContain("Artifacts run offline");
+    expect(src).toContain("A page runs without a network");
   });
 
   it("treats a nullish error value as empty so the fallback message wins", () => {
@@ -396,7 +396,7 @@ describe("error client shim", () => {
   });
 
   it("closes its script tag so it cannot terminate the host document early", () => {
-    expect(src).toContain("<\/script>");
+    expect(src).toContain("</script>");
   });
 
   it("names the tag of a blocked resource, not only its URL", () => {
@@ -438,6 +438,6 @@ describe("storage stub shim", () => {
   });
 
   it("closes its script tag", () => {
-    expect(src).toContain("<\/script>");
+    expect(src).toContain("</script>");
   });
 });

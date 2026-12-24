@@ -1,61 +1,36 @@
 "use client";
 
 import * as React from "react";
-import { ChevronRight, Globe, ExternalLink } from "lucide-react";
+import { ChevronRight } from "lucide-react";
+import { hostOf } from "@/components/conversation/steps";
 import { Collapsible } from "@/components/ui/collapsible";
 import type { WebSource } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
-}
-
-/** A compact, numbered citation strip rendered under a searched turn. */
-export function Sources({ sources }: { sources: WebSource[] }) {
+/** The numbered pages an answer rests on. */
+export function Sources({ sources, note }: { sources: WebSource[]; /** What does not hold up about them. */ note?: string }) {
   const [open, setOpen] = React.useState(false);
   if (!sources.length) return null;
   return (
-    <div className="mt-2 rounded-xl border border-border bg-surface-2/40 px-3 py-2">
+    <div className="my-1 text-sm">
       <button
-        onClick={() => setOpen((v) => !v)}
+        type="button"
         aria-expanded={open}
-        // A chevron, not a Show/Hide word. Every other disclosure in the chat
-        // uses one, and a lone text toggle reads as a link to somewhere else.
-        className="flex min-h-11 w-full items-center gap-1.5 text-2xs font-medium text-muted-foreground hover:text-foreground sm:min-h-0"
+        onClick={() => setOpen((v) => !v)}
+        className="group/line flex min-h-9 items-center gap-1.5 rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 sm:min-h-7"
       >
-        <Globe className="size-3.5 shrink-0 text-action" />
-        <span className="min-w-0 truncate">
-          {sources.length} web source{sources.length === 1 ? "" : "s"}
-        </span>
-        <ChevronRight
-          className={cn("ml-auto size-3.5 shrink-0 transition-transform", open && "rotate-90")}
-        />
+        {sources.length === 1 ? "1 source" : `${sources.length} sources`}
+        <ChevronRight aria-hidden className={cn("size-3.5 opacity-60 transition group-hover/line:opacity-100", open && "rotate-90 opacity-100")} />
       </button>
+      {note && <p className="text-muted-foreground">{note}</p>}
       <Collapsible open={open}>
-        <ol className="mt-2 space-y-1.5">
+        <ol className="py-1">
           {sources.map((s, i) => (
-            <li key={i} className="flex gap-2 text-xs">
-              <span className="grid size-4 shrink-0 place-items-center rounded bg-action/15 text-2xs font-medium text-action">
-                {i + 1}
-              </span>
-              <a
-                href={s.url}
-                target="_blank"
-                rel="noreferrer"
-                className="group min-w-0 flex-1"
-              >
-                <span className="flex items-center gap-1 font-medium text-foreground group-hover:text-action">
-                  <span className="truncate">{s.title}</span>
-                  <ExternalLink className="size-3 shrink-0 opacity-0 group-hover:opacity-100" />
-                </span>
-                <span className="block truncate text-2xs text-muted-foreground">
-                  {hostOf(s.url)}
-                  {s.snippet ? ` — ${s.snippet}` : ""}
-                </span>
+            <li key={s.url + i}>
+              <a href={s.url} target="_blank" rel="noreferrer" title={s.snippet || undefined} className="group flex min-h-8 items-center gap-2.5 rounded-lg px-2 transition-colors hover:bg-surface-2">
+                <span className="tnum w-5 shrink-0 text-right text-muted-foreground">{i + 1}</span>
+                <span className="min-w-0 flex-1 truncate underline-offset-4 group-hover:underline">{s.title || hostOf(s.url)}</span>
+                <span className="max-w-[40%] shrink-0 truncate text-muted-foreground">{hostOf(s.url)}</span>
               </a>
             </li>
           ))}

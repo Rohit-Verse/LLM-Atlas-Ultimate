@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MessagePart } from "@/lib/agent-core/types";
-import { partsOf, processParts, settleParts, snapshotParts } from "./parts";
+import { partsOf, processParts, settleParts, snapshotParts, writtenText } from "./parts";
 
 const tool = (id: string, status: "writing" | "running" | "done" | "error" = "done"): MessagePart => ({
   type: "tool",
@@ -82,5 +82,16 @@ describe("settleParts", () => {
     const out = settleParts([tool("a"), tool("b", "running"), tool("c", "writing"), { type: "text", text: "x" }]);
     expect(out.map((p) => (p.type === "tool" ? `${p.id}:${p.status}` : p.type))).toEqual(["a:done", "b:error", "text"]);
     expect(out[1]).toMatchObject({ result: "Interrupted before it finished." });
+  });
+});
+
+describe("writtenText", () => {
+  it("has the page a model wrote before it reached for a tool", () => {
+    const parts: MessagePart[] = [{ type: "text", text: "```html\n<h1>Hi</h1>\n```" }, tool("c1"), { type: "text", text: "Done." }];
+    expect(writtenText({ content: "Done.", parts })).toBe("```html\n<h1>Hi</h1>\n```\n\nDone.");
+  });
+
+  it("is the answer alone when nothing came before it", () => {
+    expect(writtenText({ content: "Just this." })).toBe("Just this.");
   });
 });

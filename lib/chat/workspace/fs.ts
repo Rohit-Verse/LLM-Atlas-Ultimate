@@ -1,4 +1,6 @@
+import { renameArtifact, softDeleteArtifact } from "../artifact-repo";
 import {
+  fsChangeSchema,
   fsCommandSchema,
   type FsLimits,
   type FsStore,
@@ -33,8 +35,20 @@ export function workspaceFsStore(conversationId: string, repo: WorkspaceRepo): F
     async write(path, text) {
       await repo.writeFile(conversationId, path, text);
     },
+    // The history goes along: what is deleted can be brought back, and a file
+    // that is moved keeps its versions and whatever its page had saved.
     async remove(path) {
       await repo.removeFile(conversationId, path);
+      await softDeleteArtifact(conversationId, toRelativePath(path));
+    },
+    async move(from, to) {
+      const file = await repo.readFile(conversationId, from);
+      if (!file) return;
+      // Written before the old one goes: cut off in between there are two, not none.
+      await repo.writeFile(conversationId, to, file.content);
+      await repo.removeFile(conversationId, from);
+      const moved = await renameArtifact(conversationId, toRelativePath(from), toRelativePath(to));
+      if (!moved.ok) await softDeleteArtifact(conversationId, toRelativePath(from));
     },
   };
 }
@@ -53,13 +67,18 @@ export const WORKSPACE_LIMITS: FsLimits = {
   maxFiles: WS_MAX_FILES,
   maxTotalBytes: WS_MAX_TOTAL_BYTES,
   allowAppend: true,
+  relative: true,
 };
 
-export const workspaceCommandSchema = fsCommandSchema({
-  root: WORKSPACE_ROOT,
-  maxFileBytes: WS_MAX_FILE_BYTES,
-  append: true,
-});
+const SCHEMA = { root: WORKSPACE_ROOT, maxFileBytes: WS_MAX_FILE_BYTES, append: true, relative: true };
+export const workspaceCommandSchema = fsCommandSchema(SCHEMA);
+/**
+ * What the model is told of it. A new file goes into its reply, where the
+ * person sees it grow: several hosts hold a tool call back until it is whole,
+ * half a minute of nothing for a page, and some of their models never get a
+ * page through one at all.
+ */
+export const workspaceChangeSchema = fsChangeSchema(SCHEMA);
 
 export type WorkspaceCommand = ReturnType<typeof workspaceCommandSchema.parse>;
 
@@ -101,7 +120,6 @@ export interface BuildStores {
     conversationId: string;
     list: () => Promise<WorkspaceTask[]>;
     replace: (tasks: WorkspaceTask[]) => Promise<void>;
-    setGoal: (goal: string) => Promise<void>;
   };
 }
 
@@ -113,7 +131,6 @@ export async function bindWorkspace(conversationId: string): Promise<BuildStores
       conversationId,
       list: () => repo.listTasks(conversationId),
       replace: (tasks) => repo.replaceTasks(conversationId, tasks),
-      setGoal: (goal) => repo.setGoal(conversationId, goal),
     },
   };
 }

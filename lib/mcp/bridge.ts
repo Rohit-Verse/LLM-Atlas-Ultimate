@@ -1,3 +1,4 @@
+import type { ApprovalAnswer } from "@/lib/agent-core/gate";
 import type { ToolDef } from "@/lib/router";
 import {
   MCP_TOOL_PREFIX,
@@ -89,10 +90,10 @@ export function resolveTool(
 export interface McpCallDeps {
   connectors: BridgeConnector[];
   /**
-   * Ask the user. Resolves true to run the call, false to refuse. The caller is
-   * responsible for also persisting an "always"/"never" choice.
+   * Ask the user. Resolves true to run the call; anything else refuses it. The
+   * caller is responsible for also persisting an "always"/"never" choice.
    */
-  requestApproval: (pending: PendingApproval) => Promise<boolean>;
+  requestApproval: (pending: PendingApproval) => Promise<ApprovalAnswer>;
   /** Perform the call once approved. */
   invoke: (
     connector: BridgeConnector,
@@ -134,7 +135,7 @@ export async function runMcpTool(
   const decision = decideApproval(connector.approvals, namespaced);
   if (decision === "deny") return deniedResult(namespaced);
   if (decision === "ask") {
-    const approved = await deps.requestApproval({
+    const answer = await deps.requestApproval({
       toolName: namespaced,
       connectorId: connector.id,
       connectorName: connector.name,
@@ -143,7 +144,7 @@ export async function runMcpTool(
       args: formatArgsForReview(rawArguments),
       readOnlyHint: tool.annotations?.readOnlyHint,
     });
-    if (!approved) return deniedResult(namespaced);
+    if (answer !== true) return deniedResult(namespaced, answer ? answer.instead : undefined);
   }
 
   let args: unknown;

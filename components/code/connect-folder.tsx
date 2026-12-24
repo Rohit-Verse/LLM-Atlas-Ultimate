@@ -5,7 +5,7 @@ import { Check, Copy, HardDrive, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DEFAULT_RUNNER_URL, RUNNER_COMMAND, connectFolder, credsFromHash } from "@/lib/code/project/connect";
-import { projectHref } from "@/lib/code/project/actions";
+import { projectHref } from "@/lib/code/links";
 
 /** How to start the runner, with a copy button. */
 export function RunnerInstructions() {

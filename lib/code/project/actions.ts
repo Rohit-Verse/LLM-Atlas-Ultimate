@@ -14,10 +14,6 @@ const uid = () =>
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-export function projectHref(id: string): string {
-  return `/code/${encodeURIComponent(id)}`;
-}
-
 export async function newProject(
   name: string,
   origin: string,

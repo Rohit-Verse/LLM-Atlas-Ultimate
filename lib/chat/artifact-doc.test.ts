@@ -3,27 +3,15 @@ import * as Babel from "@babel/standalone";
 import {
   buildArtifactDoc,
   needsTransform,
-  singleFileMap,
   verifyEntryOf,
-  verifyTargetOf,
   type ArtifactFileLike,
 } from "./artifact-doc";
 import type { Transform } from "./artifact-bundle";
 import type { Artifact, ArtifactType } from "./artifact-sandbox";
 
 /**
- * The shared document builder.
- *
- * Two things are being pinned here. The first is the single-file fix: a lone
- * component used to render with every `import … from` line deleted, so
- * `import { Rocket } from "lucide-react"` left `Rocket` undeclared and the page
- * died with an error that read as the model's fault.
- *
- * The second is fidelity, and it is the more important of the two. A verifier
- * that builds its own document is not checking what the user sees; it is
- * checking a lookalike, and every verdict it returns is fiction. The test at the
- * bottom of this file is what stops that, so it is load-bearing rather than
- * coverage.
+ * The document of a page: what the person sees and what the hidden check tries
+ * out have to be the same one, or the check is about something nobody sees.
  */
 const transform = Babel.transform as unknown as Transform;
 const ORIGIN = "https://atlas.test";
@@ -42,142 +30,75 @@ const file = (
   complete?: boolean,
 ): ArtifactFileLike => ({ path, versions: [{ code, type, complete }] });
 
+/** The document of these files, the first of which is shown. */
+function build(all: Record<string, string>, type: ArtifactType, babel = true) {
+  const [entry, code] = Object.entries(all)[0];
+  return buildArtifactDoc({ files: new Map(Object.entries(all)), entry, artifact: art(type, code), origin: ORIGIN, transform: babel ? transform : undefined });
+}
+
 describe("needsTransform", () => {
-  it("is false for markup, svg and prose", () => {
-    expect(needsTransform("index.html", "html", 3)).toBe(false);
-    expect(needsTransform("image.svg", "svg", 1)).toBe(false);
-    expect(needsTransform("report.md", "document", 1)).toBe(false);
-    expect(needsTransform("notes.md", "markdown", 1)).toBe(false);
+  const needs = (path: string, code: string, type: ArtifactType) => needsTransform(path, type, new Map([[path, code]]));
+  it("is for modules, and for pages with something in them to compile", () => {
+    expect(needs("App.jsx", "", "react")).toBe(true);
+    expect(needs("index.html", "<script>a()</script>", "html")).toBe(false);
+    expect(needs("index.html", '<script type="text/babel"><A/></script>', "html")).toBe(true);
+    expect(needs("page", "<p>one file without a name</p>", "html")).toBe(false);
   });
-
-  it("is false for a lone HTML artifact whose path is not .html", () => {
-    // The unnamed single artifact predates paths and carries a default one.
-    expect(needsTransform("artifact", "html", 1)).toBe(false);
-  });
-
-  it("is true for a module entry", () => {
-    expect(needsTransform("App.jsx", "react", 1)).toBe(true);
-    expect(needsTransform("src/app/page.tsx", "react", 9)).toBe(true);
+  it("is not for pictures and prose", () => {
+    expect(needs("i.svg", "<svg/>", "svg")).toBe(false);
+    expect(needs("r.md", "# R", "document")).toBe(false);
   });
 });
 
-describe("single-file artifacts go through the bundler", () => {
-  const WITH_ICONS = `
-import { Rocket } from "lucide-react";
-export default function App() { return <div><Rocket /></div>; }
-`;
-
-  it("keeps an import instead of deleting the line", () => {
-    // The regression this whole phase exists for. The old path filtered out
-    // every `import … from` line, so the name was simply gone.
-    const r = buildArtifactDoc({
-      files: singleFileMap("App.jsx", WITH_ICONS),
-      entry: "App.jsx",
-      artifact: art("react", WITH_ICONS),
-      origin: ORIGIN,
-      transform,
-    });
-    expect(r.errors).toEqual([]);
-    expect(r.mode).toBe("module");
-    expect(r.doc).toContain("__atlas_require");
-    expect(r.doc).toContain("lucide-react");
+describe("a component", () => {
+  it("gets a page around it, with what it imports", () => {
+    const { doc, errors } = build({ "App.jsx": `import { Rocket } from "lucide-react"; export default () => <Rocket/>;` }, "react");
+    expect(errors).toEqual([]);
+    expect(doc).toContain('<div id="root"></div>');
+    for (const f of ["react.js", "react-dom.js", "lucide-react.js"]) expect(doc).toContain(`/artifact-runtime/${f}"`);
+    expect(doc).toContain("ReactDOM.createRoot");
   });
 
-  it("reports an unavailable package rather than rendering a blank page", () => {
-    const code = `import gsap from "gsap"; export default function App(){ return null; }`;
-    const r = buildArtifactDoc({
-      files: singleFileMap("App.jsx", code),
-      entry: "App.jsx",
-      artifact: art("react", code),
-      origin: ORIGIN,
-      transform,
-    });
-    expect(r.doc).toBe("");
-    expect(r.errors.join()).toContain('cannot resolve import "gsap"');
+  it("is shown even without a line that imports or draws", () => {
+    const { doc } = build({ "App.js": "export default function App(){ return 'hi' }" }, "react");
+    expect(doc).toContain("/artifact-runtime/react-dom.js");
+    expect(doc).toContain("exports.default");
   });
 
-  it("refuses to build a module graph with no transform", () => {
-    const r = buildArtifactDoc({
-      files: singleFileMap("App.jsx", "export default () => null;"),
-      entry: "App.jsx",
-      artifact: art("react", "export default () => null;"),
-      origin: ORIGIN,
-    });
-    expect(r.doc).toBe("");
-    expect(r.errors.join()).toContain("no JavaScript transform");
+  it("is not shown at all when it cannot run", () => {
+    expect(build({ "App.jsx": 'import gsap from "gsap"; export default () => gsap;' }, "react")).toMatchObject({ doc: "", errors: [expect.stringContaining('cannot resolve import "gsap"')] });
+    expect(build({ "App.jsx": "export default () => <p>" }, "react").doc).toBe("");
+    expect(build({ "App.jsx": "export default 1" }, "react", false)).toMatchObject({ doc: "", errors: [expect.stringContaining("no JavaScript transform")] });
   });
 });
 
-describe("markup and svg entries", () => {
-  it("inlines a stylesheet a page links to", () => {
-    const files = new Map([
-      ["index.html", `<html><head><link rel="stylesheet" href="./s.css"></head><body>hi</body></html>`],
-      ["s.css", "body{color:red}"],
-    ]);
-    const r = buildArtifactDoc({
-      files,
-      entry: "index.html",
-      artifact: art("html", files.get("index.html")!),
-      origin: ORIGIN,
-    });
-    expect(r.mode).toBe("html");
-    expect(r.errors).toEqual([]);
-    expect(r.doc).toContain("color:red");
+describe("a page", () => {
+  it("is itself, with its files in it", () => {
+    const { doc, warnings } = build({ "index.html": '<html><head><link rel="stylesheet" href="s.css"></head><body>hi</body></html>', "s.css": "body{color:red}" }, "html");
+    expect(doc).toContain("color:red");
+    expect(warnings).toEqual([]);
+    expect(doc).not.toContain('id="root"');
   });
 
-  // A stylesheet that is not there yet is not a build failure. A browser given
-  // one that 404s renders the page unstyled, and so does this — blanking the
-  // frame instead discarded the whole page over a file the next tool round was
-  // about to write.
-  it("still builds a page whose stylesheet has not been written yet", () => {
-    const files = new Map([
-      ["index.html", `<html><head><link rel="stylesheet" href="./missing.css"></head><body>hi</body></html>`],
-    ]);
-    const r = buildArtifactDoc({
-      files,
-      entry: "index.html",
-      artifact: art("html", files.get("index.html")!),
-      origin: ORIGIN,
-    });
-    expect(r.errors).toEqual([]);
-    expect(r.warnings.join()).toContain("missing.css");
-    expect(r.doc).toContain("hi");
+  it("is shown while its files are still being written", () => {
+    const { doc, errors, warnings } = build({ "index.html": '<link rel="stylesheet" href="missing.css">hi' }, "html");
+    expect(errors).toEqual([]);
+    expect(warnings.join()).toContain("missing.css");
+    expect(doc).toContain("hi");
   });
 
-  // The entry is the one thing there is no degraded rendering of.
-  it("fails when the entry file itself is gone", () => {
-    const files = new Map([["other.css", "a{}"]]);
-    const r = buildArtifactDoc({
-      files,
-      entry: "index.html",
-      artifact: art("html", "<html></html>"),
-      origin: ORIGIN,
-    });
-    // `files.has(entry)` is false, so the artifact's own code is used — the
-    // single-artifact path, which has no siblings and cannot be missing them.
-    expect(r.errors).toEqual([]);
-    expect(r.warnings).toEqual([]);
+  it("is what was handed in when it is not among the files", () => {
+    const r = buildArtifactDoc({ files: new Map([["other.css", "a{}"]]), entry: "index.html", artifact: art("html", "<p>handed in</p>"), origin: ORIGIN });
+    expect(r.doc).toContain("handed in");
   });
+});
 
-  it("centres an svg without involving Babel", () => {
-    const r = buildArtifactDoc({
-      files: singleFileMap("i.svg", "<svg/>"),
-      entry: "i.svg",
-      artifact: art("svg", "<svg/>"),
-      origin: ORIGIN,
-    });
-    expect(r.mode).toBe("svg");
-    expect(r.doc).toContain("place-items:center");
-  });
-
-  it("builds nothing for prose", () => {
-    const r = buildArtifactDoc({
-      files: singleFileMap("r.md", "# Report"),
-      entry: "r.md",
-      artifact: art("document", "# Report"),
-      origin: ORIGIN,
-    });
-    expect(r).toEqual({ doc: "", errors: [], warnings: [], mode: "none" });
+describe("everything else", () => {
+  it("is a drawing in the middle of a page, or nothing", () => {
+    const { doc } = build({ "i.svg": '<?xml version="1.0"?><svg/>' }, "svg");
+    expect(doc).toContain("place-items:center");
+    expect(doc).not.toContain("<?xml");
+    expect(build({ "r.md": "# Report" }, "document")).toEqual({ doc: "", errors: [], warnings: [] });
   });
 });
 
@@ -190,7 +111,7 @@ describe("the CSP leads every executable document", () => {
     ];
     for (const [type, entry, code] of cases) {
       const r = buildArtifactDoc({
-        files: singleFileMap(entry, code),
+        files: new Map([[entry, code]]),
         entry,
         artifact: art(type, code),
         origin: ORIGIN,
@@ -243,32 +164,7 @@ describe("verifyEntryOf", () => {
   });
 });
 
-describe("verifyTargetOf", () => {
-  it("names an entry for an artifact that never had a path", () => {
-    expect(verifyTargetOf(art("react", "x"))?.entry).toBe("App.jsx");
-    expect(verifyTargetOf(art("html", "x"))?.entry).toBe("index.html");
-  });
-
-  it("keeps a path the artifact already has", () => {
-    expect(verifyTargetOf({ ...art("react", "x"), path: "src/App.tsx" })?.entry).toBe("src/App.tsx");
-  });
-
-  it("returns nothing for prose or an incomplete fence", () => {
-    expect(verifyTargetOf(art("document", "# x"))).toBeNull();
-    expect(verifyTargetOf({ ...art("react", "x"), complete: false })).toBeNull();
-  });
-});
-
-/**
- * The fidelity guarantee.
- *
- * If the panel and the headless verifier ever build different documents, the
- * verifier is checking something the user will never see and every verdict it
- * produces — including "clean" — is meaningless. Both call `buildArtifactDoc`
- * with identical arguments except `head`, so the only permitted difference
- * between the two documents is that injected markup.
- */
-describe("panel and verifier build the same document", () => {
+describe("the preview and the check build the same document", () => {
   const CODE = `
 import { motion } from "framer-motion";
 import { Rocket } from "lucide-react";
@@ -277,9 +173,9 @@ export default function App(){ return <motion.div className="flex gap-4"><Rocket
   const PANEL_HEAD = "<script>/*storage+error+print*/</script>";
   const VERIFY_HEAD = "<script>/*stub-storage+error*/</script>";
 
-  const build = (head: string) =>
+  const withHead = (head: string) =>
     buildArtifactDoc({
-      files: singleFileMap("App.jsx", CODE),
+      files: new Map([["App.jsx", CODE]]),
       entry: "App.jsx",
       artifact: art("react", CODE),
       origin: ORIGIN,
@@ -288,8 +184,8 @@ export default function App(){ return <motion.div className="flex gap-4"><Rocket
     });
 
   it("differs only by the injected head", () => {
-    const panel = build(PANEL_HEAD);
-    const verify = build(VERIFY_HEAD);
+    const panel = withHead(PANEL_HEAD);
+    const verify = withHead(VERIFY_HEAD);
     expect(panel.errors).toEqual([]);
     expect(verify.errors).toEqual([]);
     // Remove each document's own head marker; what is left must be identical.
@@ -298,11 +194,11 @@ export default function App(){ return <motion.div className="flex gap-4"><Rocket
 
   it("ships the same runtime scripts to both", () => {
     const tags = (d: string) => (d.match(/artifact-runtime\/[\w.-]+/g) ?? []).sort();
-    expect(tags(build(VERIFY_HEAD).doc)).toEqual(tags(build(PANEL_HEAD).doc));
+    expect(tags(withHead(VERIFY_HEAD).doc)).toEqual(tags(withHead(PANEL_HEAD).doc));
     // And the ones this artifact actually needs are among them.
-    expect(tags(build(PANEL_HEAD).doc).join()).toContain("framer-motion.js");
-    expect(tags(build(PANEL_HEAD).doc).join()).toContain("lucide-react.js");
-    expect(tags(build(PANEL_HEAD).doc).join()).toContain("atlas-shims.js");
+    expect(tags(withHead(PANEL_HEAD).doc).join()).toContain("framer-motion.js");
+    expect(tags(withHead(PANEL_HEAD).doc).join()).toContain("lucide-react.js");
+    expect(tags(withHead(PANEL_HEAD).doc).join()).toContain("atlas-shims.js");
   });
 
   it("holds for a multi-file build too", () => {

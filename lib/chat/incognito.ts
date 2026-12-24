@@ -32,6 +32,33 @@ export function setIncognito(next: boolean): void {
   for (const fn of listeners) fn(active);
 }
 
+/** Chats begun in this mode. Never stored, not even by something that ends after the mode did. */
+const temporary = new Set<string>();
+/** Chats that are stored. One of them can still be answering while a temporary one is open. */
+const saved = new Set<string>();
+
+export function markTemporary(conversationId: string): void {
+  temporary.add(conversationId);
+  saved.delete(conversationId);
+}
+
+export function markSaved(conversationIds: Iterable<string>): void {
+  for (const id of conversationIds) if (!temporary.has(id)) saved.add(id);
+}
+
+/**
+ * Whether what belongs to this chat stays out of storage.
+ *
+ * The chat decides it, not the mode at the moment of writing. An answer goes on
+ * when the person opens another chat: a saved one must not lose its end because
+ * a temporary one is on screen, and the last words of a temporary one must not
+ * be kept because it was left. A chat nobody spoke for is taken for temporary
+ * while the mode is on.
+ */
+export function isPrivateChat(conversationId: string): boolean {
+  return temporary.has(conversationId) || (active && !saved.has(conversationId));
+}
+
 /** Subscribe to mode changes. Returns an unsubscribe function. */
 export function subscribeIncognito(fn: Listener): () => void {
   listeners.add(fn);
@@ -42,4 +69,6 @@ export function subscribeIncognito(fn: Listener): () => void {
 export function resetIncognito(): void {
   active = false;
   listeners.clear();
+  temporary.clear();
+  saved.clear();
 }

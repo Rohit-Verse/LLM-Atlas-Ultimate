@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { storyOf, type AnswerCard } from "@/lib/chat/blocks";
 import { relativeTime } from "@/lib/news/format";
 import { DEFAULT_FILTERS, clusterSiblings, selectArticles } from "@/lib/news/select";
 import type { NewsArticle, NewsCluster, NewsTopic } from "@/lib/news/types";
@@ -51,6 +52,7 @@ export interface NewsToolResult {
   /** Real, external URLs - these are citations the user can check. */
   sources?: { title: string; url: string; snippet: string }[];
   isError?: boolean;
+  card?: AnswerCard;
 }
 
 const NO_CORPUS =
@@ -98,6 +100,7 @@ function search(input: NewsToolInput, corpus: NewsCorpus, now: number): NewsTool
   return {
     content: top.map((a) => line(a, now)).join("\n"),
     sources: top.map(toSource),
+    card: { kind: "news", stories: top.slice(0, 3).map(storyOf) },
   };
 }
 

@@ -12,6 +12,7 @@
  * signal at all, so a question about TCP never pays for an extra request.
  */
 import type { WireEvent } from "@/lib/agent-core/loop";
+import { THINKING } from "@/lib/agent-core/thinking";
 
 export const MAX_PROPOSALS = 3;
 const MAX_FACT = 140;
@@ -99,7 +100,8 @@ export async function proposeMemories(
     for await (const ev of post({
       modelId,
       messages: proposalMessages(user, answer, existing),
-      maxTokens: 500,
+      thinkingTokens: THINKING.aside,
+      maxTokens: 1_500,
     })) {
       if (ev.type === "delta") text += ev.text;
       else if (ev.type === "error") return [];

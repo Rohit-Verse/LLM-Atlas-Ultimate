@@ -161,6 +161,7 @@ export class BuildBudget {
   private usd = 0;
   private barren = 0;
   private unproductive = 0;
+  private held = 0;
   private readonly startedAt: number;
   private readonly now: () => number;
 
@@ -171,7 +172,17 @@ export class BuildBudget {
   }
 
   get elapsedMs(): number {
-    return this.now() - this.startedAt;
+    return Math.max(0, this.now() - this.startedAt - this.held);
+  }
+
+  /** Wait for a person. The time they take is theirs and does not count. */
+  async outside<T>(wait: () => Promise<T>): Promise<T> {
+    const from = this.now();
+    try {
+      return await wait();
+    } finally {
+      this.held += this.now() - from;
+    }
   }
 
   get spentUsd(): number {

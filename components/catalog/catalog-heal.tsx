@@ -79,7 +79,7 @@ export function CatalogHeal() {
           ? (servableChatModel(env) ?? resolved)
           : resolved;
 
-      if (next && next !== activeModelId) setActiveModel(next);
+      if (next && next !== activeModelId) setActiveModel(next, false);
     };
 
     // Zustand rehydrates `atlas-ui` asynchronously. Healing before that lands

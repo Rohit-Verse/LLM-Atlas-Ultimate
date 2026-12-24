@@ -14,6 +14,8 @@
  * here so it can be tested from the node-only suite.
  */
 
+import { defaultPath, fileKind } from "./file-kinds";
+
 /** One slide of a deck. */
 export interface Slide {
   /** The slide's first heading, or "" when it has none. */
@@ -257,11 +259,22 @@ export function printDocumentHtml(opts: {
 }
 
 /** A slug safe to use as a downloaded file name, without an extension. */
-export function fileSlug(title: string, fallback = "artifact"): string {
+export function fileSlug(title: string, fallback = "document"): string {
   const slug = title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);
   return slug || fallback;
+}
+
+/**
+ * What a file is saved as. One that nobody named goes by its title: a folder
+ * of downloads with five `index.html` in it tells nobody anything.
+ */
+export function downloadName(path: string, title: string): string {
+  const name = path.split("/").pop() || path;
+  const { kind, lang } = fileKind(path);
+  const slug = path === defaultPath(kind, lang) && title !== path ? fileSlug(title, "") : "";
+  return slug ? slug + name.slice(name.indexOf(".")) : name;
 }

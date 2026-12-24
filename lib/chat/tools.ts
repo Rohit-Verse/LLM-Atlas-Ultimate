@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import type { ToolDef } from "@/lib/router";
+import type { AnswerCard } from "./blocks";
 import type { TodoItem, WebSource } from "./types";
 import { formatPastChats, searchPastChats } from "./chat-index";
 import { formatRecall, recallContext } from "./recall";
@@ -19,12 +20,10 @@ import { renderSkill } from "@/lib/skills/disclosure";
 import { getSkill, listEnabledSkills } from "@/lib/skills/registry";
 import type { Skill } from "@/lib/skills/parse";
 import { isMcpToolName } from "@/lib/mcp/protocol";
-import { applyEditTo, CHAT_WORDS } from "@/lib/agent-core/edit-match";
-import { validFencePath } from "./artifact-extract";
 import { runFsCommand, type FsStore } from "./fs-commands";
-import { WORKSPACE_LIMITS, workspaceCommandSchema } from "./workspace/fs";
-import { formatLedger, planTasks, setTaskStatus } from "./workspace/tasks";
-import { MAX_TASKS, WORKSPACE_ROOT, type WorkspaceTask } from "./workspace/types";
+import { WORKSPACE_LIMITS, workspaceChangeSchema, workspaceCommandSchema } from "./workspace/fs";
+import { tasksFrom } from "./workspace/tasks";
+import type { WorkspaceTask } from "./workspace/types";
 import type { ExecFile, ExecRuntime } from "./exec/runtime";
 
 import { ATLAS_TOOLS, type AtlasToolPorts } from "@/lib/tools/atlas";
@@ -48,6 +47,13 @@ import { ATLAS_TOOLS, type AtlasToolPorts } from "@/lib/tools/atlas";
  * `z.toJSONSchema()`, so the wire contract and the validator cannot drift apart.
  */
 
+/** Said with a result that came with a card, or the model writes the same list out again under it. */
+const ON_SCREEN =
+  "(The person already sees this as a card. Do not repeat it as a list or a table. Say in a few sentences what it means for their question.)";
+
+/** Said with a file that was written, or the model prints all of it again in its answer. */
+const BESIDE_CHAT = "(The person already sees this file beside the chat. Do not print its code again.)";
+
 /** What a tool hands back to the model, plus anything the UI should show. */
 export interface ToolResult {
   /** Serialized and returned to the model as the tool message content. */
@@ -56,6 +62,12 @@ export interface ToolResult {
   sources?: WebSource[];
   /** True when the tool failed; the model is told, and can try something else. */
   isError?: boolean;
+  /** Said to the model with the result, and left out of the step on screen. */
+  note?: string;
+  /** What it found, as a live card in the reply. The model never sees it. */
+  card?: AnswerCard;
+  /** One or two words about the outcome, for the step in the reply. */
+  display?: string;
 }
 
 /** Ambient values a tool may read. Kept explicit so tools stay testable. */
@@ -112,51 +124,20 @@ export interface ToolContext {
    */
   runMcpTool?: (name: string, rawArguments: string) => Promise<ToolResult>;
   /**
-   * The artifact currently open in the preview panel, for the `artifact` tool to
-   * read and patch. Absent means there is nothing to edit yet.
-   */
-  artifact?: ArtifactHandle;
-  /**
-   * Commit new artifact source. Separate from `artifact` so the tool cannot
-   * write anywhere the host has not explicitly wired up, and so the whole thing
-   * is testable without IndexedDB.
-   */
-  writeArtifact?: (code: string, path?: string) => Promise<void>;
-  /**
-   * Remove or move a file of the build (§P15). Separate from `writeArtifact`
-   * for the same reason that one is separate from `artifact`: the tool can only
-   * reach what the host wired up, and the whole thing stays testable without
-   * IndexedDB.
-   *
-   * `to` present means rename; absent means delete. Returns the same reason
-   * codes the repo does, so the tool can say which of four different things
-   * went wrong.
-   */
-  moveArtifact?: (
-    from: string,
-    to?: string,
-  ) => Promise<{ ok: true } | { ok: false; reason: "missing" | "occupied" | "last-file" | "unavailable" }>;
-  /**
-   * The build workspace for this conversation, already bound to it. Absent means
-   * the workspace is unavailable and the `workspace` tool refuses rather than
-   * silently writing somewhere else.
+   * The files of this conversation, already bound to it. Absent means there are
+   * none to reach, and the `workspace` tool refuses rather than silently
+   * writing somewhere else.
    */
   workspace?: FsStore;
-  /**
-   * The task ledger, likewise pre-bound. Split from `workspace` because the two
-   * have different storage shapes and a turn can legitimately have one without
-   * the other (a plan before any file exists).
-   */
+  /** Where a build's checklist is kept, so it outlives the messages. Absent: it belongs to the reply alone. */
   tasks?: {
     conversationId: string;
-    list: () => Promise<WorkspaceTask[]>;
     replace: (tasks: WorkspaceTask[]) => Promise<void>;
-    setGoal: (goal: string) => Promise<void>;
   };
   /**
-   * Called after any workspace or ledger write. The panel reads from storage
-   * rather than from the transcript — a `str_replace` never appears as message
-   * text — so without this the UI would not know anything had changed.
+   * Called after a file changed. The screen reads from storage rather than from
+   * the transcript, where a `str_replace` never appears as text, so without
+   * this it would not know.
    */
   onWorkspaceChanged?: () => void;
   /**
@@ -205,9 +186,8 @@ export interface ToolContext {
   /**
    * This context belongs to a read-only sub-agent.
    *
-   * Most of the read-only guarantee is by omission — a sub-agent's context
-   * simply has no `writeArtifact`, no exec runtime, no memory store. `workspace`
-   * is the exception, because reading the build is most of what an investigation
+   * Most of the read-only guarantee is by omission: a sub-agent's context
+   * simply has no exec runtime and no memory store. `workspace` is the exception, because reading the build is most of what an investigation
    * does, so the one tool that can both read and write needs a flag.
    */
   readOnly?: boolean;
@@ -233,6 +213,8 @@ export interface ToolContext {
   askUser?: (q: { question: string; options?: string[] }) => Promise<string>;
   /** The model rewrote its checklist; the host shows it in the reply. */
   onTodos?: (todos: TodoItem[]) => void;
+  /** Put a plan to the user and wait. Only in a turn that plans first. */
+  proposePlan?: (plan: string) => Promise<ToolResult>;
 }
 
 /** What the fetch route returns for a readable page. */
@@ -257,6 +239,8 @@ interface ChatTool<S extends z.ZodType> {
   name: string;
   description: string;
   schema: S;
+  /** What the model is told, for one that understands more than that. */
+  offered?: z.ZodType;
   execute: (input: z.output<S>, ctx: ToolContext) => Promise<ToolResult>;
 }
 
@@ -351,207 +335,6 @@ const listProjectFiles = defineTool({
     }
     return {
       content: files.map((f) => `${f.name} (${f.text.length} chars)`).join("\n"),
-    };
-  },
-});
-
-// ── artifact ────────────────────────────────────────────────────────────────
-
-/** Enough of an artifact for the tool to read and patch. */
-export interface ArtifactHandle {
-  code: string;
-  title: string;
-  lang: string;
-  /**
-   * Which file of the build this handle is (§P14). The store keys artifacts by
-   * (conversation, path), so this is the address `writeArtifact` writes to when
-   * the tool call names no other.
-   */
-  path: string;
-  /**
-   * Every file in this conversation's build, newest version of each.
-   *
-   * Carried on the handle rather than fetched by the tool so `executeTool` stays
-   * free of storage: the host already holds these in memory for the panel, and
-   * the tool needs them to answer `list` and to patch a file that is not the one
-   * on screen.
-   */
-  files?: { path: string; code: string; lang: string }[];
-}
-
-const artifact = defineTool({
-  name: "artifact",
-  description:
-    "Edit the build already open in the preview panel WITHOUT rewriting it. A build can hold " +
-    "several files, each addressed by `path` (for example `index.html`, `src/App.jsx`, " +
-    "`styles.css`). Omit `path` to act on the file currently on screen. " +
-    "`list` shows every file and its size. `read` returns one file's source. " +
-    "`update` replaces one exact fragment: `old_str` must appear exactly once, character for " +
-    "character including indentation, and is replaced by `new_str`. `rewrite` replaces one " +
-    "file entirely, for changes too broad to patch. `create` adds a new file at `path`. " +
-    "`rename` moves the file at `path` to `new_path`, keeping its history. `delete` removes " +
-    "the file at `path` from the build; the last remaining file cannot be removed. " +
-    "Prefer `update` — a page is hundreds of lines and re-emitting all of them to change one " +
-    "of them is slow and risks changing things you were not asked to. To start the FIRST " +
-    "artifact of a conversation, do not use this tool: write a fenced code block in your reply " +
-    "instead.",
-  // Flat object with a `command` enum rather than a discriminated union: a union
-  // renders as a top-level `anyOf` in JSON Schema, which OpenAI-style function
-  // calling rejects. Same shape, and the same reason, as `memory` and `github`.
-  schema: z.object({
-    command: z.enum(["list", "read", "update", "rewrite", "create", "rename", "delete"]),
-    path: z
-      .string()
-      .max(200)
-      .optional()
-      .describe("Which file to act on. Omit to use the file open in the panel."),
-    new_path: z.string().max(200).optional().describe("Where `rename` moves the file."),
-    old_str: z.string().max(20000).optional(),
-    new_str: z.string().max(200000).optional(),
-    code: z.string().max(400000).optional(),
-  }),
-  async execute({ command, path, new_path, old_str, new_str, code }, ctx) {
-    const current = ctx.artifact;
-    if (!current)
-      return {
-        content:
-          "There is no artifact open in this conversation yet. Write one as a fenced code block first.",
-        isError: true,
-      };
-
-    // The file on screen is the default target, and it stands in for the whole
-    // list when the host passed none — so a single-file build behaves exactly as
-    // it did before paths existed.
-    const files = current.files?.length
-      ? current.files
-      : [{ path: current.path, code: current.code, lang: current.lang }];
-
-    if (command === "list") {
-      const rows = files.map(
-        (f) =>
-          `${f.path === current.path ? "* " : "  "}${f.path}  (${f.lang}, ${f.code.split("\n").length} lines)`,
-      );
-      return {
-        content: `${files.length} file${files.length === 1 ? "" : "s"} in this build (* = open in the panel):\n${rows.join("\n")}`,
-      };
-    }
-
-    // A path the tool names must be one the fence parser would also accept.
-    // Validating here rather than passing it through keeps every artifact
-    // address in a conversation to one shape, and stops `../` or an absolute
-    // path becoming a storage key nothing else can reach.
-    const named = path?.trim() ? validFencePath(path) : undefined;
-    if (path?.trim() && !named)
-      return {
-        content: `"${path}" is not a usable path. Use a relative path with an extension, like "src/App.jsx".`,
-        isError: true,
-      };
-
-    if (command === "create") {
-      if (!named)
-        return { content: '`create` needs a `path`, like "src/App.jsx".', isError: true };
-      if (!code?.trim())
-        return { content: "`create` needs the file's source in `code`.", isError: true };
-      // Refused rather than merged: `create` on an existing path is the model
-      // having lost track of what it built, and silently overwriting a file it
-      // thought was new would discard work with no version the user asked for.
-      if (files.some((f) => f.path === named))
-        return {
-          content: `"${named}" already exists. Use \`update\` to patch it, or \`rewrite\` to replace it.`,
-          isError: true,
-        };
-      if (!ctx.writeArtifact)
-        return { content: "Editing the artifact is unavailable in this context.", isError: true };
-      await ctx.writeArtifact(code, named);
-      return {
-        content: `Created ${named} (${code.split("\n").length} lines). The preview has updated.`,
-      };
-    }
-
-    if (command === "delete" || command === "rename") {
-      const fromPath = named ?? current.path;
-      if (!files.some((f) => f.path === fromPath))
-        return {
-          content: `There is no "${fromPath}" in this build. Files: ${files
-            .map((f) => f.path)
-            .join(", ")}.`,
-          isError: true,
-        };
-      if (!ctx.moveArtifact)
-        return { content: "Editing the artifact is unavailable in this context.", isError: true };
-
-      let to: string | undefined;
-      if (command === "rename") {
-        to = new_path?.trim() ? validFencePath(new_path) : undefined;
-        if (!to)
-          return {
-            content: `\`rename\` needs a \`new_path\` that is a relative path with an extension, like "src/App.jsx".`,
-            isError: true,
-          };
-        if (files.some((f) => f.path === to))
-          return {
-            content: `"${to}" already exists. Rename it or pick another name.`,
-            isError: true,
-          };
-      }
-
-      const moved = await ctx.moveArtifact(fromPath, to);
-      if (!moved.ok) {
-        const why = {
-          missing: `There is no "${fromPath}" in this build.`,
-          occupied: `"${to}" already exists.`,
-          // Named rather than silently refused: the model is usually trying to
-          // replace the file, and `rewrite` is the command that does that.
-          "last-file": `"${fromPath}" is the only file in this build, so it cannot be removed. Use \`rewrite\` to replace its contents instead.`,
-          unavailable: "Editing the artifact is unavailable in this context.",
-        }[moved.reason];
-        return { content: why, isError: true };
-      }
-      return {
-        content:
-          command === "rename"
-            ? `Renamed ${fromPath} to ${to}. Its version history moved with it.`
-            : `Removed ${fromPath} from the build. Writing to that path again brings it back with its history.`,
-      };
-    }
-
-    const targetPath = named ?? current.path;
-    const target = files.find((f) => f.path === targetPath);
-    if (!target)
-      return {
-        content: `There is no "${targetPath}" in this build. Files: ${files
-          .map((f) => f.path)
-          .join(", ")}. Use \`create\` to add it.`,
-        isError: true,
-      };
-
-    if (command === "read")
-      return {
-        content: `${target.path} (${target.lang}), ${target.code.split("\n").length} lines:\n\n${target.code}`,
-      };
-
-    if (!ctx.writeArtifact)
-      return { content: "Editing the artifact is unavailable in this context.", isError: true };
-
-    if (command === "rewrite") {
-      if (!code?.trim()) return { content: "`rewrite` needs the full new source in `code`.", isError: true };
-      await ctx.writeArtifact(code, target.path);
-      return {
-        content: `Rewrote ${target.path} (${code.split("\n").length} lines). The preview has updated.`,
-      };
-    }
-
-    const result = applyEditTo(
-      target.code,
-      { old_string: old_str ?? "", new_string: new_str ?? "" },
-      target.path,
-      CHAT_WORDS,
-    );
-    if (!result.ok) return { content: result.error, isError: true };
-    await ctx.writeArtifact(result.content, target.path);
-    const count = (s: string) => `${s.split("\n").length} line${s.includes("\n") ? "s" : ""}`;
-    return {
-      content: `${new_str ? `Replaced ${count(old_str ?? "")} with ${count(new_str)}` : `Removed ${count(old_str ?? "")}`} in ${target.path}. The preview has updated.`,
     };
   },
 });
@@ -815,19 +598,19 @@ const github = defineTool({
 const workspace = defineTool({
   name: "workspace",
   description:
-    `Read and write the files of the thing you are building, a filesystem rooted at ${WORKSPACE_ROOT}. ` +
-    "Everything here survives this conversation being compacted, so it is where deliverables " +
-    "belong — a page, a stylesheet, a component, a report. Seven commands: view, create, " +
-    "append, str_replace, insert, delete, rename. " +
-    "Use `append` to write a file that is longer than one reply can hold: send it in chunks " +
-    "rather than stopping partway. Use `str_replace` to change part of an existing file — " +
-    "re-sending a 900-line file to edit one line is slow and risks changing things you were " +
-    "not asked to. `view` with no path lists what you have already written.",
+    "The files of this chat: pages, styles, scripts, components, reports. The person sees them " +
+    "beside the conversation, and they stay when earlier messages are no longer visible to you. " +
+    "Five commands: view, str_replace, insert, delete, rename. Name a file by its path, such as " +
+    "`index.html` or `src/App.jsx`; `view` without a path lists them all. To change part of a file " +
+    "use `str_replace` and send only that part; several changes to one file go in one call, as " +
+    "`edits`. A new file, or one written anew from start to end, is not made here: write it in " +
+    "your reply, as a fenced code block with its path.",
   schema: workspaceCommandSchema,
+  offered: workspaceChangeSchema,
   async execute(input, ctx) {
     if (!ctx.workspace) {
       return {
-        content: "The build workspace is unavailable in this context.",
+        content: "There are no files to work with in this context.",
         isError: true,
       };
     }
@@ -847,82 +630,9 @@ const workspace = defineTool({
     // The panel reads from storage, not from the transcript, so it has to be
     // told that storage changed. Only on a successful write: a rejected path
     // must not cause a re-render that suggests something happened.
-    if (!result.isError && input.command !== "view") ctx.onWorkspaceChanged?.();
-    return result;
-  },
-});
-
-// ── tasks ───────────────────────────────────────────────────────────────────
-
-const tasks = defineTool({
-  name: "tasks",
-  description:
-    "Your build plan, which persists for the whole conversation and is shown back to you on " +
-    "every turn. Call `plan` once with the full list of steps before starting a multi-step " +
-    "build, then `start` a step as you begin it and `complete` it when it is done — that " +
-    "record is how you know where you are if earlier messages are no longer visible. " +
-    "`block` a step that cannot proceed, with a note saying why. Refer to a step by its " +
-    "number or by enough of its title to be unambiguous.",
-  // Flat object with a `command` enum rather than a discriminated union, for the
-  // same reason as `memory`, `github` and `artifact`: a union renders as a
-  // top-level `anyOf`, which OpenAI-style function calling rejects.
-  schema: z.object({
-    command: z.enum(["plan", "start", "complete", "block", "list"]),
-    steps: z
-      .array(z.string().min(1).max(300))
-      .max(MAX_TASKS)
-      .optional()
-      .describe("plan: the full list of steps, in order. Replaces any existing plan."),
-    goal: z
-      .string()
-      .max(1000)
-      .optional()
-      .describe("plan: one sentence on what the finished thing is. Recorded alongside the steps."),
-    step: z
-      .string()
-      .max(300)
-      .optional()
-      .describe("start/complete/block: the step's number, or enough of its title to identify it."),
-    note: z
-      .string()
-      .max(300)
-      .optional()
-      .describe("A short line on what happened. Required in spirit for `block`."),
-  }),
-  async execute({ command, steps, goal, step, note }, ctx) {
-    const ledger = ctx.tasks;
-    if (!ledger) {
-      return { content: "The build plan is unavailable in this context.", isError: true };
-    }
-    const current = await ledger.list();
-
-    if (command === "list") {
-      return {
-        content: current.length ? formatLedger(current) : "No plan yet. Call `plan` with the steps.",
-      };
-    }
-
-    if (command === "plan") {
-      if (!steps?.length) {
-        return { content: "`plan` needs a `steps` array.", isError: true };
-      }
-      const result = planTasks(ledger.conversationId, steps, current);
-      if (result.isError) return { content: result.message, isError: true };
-      await ledger.replace(result.tasks);
-      if (goal?.trim()) await ledger.setGoal(goal.trim());
-      ctx.onWorkspaceChanged?.();
-      return { content: `${result.message}\n${formatLedger(result.tasks)}` };
-    }
-
-    if (!step?.trim()) {
-      return { content: `\`${command}\` needs a \`step\`.`, isError: true };
-    }
-    const status = command === "start" ? "active" : command === "complete" ? "done" : "blocked";
-    const result = setTaskStatus(current, step, status, note);
-    if (result.isError) return { content: result.message, isError: true };
-    await ledger.replace(result.tasks);
+    if (result.isError || input.command === "view") return result;
     ctx.onWorkspaceChanged?.();
-    return { content: `${result.message}\n${formatLedger(result.tasks)}` };
+    return input.command === "delete" || input.command === "rename" ? result : { ...result, note: BESIDE_CHAT };
   },
 });
 
@@ -1011,6 +721,21 @@ const askUser = defineTool({
   },
 });
 
+// ── exit_plan_mode ──────────────────────────────────────────────────────────
+
+const exitPlanMode = defineTool({
+  name: "exit_plan_mode",
+  description:
+    "Show the user your finished plan and wait for their decision. Call it once you know enough " +
+    "to act. If they approve it, carry the plan out in the same turn; if they want it changed, " +
+    "revise it and call this again.",
+  schema: z.object({
+    plan: z.string().min(1).max(20_000).describe("The whole plan, in markdown."),
+  }),
+  execute: async ({ plan }, ctx) =>
+    ctx.proposePlan ? ctx.proposePlan(plan) : { content: "No plan was asked for. Go ahead with the work." },
+});
+
 // ── todo_write ──────────────────────────────────────────────────────────────
 
 const todoWrite = defineTool({
@@ -1020,7 +745,8 @@ const todoWrite = defineTool({
     "Send the WHOLE list every time (it replaces the previous one). Mark exactly one item " +
     "in_progress while you work on it and completed as soon as it is done. Make the last " +
     "update before you write your answer, then give the full answer — the user reads the " +
-    "text after your final tool call as the reply. Skip it for simple one-step requests.",
+    "text after your final tool call as the reply. Skip it for simple requests, and for a few " +
+    "files that fit in one reply.",
   schema: z.object({
     todos: z
       .array(
@@ -1033,6 +759,7 @@ const todoWrite = defineTool({
   }),
   async execute({ todos }, ctx) {
     ctx.onTodos?.(todos);
+    await ctx.tasks?.replace(tasksFrom(ctx.tasks.conversationId, todos));
     const done = todos.filter((t) => t.status === "completed").length;
     const active = todos.filter((t) => t.status === "in_progress");
     return {
@@ -1049,10 +776,10 @@ const todoWrite = defineTool({
 const runPython = defineTool({
   name: "run_python",
   description:
-    "Run Python in a sandbox and get back stdout, errors, and any files it wrote. The build " +
-    "workspace is mounted in the working directory, so `open('data.csv')` reads a file the " +
-    "user attached or you created, and anything you write — including binary formats like " +
-    ".xlsx, .docx and .pdf — is saved back as a real file the user can download. Variables " +
+    "Run Python in a sandbox and get back stdout, errors, and any files it wrote. The files of " +
+    "this chat are in the working directory, so `open('data.csv')` reads a file the " +
+    "user attached or you created, and anything you write, including binary formats like " +
+    ".xlsx, .docx and .pdf, is saved back as a real file the user can download. Variables " +
     "persist between calls in one conversation, so you can load data once and work with it " +
     "over several turns. Use this for anything computed rather than recalled: analysing data, " +
     "producing spreadsheets and documents, checking arithmetic, generating charts. There is " +
@@ -1110,7 +837,7 @@ const runPython = defineTool({
     const parts: string[] = [];
     if (run.installed.length) parts.push(`Installed: ${run.installed.join(", ")}`);
     if (run.output.trim()) parts.push(run.output.trimEnd());
-    if (saved.length) parts.push(`Saved to the workspace: ${saved.join(", ")}`);
+    if (saved.length) parts.push(`Saved: ${saved.join(", ")}`);
     if (run.files.length && !ctx.onExecFile) {
       parts.push(
         "Files were produced but there is nowhere to save them in this context; print what you need instead.",
@@ -1138,12 +865,11 @@ const REGISTRY: ChatTool<any>[] = [
   webSearch,
   webFetch,
   askUser,
+  exitPlanMode,
   todoWrite,
   listProjectFiles,
   readProjectFile,
-  artifact,
   workspace,
-  tasks,
   memory,
   searchPastChatsTool,
   recallContextTool,
@@ -1166,7 +892,8 @@ const REGISTRY: ChatTool<any>[] = [
             isError: true,
           };
         }
-        return t.run(input, ctx.atlas);
+        const found = t.run(input, ctx.atlas);
+        return found.card && !found.isError ? { ...found, note: ON_SCREEN } : found;
       },
     }),
   ),
@@ -1187,18 +914,11 @@ export interface ToolAvailability {
   /** The GitHub toggle. Gates the `github` tool. */
   github: boolean;
   /**
-   * Whether this conversation has an artifact open. Gates the `artifact` tool:
-   * offering an editor for a document that does not exist only invites a call
-   * that can answer "there is nothing to edit".
+   * The conversation has files. Gates `workspace` outside a build: a filesystem
+   * with nothing in it only invites a call that can answer "there is nothing".
    */
-  hasArtifact: boolean;
-  /**
-   * The composer's Build toggle. Gates `workspace` and `tasks`.
-   *
-   * Off by default. A build turn raises the round and output budgets and adds a
-   * block to every system prompt, so it is opted into rather than out of — the
-   * same reasoning that keeps research off by default.
-   */
+  hasFiles: boolean;
+  /** The turn makes something. Gates `workspace`, which may start out empty then. */
   buildMode: boolean;
   /**
    * The composer's Code execution toggle. Gates `run_python`.
@@ -1213,7 +933,7 @@ export interface ToolAvailability {
    * Whether this conversation has folded turns that can be recalled. Gates
    * `recall_context`.
    *
-   * Same argument as `hasArtifact` and `hasSkills`: a tool whose only possible
+   * Same argument as `hasFiles` and `hasSkills`: a tool whose only possible
    * answer is "there is nothing here" costs a round to discover that. It is
    * deliberately **not** gated on the Memory toggle — that switch governs mining
    * other conversations, and reading back the thread you are currently in is not
@@ -1247,8 +967,10 @@ export interface ToolAvailability {
   atlasTools?: boolean;
   /** A person is watching who can answer. Gates `ask_user`. */
   askUser?: boolean;
-  /** Gates `todo_write`: ordinary turns only, since a build has its ledger. */
+  /** Gates `todo_write`. */
   todos?: boolean;
+  /** The turn plans first. Gates `exit_plan_mode`. */
+  plan?: boolean;
 }
 
 /**
@@ -1271,7 +993,7 @@ export function toolDefsFor(opts: ToolAvailability): ToolDef[] {
     // switch governs both.
     if (t.name === "web_search" || t.name === "web_fetch") return opts.webSearch;
     if (t.name === "ask_user") return opts.askUser === true;
-    // A build keeps its plan in the `tasks` ledger; two checklists would disagree.
+    if (t.name === "exit_plan_mode") return opts.plan === true;
     if (t.name === "todo_write") return opts.todos === true;
     if (t.name.includes("project")) return opts.hasProject;
     if (t.name === "memory" || t.name === "search_past_chats") return opts.memory;
@@ -1282,17 +1004,13 @@ export function toolDefsFor(opts: ToolAvailability): ToolDef[] {
     // names in it, so it follows the same rule as web search: their toggle
     // decides, not the model's judgement.
     if (t.name === "github") return opts.github;
-    if (t.name === "artifact") return opts.hasArtifact;
     // Not under the Memory toggle, deliberately: this reads back the folded part
     // of the conversation the user is looking at, which is not "mining their
     // history" by any reading. Withholding it would leave the model with a lossy
     // summary and no way to check it — which is how confident fabrication starts.
     if (t.name === "recall_context") return opts.hasFoldedContext;
     if (t.name === "spawn_subagents") return opts.subagents;
-    // Both build tools ride the one toggle. Offering `workspace` without `tasks`
-    // would give the model somewhere to write files and no way to record why,
-    // which is the half of the pair that survives compaction.
-    if (t.name === "workspace" || t.name === "tasks") return opts.buildMode;
+    if (t.name === "workspace") return opts.buildMode || opts.hasFiles;
     if (t.name === "run_python") return opts.codeExecution;
     if (t.name.startsWith("atlas_")) return opts.atlasTools === true;
     return true;
@@ -1302,7 +1020,7 @@ export function toolDefsFor(opts: ToolAvailability): ToolDef[] {
     function: {
       name: t.name,
       description: t.description,
-      parameters: z.toJSONSchema(t.schema, { io: "input" }) as Record<string, unknown>,
+      parameters: z.toJSONSchema(t.offered ?? t.schema, { io: "input" }) as Record<string, unknown>,
     },
   }));
 }

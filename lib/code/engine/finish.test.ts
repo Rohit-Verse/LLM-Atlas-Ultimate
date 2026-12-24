@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createFinishCheck, looksLikePlan, pastedLines, type FinishState } from "./finish";
+import { looksLikePlan } from "@/lib/agent-core/replies";
+import { createFinishCheck, pastedLines, type FinishState } from "./finish";
 
 const state = (over: Partial<FinishState> = {}): FinishState => ({ mode: "auto", changed: false, todos: [], canPropose: true, ...over });
 const block = (n: number, lang = "js") => `\`\`\`${lang}\n${Array.from({ length: n }, (_, i) => `line${i}();`).join("\n")}\n\`\`\``;

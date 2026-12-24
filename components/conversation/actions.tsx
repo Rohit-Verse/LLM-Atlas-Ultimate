@@ -14,6 +14,14 @@ export interface ThreadActions {
   /** Show one file's change, or all of them. */
   openChanges?: (path?: string) => void;
   openUrl?: (url: string) => void;
+  /** Send this as the person's next message. */
+  say?: (text: string) => void;
+  /** Put this in the message box, for the person to change or send. */
+  fill?: (text: string) => void;
+  /** This model answers from now on. */
+  answerWith?: (modelId: string) => void;
+  /** Keep a drawing from an answer as a file of the conversation. */
+  keep?: (code: string, title: string) => void;
 }
 
 const Context = React.createContext<ThreadActions>({});

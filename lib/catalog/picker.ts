@@ -1,58 +1,31 @@
-import { getModelById, isNewModel, strength } from "./index";
+import { getModelById } from "./index";
 import { isSelectable } from "./stats";
 import { modelAvailability, type RouteEnv } from "./availability";
-import { browseModels, scoreModel, SEARCH_LIMIT, type BrowseRow } from "./search";
+import { browseModels, SEARCH_LIMIT, type BrowseRow } from "./search";
 import type { CatalogModel } from "./types";
 import { AUTO_FREE_MODEL_ID } from "./agent-tier";
 
-// The shape every model picker in Atlas renders.
-//
-// Selection had drifted into six implementations. The topbar switcher and the
-// command palette shared a tiered shortlist; Compare's lane picker grouped by
-// availability; Playground, Bench, Cost and Flow each mounted a flat list of
-// every routable model, so a row that would answer 402 the moment you ran it
-// looked exactly like one that would work. This is the single answer to "what
-// should a picker show", so a fix lands everywhere at once.
-//
-// The ordering is a product decision, not an implementation detail:
-//
-//   1. **Free first, always, flat.** Models the operator's keys serve at no cost
-//      are what most people should pick, so they are never behind a disclosure.
-//   2. **Then BYOK, grouped by brand.** Once you are past free you are shopping
-//      for a specific model — "the new Claude", "whatever OpenAI's best is" —
-//      and brand is how people navigate that. Groups collapse, so the section
-//      stays short without hiding anything.
-//   3. **Nothing else.** Models no configured provider can serve, and models the
-//      sync has retired, are absent — reachable only through `<ModelBrowser />`,
-//      which is explicitly a catalogue rather than a chooser.
-//
-// Every verdict comes from `modelAvailability` via `browseModels`, the same
-// function the server's failover loop routes on. That is the point: a picker
-// that says "Free" and a server that then answers 402 is the failure this whole
-// design exists to make impossible.
+/**
+ * What every model list in Atlas offers, and in which order.
+ *
+ *   1. "Best free model", which picks by itself.
+ *   2. What was used lately and is not in the lists under it.
+ *   3. What runs here for free, strongest first.
+ *   4. What runs on the person's own key, strongest first.
+ *
+ * The lists are short, because typing finds the rest and "All models" shows
+ * it. A model no connected provider can serve, or one the sync has retired, is
+ * in none of them.
+ *
+ * Every verdict comes from `modelAvailability`, which the server routes on
+ * too: a list that says "free" and a server that then asks for money is what
+ * this file exists to make impossible.
+ */
 
-/** Free rows shown before the user types. Enough to choose from, short enough to scan. */
-export const FREE_LIMIT = 12;
-
-/** Brand groups shown before the user types. */
-export const BRAND_LIMIT = 8;
-
-/** Models shown inside one brand group. */
-export const PER_BRAND_LIMIT = 6;
-
-/** Recent picks carried at the top. */
-export const RECENT_LIMIT = 5;
-
-/** Brand groups expanded by default — enough to show the section is populated. */
-export const OPEN_BRAND_COUNT = 2;
-
-export interface BrandGroup {
-  /** The brand / family owner, e.g. "Anthropic". */
-  brand: string;
-  models: BrowseRow[];
-  /** Models in this brand beyond `models`, reachable in the full browser. */
-  more: number;
-}
+/** Rows of each list before anything is typed. */
+export const FREE_LIMIT = 5;
+export const OWN_LIMIT = 7;
+export const RECENT_LIMIT = 3;
 
 export interface PickerCapabilities {
   tools?: boolean;
@@ -65,53 +38,31 @@ export interface PickerOptions {
   recentIds?: readonly string[];
   /** Capability requirements, all of which must hold. */
   require?: PickerCapabilities;
-  /** Ids to omit — what a multi-select picker has already chosen. */
+  /** Ids to omit: what a multi-select picker has already chosen. */
   exclude?: readonly string[];
 }
 
 export interface PickerSections {
   /**
-   * The routed alias ("Best free model"), when the tier behind it is free here.
-   *
-   * Its own field rather than the first row of `free`: it is not a catalog
-   * model, so counting it there would make the Free heading disagree with the
-   * catalog, and a caller that maps `free` to ids would get one that is not a
-   * model.
+   * "Best free model", when the models behind it are free here. Not in `free`:
+   * it is not a model of the catalogue, and is not counted as one.
    */
   auto?: BrowseRow;
   recent: BrowseRow[];
-  /** Runnable at no cost right now. Flat, strongest first. */
+  /** Runs at no cost right now. */
   free: BrowseRow[];
-  /** Everything billed to a key, grouped by brand. */
-  byok: BrandGroup[];
-  /** Free rows beyond `free`, reachable in the full browser. */
-  freeMore: number;
+  /** Billed to a key of the person's own, connected or not. */
+  own: BrowseRow[];
   counts: {
-    /**
-     * Models in each tier that this picker would offer — after `require` and
-     * `exclude`, before the display caps.
-     *
-     * Deliberately not the catalog-wide numbers `browseModels` returns. A
-     * picker narrowed to tool-capable models that headed its Free section "28"
-     * and then listed 27 rows is a small lie, and small lies about the model
-     * list are the whole class of bug this module exists to remove.
-     */
+    /** What this picker would offer in each, after `require` and `exclude` and before the limits. */
     free: number;
-    byok: number;
-    /** Every routable model, for the "browse all N" affordance — which is unfiltered. */
+    own: number;
+    /** Every model that can be called, whatever was asked for. */
     total: number;
-    /** How many of the rows actually shown are new enough to badge. */
-    new: number;
   };
 }
 
-const EMPTY: PickerSections = {
-  recent: [],
-  free: [],
-  byok: [],
-  freeMore: 0,
-  counts: { free: 0, byok: 0, total: 0, new: 0 },
-};
+const EMPTY: PickerSections = { recent: [], free: [], own: [], counts: { free: 0, own: 0, total: 0 } };
 
 function meetsRequirements(m: CatalogModel, require: PickerCapabilities): boolean {
   if (require.tools && !m.capabilities.toolUse) return false;
@@ -121,132 +72,46 @@ function meetsRequirements(m: CatalogModel, require: PickerCapabilities): boolea
 }
 
 /**
- * What a picker shows, for one environment and one query.
+ * The lists, for one environment and one query.
  *
- * Returns empty sections for a null `env` rather than guessing: until
- * `/api/v1/providers` answers we do not know which providers are keyed, and a
- * Free badge that later turns out to be wrong is worse than a moment of
- * nothing. Callers render a loading state for that case.
+ * Empty for a null `env`: until the server has said which providers have a key,
+ * "free" would be a guess.
  */
-export function pickerSections(
-  env: RouteEnv | null,
-  options: PickerOptions = {},
-): PickerSections {
+export function pickerSections(env: RouteEnv | null, options: PickerOptions = {}): PickerSections {
   if (!env) return EMPTY;
+  const { recentIds = [], require = {}, exclude = [] } = options;
+  const q = options.query?.trim() ?? "";
 
-  const { query = "", recentIds = [], require = {}, exclude = [] } = options;
-  const q = query.trim();
-  const searching = q.length > 0;
+  const { rows, counts } = browseModels(env, { query: q, ...require });
+  const left = rows.filter((r) => !exclude.includes(r.model.id));
+  const freeAll = left.filter((r) => r.availability.kind === "free");
+  const ownAll = left.filter((r) => r.availability.kind === "your_key" || r.availability.kind === "needs_key");
+  const free = freeAll.slice(0, q ? SEARCH_LIMIT : FREE_LIMIT);
+  const own = ownAll.slice(0, q ? SEARCH_LIMIT : OWN_LIMIT);
 
-  // `browseModels` filters to `routableModels()`, which excludes both
-  // `deprecated` and `upcoming` — so a model the sync retired cannot reach a
-  // picker through this path at all.
-  const { rows, counts } = browseModels(env, {
-    query: q,
-    tools: require.tools,
-    vision: require.vision,
-    reasoning: require.reasoning,
-  });
+  // Somebody who types is not asking what they used before.
+  const shown = new Set([...free, ...own].map((r) => r.model.id));
+  const offered = [...freeAll, ...ownAll];
+  const recent = q
+    ? []
+    : recentIds
+        .flatMap((id) => (shown.has(id) ? [] : (offered.find((r) => r.model.id === id) ?? [])))
+        .slice(0, RECENT_LIMIT);
 
-  const seen = new Set(exclude);
-
-  const recent: BrowseRow[] = [];
-  if (!searching) {
-    const byId = new Map(rows.map((r) => [r.model.id, r]));
-    for (const id of recentIds) {
-      if (recent.length >= RECENT_LIMIT) break;
-      if (seen.has(id)) continue;
-      const row = byId.get(id);
-      // Absent from `rows` means retired, unrunnable here, or excluded by
-      // `require` — in every case it must not be offered as a recent pick.
-      if (!row) continue;
-      seen.add(id);
-      recent.push(row);
-    }
-  }
-
-  const freeAll: BrowseRow[] = [];
-  const byokAll: BrowseRow[] = [];
-  for (const row of rows) {
-    if (seen.has(row.model.id)) continue;
-    const { kind } = row.availability;
-    if (kind === "free") freeAll.push(row);
-    else if (kind === "your_key" || kind === "needs_key") byokAll.push(row);
-    // `unavailable` is dropped: no configured provider can serve it, so
-    // offering it would be offering a guaranteed failure.
-  }
-
-  // A search is a request for specific models, so it widens the caps and lets
-  // relevance — which `browseModels` already sorted by — decide the order.
-  // The routed alias. Not a catalog row, so `browseModels` never returns it;
-  // offered only when the tier behind it is actually free here, and under a
-  // search only when the search is for it.
   let auto: BrowseRow | undefined;
   const alias = getModelById(AUTO_FREE_MODEL_ID);
-  if (alias && !seen.has(alias.id) && !require.vision && !require.reasoning) {
+  if (alias && !exclude.includes(alias.id) && !require.vision && !require.reasoning) {
     const availability = modelAvailability(alias, env);
-    const wanted = !searching || "best free model auto".includes(q.toLowerCase());
-    if (availability.kind === "free" && wanted) auto = { model: alias, availability };
+    if (availability.kind === "free" && (!q || "best free model auto".includes(q.toLowerCase()))) auto = { model: alias, availability };
   }
-
-  const free = freeAll.slice(0, searching ? SEARCH_LIMIT : FREE_LIMIT);
-  const byok = groupByBrand(byokAll, searching, q);
-
-  let fresh = 0;
-  for (const row of recent) if (isNewModel(row.model)) fresh++;
-  for (const row of free) if (isNewModel(row.model)) fresh++;
-  for (const group of byok) for (const row of group.models) if (isNewModel(row.model)) fresh++;
 
   return {
     ...(auto ? { auto } : {}),
     recent,
     free,
-    byok,
-    freeMore: Math.max(0, freeAll.length - free.length),
-    counts: {
-      free: freeAll.length,
-      byok: byokAll.length,
-      total: counts.free + counts.your_key + counts.unavailable,
-      new: fresh,
-    },
+    own,
+    counts: { free: freeAll.length, own: ownAll.length, total: counts.free + counts.your_key + counts.unavailable },
   };
-}
-
-/**
- * Brand groups, strongest brand first.
- *
- * "Strongest" is the brand's best model, not its model count — otherwise a
- * vendor with forty mid-tier variants outranks Anthropic and the group you
- * actually wanted sits three scrolls down. Under a query the same rule runs on
- * relevance instead, so typing "claude" puts Anthropic on top even though it is
- * not the highest-scoring brand overall.
- */
-function groupByBrand(
-  rows: readonly BrowseRow[],
-  searching: boolean,
-  query: string,
-): BrandGroup[] {
-  const buckets = new Map<string, BrowseRow[]>();
-  for (const row of rows) {
-    const bucket = buckets.get(row.model.provider);
-    if (bucket) bucket.push(row);
-    else buckets.set(row.model.provider, [row]);
-  }
-
-  const rank = (m: CatalogModel) => (searching ? scoreModel(m, query) : strength(m));
-  const perBrand = searching ? SEARCH_LIMIT : PER_BRAND_LIMIT;
-  const brandCap = searching ? buckets.size : BRAND_LIMIT;
-
-  return Array.from(buckets.entries())
-    .map(([brand, list]) => ({
-      brand,
-      models: list.slice(0, perBrand),
-      more: Math.max(0, list.length - perBrand),
-      best: list.reduce((best, r) => Math.max(best, rank(r.model)), 0),
-    }))
-    .sort((a, b) => b.best - a.best || a.brand.localeCompare(b.brand))
-    .slice(0, brandCap)
-    .map(({ brand, models, more }) => ({ brand, models, more }));
 }
 
 /**

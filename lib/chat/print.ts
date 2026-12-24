@@ -145,5 +145,5 @@ export function printClientScript(): string {
       window.focus();window.print();
     }catch(err){}
   });
-})();<\/script>`;
+})();</script>`;
 }

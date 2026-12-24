@@ -9,6 +9,7 @@ import { settleParts, snapshotParts } from "@/lib/chat/parts";
 import { executeTool, toolDefsFor, type ToolAvailability } from "@/lib/chat/tools";
 import type { SubagentTask, SubagentTurnState } from "@/lib/chat/subagent";
 import { followSwaps } from "@/lib/agent-core/swap";
+import { THINKING } from "@/lib/agent-core/thinking";
 import { paidUsd } from "@/lib/chat/paid";
 import { classify, isConcurrencySafeTool, needsApproval } from "@/lib/tools/spec";
 import type { ToolDef } from "@/lib/router";
@@ -123,7 +124,7 @@ const DEFAULT_AVAILABILITY: ToolAvailability = {
   memory: false,
   hasSkills: false,
   github: false,
-  hasArtifact: false,
+  hasFiles: false,
   buildMode: false,
   codeExecution: false,
   hasFoldedContext: false,
@@ -177,7 +178,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
   const post = (modelId: string, msgs: LoopMessage[], toolDefs: ToolDef[] | undefined, signal?: AbortSignal) =>
     postSSE<WireEvent>(
       "/api/v1/router/chat",
-      { modelId, messages: msgs, tools: toolDefs, freeSwap: true },
+      { modelId, messages: msgs, tools: toolDefs, freeSwap: true, thinkingTokens: THINKING.step },
       signal,
       req.openRouterKey ? { "x-openrouter-key": req.openRouterKey } : undefined,
     );

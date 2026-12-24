@@ -1,10 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  extractArtifacts,
-  parseFenceInfo,
-  scanFences,
-  stripArtifactBlock,
-} from "./artifact-extract";
+import { filesIn, parseFenceInfo, scanFences, shownIn, withoutFiles } from "./artifact-extract";
 
 /**
  * Fence info-string attributes.
@@ -91,84 +86,71 @@ describe("scanFences with attributes", () => {
   });
 });
 
-describe("extractArtifacts with paths", () => {
-  it("returns every named file, including ones that do not render alone", () => {
-    const msg = [
-      "Here it is.",
-      '```html path="index.html"',
-      "<h1>Hi</h1>",
-      "```",
-      '```css path="styles.css"',
-      "body { margin: 0 }",
-      "```",
-      '```js path="app.js"',
-      "console.log(1)",
-      "```",
-    ].join("\n");
-    const arts = extractArtifacts(msg);
-    expect(arts.map((a) => a.path)).toEqual(["index.html", "styles.css", "app.js"]);
-    // CSS and JS are not renderable kinds, but they are files of the build.
-    expect(arts[1].type).toBe("code");
-    expect(arts[2].type).toBe("code");
-    expect(arts[0].type).toBe("html");
+describe("a name that is not where it was asked for", () => {
+  const css = Array.from({ length: 20 }, (_, i) => `.r${i} { margin: ${i}px }`).join("\n");
+  const names = (text: string) => filesIn(text).map((f) => f.path);
+  const fence = (head: string, code: string) => `\`\`\`${head}\n${code}\n\`\`\``;
+  const page = (links: string) => `<!DOCTYPE html>\n<html>\n<head>${links}</head>\n<body>\n${"<p>line</p>\n".repeat(12)}</body>\n</html>`;
+
+  it.each([
+    ["beside the language", fence("css styles.css", css)],
+    ["joined to the language", fence("css:styles.css", css)],
+    ["instead of the language", fence("styles.css", css)],
+    ["as a title", fence('css title="styles.css"', css)],
+    ["as another word for path", fence('css filename="styles.css"', css)],
+    ["in the first comment", fence("css", `/* styles.css */\n${css}`)],
+    ["as a heading above", `### 2. \`styles.css\`\n\n${fence("css", css)}`],
+    ["in bold above, with a word about it", `**styles.css** (the look)\n${fence("css", css)}`],
+    ["in what to do with it", `Save this as \`styles.css\`:\n\n${fence("css", css)}`],
+  ])("counts %s", (_where, text) => {
+    expect(names(text)).toEqual(["styles.css"]);
+    expect(filesIn(text)[0].lang).toBe("css");
   });
 
-  it("uses the path as the title when no title was given", () => {
-    const [a] = extractArtifacts('```html path="pricing.html"\n<h1>x</h1>\n```');
-    expect(a.title).toBe("pricing.html");
+  it("knows a file in a folder, with or without the language", () => {
+    const code = "export default function App() {\n  return <p>hi</p>;\n}";
+    expect(names(fence('src/App.jsx path="src/App.jsx"', code))).toEqual(["src/App.jsx"]);
+    expect(scanFences(fence("src/App.jsx", code))[0]).toMatchObject({ lang: "jsx", near: "src/App.jsx" });
+    expect(scanFences(fence("jsx:src/App.jsx", code))[0]).toMatchObject({ lang: "jsx", near: "src/App.jsx" });
   });
 
-  it("lets an explicit title win over the path", () => {
-    const [a] = extractArtifacts('```html path="a.html" title="Pricing"\n<h1>x</h1>\n```');
-    expect(a.title).toBe("Pricing");
+  // As a free model wrote it, and as it was shown: a page without its look.
+  it("finds a page's stylesheet and script, named beside their language, however short", () => {
+    const text = [fence("html index.html", page('<link rel="stylesheet" href="styles.css"><script src="./script.js" defer></script>')), fence("css styles.css", "body { margin: 0 }"), fence("javascript script.js", "start();")].join("\n\n");
+    expect(names(text)).toEqual(["index.html", "styles.css", "script.js"]);
+    expect(withoutFiles(`${text}\n\nThere you are.`)).toBe("There you are.");
   });
 
-  it("does not promote an unnamed, unclassifiable block to a file", () => {
-    expect(extractArtifacts("```css\nbody{}\n```")).toEqual([]);
-  });
-});
-
-describe("stripArtifactBlock across several files", () => {
-  it("removes every named block and keeps the prose", () => {
-    const msg = [
-      "Built the page.",
-      '```html path="index.html"',
-      "<h1>Hi</h1>",
-      "```",
-      "And the styles.",
-      '```css path="styles.css"',
-      "body { margin: 0 }",
-      "```",
-      "Done.",
-    ].join("\n");
-    const out = stripArtifactBlock(msg);
-    expect(out).toContain("Built the page.");
-    expect(out).toContain("And the styles.");
-    expect(out).toContain("Done.");
-    expect(out).not.toContain("<h1>Hi</h1>");
-    expect(out).not.toContain("margin: 0");
+  it("gives blocks without any name to the page that asks for them, from their first line on", () => {
+    const html = fence("html", page('<link rel="stylesheet" href="css/styles.css"><script src="https://cdn.example.com/x.js"></script><script src="js/app.js"></script>'));
+    expect(names(`${html}\n\n${fence("css", "body { margin: 0 }")}\n\n${fence("js", "start();")}`)).toEqual(["index.html", "css/styles.css", "js/app.js"]);
+    expect(names(`${html}\n\n\`\`\`css\nbody {`)).toEqual(["index.html", "css/styles.css"]);
+    // Nothing asks for a second one.
+    expect(names(`${html}\n\n${fence("css", "body { margin: 0 }")}\n\n${fence("css", "a { color: red }")}`)).toEqual(["index.html", "css/styles.css"]);
   });
 
-  // R8: a short snippet used to explain something is not a deliverable, and
-  // hiding it behind a panel would take the explanation out of the explanation.
-  it("leaves an inline snippet alone when a real artifact is present", () => {
-    const msg = [
-      '```html path="index.html"',
-      "<h1>Hi</h1>",
-      "```",
-      "You call it like this:",
-      "```bash",
-      "npm run dev",
-      "```",
-    ].join("\n");
-    const out = stripArtifactBlock(msg);
-    expect(out).not.toContain("<h1>Hi</h1>");
-    expect(out).toContain("npm run dev");
+  it("calls two pages without a name by two names", () => {
+    expect(names(`${fence("html", page(""))}\n\nOr:\n\n${fence("html", page("<title>b</title>"))}`)).toEqual(["index.html", "index-2.html"]);
   });
 
-  it("keeps the single-artifact behaviour when nothing is named", () => {
-    const msg = "Here:\n```html\n<h1>Hi</h1>\n```\nEnjoy.";
-    const out = stripArtifactBlock(msg);
-    expect(out).toBe("Here:\n\nEnjoy.");
+  it.each([
+    ["a few lines that only show something", fence("js eslint.config.js", "export default [];")],
+    ["a heading about a product", `### Node.js\n${fence("js", css)}`],
+    ["a change", fence("diff styles.css", css)],
+    ["a version", fence("python 3.11", css)],
+    ["a sentence with a file in it", `In \`styles.css\`, change the first rule like this:\n${fence("css", css)}`],
+    ["a name of another kind", `**package.json**\n${fence("bash", css)}`],
+    ["the end of the block before", `${fence("text", "styles.css")}\n${fence("css", css)}`],
+  ])("does not take %s for a file", (_what, text) => {
+    expect(names(text)).toEqual([]);
+  });
+
+  it("remembers what only a few lines were shown of", () => {
+    expect(shownIn(fence("css styles.css", "a { color: red }"))).toEqual([{ path: "styles.css", code: "a { color: red }" }]);
+    expect(shownIn("Nothing here.")).toEqual([]);
+  });
+
+  it("does not take code in a sentence for the start of a block", () => {
+    expect(scanFences("Run ```npm install``` first.\n```npm install```\nThen go on.")).toEqual([]);
   });
 });

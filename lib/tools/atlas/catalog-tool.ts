@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { blendedPrice, getModelById, modelScore, SCORE_SOURCE } from "@/lib/catalog";
+import { bestModels, ratedModels } from "@/lib/catalog/ranking";
 import { searchModels } from "@/lib/catalog/search";
+import type { AnswerCard } from "@/lib/chat/blocks";
 import { modelAvailability, type RouteEnv } from "@/lib/catalog/availability";
 import { BENCHMARK_MAP } from "@/lib/catalog/benchmarks";
 import type { CatalogModel } from "@/lib/catalog/types";
@@ -21,10 +23,13 @@ import type { CatalogModel } from "@/lib/catalog/types";
 
 export const catalogToolSchema = z.object({
   command: z
-    .enum(["search", "get", "compare", "availability"])
+    .enum(["rank", "search", "get", "compare", "availability"])
     .describe(
-      "search: find models by name or description. get: full detail for one model. compare: several models side by side. availability: whether the user can run them right now.",
+      "rank: the best models by independent score, optionally under a price, with open weights, or free here. Use it for every 'which model is best' question. search: find models by name or description. get: full detail for one model. compare: several models side by side. availability: whether the user can run them right now.",
     ),
+  max_price: z.number().positive().max(1000).optional().describe("For `rank`: the most it may cost, in dollars per million tokens."),
+  license: z.enum(["open", "proprietary"]).optional().describe("For `rank`: only open weights, or only closed models."),
+  free_here: z.boolean().optional().describe("For `rank`: only models this person can run without paying."),
   search_query: z.string().max(200).optional().describe("For `search`."),
   model_ids: z
     .array(z.string().max(120))
@@ -44,6 +49,7 @@ export interface CatalogToolDeps {
 export interface CatalogToolResult {
   content: string;
   isError?: boolean;
+  card?: AnswerCard;
 }
 
 export function runCatalogTool(
@@ -51,6 +57,8 @@ export function runCatalogTool(
   deps: CatalogToolDeps = {},
 ): CatalogToolResult {
   switch (input.command) {
+    case "rank":
+      return rankCommand(input, deps);
     case "search":
       return searchCommand(input);
     case "get":
@@ -60,6 +68,30 @@ export function runCatalogTool(
     case "availability":
       return availabilityCommand(input, deps);
   }
+}
+
+function rankCommand(input: CatalogToolInput, deps: CatalogToolDeps): CatalogToolResult {
+  if (input.free_here && !deps.routeEnv) {
+    return { content: "Which models run free here is not known in this session. Rank without free_here, and say so.", isError: true };
+  }
+  const filter = { maxPrice: input.max_price, license: input.license, freeHere: input.free_here };
+  const fitting = bestModels(filter, deps.routeEnv, Infinity);
+  const found = fitting.slice(0, input.max_results);
+  const asked = [
+    input.license === "open" ? "open weights" : input.license === "proprietary" ? "closed" : "",
+    input.free_here ? "free here" : "",
+    input.max_price ? `up to $${input.max_price}/M` : "",
+  ].filter(Boolean);
+  if (!found.length) {
+    return { content: `No rated model fits (${asked.join(", ")}). Say so; do not name one from memory.` };
+  }
+  return {
+    content: [
+      `The strongest ${found.length} of ${fitting.length} rated models${asked.length ? ` that fit (${asked.join(", ")})` : ""}. Scores: ${SCORE_SOURCE.name} Intelligence Index. Prices: per million tokens, three parts input to one part output.`,
+      ...found.map((m, i) => `${i + 1}. ${m.name} (${m.id}) - score ${modelScore(m)}, $${blendedPrice(m).toFixed(2)}/M, ${m.provider}, ${m.license}`),
+    ].join("\n"),
+    card: { kind: "ranking", maxPrice: input.max_price ?? null, license: input.license ?? null, freeHere: !!input.free_here },
+  };
 }
 
 function searchCommand(input: CatalogToolInput): CatalogToolResult {
@@ -96,11 +128,13 @@ function getCommand(input: CatalogToolInput): CatalogToolResult {
     return { content: "`get` needs at least one model id.", isError: true };
   }
   const parts: string[] = [];
+  const known: string[] = [];
   for (const id of ids.slice(0, input.max_results)) {
     const m = getModelById(id);
+    if (m) known.push(m.id);
     parts.push(m ? detail(m) : `${id}: not in the catalog.`);
   }
-  return { content: parts.join("\n\n") };
+  return { content: parts.join("\n\n"), card: cardFor(known) };
 }
 
 function compareCommand(input: CatalogToolInput): CatalogToolResult {
@@ -130,8 +164,12 @@ function compareCommand(input: CatalogToolInput): CatalogToolResult {
     lines.push("These models share no benchmark, so their scores are not comparable.");
   }
   if (missing.length) lines.push(`Not in the catalog: ${missing.join(", ")}.`);
-  return { content: lines.join("\n") };
+  return { content: lines.join("\n"), card: cardFor(found.map((m) => m.id)) };
 }
+
+/** One model on its own, several side by side. */
+const cardFor = (ids: string[]): AnswerCard | undefined =>
+  ids.length > 1 ? { kind: "compare", ids: ids.slice(0, 6) } : ids[0] ? { kind: "model", id: ids[0] } : undefined;
 
 function availabilityCommand(
   input: CatalogToolInput,

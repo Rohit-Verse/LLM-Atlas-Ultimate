@@ -25,6 +25,9 @@ interface Shims {
   nextNavigation: Record<string, (...a: unknown[]) => unknown>;
   nextFont: Record<string, unknown>;
   nextHead: { default: () => unknown };
+  nextDynamic: { default: (load: () => unknown) => (p: object) => Created };
+  icons: Record<string, unknown>;
+  uuid: { v4: () => string; validate: (s: string) => boolean };
 }
 
 /** A React stand-in that records what was created rather than rendering it. */
@@ -36,27 +39,29 @@ interface Created {
 
 let shims: Shims;
 let win: Record<string, unknown>;
+/** The style element the fonts put on the page. */
+let rules: { textContent: string } | undefined;
 
 function load(react: unknown): { shims: Shims; win: Record<string, unknown> } {
   const src = readFileSync(join(process.cwd(), "scripts", "artifact-shims.js"), "utf8");
   const w: Record<string, unknown> = { React: react };
-  // The bundle is an IIFE that assigns `window.AtlasShims`. Given a `window` and
-  // nothing else, it must not touch any other global — if it does, this throws.
-  new Function("window", "URLSearchParams", "Proxy", src)(w, URLSearchParams, Proxy);
+  // It assigns `window.AtlasShims` and touches nothing else while it loads: `document` throws until then.
+  let ready = false;
+  const document = new Proxy({} as Record<string, unknown>, {
+    get: (_, name) => {
+      if (!ready) throw new Error(`touched document.${String(name)}`);
+      return name === "head" ? { appendChild: (el: { textContent: string }) => (rules = el) } : () => ({ textContent: "" });
+    },
+  });
+  new Function("window", "URLSearchParams", "Proxy", "document", src)(w, URLSearchParams, Proxy, document);
+  ready = true;
   return { shims: w.AtlasShims as Shims, win: w };
 }
 
+const loadWith = (more: object) => load({ createElement: (tag: string, props: Record<string, unknown>, ...children: unknown[]): Created => ({ tag, props: props ?? {}, children }), ...more });
+
 beforeAll(() => {
-  const React = {
-    createElement: (tag: string, props: Record<string, unknown>, ...children: unknown[]): Created => ({
-      tag,
-      props: props ?? {},
-      children,
-    }),
-  };
-  const loaded = load(React);
-  shims = loaded.shims;
-  win = loaded.win;
+  ({ shims, win } = loadWith({}));
 });
 
 describe("the window.react alias", () => {
@@ -257,10 +262,11 @@ describe("next/font", () => {
     }
   });
 
-  it("inherits the document font rather than guessing a fallback", () => {
-    const font = (shims.nextFont.Orbitron as () => Record<string, unknown>)();
-    expect((font.style as Record<string, unknown>).fontFamily).toBe("inherit");
-    expect(font.className).toBe("");
+  it("gives the family by a class, a style and a variable, whichever the page uses", () => {
+    const font = (shims.nextFont.Space_Grotesk as (o: object) => { className: string; variable: string; style: { fontFamily: string } })({ variable: "--font-head" });
+    expect(font.style.fontFamily).toBe('"Space Grotesk", system-ui, sans-serif');
+    expect(rules?.textContent).toContain(`.${font.className}{font-family:"Space Grotesk"`);
+    expect(rules?.textContent).toContain(`.${font.variable}{--font-head:"Space Grotesk"`);
   });
 
   it("leaves a lowercase probe undefined so it is not taken for a thenable", () => {
@@ -268,5 +274,35 @@ describe("next/font", () => {
     // would make the namespace look like a promise.
     expect(shims.nextFont.then).toBeUndefined();
     expect(shims.nextFont.default).toBeTypeOf("function");
+  });
+});
+
+describe("icons of other sets", () => {
+  it("are the ones of Lucide by whatever name they go there, and never missing", () => {
+    win.LucideReact = { Github: "gh", Menu: "menu", X: "x", Trash2: "trash", House: "house", Circle: "ring", Search: "search", CircleCheck: "ok" };
+    const got = ["FaGithub", "Bars3Icon", "FaTimes", "MdDelete", "FiHome", "HiOutlineMagnifyingGlass", "FaCheckCircle", "SiSomethingRare"].map((n) => shims.icons[n]);
+    expect(got).toEqual(["gh", "menu", "x", "trash", "ring", "search", "ok", "ring"]);
+    win.LucideReact = { ...(win.LucideReact as object), Home: "home" };
+    expect([shims.icons.FiHome, shims.icons.HomeIcon, shims.icons.MdHome]).toEqual(["home", "home", "home"]);
+    expect(shims.icons.then).toBeUndefined();
+  });
+});
+
+describe("uuid", () => {
+  it("makes ids that are ones", () => {
+    const id = shims.uuid.v4();
+    expect(shims.uuid.validate(id)).toBe(true);
+    expect(shims.uuid.v4()).not.toBe(id);
+  });
+});
+
+describe("next/dynamic", () => {
+  it("loads the component when it is drawn", async () => {
+    let load: () => Promise<{ default: unknown }> = () => Promise.reject(new Error("not asked"));
+    const { shims: own } = loadWith({ lazy: (f: typeof load) => ((load = f), "later"), Suspense: "suspense" });
+    const drawn = own.nextDynamic.default(() => Promise.resolve("thing"))({ a: 1 });
+    expect(drawn.tag).toBe("suspense");
+    expect((drawn.children[0] as Created).props).toEqual({ a: 1 });
+    expect(await load()).toEqual({ default: "thing" });
   });
 });

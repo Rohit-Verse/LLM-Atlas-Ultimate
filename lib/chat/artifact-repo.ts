@@ -46,8 +46,8 @@ import {
  * is keyed by artifact id, so re-identifying them would orphan whatever
  * `window.storage` data the page had written.
  *
- * Versions are immutable. "Revert to v1" does not delete v2 — it moves the
- * `currentVersion` pointer, so the later work is still recoverable.
+ * Versions are immutable. Going back to v1 does not delete v2: the first
+ * version is written again as the newest one, so the later work is still there.
  */
 
 /**
@@ -72,8 +72,7 @@ export interface ArtifactRecord {
    * listing; the record, its versions and its `window.storage` rows all stay.
    *
    * A soft delete because this module's whole contract is that versions are
-   * immutable — "revert to v1" moves a pointer rather than destroying v2. A
-   * hard delete would make the model the one actor that can throw away work the
+   * immutable. A hard delete would make the model the one actor that can throw away work the
    * user never agreed to lose, which is a strange power to hand it in a build
    * it is iterating on. Re-creating the same path revives this record instead
    * of minting a new id, so the file's history and its saved storage survive a
@@ -184,11 +183,8 @@ const NO_STORE: ArtifactStoreDriver = {
 };
 
 /**
- * The backing store for every function below.
- *
- * The incognito wrap is decided per call rather than cached with the connection,
- * so toggling the mode takes effect on the next write instead of on the next
- * reload — the same split `workspaceRepo()` makes.
+ * The backing store for every function below. What a temporary chat writes
+ * stays in memory; see `artifact-private.ts`.
  *
  * Exported for `artifact-remix.ts` alone, which has to write records and version
  * rows verbatim — same version numbers, same timestamps — and so cannot go
@@ -198,8 +194,8 @@ const NO_STORE: ArtifactStoreDriver = {
 export async function artifactStore(): Promise<ArtifactStoreDriver | null> {
   armArtifactOverlay();
   const d = await db();
-  if (isIncognito()) return privateArtifactStore(d ? idbDriver(d) : NO_STORE);
-  return d ? idbDriver(d) : null;
+  if (d) return privateArtifactStore(idbDriver(d));
+  return isIncognito() ? privateArtifactStore(NO_STORE) : null;
 }
 
 /**
@@ -257,6 +253,29 @@ export async function listVersions(artifactId: string): Promise<ArtifactVersionR
   return rows.sort((a, b) => a.versionNumber - b.versionNumber);
 }
 
+/** What is being written for each conversation. */
+const lines = new Map<string, Promise<unknown>>();
+
+/**
+ * One write at a time for a conversation.
+ *
+ * Each of them looks what is there and then writes. Two at once both saw
+ * nothing, and left two files with the same name.
+ */
+function inTurn<T>(conversationId: string, work: () => Promise<T>): Promise<T> {
+  const before = lines.get(conversationId) ?? Promise.resolve();
+  const mine = before.then(work, work);
+  const settled = mine.then(
+    () => {},
+    () => {},
+  );
+  lines.set(conversationId, settled);
+  void settled.then(() => {
+    if (lines.get(conversationId) === settled) lines.delete(conversationId);
+  });
+  return mine;
+}
+
 /**
  * Record a version, creating the conversation's artifact on first sight.
  *
@@ -267,7 +286,7 @@ export async function listVersions(artifactId: string): Promise<ArtifactVersionR
  *  - Identical code with no messageId is ignored, so a re-render can't inflate
  *    the history.
  */
-export async function recordVersion(input: {
+export interface VersionInput {
   conversationId: string;
   messageId?: string;
   /** Which file this is. Omitted means the conversation's default document. */
@@ -278,7 +297,11 @@ export async function recordVersion(input: {
   code: string;
   /** See {@link ArtifactVersionRecord.truncated}. */
   truncated?: boolean;
-}): Promise<ArtifactVersionRecord | null> {
+}
+
+export const recordVersion = (input: VersionInput): Promise<ArtifactVersionRecord | null> => inTurn(input.conversationId, () => record(input));
+
+async function record(input: VersionInput): Promise<ArtifactVersionRecord | null> {
   const s = await artifactStore();
   if (!s) return null;
   const now = Date.now();
@@ -363,50 +386,21 @@ export async function recordVersion(input: {
   return version;
 }
 
-/** Point the artifact at an earlier version. Later versions are kept. */
-export async function revertToVersion(
-  artifactId: string,
-  versionNumber: number,
-): Promise<ArtifactRecord | null> {
-  const s = await artifactStore();
-  if (!s) return null;
-  const artifact = await s.get<ArtifactRecord>(ARTIFACTS, artifactId);
-  if (!artifact) return null;
-  const versions = await listVersions(artifactId);
-  if (!versions.some((v) => v.versionNumber === versionNumber)) return artifact;
-  const updated = { ...artifact, currentVersion: versionNumber, updatedAt: Date.now() };
-  await s.put(ARTIFACTS, updated);
-  return updated;
-}
-
-/**
- * Outcome of a delete or rename, in the vocabulary the tool reports (§P15).
- *
- * A discriminated result rather than a thrown error: every one of these is a
- * thing the model can reasonably get wrong mid-build, and each needs its own
- * sentence back so the next attempt is better informed.
- */
+/** How a delete or a rename went. */
 export type ArtifactMoveResult =
   | { ok: true; record: ArtifactRecord }
-  | { ok: false; reason: "missing" | "occupied" | "last-file" | "unavailable" };
+  | { ok: false; reason: "missing" | "occupied" | "unavailable" };
 
-/**
- * Remove a file from the build, keeping everything about it.
- *
- * Refuses the last remaining file: a build with no files is not a state any
- * caller has a use for, and it would leave the panel with nothing to show and
- * the model with nothing to patch.
- */
-export async function softDeleteArtifact(
-  conversationId: string,
-  path: string,
-): Promise<ArtifactMoveResult> {
+/** Remove a file from the build, keeping everything about it. */
+export const softDeleteArtifact = (conversationId: string, path: string): Promise<ArtifactMoveResult> =>
+  inTurn(conversationId, () => remove(conversationId, path));
+
+async function remove(conversationId: string, path: string): Promise<ArtifactMoveResult> {
   const s = await artifactStore();
   if (!s) return { ok: false, reason: "unavailable" };
   const live = await listArtifactsForConversation(conversationId);
   const target = live.find((r) => pathOf(r) === path);
   if (!target) return { ok: false, reason: "missing" };
-  if (live.length <= 1) return { ok: false, reason: "last-file" };
   const updated = { ...target, deletedAt: Date.now(), updatedAt: Date.now() };
   await s.put(ARTIFACTS, updated);
   return { ok: true, record: updated };
@@ -424,11 +418,10 @@ export async function softDeleteArtifact(
  * a second, less obvious way to undelete, and the model has a direct one: write
  * to the path.
  */
-export async function renameArtifact(
-  conversationId: string,
-  from: string,
-  to: string,
-): Promise<ArtifactMoveResult> {
+export const renameArtifact = (conversationId: string, from: string, to: string): Promise<ArtifactMoveResult> =>
+  inTurn(conversationId, () => rename(conversationId, from, to));
+
+async function rename(conversationId: string, from: string, to: string): Promise<ArtifactMoveResult> {
   const s = await artifactStore();
   if (!s) return { ok: false, reason: "unavailable" };
   if (from === to) {

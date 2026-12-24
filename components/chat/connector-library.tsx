@@ -37,7 +37,7 @@ export function ConnectorLibrary({
   const [args, setArgs] = React.useState<Record<string, string>>({});
   if (!prompts.length && !resources.length) return null;
 
-  async function usePrompt(p: McpPrompt, values: Record<string, string>) {
+  async function insertPrompt(p: McpPrompt, values: Record<string, string>) {
     if (!onUsePrompt) return;
     setBusy(`p:${p.name}`);
     setError(null);
@@ -92,7 +92,7 @@ export function ConnectorLibrary({
                       if (p.arguments?.length) {
                         setArgs({});
                         setFilling(p);
-                      } else void usePrompt(p, {});
+                      } else void insertPrompt(p, {});
                     }}
                     className="text-2xs font-medium text-muted-foreground hover:text-action"
                   >
@@ -105,7 +105,7 @@ export function ConnectorLibrary({
                   className="mt-1.5 space-y-1"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void usePrompt(p, args);
+                    void insertPrompt(p, args);
                   }}
                 >
                   {p.arguments!.map((a) => (

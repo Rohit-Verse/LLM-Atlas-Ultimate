@@ -53,7 +53,7 @@ function argOf(call: StoredToolCall, key: string): string | undefined {
 function resultIsEmpty(call: StoredToolCall): boolean {
   const r = call.result;
   if (typeof r !== "string" || !r.trim()) return true;
-  return /^(Unknown tool|Invalid arguments|Arguments for|Could not find|Tool "|Search unavailable|Web search is unavailable|No results found|The skill you are following|Connector tool|The workspace is unavailable|Nothing to)/i.test(
+  return /^(Unknown tool|Invalid arguments|Arguments for|Could not find|Tool "|Search unavailable|Web search is unavailable|No results found|The skill you are following|Connector tool|There are no files to work with|Nothing to)/i.test(
     r,
   );
 }
@@ -61,8 +61,6 @@ function resultIsEmpty(call: StoredToolCall): boolean {
 /** Commands that only look at state. Everything else on these tools changes it. */
 const READ_ONLY: Record<string, RegExp> = {
   workspace: /^(view|list|glob|grep)$/,
-  tasks: /^(list|view)$/,
-  artifact: /^(read|list)$/,
   memory: /^(view|list)$/,
 };
 

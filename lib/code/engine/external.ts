@@ -86,7 +86,7 @@ export async function loadExternalTools(opts: {
       memory: false,
       hasSkills: skills.length > 0,
       github: false,
-      hasArtifact: false,
+      hasFiles: false,
       buildMode: false,
       codeExecution: false,
       hasFoldedContext: false,

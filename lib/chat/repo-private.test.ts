@@ -1,17 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { readOnlyRepo } from "./repo-private";
-import {
-  isIncognito,
-  setIncognito,
-  subscribeIncognito,
-  resetIncognito,
-} from "./incognito";
+import { guardedRepo } from "./repo-private";
+import { isIncognito, isPrivateChat, markSaved, markTemporary, resetIncognito, setIncognito, subscribeIncognito } from "./incognito";
 import type { ChatRepo } from "./repo";
 import type { ChatMessage } from "./types";
 
-// The P4 acceptance criterion is "incognito writes nothing". These tests aim at
-// exactly that: the wrapper must swallow every mutating method on the interface,
-// and must keep reads working so existing history stays browsable.
+// Nothing of a temporary chat is written, whichever method would write it, and
+// everything of a saved one is, also while a temporary one is open.
 
 function msg(id: string): ChatMessage {
   return { id, role: "user", content: "hi", parentId: null, createdAt: 1 };
@@ -63,21 +57,42 @@ const WRITES = [
   "updateMessages",
 ] as const;
 
-describe("readOnlyRepo", () => {
+describe("guardedRepo", () => {
+  beforeEach(() => {
+    resetIncognito();
+    setIncognito(true);
+  });
+
   it("drops every write without reaching the underlying repo", async () => {
     const { repo, calls } = spyRepo();
-    const ro = readOnlyRepo(repo);
+    const guarded = guardedRepo(repo);
 
-    await ro.createConversation({ id: "c1", title: "t" });
-    await ro.updateConversation("c1", { title: "t2" });
-    await ro.deleteConversation("c1");
-    await ro.addMessage("c1", msg("m1"));
-    await ro.updateMessage("c1", "m1", { content: "edited" });
+    await guarded.createConversation({ id: "c1", title: "t" });
+    await guarded.updateConversation("c1", { title: "t2" });
+    await guarded.deleteConversation("c1");
+    await guarded.addMessage("c1", msg("m1"));
+    await guarded.updateMessage("c1", "m1", { content: "edited" });
     // The batched write compaction uses. An incognito fold holds for the
     // session and touches nothing on disk — which is all an incognito
     // conversation ever gets, since a reload loses the whole thing regardless.
-    await ro.updateMessages("c1", [{ id: "m1", patch: { folded: true } }]);
+    await guarded.updateMessages("c1", [{ id: "m1", patch: { folded: true } }]);
 
+    expect(calls).toEqual([]);
+  });
+
+  it("goes on writing a saved chat whose answer is still coming when a temporary one is opened", async () => {
+    const { repo, calls } = spyRepo();
+    markSaved(["saved"]);
+    await guardedRepo(repo).addMessage("saved", msg("m1"));
+    await guardedRepo(repo).updateMessage("saved", "m1", { content: "the end" });
+    expect(calls).toEqual(["addMessage", "updateMessage"]);
+  });
+
+  it("writes nothing of a temporary chat that ends after the mode did", async () => {
+    const { repo, calls } = spyRepo();
+    markTemporary("t1");
+    setIncognito(false);
+    await guardedRepo(repo).updateMessage("t1", "m1", { content: "the end" });
     expect(calls).toEqual([]);
   });
 
@@ -85,11 +100,11 @@ describe("readOnlyRepo", () => {
     // If a later phase adds a write to ChatRepo without teaching the wrapper
     // about it, the wrapper would forward it. This asserts the list stays whole.
     const { repo } = spyRepo();
-    const ro = readOnlyRepo(repo) as unknown as Record<string, unknown>;
+    const guarded = guardedRepo(repo) as unknown as Record<string, unknown>;
     for (const name of WRITES) {
-      expect(typeof ro[name]).toBe("function");
+      expect(typeof guarded[name]).toBe("function");
       // The wrapper's own function, not the base's.
-      expect(ro[name]).not.toBe(
+      expect(guarded[name]).not.toBe(
         (repo as unknown as Record<string, unknown>)[name],
       );
     }
@@ -97,16 +112,16 @@ describe("readOnlyRepo", () => {
 
   it("resolves writes rather than throwing, so callers need no special case", async () => {
     const { repo } = spyRepo();
-    const ro = readOnlyRepo(repo);
-    await expect(ro.addMessage("c1", msg("m1"))).resolves.toBeUndefined();
+    const guarded = guardedRepo(repo);
+    await expect(guarded.addMessage("c1", msg("m1"))).resolves.toBeUndefined();
   });
 
   it("passes reads through, so saved history stays browsable", async () => {
     const { repo, calls } = spyRepo();
-    const ro = readOnlyRepo(repo);
+    const guarded = guardedRepo(repo);
 
-    const convs = await ro.listConversations();
-    const msgs = await ro.listMessages("c1");
+    const convs = await guarded.listConversations();
+    const msgs = await guarded.listMessages("c1");
 
     expect(convs).toHaveLength(1);
     expect(convs[0].title).toBe("saved chat");
@@ -116,8 +131,22 @@ describe("readOnlyRepo", () => {
 
   it("keeps reporting the underlying driver's remote flag", () => {
     const { repo } = spyRepo();
-    expect(readOnlyRepo(repo).remote).toBe(true);
-    expect(readOnlyRepo({ ...repo, remote: false }).remote).toBe(false);
+    expect(guardedRepo(repo).remote).toBe(true);
+    expect(guardedRepo({ ...repo, remote: false }).remote).toBe(false);
+  });
+});
+
+describe("whether a chat is temporary", () => {
+  beforeEach(() => resetIncognito());
+
+  it("is decided by the chat, and by the mode for one nobody spoke for", () => {
+    markTemporary("t");
+    markSaved(["s", "t"]);
+    expect(isPrivateChat("t")).toBe(true);
+    expect(isPrivateChat("unknown")).toBe(false);
+    setIncognito(true);
+    expect(isPrivateChat("s")).toBe(false);
+    expect(isPrivateChat("unknown")).toBe(true);
   });
 });
 

@@ -16,7 +16,7 @@ import type { ArtifactProject } from "@/components/chat/hooks/use-artifact-doc";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { errorClientScript, storageClientScript } from "@/lib/chat/artifact-bridge";
-import { kindAndLangForPath } from "@/lib/chat/artifact-extract";
+import { fileKind } from "@/lib/chat/file-kinds";
 import { howItRuns, type HowItRuns } from "@/lib/code/project/run";
 import { useCodeStore } from "@/lib/store/code-store";
 
@@ -56,10 +56,9 @@ function ProjectPage({ files, entry }: { files: Map<string, string>; entry: stri
   const project = React.useMemo<ArtifactProject>(
     () => ({
       files,
-      types: new Map([...files.keys()].map((p) => [p, kindAndLangForPath(p).kind])),
+      types: new Map([...files.keys()].map((p) => [p, fileKind(p).kind])),
       lang: "html",
       title: name,
-      streaming: false,
       artifactId: `code:${id}`,
     }),
     [files, name, id],

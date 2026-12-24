@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createDocRunner } from "./artifact-verify-frame";
 import { ERROR_PROTOCOL } from "./artifact-bridge";
-import { ARTIFACT_SANDBOX } from "./artifact-sandbox";
+import { TRIAL_SANDBOX } from "./artifact-sandbox";
 
 /**
  * The offscreen frame harness.
@@ -161,7 +161,7 @@ describe("the verify frame", () => {
     const h = harness();
     const runner = createDocRunner({ document: h.doc, window: globalThis.window });
     void runner("<html></html>");
-    expect(h.frameOf()?.getAttribute("sandbox")).toBe(ARTIFACT_SANDBOX);
+    expect(h.frameOf()?.getAttribute("sandbox")).toBe(TRIAL_SANDBOX);
     // Asserted separately: this is the line that keeps a model-written page out
     // of the user's localStorage, where their API key lives.
     expect(h.frameOf()?.getAttribute("sandbox")).not.toContain("allow-same-origin");

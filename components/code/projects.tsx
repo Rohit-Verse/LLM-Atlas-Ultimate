@@ -18,7 +18,8 @@ import {
 import { toast } from "@/components/ui/toast";
 import { Header } from "@/components/workbench/header";
 import { RenameField } from "@/components/workbench/recents";
-import { downloadProject, projectHref } from "@/lib/code/project/actions";
+import { projectHref } from "@/lib/code/links";
+import { downloadProject } from "@/lib/code/project/actions";
 import { deleteProject, updateProject, type ProjectMeta } from "@/lib/code/project/repo";
 import { useCodeIndex } from "@/lib/store/code-index-store";
 import { keyFor, useWorkbench } from "@/lib/workbench/store";

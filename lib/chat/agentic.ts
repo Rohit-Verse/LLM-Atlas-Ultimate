@@ -1,16 +1,12 @@
 /**
  * Is this a build?
  *
- * Build mode gives the model a workspace, a task ledger, twenty tool rounds and
- * a 32k output budget. It was also off by default and buried in a dropdown, so
- * the ordinary experience of asking Atlas to build something end to end was four
- * rounds, no filesystem, no plan, and an apology. The toggle was correct and
- * nobody found it.
- *
- * The answer is not to turn it on for everyone — a build turn can cost many
- * times an ordinary one, and a mode that spends the user's money must never
- * arrive unannounced. It is to *detect* the request and then say so, before
- * spending anything. Detection here, disclosure in the composer.
+ * A build gets files that can be written in parts, a checklist that is kept,
+ * more rounds and a longer answer. That used to wait behind a switch, so the
+ * ordinary experience of asking Atlas to build something was a few rounds, no
+ * files and an apology. The switch was correct and nobody found it. So it is
+ * noticed, and it needs no announcement: what it may spend is capped, and what
+ * it has spent is shown while it works.
  *
  * Deliberately lexical rather than a model call. A classifier round trip would
  * cost a request and several seconds on every message, to answer a question that
@@ -35,10 +31,8 @@ export interface BuildSignal {
 export interface BuildIntentInput {
   text: string;
   attachments?: { kind: string; name: string }[];
-  /** Files already in this conversation's build workspace. */
+  /** Files this conversation already has. */
   workspaceFileCount?: number;
-  /** Whether an artifact is open for this conversation. */
-  hasOpenArtifact?: boolean;
 }
 
 export const BUILD_THRESHOLD = 0.5;
@@ -125,8 +119,7 @@ export function detectBuildIntent(input: BuildIntentInput): BuildSignal {
     reasons.push(reason);
   };
 
-  const hasBuild =
-    (input.workspaceFileCount ?? 0) > 0 || !!input.hasOpenArtifact;
+  const hasBuild = (input.workspaceFileCount ?? 0) > 0;
   if (hasBuild) add(WEIGHTS.hasBuild, "conversation already has a build");
 
   const instruction = BUILD_INSTRUCTION.test(trimmed);
@@ -164,32 +157,5 @@ export function detectBuildIntent(input: BuildIntentInput): BuildSignal {
   };
 }
 
-export interface AgenticDecision {
-  /** Run this turn as a build. */
-  build: boolean;
-  /**
-   * The decision was made by detection rather than by the user.
-   *
-   * Drives the pre-flight strip: a mode the user did not ask for has to announce
-   * itself and offer a way out, every turn, before anything is spent.
-   */
-  auto: boolean;
-}
-
-/**
- * Reconcile the setting, any per-conversation override, and the detector.
- *
- * The override wins over detection but not over `"off"`. That ordering is what
- * makes "Just answer" mean it: a user who declined a build in this conversation
- * is not asked again by the same heuristic three messages later.
- */
-export function resolveAgentic(
-  mode: AgenticMode,
-  conversationOverride: boolean | null | undefined,
-  signal: BuildSignal,
-): AgenticDecision {
-  if (mode === "off") return { build: false, auto: false };
-  if (mode === "always") return { build: true, auto: false };
-  if (conversationOverride != null) return { build: conversationOverride, auto: false };
-  return { build: signal.verdict === "build", auto: signal.verdict === "build" };
-}
+/** What the person set decides; left to Atlas, the message does. */
+export const isBuild = (mode: AgenticMode, signal: BuildSignal): boolean => mode === "always" || (mode === "auto" && signal.verdict === "build");

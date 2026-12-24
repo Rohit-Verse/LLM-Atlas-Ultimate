@@ -4,9 +4,8 @@ import type { CatalogModel } from "./types";
 import { installSnapshot, resetSnapshot } from "./snapshot";
 import { NO_PROVIDERS, type RouteEnv } from "./availability";
 import {
-  BRAND_LIMIT,
   FREE_LIMIT,
-  PER_BRAND_LIMIT,
+  OWN_LIMIT,
   RECENT_LIMIT,
   firstPickable,
   pickerSections,
@@ -88,65 +87,33 @@ describe("free comes first, and only free is in it", () => {
     expect(pickerSections(OPERATOR).free.map((r) => r.model.id)).toEqual(["free-a", "free-b"]);
   });
 
-  it("shows paid models as BYOK whether or not the user has connected a key", () => {
+  it("offers paid models whether or not a key is connected", () => {
     const withoutKey = pickerSections(OPERATOR);
     const withKey = pickerSections(OPERATOR_WITH_KEY);
-    const brands = (s: typeof withKey) => s.byok.map((g) => g.brand).sort();
-    expect(brands(withoutKey)).toEqual(["Anthropic", "OpenAI"]);
-    expect(brands(withKey)).toEqual(["Anthropic", "OpenAI"]);
+    const ids = (s: typeof withKey) => s.own.map((r) => r.model.id);
+    expect(ids(withoutKey)).toEqual(["paid-a", "paid-b"]);
+    expect(ids(withKey)).toEqual(["paid-a", "paid-b"]);
     // What changes is who pays, not whether it is offered.
-    expect(withoutKey.byok[0].models[0].availability.kind).toBe("needs_key");
-    expect(withKey.byok[0].models[0].availability.kind).toBe("your_key");
+    expect(withoutKey.own[0].availability.kind).toBe("needs_key");
+    expect(withKey.own[0].availability.kind).toBe("your_key");
   });
 });
 
-describe("BYOK grouping", () => {
-  beforeEach(() => {
-    installSnapshot(
-      makeSnapshot([
-        freeModel("free-a"),
-        paidModel("claude", "Anthropic", 3, score("claude", 95)),
-        paidModel("claude-mini", "Anthropic", 1, score("claude-mini", 80)),
-        paidModel("gpt", "OpenAI", 2, score("gpt", 92)),
-        paidModel("cheap-1", "Volume", 1, score("cheap-1", 40)),
-        paidModel("cheap-2", "Volume", 1, score("cheap-2", 39)),
-        paidModel("cheap-3", "Volume", 1, score("cheap-3", 38)),
-      ]),
-    );
+describe("the lists stay short", () => {
+  it("shows the strongest of each, and counts them all", () => {
+    const free = Array.from({ length: FREE_LIMIT + 7 }, (_, i) => freeModel(`f-${i}`, score(`f-${i}`, 60 - i)));
+    const own = Array.from({ length: OWN_LIMIT + 4 }, (_, i) => paidModel(`p-${i}`, `Brand${i}`, 1, score(`p-${i}`, 90 - i)));
+    installSnapshot(makeSnapshot([...free, ...own], { version: "many" }));
+    const s = pickerSections(OPERATOR);
+    expect(s.free.map((r) => r.model.id)).toEqual(free.slice(0, FREE_LIMIT).map((m) => m.id));
+    expect(s.own.map((r) => r.model.id)).toEqual(own.slice(0, OWN_LIMIT).map((m) => m.id));
+    expect(s.counts).toEqual({ free: free.length, own: own.length, total: free.length + own.length });
   });
 
-  it("groups by brand", () => {
-    const { byok } = pickerSections(OPERATOR);
-    const anthropic = byok.find((g) => g.brand === "Anthropic");
-    expect(anthropic?.models.map((r) => r.model.id)).toEqual(["claude", "claude-mini"]);
-  });
-
-  it("ranks brands by their best model, not by how many they have", () => {
-    // Volume has the most models and the weakest; it must not lead.
-    expect(pickerSections(OPERATOR).byok.map((g) => g.brand)).toEqual([
-      "Anthropic",
-      "OpenAI",
-      "Volume",
-    ]);
-  });
-
-  it("reports what a capped brand group is hiding", () => {
-    const many = Array.from({ length: PER_BRAND_LIMIT + 4 }, (_, i) =>
-      paidModel(`big-${i}`, "Wide", 1, score(`big-${i}`, 50 - i)),
-    );
-    installSnapshot(makeSnapshot([freeModel("free-a"), ...many], { version: "wide" }));
-
-    const group = pickerSections(OPERATOR).byok.find((g) => g.brand === "Wide")!;
-    expect(group.models).toHaveLength(PER_BRAND_LIMIT);
-    expect(group.more).toBe(4);
-  });
-
-  it("caps how many brand groups render before the user types", () => {
-    const models = Array.from({ length: BRAND_LIMIT + 5 }, (_, i) =>
-      paidModel(`m-${i}`, `Brand${i}`, 1, score(`m-${i}`, 90 - i)),
-    );
-    installSnapshot(makeSnapshot([freeModel("free-a"), ...models], { version: "brands" }));
-    expect(pickerSections(OPERATOR).byok).toHaveLength(BRAND_LIMIT);
+  it("finds the rest by name or maker", () => {
+    const own = Array.from({ length: OWN_LIMIT + 4 }, (_, i) => paidModel(`p-${i}`, i > OWN_LIMIT ? "Faraway" : "Near", 1, score(`p-${i}`, 90 - i)));
+    installSnapshot(makeSnapshot(own, { version: "search" }));
+    expect(pickerSections(OPERATOR, { query: "faraway" }).own.map((r) => r.model.id)).toEqual([`p-${OWN_LIMIT + 1}`, `p-${OWN_LIMIT + 2}`, `p-${OWN_LIMIT + 3}`]);
   });
 });
 
@@ -168,7 +135,7 @@ describe("retired models are gone", () => {
     const ids = [
       ...s.recent.map((r) => r.model.id),
       ...s.free.map((r) => r.model.id),
-      ...s.byok.flatMap((g) => g.models.map((r) => r.model.id)),
+      ...s.own.map((r) => r.model.id),
     ];
     expect(ids).not.toContain("retired");
     expect(ids).not.toContain("announced");
@@ -178,12 +145,11 @@ describe("retired models are gone", () => {
   it("omits it from a search too, so it cannot be typed back into existence", () => {
     const s = pickerSections(OPERATOR, { query: "retired" });
     expect(s.free).toEqual([]);
-    expect(s.byok).toEqual([]);
+    expect(s.own).toEqual([]);
   });
 
-  it("drops it from recents rather than offering a dead pick", () => {
-    const s = pickerSections(OPERATOR, { recentIds: ["retired", "live"] });
-    expect(s.recent.map((r) => r.model.id)).toEqual(["live"]);
+  it("drops it from what was used lately rather than offering a dead pick", () => {
+    expect(pickerSections(OPERATOR, { recentIds: ["retired"] }).recent).toEqual([]);
   });
 
   it("refuses to resolve it through firstPickable", () => {
@@ -192,32 +158,27 @@ describe("retired models are gone", () => {
   });
 });
 
-describe("recents", () => {
+describe("used lately", () => {
+  const free = Array.from({ length: FREE_LIMIT + 5 }, (_, i) => freeModel(`f-${i}`, score(`f-${i}`, 60 - i)));
+  const far = free.slice(FREE_LIMIT).map((m) => m.id);
   beforeEach(() => {
-    installSnapshot(
-      makeSnapshot([freeModel("a"), freeModel("b"), freeModel("c"), paidModel("p", "Acme", 2)]),
-    );
+    installSnapshot(makeSnapshot(free, { version: "recent" }));
   });
 
-  it("leads with recent picks, in the order given", () => {
-    const s = pickerSections(OPERATOR, { recentIds: ["c", "a"] });
-    expect(s.recent.map((r) => r.model.id)).toEqual(["c", "a"]);
+  it("brings back what the short lists leave out, in the order it was used", () => {
+    expect(pickerSections(OPERATOR, { recentIds: [far[2], far[0]] }).recent.map((r) => r.model.id)).toEqual([far[2], far[0]]);
   });
 
-  it("does not repeat a recent pick in the tier sections", () => {
-    const s = pickerSections(OPERATOR, { recentIds: ["c"] });
-    expect(s.free.map((r) => r.model.id)).not.toContain("c");
+  it("does not repeat a model that is in the list anyway", () => {
+    expect(pickerSections(OPERATOR, { recentIds: ["f-0", far[0]] }).recent.map((r) => r.model.id)).toEqual([far[0]]);
   });
 
-  it("caps recents", () => {
-    const ids = ["a", "b", "c", "p", "a", "b"];
-    expect(pickerSections(OPERATOR, { recentIds: ids }).recent.length).toBeLessThanOrEqual(
-      RECENT_LIMIT,
-    );
+  it("is short", () => {
+    expect(pickerSections(OPERATOR, { recentIds: far }).recent).toHaveLength(RECENT_LIMIT);
   });
 
-  it("stands down while searching — a query is not a request for history", () => {
-    expect(pickerSections(OPERATOR, { recentIds: ["c"], query: "a" }).recent).toEqual([]);
+  it("stands down while something is typed", () => {
+    expect(pickerSections(OPERATOR, { recentIds: far, query: "f-1" }).recent).toEqual([]);
   });
 });
 
@@ -262,26 +223,13 @@ describe("an unknown environment shows nothing rather than guessing", () => {
   it("returns empty sections until the provider list has loaded", () => {
     const s = pickerSections(null);
     expect(s.free).toEqual([]);
-    expect(s.byok).toEqual([]);
+    expect(s.own).toEqual([]);
     expect(s.counts.total).toBe(0);
     expect(firstPickable(null, ["a"])).toBeUndefined();
   });
 });
 
 describe("counts describe the whole catalog, not the visible slice", () => {
-  it("counts past the display caps so the browse affordance can be honest", () => {
-    const many = Array.from({ length: FREE_LIMIT + 7 }, (_, i) =>
-      freeModel(`f-${i}`, score(`f-${i}`, 90 - i)),
-    );
-    installSnapshot(makeSnapshot(many, { version: "many" }));
-
-    const s = pickerSections(OPERATOR);
-    expect(s.free).toHaveLength(FREE_LIMIT);
-    expect(s.freeMore).toBe(7);
-    expect(s.counts.free).toBe(FREE_LIMIT + 7);
-    expect(s.counts.total).toBe(FREE_LIMIT + 7);
-  });
-
   it("counts what the picker would offer, not what the catalog holds", () => {
     // A section heading that says 3 while listing 1 is the small dishonesty this
     // whole module exists to remove — so `require` narrows the counts too.

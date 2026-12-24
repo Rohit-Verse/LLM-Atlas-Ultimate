@@ -59,6 +59,16 @@ export function processParts(parts: readonly MessagePart[]): MessagePart[] {
 }
 
 /**
+ * Everything a reply wrote, in order: what it said between its work, then the
+ * answer. A page can be in either, because a model may write it and only then
+ * reach for a tool.
+ */
+export function writtenText(m: Pick<ChatMessage, "content" | "reasoning" | "toolCalls" | "parts">): string {
+  const before = processParts(partsOf(m)).flatMap((p) => (p.type === "text" ? [p.text] : []));
+  return [...before, m.content].filter((t) => t.trim()).join("\n\n");
+}
+
+/**
  * A copy safe to put in the store.
  *
  * The loop mutates its parts in place as the turn proceeds; handing the store

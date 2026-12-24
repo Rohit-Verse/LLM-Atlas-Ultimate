@@ -77,10 +77,22 @@ export function FileDiff({
   );
 }
 
-export const DiffRow = React.memo(function DiffRow({ line: l }: { line: DiffLine }) {
+/** What one edit took out and put in. Without line numbers: only the text of the change is known, not where it stood. */
+export function EditDiff({ before, after }: { before: string; after: string }) {
+  const lines = React.useMemo(() => diffLines(before, after), [before, after]);
+  return (
+    <div className="max-h-80 overflow-auto rounded-lg bg-code py-1 font-mono text-xs leading-relaxed">
+      {lines.slice(0, MAX_ROWS).map((l, i) => (
+        <DiffRow key={i} line={l} numbered={false} />
+      ))}
+    </div>
+  );
+}
+
+export const DiffRow = React.memo(function DiffRow({ line: l, numbered = true }: { line: DiffLine; numbered?: boolean }) {
   return (
     <div className={cn("flex w-max min-w-full whitespace-pre", l.type === "add" && "bg-success/10", l.type === "del" && "bg-danger/10")}>
-      <span className="w-11 shrink-0 select-none pr-2 text-right text-faint">{l.newNo ?? l.oldNo}</span>
+      {numbered ? <span className="w-11 shrink-0 select-none pr-2 text-right text-faint">{l.newNo ?? l.oldNo}</span> : <span className="w-2 shrink-0" />}
       <span
         aria-hidden
         className={cn("w-4 shrink-0 select-none", l.type === "add" && "text-success", l.type === "del" && "text-danger")}

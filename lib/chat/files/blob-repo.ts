@@ -16,6 +16,7 @@
  */
 
 import { BLOB_FILES, BY_CONVERSATION, del, deleteByIndex, get, getAllByIndex, openChatDb, put } from "../idb";
+import { isPrivateChat } from "../incognito";
 
 export interface BlobFile {
   conversationId: string;
@@ -59,7 +60,11 @@ function db(): Promise<IDBDatabase> {
 /** Test seam: drop the memoized connection so a fresh IDBFactory is picked up. */
 export function resetBlobDb(): void {
   dbPromise = null;
+  unsaved.clear();
 }
+
+/** What temporary chats made. Kept here, never stored, gone with the page. */
+const unsaved = new Map<string, Map<string, BlobFile>>();
 
 /** Extension → MIME, for the download link and the preview decision. */
 const MIME: Record<string, string> = {
@@ -128,13 +133,12 @@ export async function writeBlob(
     };
   }
 
-  await put(await db(), BLOB_FILES, {
-    conversationId,
-    path,
-    mime: mimeForPath(path),
-    bytes,
-    createdAt: Date.now(),
-  });
+  const file: BlobFile = { conversationId, path, mime: mimeForPath(path), bytes, createdAt: Date.now() };
+  if (isPrivateChat(conversationId)) {
+    unsaved.set(conversationId, (unsaved.get(conversationId) ?? new Map<string, BlobFile>()).set(path, file));
+  } else {
+    await put(await db(), BLOB_FILES, file);
+  }
   return { ok: true };
 }
 
@@ -142,6 +146,7 @@ export async function readBlob(
   conversationId: string,
   path: string,
 ): Promise<BlobFile | undefined> {
+  if (isPrivateChat(conversationId)) return unsaved.get(conversationId)?.get(path);
   return get<BlobFile>(await db(), BLOB_FILES, [conversationId, path]);
 }
 
@@ -153,19 +158,17 @@ export async function readBlob(
  * ArrayBuffer in React state for a list of filenames.
  */
 export async function listBlobs(conversationId: string): Promise<BlobInfo[]> {
-  const rows = await getAllByIndex<BlobFile>(
-    await db(),
-    BLOB_FILES,
-    BY_CONVERSATION,
-    conversationId,
-  );
+  const rows = isPrivateChat(conversationId)
+    ? [...(unsaved.get(conversationId)?.values() ?? [])]
+    : await getAllByIndex<BlobFile>(await db(), BLOB_FILES, BY_CONVERSATION, conversationId);
   return rows
     .map(({ bytes, ...rest }) => ({ ...rest, size: bytes.byteLength }))
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
 export async function removeBlob(conversationId: string, path: string): Promise<void> {
-  await del(await db(), BLOB_FILES, [conversationId, path]);
+  unsaved.get(conversationId)?.delete(path);
+  if (!isPrivateChat(conversationId)) await del(await db(), BLOB_FILES, [conversationId, path]);
 }
 
 /**
@@ -175,5 +178,6 @@ export async function removeBlob(conversationId: string, path: string): Promise<
  * strand its megabytes indefinitely — invisible, because nothing lists them.
  */
 export async function clearBlobs(conversationId: string): Promise<void> {
-  await deleteByIndex(await db(), BLOB_FILES, BY_CONVERSATION, conversationId);
+  unsaved.delete(conversationId);
+  if (!isPrivateChat(conversationId)) await deleteByIndex(await db(), BLOB_FILES, BY_CONVERSATION, conversationId);
 }

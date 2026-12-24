@@ -14,10 +14,14 @@ export interface AgentToolResult {
   content: string;
   isError?: boolean;
   sources?: { title: string; url: string; snippet: string }[];
+  /** Said to the model with the result, and to nobody else. */
+  note?: string;
   /** A short human label for the UI ("3 files", "exit 0"). Never sent to the model. */
   display?: string;
   /** Anything the host wants carried to its own UI (a file change, a diff). */
   meta?: unknown;
+  /** Something to show the person in the reply itself, such as a live card. Never sent to the model. */
+  card?: unknown;
 }
 
 /**
@@ -41,6 +45,8 @@ export type MessagePart =
       display?: string;
       /** Wall-clock run time, set when the tool finishes. */
       ms?: number;
+      /** What it found, drawn for the person. The host knows its shape. */
+      card?: unknown;
     }
   | { type: "image"; url: string; mime?: string };
 

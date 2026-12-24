@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { executeTool, toolDefsFor, TOOL_NAMES, type ToolAvailability } from "./tools";
+import { executeTool, toolDefsFor, TOOL_NAMES, type ToolAvailability, type ToolContext } from "./tools";
 import type { Skill } from "@/lib/skills/parse";
 import type { WebSource } from "./types";
 import type { ExecRuntime, PythonRun } from "./exec/runtime";
+import { makeModel, makeSnapshot } from "@/lib/catalog/__fixtures__/snapshots";
+import { installSnapshot, resetSnapshot } from "@/lib/catalog/snapshot";
 import { lexicalEmbedder } from "./embed";
 
 const PROJECT = [
@@ -20,7 +22,7 @@ const ALL: ToolAvailability = {
   memory: true,
   hasSkills: true,
   github: true,
-  hasArtifact: true,
+  hasFiles: true,
   buildMode: true,
   codeExecution: true,
   hasFoldedContext: true,
@@ -36,7 +38,7 @@ const NONE: ToolAvailability = {
   memory: false,
   hasSkills: false,
   github: false,
-  hasArtifact: false,
+  hasFiles: false,
   buildMode: false,
   codeExecution: false,
   hasFoldedContext: false,
@@ -68,7 +70,7 @@ describe("toolDefsFor", () => {
   });
 
   it("offers project tools when one is attached", () => {
-    expect(names({})).toEqual(expect.arrayContaining(TOOL_NAMES));
+    expect(names({ plan: true })).toEqual(expect.arrayContaining(TOOL_NAMES));
   });
 
   // The user's toggle is authoritative: with Web search off the model must not
@@ -126,7 +128,7 @@ describe("toolDefsFor", () => {
         memory: false,
         hasSkills: false,
         github: false,
-        hasArtifact: false,
+        hasFiles: false,
         buildMode: false,
         codeExecution: false,
         hasFoldedContext: false,
@@ -138,13 +140,15 @@ describe("toolDefsFor", () => {
     ).toEqual([]);
   });
 
-  it("offers both build tools together, or neither", () => {
-    expect(names({ buildMode: true })).toEqual(
-      expect.arrayContaining(["workspace", "tasks"]),
-    );
-    const off = names({ buildMode: false });
-    expect(off).not.toContain("workspace");
-    expect(off).not.toContain("tasks");
+  it("offers the files to a build, and to any chat that has some", () => {
+    expect(names({ buildMode: true, hasFiles: false })).toContain("workspace");
+    expect(names({ buildMode: false, hasFiles: true })).toContain("workspace");
+    expect(names({ buildMode: false, hasFiles: false })).not.toContain("workspace");
+  });
+
+  // Two tools for one file meant a page written twice, and two histories of it.
+  it("has one tool for files and one for the checklist", () => {
+    expect(names({}).filter((n) => /artifact|workspace|tasks|todo/.test(n))).toEqual(["todo_write", "workspace"]);
   });
 
   it("derives a JSON Schema that documents required args", () => {
@@ -885,30 +889,7 @@ describe("github tool", () => {
   });
 });
 
-// ── artifact ────────────────────────────────────────────────────────────────
-// The long-context path: change one heading in a 900-line page without
-// re-emitting the other 899 lines.
-
-describe("artifact tool", () => {
-  const PAGE = '<h1 class="hero">Old</h1>\n<p>Body</p>';
-  const handle = { code: PAGE, title: "HTML preview", lang: "html", path: "index.html" };
-
-  function ctx() {
-    const written: string[] = [];
-    return {
-      written,
-      base: { artifact: handle, writeArtifact: async (c: string) => void written.push(c) },
-    };
-  }
-
-  const call = (args: object, extra: object = {}) =>
-    executeTool("artifact", JSON.stringify(args), { ...ctx().base, ...extra });
-
-  it("is offered only when the conversation has an artifact", () => {
-    expect(names({ hasArtifact: true })).toContain("artifact");
-    expect(names({ hasArtifact: false })).not.toContain("artifact");
-  });
-
+describe("tools for a long conversation and a large task", () => {
   describe("recall_context", () => {
     it("is offered only when something has been folded", () => {
       expect(names({ hasFoldedContext: true })).toContain("recall_context");
@@ -1044,8 +1025,8 @@ describe("artifact tool", () => {
 
   /**
    * The read-only guarantee, at the one tool that can both read and write.
-   * Everything else is read-only by omission — a sub-agent's context simply has
-   * no `writeArtifact`, no exec runtime, no memory store.
+   * Everything else is read-only by omission: a sub-agent's context simply has
+   * no exec runtime and no memory store.
    */
   describe("workspace under readOnly", () => {
     const store = () => {
@@ -1094,6 +1075,25 @@ describe("artifact tool", () => {
       }
     });
 
+    it("changes a file, tells the screen, and tells the model not to print it", async () => {
+      const s = store();
+      const onWorkspaceChanged = vi.fn();
+      const run = (args: object) => executeTool("workspace", JSON.stringify(args), { workspace: s, onWorkspaceChanged });
+      const written = await run({ command: "create", path: "index.html", file_text: "<p>Hi</p>" });
+      expect(written.content).toContain("index.html");
+      expect(written.content).not.toContain("/workspace");
+      expect(written.note).toContain("Do not print its code again");
+      expect(s.files.get("/workspace/index.html")).toBe("<p>Hi</p>");
+      expect(onWorkspaceChanged).toHaveBeenCalledTimes(1);
+
+      // Reading and failing change nothing, so nothing is said or redrawn.
+      expect((await run({ command: "view", path: "index.html" })).note).toBeUndefined();
+      const wrong = await run({ command: "str_replace", path: "index.html", old_str: "not there", new_str: "x" });
+      expect(wrong.isError).toBe(true);
+      expect(wrong.note).toBeUndefined();
+      expect(onWorkspaceChanged).toHaveBeenCalledTimes(1);
+    });
+
     it("leaves the parent's own workspace writes alone", async () => {
       const s = store();
       const r = await executeTool(
@@ -1106,330 +1106,6 @@ describe("artifact tool", () => {
     });
   });
 
-  // A discriminated union renders as a top-level `anyOf`, which OpenAI-style
-  // function calling rejects outright.
-  it("declares a flat object schema, not a top-level anyOf", () => {
-    const def = toolDefsFor(ALL).find((d) => d.function.name === "artifact")!;
-    expect(def.function.parameters).toMatchObject({ type: "object" });
-    expect(def.function.parameters).not.toHaveProperty("anyOf");
-  });
-
-  it("reads the current source", async () => {
-    const r = await call({ command: "read" });
-    expect(r.isError).toBeFalsy();
-    expect(r.content).toContain(PAGE);
-  });
-
-  it("patches one fragment and commits the result", async () => {
-    const c = ctx();
-    const r = await executeTool(
-      "artifact",
-      JSON.stringify({ command: "update", old_str: "<h1 class=\"hero\">Old</h1>", new_str: "<h1 class=\"hero\">New</h1>" }),
-      c.base,
-    );
-    expect(r.isError).toBeFalsy();
-    expect(c.written).toHaveLength(1);
-    expect(c.written[0]).toContain("New");
-    expect(c.written[0]).toContain("<p>Body</p>");
-  });
-
-  it("refuses a patch that does not match and writes nothing", async () => {
-    const c = ctx();
-    const r = await executeTool(
-      "artifact",
-      JSON.stringify({ command: "update", old_str: "nothing like this", new_str: "x" }),
-      c.base,
-    );
-    expect(r.isError).toBe(true);
-    expect(r.content).toContain("old_str was not found");
-    expect(c.written).toEqual([]);
-  });
-
-  it("rewrites when asked, and refuses an empty rewrite", async () => {
-    const c = ctx();
-    await executeTool("artifact", JSON.stringify({ command: "rewrite", code: "<p>all new</p>" }), c.base);
-    expect(c.written).toEqual(["<p>all new</p>"]);
-    expect((await call({ command: "rewrite", code: "  " })).isError).toBe(true);
-  });
-
-  it("says so plainly when there is no artifact to edit", async () => {
-    const r = await executeTool("artifact", JSON.stringify({ command: "read" }), {});
-    expect(r.isError).toBe(true);
-    expect(r.content).toContain("no artifact open");
-  });
-
-  it("refuses to write when the host wired up no writer", async () => {
-    const r = await executeTool(
-      "artifact",
-      JSON.stringify({ command: "update", old_str: "Old", new_str: "New" }),
-      { artifact: handle },
-    );
-    expect(r.isError).toBe(true);
-  });
-
-  it("rejects an unknown command through schema validation", async () => {
-    // `delete` used to be the unknown command here; P15 made it real.
-    const r = await call({ command: "publish" });
-    expect(r.isError).toBe(true);
-    expect(r.content).toContain("Invalid arguments");
-  });
-
-  // ── multi-file addressing (§P14) ──────────────────────────────────────────
-  // Storage and the panel have keyed artifacts by path since P10; the tool
-  // could still only ever reach whichever file was on screen, so iterating on a
-  // four-file build meant re-emitting fences for the other three.
-
-  describe("addressing files by path", () => {
-    const files = [
-      { path: "index.html", code: PAGE, lang: "html" },
-      { path: "styles.css", code: ".hero { color: red }", lang: "css" },
-      { path: "src/App.jsx", code: "export default function App() { return null }", lang: "jsx" },
-    ];
-    const multi = { ...handle, files };
-
-    /** Captures both the code and the path each write targeted. */
-    function multiCtx() {
-      const writes: { code: string; path?: string }[] = [];
-      return {
-        writes,
-        base: {
-          artifact: multi,
-          writeArtifact: async (code: string, path?: string) => void writes.push({ code, path }),
-        },
-      };
-    }
-
-    it("lists every file and marks the one on screen", async () => {
-      const r = await executeTool("artifact", JSON.stringify({ command: "list" }), multiCtx().base);
-      expect(r.isError).toBeFalsy();
-      expect(r.content).toContain("3 files");
-      expect(r.content).toContain("* index.html");
-      expect(r.content).toContain("styles.css");
-      expect(r.content).toContain("src/App.jsx");
-    });
-
-    it("lists the single file of a build that has no file map", async () => {
-      // A host that passes no `files` must still behave as it did before paths,
-      // not report an empty build.
-      const r = await executeTool("artifact", JSON.stringify({ command: "list" }), ctx().base);
-      expect(r.content).toContain("1 file");
-      expect(r.content).toContain("index.html");
-    });
-
-    it("reads a file that is not the one open in the panel", async () => {
-      const r = await executeTool(
-        "artifact",
-        JSON.stringify({ command: "read", path: "styles.css" }),
-        multiCtx().base,
-      );
-      expect(r.content).toContain(".hero { color: red }");
-      expect(r.content).not.toContain("<h1");
-    });
-
-    it("patches a named file and writes back to that path", async () => {
-      const c = multiCtx();
-      const r = await executeTool(
-        "artifact",
-        JSON.stringify({ command: "update", path: "styles.css", old_str: "red", new_str: "blue" }),
-        c.base,
-      );
-      expect(r.isError).toBeFalsy();
-      expect(c.writes).toEqual([{ code: ".hero { color: blue }", path: "styles.css" }]);
-    });
-
-    it("still defaults to the open file when no path is given", async () => {
-      const c = multiCtx();
-      await executeTool(
-        "artifact",
-        JSON.stringify({ command: "update", old_str: "Old", new_str: "New" }),
-        c.base,
-      );
-      expect(c.writes[0].path).toBe("index.html");
-      expect(c.writes[0].code).toContain("New");
-    });
-
-    it("creates a new file", async () => {
-      const c = multiCtx();
-      const r = await executeTool(
-        "artifact",
-        JSON.stringify({ command: "create", path: "src/Nav.jsx", code: "export const Nav = 1" }),
-        c.base,
-      );
-      expect(r.isError).toBeFalsy();
-      expect(c.writes).toEqual([{ code: "export const Nav = 1", path: "src/Nav.jsx" }]);
-    });
-
-    it("refuses to create over a file that already exists", async () => {
-      // Silently overwriting would discard a version the user never asked to
-      // replace, and `rewrite` is right there.
-      const c = multiCtx();
-      const r = await executeTool(
-        "artifact",
-        JSON.stringify({ command: "create", path: "styles.css", code: "x" }),
-        c.base,
-      );
-      expect(r.isError).toBe(true);
-      expect(r.content).toContain("already exists");
-      expect(c.writes).toHaveLength(0);
-    });
-
-    it("names the files it does have when asked for one it does not", async () => {
-      const r = await executeTool(
-        "artifact",
-        JSON.stringify({ command: "read", path: "missing.js" }),
-        multiCtx().base,
-      );
-      expect(r.isError).toBe(true);
-      expect(r.content).toContain("styles.css");
-    });
-
-    it.each(["../secret.js", "/etc/passwd", "C:/x.js", "noextension", "a/../../b.js"])(
-      "refuses the path %s",
-      async (bad) => {
-        const c = multiCtx();
-        const r = await executeTool(
-          "artifact",
-          JSON.stringify({ command: "create", path: bad, code: "x" }),
-          c.base,
-        );
-        expect(r.isError).toBe(true);
-        expect(c.writes).toHaveLength(0);
-      },
-    );
-
-    it("rewrites a named file without touching the others", async () => {
-      const c = multiCtx();
-      await executeTool(
-        "artifact",
-        JSON.stringify({ command: "rewrite", path: "src/App.jsx", code: "export default 1" }),
-        c.base,
-      );
-      expect(c.writes).toEqual([{ code: "export default 1", path: "src/App.jsx" }]);
-    });
-  });
-
-  // ── delete and rename (§P15) ──────────────────────────────────────────────
-
-  describe("removing and moving files", () => {
-    const files = [
-      { path: "index.html", code: PAGE, lang: "html" },
-      { path: "styles.css", code: ".hero { color: red }", lang: "css" },
-    ];
-
-    /** Records the moves, and answers `ok` unless told otherwise. */
-    function moveCtx(reply: { ok: true } | { ok: false; reason: any } = { ok: true }) {
-      const moves: { from: string; to?: string }[] = [];
-      return {
-        moves,
-        base: {
-          artifact: { ...handle, files },
-          writeArtifact: async () => {},
-          moveArtifact: async (from: string, to?: string) => {
-            moves.push({ from, to });
-            return reply;
-          },
-        },
-      };
-    }
-
-    it("deletes the named file", async () => {
-      const c = moveCtx();
-      const r = await executeTool(
-        "artifact",
-        JSON.stringify({ command: "delete", path: "styles.css" }),
-        c.base,
-      );
-      expect(r.isError).toBeFalsy();
-      expect(c.moves).toEqual([{ from: "styles.css", to: undefined }]);
-      // The recovery route is stated, because the delete is soft and the model
-      // would otherwise re-create the file under a new name to get it back.
-      expect(r.content).toContain("brings it back");
-    });
-
-    it("deletes the file on screen when no path is given", async () => {
-      const c = moveCtx();
-      await executeTool("artifact", JSON.stringify({ command: "delete" }), c.base);
-      expect(c.moves).toEqual([{ from: "index.html", to: undefined }]);
-    });
-
-    it("renames to a new path", async () => {
-      const c = moveCtx();
-      const r = await executeTool(
-        "artifact",
-        JSON.stringify({ command: "rename", path: "styles.css", new_path: "src/theme.css" }),
-        c.base,
-      );
-      expect(r.isError).toBeFalsy();
-      expect(c.moves).toEqual([{ from: "styles.css", to: "src/theme.css" }]);
-    });
-
-    it("refuses a rename with no new_path", async () => {
-      const c = moveCtx();
-      const r = await executeTool(
-        "artifact",
-        JSON.stringify({ command: "rename", path: "styles.css" }),
-        c.base,
-      );
-      expect(r.isError).toBe(true);
-      expect(c.moves).toHaveLength(0);
-    });
-
-    it.each(["../x.css", "/abs.css", "noextension"])(
-      "refuses to rename onto %s",
-      async (bad) => {
-        const c = moveCtx();
-        const r = await executeTool(
-          "artifact",
-          JSON.stringify({ command: "rename", path: "styles.css", new_path: bad }),
-          c.base,
-        );
-        expect(r.isError).toBe(true);
-        expect(c.moves).toHaveLength(0);
-      },
-    );
-
-    it("refuses to rename onto a file that exists, without asking the host", async () => {
-      const c = moveCtx();
-      const r = await executeTool(
-        "artifact",
-        JSON.stringify({ command: "rename", path: "styles.css", new_path: "index.html" }),
-        c.base,
-      );
-      expect(r.isError).toBe(true);
-      expect(r.content).toContain("already exists");
-      expect(c.moves).toHaveLength(0);
-    });
-
-    it("refuses a path that is not in the build", async () => {
-      const c = moveCtx();
-      const r = await executeTool(
-        "artifact",
-        JSON.stringify({ command: "delete", path: "ghost.js" }),
-        c.base,
-      );
-      expect(r.isError).toBe(true);
-      expect(c.moves).toHaveLength(0);
-    });
-
-    it("points at `rewrite` when the last file cannot be removed", async () => {
-      const c = moveCtx({ ok: false, reason: "last-file" });
-      const r = await executeTool(
-        "artifact",
-        JSON.stringify({ command: "delete", path: "styles.css" }),
-        c.base,
-      );
-      expect(r.isError).toBe(true);
-      expect(r.content).toContain("`rewrite`");
-    });
-
-    it("refuses to move when the host wired up no mover", async () => {
-      const r = await executeTool("artifact", JSON.stringify({ command: "delete" }), {
-        artifact: { ...handle, files },
-        writeArtifact: async () => {},
-      });
-      expect(r.isError).toBe(true);
-    });
-  });
 });
 
 describe("web_fetch, ask_user and todo_write", () => {
@@ -1493,5 +1169,40 @@ describe("web_fetch, ask_user and todo_write", () => {
     const r = await executeTool("todo_write", JSON.stringify({ todos }), { onTodos });
     expect(onTodos).toHaveBeenCalledWith(todos);
     expect(r.content).toBe("Checklist saved: 1 of 2 done. In progress: Write the answer.");
+  });
+
+  it("keeps the checklist of a build beyond the reply", async () => {
+    const replace = vi.fn(async () => {});
+    await executeTool("todo_write", JSON.stringify({ todos: [{ content: "Build it", status: "in_progress" }] }), { tasks: { conversationId: "c1", replace } });
+    expect(replace).toHaveBeenCalledWith([expect.objectContaining({ conversationId: "c1", title: "Build it", status: "active", order: 0 })]);
+  });
+});
+
+describe("a result the person already sees as a card", () => {
+  beforeEach(() => void installSnapshot(makeSnapshot([makeModel({ id: "one" })], { version: "tools" })));
+  afterEach(() => resetSnapshot());
+
+  it("tells the model not to write it out again", async () => {
+    const r = await executeTool("atlas_cost", JSON.stringify({ command: "estimate", model_ids: ["one"] }), { atlas: {} } as ToolContext);
+    expect(r.card?.kind).toBe("cost");
+    expect(r.note).toContain("already sees this as a card");
+    // Only for the model: the step on screen shows what was found.
+    expect(r.content).not.toContain("card");
+  });
+
+  it("says nothing of the kind where there is no card", async () => {
+    const r = await executeTool("atlas_cost", '{"command":"selfhost"}', { atlas: {} } as ToolContext);
+    expect(r.card).toBeUndefined();
+    expect(r.note).toBeUndefined();
+  });
+});
+
+describe("what the model is told about files", () => {
+  it("is how to change one, though writing one is understood", () => {
+    const def = toolDefsFor({ ...NONE, hasFiles: true }).find((d) => d.function.name === "workspace")!;
+    const { properties } = def.function.parameters as { properties: Record<string, { enum?: string[] }> };
+    expect(properties.command.enum).toEqual(["view", "str_replace", "insert", "delete", "rename"]);
+    expect(properties).not.toHaveProperty("file_text");
+    expect(properties).not.toHaveProperty("append_text");
   });
 });

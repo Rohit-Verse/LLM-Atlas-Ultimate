@@ -11,6 +11,8 @@ import { bashRuleMatches, commandRule, decide } from "../engine/permissions";
 import { capturePartialCheckpoint, planPartialRestore } from "../project/checkpoint";
 
 // The browser half of the local runner, against a real runner on a real folder.
+// It starts real programs, which on a busy machine take longer than the usual limit.
+vi.setConfig({ testTimeout: 20_000, hookTimeout: 30_000 });
 
 let tmp: string;
 let runner: Runner;
@@ -32,7 +34,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await runner?.close();
-  await fs.rm(tmp, { recursive: true, force: true });
+  await fs.rm(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 const ctx = (): CodeToolContext => ({ ws, shells: new ShellManager(() => ws), seen: new SeenFiles(), memoryShown: new Set() });

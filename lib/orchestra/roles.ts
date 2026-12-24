@@ -102,13 +102,12 @@ export const ROLES: Record<RoleId, AgentRole> = {
   builder: {
     id: "builder",
     label: "Builder",
-    blurb: "Writes files and artifacts",
-    tools: ["workspace", "artifact", "tasks", "run_python"],
+    blurb: "Writes files",
+    tools: ["workspace", "run_python"],
     writes: true,
     prompt:
-      "You make the thing. Work in small steps and record each one in the task ledger so the run " +
-      "survives compaction. Do not explain what you are about to do at length - do it, then say " +
-      "what you did.",
+      "You make the thing. Work in small steps. Do not explain what you are about to do at " +
+      "length - do it, then say what you did.",
     budgetShare: 0.3,
     maxRounds: 12,
   },

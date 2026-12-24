@@ -1,35 +1,21 @@
-import { describe, it, expect } from "vitest";
-import {
-  artifactsToRecord,
-  extractArtifact,
-  extractArtifactMatch,
-  extractArtifacts,
-  kindAndLangForPath,
-  scanFences,
-  stripArtifactBlock,
-  validFencePath,
-} from "./artifact-extract";
+import { describe, expect, it } from "vitest";
+import { blockKey, filesIn, isExcerpt, replaceFiles, scanFences, titleIn, validFencePath, withoutFiles } from "./artifact-extract";
 
-const PAGE = `<!DOCTYPE html>
-<html>
-<head><title>Landing</title></head>
-<body><h1>Hello</h1></body>
-</html>`;
+const PAGE = ["<!DOCTYPE html>", "<html>", "<head><title>Landing</title></head>", "<body>", ...Array.from({ length: 12 }, (_, i) => `<p>${i}</p>`), "</body>", "</html>"].join("\n");
+const fence = (lang: string, code: string) => `\`\`\`${lang}\n${code}\n\`\`\``;
+const lines = (n: number, of = "line") => Array.from({ length: n }, (_, i) => `${of} ${i}`).join("\n");
 
 describe("scanFences", () => {
   it("reads a closed block with its language", () => {
-    const [b] = scanFences("intro\n\`\`\`html\n<p>hi</p>\n\`\`\`\nouttro");
-    expect(b.lang).toBe("html");
-    expect(b.code).toBe("<p>hi</p>");
-    expect(b.closed).toBe(true);
+    const [b] = scanFences("intro\n```html\n<p>hi</p>\n```\nouttro");
+    expect(b).toMatchObject({ lang: "html", code: "<p>hi</p>", closed: true });
   });
 
-  // The bug this whole module exists for: a provider that stops at max_tokens
-  // leaves the fence open, and the old regex returned nothing at all.
+  // A provider that stops at its output limit leaves the fence open.
   it("reads a block whose closing fence never arrived", () => {
     const [b] = scanFences(`Here is the page:\n\`\`\`html\n${PAGE}`);
     expect(b.closed).toBe(false);
-    expect(b.code).toContain("<h1>Hello</h1>");
+    expect(b.code).toContain("<p>11</p>");
   });
 
   it("reads CRLF fences", () => {
@@ -39,8 +25,7 @@ describe("scanFences", () => {
   });
 
   it("does not close a four-backtick block on a three-backtick line", () => {
-    const src = "````md\n```js\nx\n```\n````";
-    const blocks = scanFences(src);
+    const blocks = scanFences("````md\n```js\nx\n```\n````");
     expect(blocks).toHaveLength(1);
     expect(blocks[0].code).toBe("```js\nx\n```");
   });
@@ -56,137 +41,101 @@ describe("scanFences", () => {
   });
 });
 
-describe("extractArtifacts", () => {
-  it("returns every renderable block, not just the first", () => {
-    const src = "```mermaid\ngraph TD;A-->B;\n```\n\n```html\n<p>x</p>\n```";
-    expect(extractArtifacts(src).map((a) => a.type)).toEqual(["mermaid", "html"]);
+describe("what counts as a file", () => {
+  it("is anything that was given a name, also what cannot be shown by itself", () => {
+    const files = filesIn(['```html path="index.html"', "<h1>Hi</h1>", "```", '```css path="styles.css"', "body { margin: 0 }", "```", '```js path="app.js"', "start()", "```"].join("\n"));
+    expect(files.map((f) => [f.path, f.type])).toEqual([
+      ["index.html", "html"],
+      ["styles.css", "code"],
+      ["app.js", "code"],
+    ]);
   });
 
-  it("skips an opening fence with no content yet", () => {
-    expect(extractArtifacts("```html\n")).toEqual([]);
+  it("is a whole page or component, whatever it stands in", () => {
+    expect(filesIn(fence("html", PAGE))[0]).toMatchObject({ path: "index.html", type: "html" });
+    expect(filesIn(fence("", PAGE))[0]).toMatchObject({ path: "index.html", type: "html" });
+    expect(filesIn(fence("tsx", `${lines(14, "// ")}\nexport default function App() {}`))[0]).toMatchObject({ path: "App.tsx", type: "react" });
+    expect(filesIn(fence("", '<svg viewBox="0 0 1 1"></svg>'))[0]).toMatchObject({ path: "image.svg", type: "svg" });
   });
 
-  it("recognises an unlabelled block by its content", () => {
-    expect(extractArtifacts(`\`\`\`\n${PAGE}\n\`\`\``)[0].type).toBe("html");
-    expect(extractArtifacts("```\n<svg viewBox=\"0 0 1 1\"></svg>\n```")[0].type).toBe("svg");
-  });
-});
-
-describe("extractArtifact", () => {
-  it("prefers a visual block over an earlier code listing", () => {
-    const long = Array.from({ length: 14 }, (_, i) => `line ${i}`).join("\n");
-    const src = `\`\`\`py\n${long}\n\`\`\`\n\n\`\`\`html\n<p>x</p>\n\`\`\``;
-    expect(extractArtifact(src)!.type).toBe("html");
-  });
-
-  it("falls back to a long code listing, then to a document", () => {
-    const long = Array.from({ length: 14 }, (_, i) => `line ${i}`).join("\n");
-    expect(extractArtifact(`\`\`\`py\n${long}\n\`\`\``)!.type).toBe("code");
-    expect(extractArtifact(`\`\`\`md\n${"word ".repeat(60)}\n\`\`\``)!.type).toBe("markdown");
-  });
-
-  it("ignores a short unlabelled snippet", () => {
-    expect(extractArtifact("```\nnpm install\n```")).toBeNull();
-  });
-
-  it("marks a truncated artifact incomplete and a closed one complete", () => {
-    expect(extractArtifact(`\`\`\`html\n${PAGE}`)!.complete).toBe(false);
-    expect(extractArtifact(`\`\`\`html\n${PAGE}\n\`\`\``)!.complete).toBe(true);
-  });
-
-  it("returns the same object for a repeated call", () => {
-    const src = "```html\n<p>x</p>\n```";
-    expect(extractArtifactMatch(src)).toBe(extractArtifactMatch(src));
-  });
-});
-
-describe("stripArtifactBlock", () => {
-  it("removes the block and keeps the prose around it", () => {
-    const src = "Here is the page:\n\n```html\n<p>x</p>\n```\n\nTell me what to change.";
-    expect(stripArtifactBlock(src)).toBe("Here is the page:\n\nTell me what to change.");
-  });
-
-  it("removes a truncated block that runs to the end of the message", () => {
-    expect(stripArtifactBlock(`Building it now.\n\n\`\`\`html\n${PAGE}`)).toBe("Building it now.");
-  });
-
-  it("leaves a message with no artifact untouched", () => {
-    expect(stripArtifactBlock("no code here")).toBe("no code here");
-  });
-});
-
-describe("prose artifacts", () => {
-  it("classifies a ```document fence and titles it from its heading", () => {
-    const a = extractArtifact("Here you go:\n\n```document\n# Q3 Findings\n\nBody text.\n```");
-    expect(a?.type).toBe("document");
-    expect(a?.lang).toBe("markdown");
-    expect(a?.title).toBe("Q3 Findings");
-  });
-
-  it("accepts the report / sheet / research aliases", () => {
-    for (const lang of ["doc", "report", "sheet", "research"]) {
-      expect(extractArtifact(`\`\`\`${lang}\n# T\n\nbody\n\`\`\``)?.type).toBe("document");
+  it("is not a few lines that explain something", () => {
+    for (const block of [fence("html", '<div class="center"></div>'), fence("css", "body{}"), fence("", "npm install"), fence("tsx", "export default function App() {}"), fence("py", lines(60)), fence("markdown", "# T\n\nshort")]) {
+      expect(filesIn(`Like this:\n\n${block}`), block).toEqual([]);
     }
   });
 
-  it("classifies a ```slides fence", () => {
-    const a = extractArtifact("```slides\n# Cover\n\n---\n\n# Two\n```");
-    expect(a?.type).toBe("slides");
-    expect(a?.title).toBe("Cover");
+  it("is not what is drawn in the answer itself", () => {
+    expect(filesIn(fence("chart", '{"type":"bar"}'))).toEqual([]);
+    expect(filesIn(fence("visual", "<svg viewBox='0 0 1 1'></svg>"))).toEqual([]);
+    expect(filesIn(fence("mermaid", "graph TD;A-->B;"))).toEqual([]);
   });
 
-  it("falls back to a generic title when the document has no heading", () => {
-    expect(extractArtifact("```document\njust prose\n```")?.title).toBe("Document");
-    expect(extractArtifact("```deck\njust prose\n```")?.title).toBe("Slide deck");
+  it("is a report or slides, by what the block says it is", () => {
+    for (const lang of ["document", "doc", "report", "sheet", "research"]) {
+      expect(filesIn(fence(lang, "# Q3 findings\n\nBody."))[0], lang).toMatchObject({ path: "document.md", type: "document", title: "Q3 findings" });
+    }
+    expect(filesIn(fence("slides", "# Cover\n\n---\n\n# Two"))[0]).toMatchObject({ path: "presentation.slides.md", type: "slides", title: "Cover" });
   });
 
-  it("still previews a truncated document", () => {
-    // The reason the scanner tolerates an unterminated fence at all: a long
-    // report hits the output limit exactly like a long page does.
-    const a = extractArtifact("```document\n# Report\n\nHalf a sen");
-    expect(a?.type).toBe("document");
-    expect(a?.complete).toBe(false);
+  it("keeps a report readable when it was called something it is not", () => {
+    expect(filesIn('```report path="q3.docx"\n# Q3\n```')[0]).toMatchObject({ path: "q3.md", type: "document" });
+    expect(filesIn('```slides path="deck.pptx"\n# Q3\n```')[0]).toMatchObject({ path: "deck.slides.md", type: "slides" });
   });
 
-  it("does not promote an ordinary markdown fence to a document", () => {
-    // ```markdown keeps its old behaviour — the generic markdown artifact — so a
-    // short example is not dragged out of the transcript into a paginated panel.
-    expect(extractArtifact("```markdown\n# T\n\nshort\n```")).toBeNull();
+  it("is not there before its first line, and says when its end is missing", () => {
+    expect(filesIn("```html\n")).toEqual([]);
+    expect(filesIn(`\`\`\`html\n${PAGE}`)[0].complete).toBe(false);
+    expect(filesIn(fence("html", PAGE))[0].complete).toBe(true);
   });
 
-  it("prefers a page over a document when a reply contains both", () => {
-    const src = "```document\n# Notes\n```\n\n```html\n<p>x</p>\n```";
-    // classify() runs in block order, so the first *classifiable* block wins;
-    // this documents that order, rather than asserting a preference it lacks.
-    expect(extractArtifact(src)?.type).toBe("document");
+  it("is called what the model called it, what it calls itself, or by its name", () => {
+    expect(filesIn('```html path="a.html" title="Pricing"\n<title>Other</title>\n```')[0].title).toBe("Pricing");
+    expect(filesIn(fence("html", PAGE))[0].title).toBe("Landing");
+    expect(filesIn('```html path="pricing.html"\n<p>x</p>\n```')[0].title).toBe("pricing.html");
+  });
+
+  it("is looked for once", () => {
+    const src = fence("html", PAGE);
+    expect(filesIn(src)).toBe(filesIn(src));
   });
 });
 
-// A file created through the `artifact` tool has no fence to classify it (§P14),
-// so the extension is the only signal there is.
-describe("kindAndLangForPath", () => {
-  it.each([
-    ["index.html", "html", "html"],
-    ["page.htm", "html", "html"],
-    ["logo.svg", "svg", "svg"],
-    ["flow.mmd", "mermaid", "mermaid"],
-    ["src/App.jsx", "react", "jsx"],
-    ["src/App.tsx", "react", "tsx"],
-    ["notes.md", "document", "markdown"],
-    ["styles.css", "code", "css"],
-    ["main.js", "code", "js"],
-  ])("reads %s as %s/%s", (path, kind, lang) => {
-    expect(kindAndLangForPath(path)).toEqual({ kind, lang });
+describe("titleIn", () => {
+  it("reads the title, the heading or the name of a component", () => {
+    expect(titleIn("index.html", "<title>Tips &amp; tricks</title><h1>No</h1>")).toBe("Tips & tricks");
+    expect(titleIn("index.html", '<h1 class="big">Tip calculator</h1>')).toBe("Tip calculator");
+    expect(titleIn("App.jsx", "export default function TipCalculator() {}")).toBe("Tip Calculator");
+    expect(titleIn("notes.md", "# Notes\n\nText")).toBe("Notes");
   });
 
-  it("is case-insensitive about the extension", () => {
-    expect(kindAndLangForPath("INDEX.HTML").kind).toBe("html");
+  it("does not invent one", () => {
+    expect(titleIn("index.html", "<p>Hi</p>")).toBeUndefined();
+    expect(titleIn("App.jsx", "<h1>{title}</h1>")).toBeUndefined();
+    expect(titleIn("app.js", "// <title>Not a page</title>")).toBeUndefined();
+  });
+});
+
+describe("the text around the files", () => {
+  const msg = ["Built the page.", '```html path="index.html"', "<h1>Hi</h1>", "```", "And the styles.", '```css path="styles.css"', "body { margin: 0 }", "```", "You call it like this:", "```bash", "npm run dev", "```"].join("\n");
+
+  it("stays, with the examples in it", () => {
+    const out = withoutFiles(msg);
+    expect(out).toContain("Built the page.\n\nAnd the styles.\n\nYou call it like this:");
+    expect(out).toContain("npm run dev");
+    expect(out).not.toContain("<h1>Hi</h1>");
+    expect(out).not.toContain("margin: 0");
   });
 
-  it("falls back to code/text with no extension at all", () => {
-    // Not reachable through the tool — `validFencePath` requires an extension —
-    // but the function must not produce `undefined` for a lang either way.
-    expect(kindAndLangForPath("Makefile")).toEqual({ kind: "code", lang: "text" });
+  it("ends where a file begins that never ended", () => {
+    expect(withoutFiles(`Building it now.\n\n\`\`\`html\n${PAGE}`)).toBe("Building it now.");
+  });
+
+  it("is left alone when there are none", () => {
+    expect(withoutFiles("no code here")).toBe("no code here");
+  });
+
+  it("can hold something else in the place of one", () => {
+    expect(replaceFiles(msg, (f) => (f.path === "styles.css" ? "(the styles)" : null))).toBe(msg.replace(/```css[\s\S]*?```/, "(the styles)"));
   });
 });
 
@@ -195,66 +144,32 @@ describe("validFencePath", () => {
     expect(validFencePath("src/App.jsx")).toBe("src/App.jsx");
   });
 
-  it.each(["../x.js", "/abs.js", "C:/x.js", "a\\b.js", "plain", "", "a/../b.js", "./x.js"])(
-    "refuses %s",
-    (bad) => {
-      expect(validFencePath(bad)).toBeUndefined();
-    },
-  );
+  it.each(["../x.js", "/abs.js", "C:/x.js", "a\\b.js", "plain", "", "a/../b.js", "./x.js"])("refuses %s", (bad) => {
+    expect(validFencePath(bad)).toBeUndefined();
+  });
 });
 
-/**
- * The defect this function exists for.
- *
- * Reproduced from a real session: `nemotron-3-ultra-550b` was asked for a NASA
- * landing page, wrote ~550 lines of HTML into a ```html fence, and stalled
- * before the closing fence. `shouldContinue` declines to resume a stall by
- * design, so the fence stayed open — and the turn's `.filter(a => a.complete
- * !== false)` then discarded the whole thing. No record was written, so
- * `artifactCount` never moved, so `autoOpen` never fired, and the user was told
- * by their own model that "this chat has no preview pane".
- */
-describe("artifactsToRecord", () => {
-  const OPEN_FENCE = [
-    "Here is the page.",
-    "",
-    "```html",
-    "<!DOCTYPE html>",
-    '<html lang="en">',
-    "<head><title>NASA — Explore the Universe</title></head>",
-    "<body><h1>Reach for the Stars</h1>",
-  ].join("\n");
+describe("a part of a file shown under its name", () => {
+  const css = Array.from({ length: 60 }, (_, i) => `.rule-${i} { margin: ${i}px; }`).join("\n");
+  const page = `<!DOCTYPE html>\n<html>\n${"<p>line</p>\n".repeat(30)}</html>`;
 
-  it("records a page whose fence never closed", () => {
-    const out = artifactsToRecord(OPEN_FENCE);
-    expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ type: "html", truncated: true });
-    expect(out[0].code).toContain("Reach for the Stars");
+  it("is told from the file", () => {
+    expect(isExcerpt(".rule-3 { margin: 0; }", css)).toBe(true);
+    expect(isExcerpt("<button>Go</button>", page)).toBe(true);
+    expect(isExcerpt(`<!DOCTYPE html>\n<html>\n<!-- the rest stays the same -->\n<p>new</p>\n</html>`, page)).toBe(true);
+    expect(isExcerpt("// ... existing code\nfoo();", css)).toBe(true);
   });
 
-  it("does not flag a fence that closed", () => {
-    const out = artifactsToRecord("```html\n<h1>done</h1>\n```");
-    expect(out).toHaveLength(1);
-    expect(out[0].truncated).toBe(false);
+  it("is not a file that became shorter or longer, or a small one", () => {
+    expect(isExcerpt(css.split("\n").slice(0, 30).join("\n"), css)).toBe(false);
+    expect(isExcerpt("<!DOCTYPE html>\n<html><p>Simple now.</p></html>", page)).toBe(false);
+    expect(isExcerpt(`${css}\n/* existing */`, css)).toBe(false);
+    expect(isExcerpt("a{}", "a{}\nb{}")).toBe(false);
   });
 
-  it("returns nothing for a reply with no artifact in it", () => {
-    expect(artifactsToRecord("Just prose, and a shell snippet:\n```bash\nls\n```")).toEqual([]);
-    expect(artifactsToRecord("")).toEqual([]);
-  });
-
-  it("keeps every file of a multi-file build, truncation and all", () => {
-    const text = [
-      '```css path="styles.css"',
-      "body { background: #000; }",
-      "```",
-      "",
-      '```html path="index.html"',
-      "<!DOCTYPE html>",
-      "<body><h1>NASA",
-    ].join("\n");
-    const out = artifactsToRecord(text);
-    expect(out.map((a) => a.path)).toEqual(["styles.css", "index.html"]);
-    expect(out.map((a) => a.truncated)).toEqual([false, true]);
+  it("stays in the text of the reply that remembers it", () => {
+    const text = 'Change this:\n\n```css path="a.css"\n.x{}\n```\n\nThat is all.';
+    expect(withoutFiles(text)).toBe("Change this:\n\nThat is all.");
+    expect(withoutFiles(text, [blockKey({ path: "a.css", code: ".x{}" })])).toBe(text);
   });
 });

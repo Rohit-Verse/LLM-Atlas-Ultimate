@@ -26,26 +26,25 @@ import { outputBudget, RESUME_INSTRUCTION, shouldContinue, stitch } from "@/lib/
 import { recoveryNote, recoveryOutcome } from "@/lib/chat/message-state";
 import { settleParts, snapshotParts } from "@/lib/chat/parts";
 import { classifyCall, classifyRound } from "@/lib/chat/progress";
-import {
-  filesFromProse,
-  proseFallbackNote,
-  PROSE_FALLBACK_INSTRUCTION,
-  shouldFallBackToProse,
-  type ProseFile,
-} from "@/lib/chat/prose-fallback";
-import { summarizeRun } from "@/lib/chat/run-model";
+import { claimsChange } from "@/lib/agent-core/replies";
+import { THINKING } from "@/lib/agent-core/thinking";
+import { blockKey, filesIn } from "@/lib/chat/artifact-extract";
+import { shownFiles, textFiles, toolFiles } from "@/lib/chat/made-files";
+import { toRelativePath } from "@/lib/chat/workspace/fs";
+import { keepWritten } from "@/lib/chat/workspace/sync";
+import { PROSE_FALLBACK_INSTRUCTION, shouldFallBackToProse } from "@/lib/chat/prose-fallback";
 import { runAgentLoop, type LoopMessage } from "@/lib/agent-core/loop";
 import { snapshotEvents } from "@/lib/agent-core/snapshots";
 import { followSwaps, modelName } from "@/lib/agent-core/swap";
 import { TOOL_DOWNGRADE_NOTE } from "@/lib/chat/tool-support";
 import { trimPolicyFor, trimToolTranscript } from "@/lib/chat/transcript-trim";
 import type { Attachment, ChatMessage, StoredToolCall, WebSource } from "@/lib/chat/types";
-import { bindWorkspace, toWorkspacePath } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import { reconcileCitations, groundingWarning } from "@/lib/research/citations";
 import { SSEHttpError } from "@/lib/sse-client";
 import { isBookkeepingTool, isConcurrencySafeTool } from "@/lib/tools/spec";
 import { createBuildFinishCheck } from "./finish";
+import type { PlanGate } from "./plan-first";
 import type { PreparedTurn } from "./prepare-turn";
 import type { TurnFailure } from "./retry";
 import type { RunClock, RunMeters } from "./run-store";
@@ -62,13 +61,14 @@ export interface TurnSink {
 export interface TurnCallbacks {
   onMeters: (update: (m: RunMeters) => RunMeters) => void;
   onClock: (update: (c: RunClock) => RunClock) => void;
+  /** A file of the text was kept, or changed. */
+  onFiles?: () => void;
   /** The route wants a key the user has not given. */
   onKeyRequired: () => void;
   /** The route refused tools; remembered so the next turn skips the attempt. */
   onToolsUnsupported: (modelId: string) => void;
   /** The route took its tools through the prompt; remembered likewise. */
   onToolsViaText: (modelId: string) => void;
-  onWorkspaceChanged: () => void;
   /** The answer's citations did not hold up against its sources. */
   onWarning: (warning: string) => void;
   /** The turn ended with an answer, not an error. */
@@ -86,6 +86,8 @@ export interface RunChatTurnOptions {
   ctrl: AbortController;
   post: ChatPost;
   runTool: ChatToolRunner["runTool"];
+  /** Set when the turn shows a plan first. The runner asks it about every call. */
+  plan?: PlanGate;
   /** Whether old tool rounds may be trimmed to fit the model's window. */
   trimTranscript: boolean;
   sink: TurnSink;
@@ -133,6 +135,9 @@ export function toGeneratedAttachments(images: { url: string; mime?: string }[])
   }));
 }
 
+/** A line with nothing but the marks that close a block of code, and the line after it begun. */
+const BLOCK_END = /(?:^|\n) {0,3}`{3,}[ \t]*\r?\n/;
+
 /** Sent after the text of a reply that was cut off, to have it carried on. */
 export const INTERRUPTED_INSTRUCTION =
   "Your previous message was cut off before it finished. Continue it from exactly where it " +
@@ -141,9 +146,8 @@ export const INTERRUPTED_INSTRUCTION =
 
 export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
   const { modelId, conversationId, ctrl, sink, post, resumeCount, callbacks: cb } = o;
-  const { buildMode, buildStores, budget, routerMessages, toolProtocol, offeredDefs, sources } =
-    o.turn;
-  const reasoningParam = o.turn.reasoningEffort;
+  const { buildMode, budget, routerMessages, toolProtocol, offeredDefs, sources } = o.turn;
+  const thinking = { reasoningEffort: o.turn.reasoningEffort, thinkingTokens: o.turn.thinkingTokens };
   const toolsEnabled = offeredDefs.length > 0;
   const costOf = o.costOf ?? messageCostUsd;
 
@@ -189,7 +193,8 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
       flushTimer = null;
     }
   };
-  sink.patch({ streamState: "streaming" });
+  // Whatever cut an earlier attempt at this reply short is over.
+  sink.patch({ streamState: "streaming", cutShort: undefined, truncated: undefined });
   /** On screen while the run is held up; gone with the next sign of life. */
   let waiting = false;
   const wait = (text: string, until?: number) => {
@@ -222,6 +227,53 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
   /** Something was written, moved or ticked off in this turn. */
   let changed = false;
   const finishCheck = createBuildFinishCheck();
+  const stepsNow = async () => (conversationId ? ((await workspaceSnapshot(conversationId).catch(() => null))?.tasks ?? []) : []);
+  /** Until there are files, the tool that changes them is not offered: a new one is written in the reply, where it can be watched. */
+  let hasFiles = o.turn.hasFiles;
+  const excerpts = new Set<string>();
+  /**
+   * Make files of what stands in the text so far: as soon as one is finished,
+   * so that closing the page a moment later loses nothing, and before a tool
+   * or the next request counts on them. Returns the ones that were only shown
+   * in part. One after another: two at once would each think the file is new.
+   */
+  const filesThere = async () => (conversationId ? ((await workspaceSnapshot(conversationId).catch(() => null))?.files ?? []).map((f) => toRelativePath(f.path)) : []);
+  let keeping: Promise<unknown> = Promise.resolve();
+  const keepSoFar = (): Promise<string[]> => {
+    const next = keeping.then(keepNow);
+    keeping = next;
+    return next;
+  };
+  const keepNow = async (): Promise<string[]> => {
+    const files = conversationId ? textFiles(liveParts).filter((f) => f.complete !== false) : [];
+    const shown = conversationId && hasFiles ? shownFiles(liveParts) : [];
+    if (!files.length && !shown.length) return [];
+    const byTool = toolFiles(liveParts);
+    const { kept, parts } = await keepWritten(conversationId, o.asstId, files, byTool).catch(() => ({ kept: [], parts: [] }));
+    if (kept.length) {
+      changed = hasFiles = true;
+      cb.onFiles?.();
+    }
+    if (parts.length) {
+      for (const f of parts) excerpts.add(blockKey(f));
+      sink.patch({ excerpts: [...excerpts] });
+    }
+    const there = shown.length ? await filesThere() : [];
+    return [...new Set([...parts.map((f) => f.path), ...shown.filter((p) => there.includes(p) && !files.some((f) => f.path === p))])].filter((p) => !byTool.includes(p));
+  };
+  let looking: ReturnType<typeof setTimeout> | null = null;
+  let lastEnd = -1;
+  /** Look for a file that is finished whenever the text has gained the line that ends a block. */
+  const maybeFinished = (text: string) => {
+    const from = Math.max(0, text.length - 200);
+    const at = text.slice(from).search(BLOCK_END);
+    if (at < 0 || from + at === lastEnd) return;
+    lastEnd = from + at;
+    looking ??= setTimeout(() => {
+      looking = null;
+      if (!ctrl.signal.aborted) void keepSoFar();
+    }, 120);
+  };
   // Saved before the first token, not after it. A slow route can sit silent
   // for half a minute, and a reload in that window used to leave a question
   // with no trace that it had ever been asked of anything.
@@ -258,19 +310,22 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           ]
         : routerMessages) as LoopMessage[],
       {
-        stream: (messages, toolDefs) =>
-          post({
-              modelId: model.modelId,
-              messages,
-              reasoningEffort: reasoningParam,
-              // Chat used to send no budget at all, so every turn ran at
-              // whatever the route defaulted to — under half a landing page on
-              // many of them, and the truncation was invisible.
-              maxTokens: outputBudget(spec()?.maxOutput, budget.limits.outputCeiling),
-              ...(toolDefs ? { tools: toolDefs } : {}),
-              // Learned about the model the turn started on, not any other.
-              ...(toolDefs && toolProtocol && model.modelId === modelId ? { toolProtocol } : {}),
-            }),
+        stream: (messages, all) => {
+          const some = hasFiles ? all : all?.filter((d) => d.function.name !== "workspace");
+          const toolDefs = some?.length ? some : undefined;
+          return post({
+            modelId: model.modelId,
+            messages,
+            ...thinking,
+            // Chat used to send no budget at all, so every turn ran at
+            // whatever the route defaulted to — under half a landing page on
+            // many of them, and the truncation was invisible.
+            maxTokens: outputBudget(spec()?.maxOutput, budget.limits.outputCeiling),
+            ...(toolDefs ? { tools: toolDefs } : {}),
+            // Learned about the model the turn started on, not any other.
+            ...(toolDefs && toolProtocol && model.modelId === modelId ? { toolProtocol } : {}),
+          });
+        },
         recover: model.recover,
         // A model that says what it will do next and stops is asked to do it.
         maxNudges: 2,
@@ -281,13 +336,14 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           if (did) changed = true;
           return did;
         },
-        beforeFinish: buildMode
-          ? async ({ content }) =>
-              finishCheck(content, {
-                changed,
-                tasks: conversationId ? (await workspaceSnapshot(conversationId).catch(() => null))?.tasks ?? [] : [],
-              })
-          : undefined,
+        beforeFinish: async ({ content }) => {
+          // A plan the model wrote as its answer is put to the person as one.
+          if (o.plan?.planning) return budget.outside(() => o.plan!.beforeFinish(content));
+          const parts = await keepSoFar();
+          // An answer may show a few lines of a file. Only one that says it changed them is taken at its word.
+          if (!buildMode && !(parts.length && claimsChange(content))) return null;
+          return finishCheck(content, { changed, parts, tasks: await stepsNow(), files: await filesThere() });
+        },
         compact: (older) =>
           summarise(older, {
             maxChars: Math.floor(roomFor(spec()) * 0.7),
@@ -299,6 +355,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
                   { role: "system", content: system },
                   { role: "user", content: user },
                 ],
+                thinkingTokens: THINKING.aside,
                 maxTokens: 4_000,
               })) {
                 if (ev.type === "delta") text += ev.text;
@@ -311,7 +368,12 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           }),
         compactAtChars: () => roomFor(spec()),
         signal: ctrl.signal,
-        runTool: o.runTool,
+        runTool: async (name, args, id) => {
+          await keepSoFar();
+          const result = await o.runTool(name, args, id);
+          if (!hasFiles && !isBookkeepingTool(name)) hasFiles = (await filesThere()).length > 0;
+          return result;
+        },
         toolDefs: toolsEnabled ? offeredDefs : [],
         maxRounds: budget.limits.maxRounds,
         maxContinuations: budget.limits.maxContinuations,
@@ -348,6 +410,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         onText: (t) => {
           acc = prefix ? stitch(prefix, t) : t;
           schedule();
+          maybeFinished(t);
         },
         onReasoning: (r) => {
           reasoning = r;
@@ -422,13 +485,9 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           failure = { message: e.message, code: e.code };
           clearFlush();
           if (e.code === "key_required") cb.onKeyRequired();
-          // A resumed reply keeps the text it already had; the failure is a
-          // note under it, not a replacement for it.
-          sink.patch(
-            prefix
-              ? { content: acc, recoveryNote: `Could not finish: ${e.message}` }
-              : { content: e.message, error: true },
-          );
+          // A reply keeps the text it already has; the failure is a note
+          // under it, not a replacement for it.
+          sink.patch(acc.trim() ? { content: acc, cutShort: e.message } : { content: e.message, error: true });
         },
         // Shown live rather than only at the end: a resume costs a full round
         // trip, and the alternative is a stall the user cannot account for.
@@ -457,7 +516,6 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
     // `workspace create`. See `lib/chat/prose-fallback.ts`. Gated hard — the
     // round must have produced nothing at all, and the turn must still have
     // budget — so the common case never pays for it.
-    let proseFiles: ProseFile[] = [];
     if (
       buildMode &&
       !ctrl.signal.aborted &&
@@ -480,7 +538,8 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
       // whole build streams inside the error style — red, unwrapped, artifact
       // card suppressed — which is exactly what a user reported seeing. What
       // actually happened is recorded as a note once the retry ends.
-      sink.patch({ content: "Retrying without tools…", error: undefined });
+      sink.patch({ content: "", error: undefined, cutShort: undefined });
+      wait("That did not come through, so it is asked for once more");
       let text = "";
       // Resumed exactly like an ordinary answer. Without this the fallback
       // hands back whatever fitted in one output budget, and a landing page
@@ -503,10 +562,11 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
                   ]
                 : []),
             ],
-            reasoningEffort: reasoningParam,
+            ...thinking,
             maxTokens: outputBudget(spec()?.maxOutput, budget.limits.outputCeiling),
           })) {
           if (ev.type === "delta") {
+            waitOver();
             segment += ev.text;
             text = prior ? stitch(prior, segment) : segment;
             acc = text;
@@ -522,8 +582,7 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
         if (!shouldContinue(finish, resume, budget.limits.maxContinuations)) break;
         if (budget.exhausted || ctrl.signal.aborted) break;
       }
-      proseFiles = filesFromProse(text);
-      const recovery = recoveryOutcome({ text, files: proseFiles.length });
+      const recovery = recoveryOutcome({ text, files: filesIn(text).length });
       if (recovery === "nothing") {
         // The retry added nothing, so the sentence the user needs is the one
         // from before it — not the placeholder above, and not an empty bubble.
@@ -538,14 +597,6 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
           error: undefined,
           recoveryNote: recoveryNote(recovery) ?? undefined,
         });
-        if (proseFiles.length) {
-          const stores = buildStores ?? (await bindWorkspace(conversationId));
-          for (const f of proseFiles) {
-            const abs = toWorkspacePath(f.path);
-            if (abs) await stores.files.write(abs, f.text);
-          }
-          cb.onWorkspaceChanged();
-        }
         acc = text;
       }
     }
@@ -575,16 +626,10 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
 
       // A stall that produced nothing must say so. Observed on a 550B model:
       // two rounds, a written plan, then the provider went quiet and the turn
-      // ended with a blank bubble and no error — indistinguishable from a model
-      // that had nothing to say. The workspace and plan really are saved, so
-      // asking again continues rather than restarts.
-      if (proseFiles.length) {
-        finalText = `${finalText}\n\n${proseFallbackNote(proseFiles)}`.trim();
-      } else if (outcome.stalled && !finalText.trim()) {
-        finalText =
-          "The provider stopped sending mid-answer, so this turn produced nothing. " +
-          "The plan and workspace are saved — ask again to continue from here. " +
-          "A smaller model in the same family will answer far faster if this keeps happening.";
+      // ended with a blank bubble and no error, indistinguishable from a model
+      // that had nothing to say.
+      if (outcome.stalled && !finalText.trim()) {
+        finalText = `${modelName(model.modelId)} went quiet before it answered. ${changed ? "What it made so far is kept. " : ""}Try again, or pick another model.`;
       } else if (outcome.empty && !finalText.trim() && !outcome.toolCalls.length && !outcome.images.length) {
         finalText = `${modelName(model.modelId)} ended without an answer. Try again, or pick another model.`;
       }
@@ -626,27 +671,22 @@ export async function runChatTurn(o: RunChatTurnOptions): Promise<TurnResult> {
       // A spent plan or a sign-in wall has its own dialog; see `access-notice.ts`.
       if (e instanceof SSEHttpError && !isAccessCode(e.code) && (e.code === "key_required" || e.status === 402))
         cb.onKeyRequired();
-      sink.patch({
-        content: acc || msg,
-        error: !acc,
-        ...(prefix ? { recoveryNote: `Could not finish: ${msg}` } : {}),
-      });
+      sink.patch(acc.trim() ? { content: acc, cutShort: msg } : { content: msg, error: true });
     }
   } finally {
-    // The run, in one sentence, for the panel footer. Written from the calls
-    // that actually happened rather than from the budget, so it says what was
-    // produced rather than what was permitted.
     cb.onMeters((s) => ({
       ...s,
       waiting: undefined,
       rounds: budget.roundsUsed,
       spentUsd: budget.spentUsd,
-      summary: summarizeRun(tools, budget.elapsedMs, budget.spentUsd) || undefined,
     }));
     cb.onClock((c) => ({ ...c, elapsedMs: budget.elapsedMs }));
     // The turn is over however it ended. Whatever was still "running" was cut
     // short, and the message is no longer in flight.
     clearFlush();
+    if (looking) clearTimeout(looking);
+    // What comes next reads the files, and must not find one half kept.
+    await keeping.catch(() => {});
     sink.patch({
       streamState: undefined,
       ...(liveParts.length ? { parts: settleParts(liveParts) } : {}),

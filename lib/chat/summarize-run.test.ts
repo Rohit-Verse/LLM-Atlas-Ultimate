@@ -169,10 +169,10 @@ describe("runFoldSummary — the recall index", () => {
   // the summary failed — so a failed summary must not take it down with it.
   it("still indexes when the model refuses", async () => {
     const index = vi.fn(async () => 4);
-    const { p } = ports({ index, complete: async () => "NO PLAN" });
+    const { p } = ports({ index, complete: async () => "I cannot summarise this." });
     const out = await runFoldSummary({ conversationId: "c1", model: "m", messages: thread() }, p);
     expect(out.status).toBe("rejected");
-    expect(out.reason).toBe("declined");
+    expect(out.reason).toBe("headingless");
     expect(index).toHaveBeenCalled();
   });
 

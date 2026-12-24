@@ -1,10 +1,9 @@
 /**
  * Building with a model that cannot deliver a large tool call.
  *
- * Build mode writes files by calling `workspace` with `create` and the whole
- * file as the `content` argument. That is the right shape when it works, and it
- * is the only shape Atlas had — which turned out to be an assumption about the
- * provider rather than about the model.
+ * Files used to be made by calling `workspace` with `create` and the whole file
+ * as an argument. This is why they no longer are: a new one is written in the
+ * reply. What follows is still for a build whose tools lead to nothing at all.
  *
  * Measured against `nvidia/nemotron-3-ultra-550b-a55b`, repeatedly:
  *
@@ -23,33 +22,12 @@
  * could not use, and a build that a plain chat turn would have finished produced
  * nothing at all.
  *
- * The fallback is to ask again, with no tools, for the files as fenced blocks —
- * which `extractArtifacts` already reads, including the `path="…"` attribute
- * that names the file. The model gets to answer the way it can answer, and the
- * build still ends with real files in the workspace.
+ * The fallback is to ask again, with no tools, for the files as fenced blocks,
+ * which are kept like any other file a reply holds (`filesIn`). The model gets
+ * to answer the way it can answer, and the build still ends with real files.
  *
- * Pure: what to ask for, and what to do with the answer. The asking and the
- * writing belong to the caller.
+ * Pure: when to ask, and what for. The asking belongs to the caller.
  */
-
-import { extractArtifacts, kindAndLangForPath } from "./artifact-extract";
-
-/** A file recovered from a fenced block, ready for `FsStore.write`. */
-export interface ProseFile {
-  path: string;
-  text: string;
-}
-
-/** Where a single untagged page goes when the model names no path. */
-export const DEFAULT_PROSE_PATH = "index.html";
-
-/**
- * Ceiling on what one fallback answer may write.
- *
- * The same reasoning as every other cap here: the fallback exists to rescue a
- * turn, not to become an unbounded second channel into the user's workspace.
- */
-export const MAX_PROSE_FILES = 6;
 
 /**
  * What we ask for.
@@ -96,7 +74,7 @@ export const UNRETRYABLE = new Set(["key_required", "no_credit", "provider_key_i
  * **Files, not tool calls.** The first version of this guard also refused when
  * the turn had made any tool call at all, on the reasoning that a successful
  * call means work in progress. That is wrong in exactly the case this exists
- * for: every build opens by calling `tasks` to write its plan, so the guard was
+ * for: a build opens by writing its checklist with a tool, so the guard was
  * true on the first round of every real build and the fallback never fired once.
  * Watching it not fire, live, is the only reason it is written this way.
  *
@@ -120,83 +98,3 @@ export function shouldFallBackToProse(outcome: {
   return Boolean(outcome.stalled || outcome.errored || empty);
 }
 
-/**
- * The files in a prose answer.
- *
- * Blocks the model named with `path=` are taken at their word — that is what the
- * attribute is for, and `validFencePath` has already rejected anything that
- * escapes the workspace. A single unnamed block is accepted too, under
- * {@link DEFAULT_PROSE_PATH}, because "write me a landing page" answered with
- * one HTML block is the common case and refusing it on a technicality would
- * throw away the whole point.
- *
- * Later blocks win over earlier ones at the same path: a model that corrects
- * itself mid-answer means the correction.
- */
-export function filesFromProse(content: string): ProseFile[] {
-  const blocks = extractArtifacts(content);
-  if (!blocks.length) return [];
-
-  const named = blocks.filter((b) => b.path);
-  const chosen = named.length
-    ? named
-    : blocks.length === 1
-      ? [{ ...blocks[0], path: defaultPathFor(blocks[0].lang) }]
-      : [];
-
-  const byPath = new Map<string, ProseFile>();
-  for (const b of chosen) {
-    if (!b.path || !b.code.trim()) continue;
-    byPath.set(b.path, { path: b.path, text: b.code });
-  }
-  return [...byPath.values()].slice(0, MAX_PROSE_FILES);
-}
-
-/**
- * A filename for an unnamed block, from its fence language.
- *
- * `kindAndLangForPath` maps the other way and is the pin that keeps the two
- * consistent — a block written as `html` must land somewhere that reads back as
- * html, or the preview would refuse the file the model just wrote.
- */
-function defaultPathFor(lang: string): string {
-  switch (lang) {
-    case "html":
-      return DEFAULT_PROSE_PATH;
-    case "svg":
-      return "image.svg";
-    case "css":
-      return "styles.css";
-    case "js":
-    case "javascript":
-      return "app.js";
-    case "jsx":
-      return "App.jsx";
-    case "tsx":
-      return "App.tsx";
-    case "markdown":
-    case "md":
-      return "README.md";
-    default:
-      return kindAndLangForPath(`f.${lang}`).kind === "code" && lang
-        ? `file.${lang}`
-        : DEFAULT_PROSE_PATH;
-  }
-}
-
-/**
- * What to tell the user, once the files are in.
- *
- * Said plainly rather than hidden, because the turn did cost twice and the next
- * one will too. Naming the model's limitation rather than Atlas's is not
- * blame-shifting — it is the only detail that helps the user decide whether to
- * switch models.
- */
-export function proseFallbackNote(files: ProseFile[]): string {
-  if (!files.length) return "";
-  const names = files.map((f) => f.path).join(", ");
-  return (
-    `The model could not deliver these through a tool call, so they were written from its reply instead: ${names}. ` +
-    "That costs an extra round each time; a model with more reliable tool calling will build faster."
-  );
-}

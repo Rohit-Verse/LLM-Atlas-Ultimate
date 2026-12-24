@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import { Collapsible } from "@/components/ui/collapsible";
 import { useThreadActions } from "@/components/conversation/actions";
-import { DiffCount, FileDiff } from "@/components/conversation/diff";
+import { DiffCount, EditDiff, FileDiff } from "@/components/conversation/diff";
 import { diffLines, diffStat } from "@/lib/diff";
 import {
   duration,
@@ -84,7 +84,9 @@ export const Steps = React.memo(function Steps({
   startOpen?: boolean;
 }) {
   const [open, setOpen] = React.useState(startOpen);
-  const failed = steps.filter(hasFailed).length;
+  // Only when it ended on one. A try that failed and was then made good is a detail, and is marked in the list.
+  const did = steps.filter((s) => s.kind !== "thinking");
+  const failed = did.length > 1 && hasFailed(did[did.length - 1]) && !did.every(hasFailed);
   // One step needs no list around it: its line opens straight into its detail.
   const only = steps.length === 1 ? steps[0] : null;
   if (only && !live) return <StepRow step={only} />;
@@ -97,9 +99,7 @@ export const Steps = React.memo(function Steps({
         ) : (
           <span className="min-w-0 truncate">{groupLabel(steps)}</span>
         )}
-        {!live && failed > 0 && steps.length > failed && (
-          <span className="shrink-0 text-2xs text-faint">{failed} failed</span>
-        )}
+        {!live && failed && <span className="shrink-0 text-2xs text-faint">last step failed</span>}
       </Line>
       <Collapsible open={open}>
         <ol className="ml-[7px] border-l border-border pl-3.5">
@@ -213,15 +213,16 @@ function ToolRow({ step, nested }: { step: ToolStep; nested?: boolean }) {
     [step.name, step.args, step.result, step.status, step.display],
   );
   const stats = React.useMemo(() => {
-    if (!step.changes?.length) return null;
+    const changes: readonly { before: string | null; after: string | null }[] = step.changes?.length ? step.changes : detail.kind === "edits" && !busy && !bad ? detail.edits : [];
+    if (!changes.length) return null;
     const total = { added: 0, removed: 0 };
-    for (const c of step.changes) {
+    for (const c of changes) {
       const s = countChange(c.before, c.after);
       total.added += s.added;
       total.removed += s.removed;
     }
     return total;
-  }, [step.changes]);
+  }, [step.changes, detail, busy, bad]);
   const Icon = bad ? CircleAlert : ICONS[icon];
   const path = step.changes?.length === 1 ? step.changes[0].path : icon === "file" || icon === "edit" ? view.target : undefined;
 
@@ -333,6 +334,16 @@ export function StepDetailView({ detail, liveOutput }: { detail: StepDetail; liv
           </li>
         ))}
       </ol>
+    );
+  }
+  if (detail.kind === "edits") {
+    return (
+      <div className="space-y-1.5">
+        {detail.edits.slice(0, 20).map((e, i) => (
+          <EditDiff key={i} {...e} />
+        ))}
+        {detail.output && <pre className={PRE}>{detail.output}</pre>}
+      </div>
     );
   }
   if (detail.kind === "text") return <pre className={PRE}>{detail.text}</pre>;

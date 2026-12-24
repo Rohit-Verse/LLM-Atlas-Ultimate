@@ -49,7 +49,7 @@ export const MODULES: ModuleDef[] = [
     name: "Atlas Chat",
     tagline: "Chat with any model, free ones included",
     description:
-      "Conversations with any model: web search, code execution, artifacts, connectors (MCP), memory and voice, with every step shown as it happens.",
+      "Conversations with any model: web search, code execution, apps and documents, connectors (MCP), memory and voice, with every step shown as it happens.",
     href: "/chat",
     icon: MessagesSquare,
     group: "Build",

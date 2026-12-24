@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { usePathname } from "next/navigation";
-import { transitionKey } from "@/lib/nav/transition-key";
 
 /**
  * The route fade.
@@ -26,14 +25,11 @@ import { transitionKey } from "@/lib/nav/transition-key";
  * the tween. Reduced motion is handled by the blanket `prefers-reduced-motion`
  * block in `globals.css`, which pins every animation to a single iteration —
  * so the page lands at `opacity: 1` rather than being left invisible.
- *
- * The key is the route *section* for pages that hold their own state across
- * addresses (chat): see `lib/nav/transition-key.ts`.
  */
 export function PageTransition({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   return (
-    <div key={transitionKey(pathname)} className="atlas-route-fade">
+    <div key={pathname} className="atlas-route-fade">
       {children}
     </div>
   );

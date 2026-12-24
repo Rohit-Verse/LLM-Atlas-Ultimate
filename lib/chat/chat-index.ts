@@ -11,7 +11,7 @@ import {
 } from "./idb";
 import { chunkText } from "./chunk";
 import { cosine, type Embedder, type Embedding } from "./embed";
-import { isIncognito } from "./incognito";
+import { isPrivateChat } from "./incognito";
 import { uuid, type ChatMessage } from "./types";
 
 /**
@@ -124,7 +124,7 @@ export async function indexConversation(
   messages: ChatMessage[],
   embed: Embedder,
 ): Promise<{ indexed: boolean; chunks: number }> {
-  if (isIncognito()) return { indexed: false, chunks: 0 };
+  if (isPrivateChat(conversation.id)) return { indexed: false, chunks: 0 };
   const d = await db();
   if (!d) return { indexed: false, chunks: 0 };
 

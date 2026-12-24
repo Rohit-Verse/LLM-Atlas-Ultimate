@@ -74,6 +74,7 @@ import { getRouteEnv } from "@/lib/hooks/use-route-env";
 import type { ChatMessage as RouterMsg } from "@/lib/router";
 import { compactConversation } from "@/lib/agent-core/compact";
 import type { LoopMessage, WireEvent } from "@/lib/agent-core/loop";
+import { THINKING } from "@/lib/agent-core/thinking";
 import type { LegacyUiEvent, TraceEvent, Verdict } from "@/lib/engine/types";
 import { applyHunkDecisions, splitHunks } from "@/lib/engine/changeset";
 import { appendTrace, patchTraceEvent, projectUiEvents, type TraceInput } from "@/lib/engine/trace";
@@ -606,7 +607,7 @@ export const useCodeStore = create<CodeState>()(
           let text = "";
           for await (const ev of postSSE<WireEvent>(
             "/api/v1/router/chat",
-            { modelId, messages: [{ role: "system", content: system }, { role: "user", content: user }], temperature: 0.2, maxTokens: 4_000, freeSwap: true },
+            { modelId, messages: [{ role: "system", content: system }, { role: "user", content: user }], temperature: 0.2, maxTokens: 4_000, thinkingTokens: THINKING.aside, freeSwap: true },
             signal,
             headers,
           )) {
@@ -1404,6 +1405,7 @@ export const useCodeStore = create<CodeState>()(
                       messages,
                       // A free model that stays silent may be stood in for by another free one.
                       freeSwap: true,
+                      thinkingTokens: THINKING.step,
                       temperature: 0.2,
                       maxTokens: outputBudget(getModelById(mid)?.maxOutput, CODE_OUTPUT_TOKENS),
                       ...(tools?.length ? { tools, toolChoice: "auto" } : {}),

@@ -7,7 +7,7 @@ import {
   verifyArtifact,
   type DocRun,
 } from "./artifact-verify";
-import { singleFileMap, type VerifyTarget } from "./artifact-doc";
+import type { VerifyTarget } from "./artifact-doc";
 import type { Transform } from "./artifact-bundle";
 import type { ArtifactRuntimeError } from "./artifact-bridge";
 
@@ -40,14 +40,16 @@ describe("classifyArtifactError", () => {
   const cases: [string, ArtifactRuntimeError, "fatal" | "host" | "warning"][] = [
     // The reported failures.
     ["undefined icon", err("error", "Uncaught ReferenceError: Rocket is not defined", 6), "fatal"],
-    ["blank page", err("blank", "The artifact rendered nothing: the page body is empty."), "fatal"],
+    ["blank page", err("blank", "The page shows nothing: its body is empty."), "fatal"],
     ["bare script error", err("error", "Script error"), "warning"],
 
     // Host: the model wrote correct code and Atlas could not run it.
-    ["unvendored package", err("error", "Cannot resolve module 'framer-motion'"), "host"],
+    ["library that did not load", err("error", "Cannot resolve module 'Motion'"), "host"],
     ["missing runtime file", err("resource", "Could not load <script> http://x/artifact-runtime/lucide-react.js"), "host"],
-    ["wrong global name", err("error", "Uncaught ReferenceError: LucideReact is not defined"), "host"],
-    ["react missing", err("error", "React is not defined"), "host"],
+    // Every library a page can name is put onto it, so this one was never loaded by the page.
+    ["library nobody loads", err("error", "React is not defined"), "fatal"],
+    ["no network", err("unhandledrejection", "TypeError: The preview has no network, so api.example.com was not asked for data."), "warning"],
+    ["sound before a click", err("unhandledrejection", "NotAllowedError: play() failed because the user didn't interact"), "warning"],
 
     // Crashes.
     ["type error", err("error", "TypeError: Cannot read properties of undefined (reading 'map')"), "fatal"],
@@ -91,7 +93,7 @@ describe("classifyArtifactError", () => {
 describe("bundle errors", () => {
   it("blames the model for a package Atlas never offered", () => {
     const t = triageArtifactErrors([], {
-      bundleErrors: ['App.jsx: cannot resolve import "gsap". Artifacts run offline with no npm;'],
+      bundleErrors: ['App.jsx: cannot resolve import "gsap". A page runs without a network'],
     });
     expect(t.fatal).toHaveLength(1);
     expect(t.host).toHaveLength(0);
@@ -102,12 +104,13 @@ describe("bundle errors", () => {
     expect(t.fatal).toHaveLength(1);
   });
 
-  it("blames the host for a specifier that is on the list and still failed", () => {
-    // In `GLOBALS`, so it should have resolved. That it did not is our bug.
-    const t = triageArtifactErrors([], {
-      bundleErrors: ['App.jsx: cannot resolve import "framer-motion".'],
-    });
-    expect(t.host).toHaveLength(1);
+  it("blames nobody but Atlas for what follows from a library that did not arrive", () => {
+    const t = triageArtifactErrors([
+      err("resource", "Could not load <script> https://a.test/artifact-runtime/react.js. A page runs without a network"),
+      err("error", "Uncaught ReferenceError: React is not defined"),
+      err("error", "TypeError: Cannot read properties of undefined (reading 'createRoot')"),
+    ]);
+    expect(t.host).toHaveLength(3);
     expect(t.fatal).toHaveLength(0);
   });
 });
@@ -136,7 +139,7 @@ describe("triageArtifactErrors", () => {
   it("keeps host errors out of the fatal set entirely", () => {
     const t = triageArtifactErrors([
       err("error", "Cannot resolve module 'framer-motion'"),
-      err("blank", "The artifact rendered nothing: the page body is empty."),
+      err("blank", "The page shows nothing: its body is empty."),
     ]);
     expect(t.host).toHaveLength(1);
     expect(t.fatal).toHaveLength(1);
@@ -187,7 +190,7 @@ describe("errorSignature", () => {
 
 describe("verifyArtifact", () => {
   const target = (code: string): VerifyTarget => ({
-    files: singleFileMap("App.jsx", code),
+    files: new Map([["App.jsx", code]]),
     entry: "App.jsx",
     artifact: { type: "react", code },
   });
@@ -250,7 +253,7 @@ describe("verifyArtifact", () => {
     const r = await verifyArtifact(
       {
         target: {
-          files: singleFileMap("index.html", html),
+          files: new Map([["index.html", html]]),
           entry: "index.html",
           artifact: { type: "html", code: html },
         },

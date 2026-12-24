@@ -96,3 +96,13 @@ describe("withGate", () => {
     expect(r).toEqual({ content: "ok+", display: "1 file", meta: { path: "a" } });
   });
 });
+
+describe("no, do this instead", () => {
+  it("does not run the call, and tells the model what the person wants", async () => {
+    const run = ran();
+    const r = await withGate(run, gate({ decide: () => "ask", requestApproval: async () => ({ instead: "put it in a draft" }) }))("send_mail", "{}", "c");
+    expect(run).not.toHaveBeenCalled();
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("put it in a draft");
+  });
+});

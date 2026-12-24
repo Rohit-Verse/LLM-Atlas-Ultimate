@@ -47,7 +47,7 @@ export function Header({
         </IconButton>
       )}
       <div className="flex min-w-0 flex-1 items-center gap-1">
-        {field ??
+        {field ||
           (title &&
           (menu ? (
             <DropdownMenu>
@@ -142,7 +142,7 @@ function matches(keys: string, e: KeyboardEvent): boolean {
   const key = parts[parts.length - 1];
   const shift = parts.includes("shift");
   if ((e.ctrlKey || e.metaKey) !== parts.includes("ctrl") || e.shiftKey !== shift || e.altKey) return false;
-  if (key === "\`") return e.code === "Backquote";
+  if (key === "`") return e.code === "Backquote";
   if (key === ";") return e.code === "Semicolon";
   return e.key.toLowerCase() === key;
 }

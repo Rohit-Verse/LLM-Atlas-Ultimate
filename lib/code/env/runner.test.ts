@@ -75,8 +75,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Promise.all([runner?.close(), readOnly?.close(), noExec?.close()]);
-  await fs.rm(tmp, { recursive: true, force: true });
-  await fs.rm(outside, { recursive: true, force: true });
+  await fs.rm(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  await fs.rm(outside, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 describe("who may talk to it", () => {
