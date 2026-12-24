@@ -23,10 +23,11 @@ import { Markdown } from "@/components/markdown";
 import { Empty } from "@/components/page/states";
 import { Button } from "@/components/ui/button";
 import { fallbackSearchUrl, isLocalUrl, resolveProjectLink, unwrapTrackingLink, type BrowserPage } from "@/lib/browser/address";
-import { attachArtifactBridge, attachArtifactErrorListener, savedLocalStorage } from "@/lib/chat/artifact-bridge";
+import { attachArtifactBridge, attachArtifactErrorListener, savedLocalStorage, sayArtifactError } from "@/lib/chat/artifact-bridge";
 import { attachArtifactNavListener, navClientScript, sendFrameHash } from "@/lib/chat/artifact-nav";
 import { ARTIFACT_ALLOW, ARTIFACT_SANDBOX } from "@/lib/chat/artifact-sandbox";
 import { isShown } from "@/lib/chat/file-kinds";
+import { placed } from "@/lib/chat/page-place";
 import { useGeneration } from "@/lib/hooks/use-generation";
 import { searchFromHere } from "@/lib/research/client";
 import type { WebAnswer } from "@/lib/research/search";
@@ -104,8 +105,8 @@ function ProjectPage({
   });
 
   // The listeners are bound once per document, and read the present through this.
-  const now = React.useRef({ page, view, onBuild, onRuntimeErrors });
-  now.current = { page, view, onBuild, onRuntimeErrors };
+  const now = React.useRef({ page, project, view, onBuild, onRuntimeErrors });
+  now.current = { page, project, view, onBuild, onRuntimeErrors };
 
   React.useEffect(() => {
     now.current.onBuild?.({ errors, warnings });
@@ -133,7 +134,8 @@ function ProjectPage({
     now.current.onRuntimeErrors?.([]);
     if (!frame || !frameDoc) return;
     return attachArtifactErrorListener(frame, (e) => {
-      const text = e.line ? `${e.message} (line ${e.line})` : e.message;
+      const { page, project } = now.current;
+      const text = sayArtifactError(placed(e, frameDoc, project.files, page.path));
       if (found.includes(text)) return;
       found.push(text);
       now.current.onRuntimeErrors?.([...found]);

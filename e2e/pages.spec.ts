@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Babel from "@babel/standalone";
 import { expect, test, type Page } from "@playwright/test";
-import { errorClientScript, storageStubScript } from "../lib/chat/artifact-bridge";
+import { errorClientScript, storageStubScript, type ArtifactRuntimeError } from "../lib/chat/artifact-bridge";
 import type { Transform } from "../lib/chat/artifact-bundle";
 import { buildArtifactDoc, needsTransform } from "../lib/chat/artifact-doc";
 import { navClientScript } from "../lib/chat/artifact-nav";
 import { ARTIFACT_ALLOW, ARTIFACT_SANDBOX, TRIAL_SANDBOX } from "../lib/chat/artifact-sandbox";
 import { LIBRARIES, libraryGlobal } from "../lib/chat/page-libs";
+import { placed } from "../lib/chat/page-place";
 import { TRIED_PROTOCOL, tryOutScript } from "../lib/chat/page-tryout";
 
 /**
@@ -222,14 +223,14 @@ test("a page takes the cursor only once somebody is in it", async ({ page: tab }
 
 // ── Trying a page out ──
 
-/** Uses the page as Atlas does, in a frame out of sight. What it reported, and what had the cursor in the end. */
+/** Uses the page as Atlas does, in a frame out of sight. What it reported and where that is, and what had the cursor in the end. */
 async function tryOut(page: Page, files: Record<string, string>) {
   const { doc } = build(files, errorClientScript() + storageStubScript() + tryOutScript());
   await home(page);
-  return page.evaluate(
+  const { reports, ...rest } = await page.evaluate(
     ([srcdoc, sandbox, tried]) =>
-      new Promise<{ said: string[]; at: string; loads: number }>((resolve) => {
-        const said: string[] = [];
+      new Promise<{ reports: ArtifactRuntimeError[]; at: string; loads: number }>((resolve) => {
+        const reports: ArtifactRuntimeError[] = [];
         let loads = 0;
         const box = document.createElement("textarea");
         box.id = "message";
@@ -240,11 +241,11 @@ async function tryOut(page: Page, files: Record<string, string>) {
         const f = document.createElement("iframe");
         f.setAttribute("sandbox", sandbox);
         f.style.cssText = "width:100%;height:100%;border:0";
-        const end = () => resolve({ said, at: document.activeElement?.id ?? "", loads });
+        const end = () => resolve({ reports, at: document.activeElement?.id ?? "", loads });
         addEventListener("message", (e) => {
           if (e.source !== f.contentWindow) return;
           if (e.data?.protocol === tried) end();
-          else if (e.data?.message) said.push(e.data.message + (e.data.after ? ` | ${e.data.after}` : ""));
+          else if (e.data?.message) reports.push(e.data);
         });
         f.addEventListener("load", () => loads++);
         setTimeout(end, 8_000);
@@ -254,6 +255,12 @@ async function tryOut(page: Page, files: Record<string, string>) {
       }),
     [doc, TRIAL_SANDBOX, TRIED_PROTOCOL] as const,
   );
+  const found = reports.map((e) => placed(e, doc, new Map(Object.entries(files)), Object.keys(files)[0]));
+  return {
+    ...rest,
+    said: found.map((e) => e.message + (e.after ? ` | ${e.after}` : "")),
+    where: found.map((e) => (e.file ? `${e.file}:${e.line} ${e.code}` : "")),
+  };
 }
 
 /** Says something the way a page does that reports what it is doing. */
@@ -267,6 +274,20 @@ test.describe("a page is tried out by using it", () => {
     expect(said[0]).toMatch(/Cannot read properties of undefined.* \| entering "12" in "Amount"$/);
   });
 
+  test("the place is the one in the file, in a script of its own, in a component and in a promise", async ({ page: tab }) => {
+    const script = await tryOut(tab, page("", `<button id=a>Go</button><script src="app.js"></script>`, { "app.js": "// Starts here.\na.onclick = () => {\n  const el = null;\n  el.click();\n};" }).files);
+    expect(script.where).toEqual(["app.js:4 el.click();"]);
+    const component = await tryOut(tab, {
+      "App.jsx": 'import { useState } from "react";\nimport { price } from "./price";\n\nexport default function App() {\n  const [n, setN] = useState(0);\n\n  return (\n    <main id="out">\n      <button onClick={() => setN(n + 1)}>More</button>\n      <b>{price(n)}</b>\n    </main>\n  );\n}',
+      "price.js": "const LIST = [{ eur: 1 }];\n\nexport function price(n) {\n  // The second one is not there.\n  return LIST[n].eur;\n}",
+    });
+    expect(component.said[0]).toMatch(/Cannot read properties of undefined.* \| pressing "More"$/);
+    expect(component.where[0]).toBe("price.js:5 return LIST[n].eur;");
+    const promise = await tryOut(tab, page("", "<button id=a>Go</button>\n<script>\na.onclick = async () => {\n  await 0;\n  a.missing.click();\n};\n</script>").files);
+    expect(promise.said[0]).toMatch(/^TypeError: Cannot read properties of undefined \(reading 'click'\) \| /);
+    expect(promise.where).toEqual([expect.stringMatching(/^index\.html:\d+ a\.missing\.click\(\);$/)]);
+  });
+
   test("a list in React is filled, ticked and emptied", async ({ page: tab }) => {
     const { said, at } = await tryOut(tab, {
       "App.jsx": `import { useEffect, useRef, useState } from "react";
@@ -278,7 +299,7 @@ export default function App() {
     {items.map((i, n) => <p key={n}><input type="checkbox" aria-label="Done" checked={i.done} onChange={() => setItems(items.map((x, k) => (k === n ? { ...x, done: !x.done } : x)))} /><button onClick={() => setItems(items.filter((_, k) => k !== n))}>Remove</button></p>)}</main>;
 }`,
     });
-    expect(said).toEqual(["items ", 'items Test | pressing "Add"', 'items Test done | ticking "Done"', 'items  | pressing "Remove"']);
+    expect(said).toEqual(["items", 'items Test | pressing "Add"', 'items Test done | ticking "Done"', 'items | pressing "Remove"']);
     // It asked for the cursor each time, and never got it from the box somebody types in.
     expect(at).toBe("message");
   });

@@ -156,7 +156,12 @@ export interface ArtifactRuntimeError {
   /** "error" | "unhandledrejection" | "console" | "blank" */
   kind: string;
   message: string;
+  /** In the document that ran, until `page-place.ts` has found the `file` it is in. */
   line?: number;
+  file?: string;
+  /** What stands on that line. */
+  code?: string;
+  stack?: string;
   /** What was done to the page just before, when it was tried out (`page-tryout.ts`). */
   after?: string;
 }
@@ -185,10 +190,11 @@ export function sanitizeArtifactError(raw: unknown): string | null {
 
 /** One fault in a line: what it was, where, and after which step. */
 export function sayArtifactError(e: ArtifactRuntimeError): string {
-  return `${e.message}${e.line ? ` (line ${e.line})` : ""}${e.after ? `, after ${e.after}` : ""}`;
+  const where = e.file && e.line ? ` (${e.file}, line ${e.line}${e.code ? `: ${e.code}` : ""})` : e.line ? ` (line ${e.line})` : "";
+  return `${e.message}${where}${e.after ? `, after ${e.after}` : ""}`;
 }
 
-function isErrorReport(d: unknown): d is { protocol: string; kind?: unknown; message?: unknown; line?: unknown; after?: unknown } {
+function isErrorReport(d: unknown): d is { protocol: string; kind?: unknown; message?: unknown; line?: unknown; after?: unknown; stack?: unknown } {
   return typeof d === "object" && d !== null && (d as { protocol?: unknown }).protocol === ERROR_PROTOCOL;
 }
 
@@ -215,6 +221,7 @@ export function attachArtifactErrorListener(
       message,
       line: typeof event.data.line === "number" ? event.data.line : undefined,
       after: sanitizeArtifactError(event.data.after)?.slice(0, 140),
+      stack: typeof event.data.stack === "string" ? event.data.stack.slice(0, 4_000) : undefined,
     });
   };
   window.addEventListener("message", onMessage);
@@ -251,9 +258,9 @@ export function formatArtifactErrors(errors: string[]): string {
 export function errorClientScript(): string {
   return `<script>(function(){
   var P=${JSON.stringify(ERROR_PROTOCOL)},sent=0,MAX=${MAX_ERRORS_PER_FRAME};
-  function report(kind,message,line){
+  function report(kind,message,line,stack){
     if(sent>=MAX)return;sent++;
-    try{parent.postMessage({protocol:P,kind:kind,message:String(message),line:line,after:window.__atlasStep&&window.__atlasStep()||undefined},'*')}catch(e){}
+    try{parent.postMessage({protocol:P,kind:kind,message:String(message),line:line,stack:stack,after:window.__atlasStep&&window.__atlasStep()||undefined},'*')}catch(e){}
   }
   function describe(a){
     // Nullish returns "" rather than "undefined": callers use || to fall through
@@ -280,7 +287,7 @@ export function errorClientScript(): string {
         '. A page runs without a network, so take it out and write what it needs into the page.');
       return;
     }
-    report('error',e.message||describe(e.error)||'Script error',e.lineno);
+    report('error',e.message||describe(e.error)||'Script error',e.lineno,e.error&&e.error.stack?String(e.error.stack):undefined);
   },true);
   window.addEventListener('unhandledrejection',function(e){
     report('unhandledrejection',describe(e.reason));

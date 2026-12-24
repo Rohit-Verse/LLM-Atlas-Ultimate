@@ -1,6 +1,7 @@
 import { buildArtifactDoc, type VerifyTarget } from "./artifact-doc";
 import type { Transform } from "./artifact-bundle";
 import { sayArtifactError, type ArtifactRuntimeError } from "./artifact-bridge";
+import { placed } from "./page-place";
 
 /**
  * Deciding what an artifact's errors mean, and who can fix them.
@@ -45,6 +46,8 @@ export interface Triage {
 /** What a document run reported. Returned by the DOM harness. */
 export interface DocRun {
   errors: ArtifactRuntimeError[];
+  /** The document as it ran, when it is not the one that was handed in: its libraries may have been written into it. */
+  doc?: string;
   /** No `load` inside the timeout. The page is hung, not clean. */
   timedOut: boolean;
   aborted: boolean;
@@ -288,7 +291,7 @@ export async function verifyArtifact(
     // is not a build failure, but it is still unfinished and the model is the
     // one who can finish it. Severity here means "worth a repair turn", not
     // "the preview is blank".
-    ...triageArtifactErrors(outcome.errors, {
+    ...triageArtifactErrors(outcome.errors.map((e) => placed(e, outcome.doc ?? built.doc, target.files, target.entry)), {
       timedOut: outcome.timedOut,
       bundleErrors: built.warnings,
     }),

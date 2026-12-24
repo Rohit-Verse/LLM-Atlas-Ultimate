@@ -71,6 +71,14 @@ function readScript(entry: string, files: FileMap, attrs: Record<string, string>
   return { is: "code", path, code, attrs, module: linked, compiled: typed || (linked && imports), later: later || linked || typed };
 }
 
+/** The line of a page on which the script that has no file of its own begins, by the name it goes by here. */
+export function scriptStart(entry: string, html: string, name: string): number | null {
+  const n = Number(name.match(/ \(script (\d+)\)$/)?.[1]);
+  const tag = n ? [...html.matchAll(PIECE)].filter((m) => m[1]?.toLowerCase() === "script")[n - 1] : undefined;
+  if (!tag || name !== `${entry} (script ${n})`) return null;
+  return html.slice(0, tag.index + tag[0].indexOf(">", "<script".length + (tag[2]?.length ?? 0)) + 1).split("\n").length;
+}
+
 interface Piece {
   at: number;
   end: number;

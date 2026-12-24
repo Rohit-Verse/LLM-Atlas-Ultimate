@@ -471,19 +471,24 @@ function Line({ icon, children, actions }: { icon?: React.ReactNode; children: R
   );
 }
 
-/** What is wrong with the page, as one line that opens when there is more to it. */
+/** What is wrong with the page: that something is, and on a click what. */
 function Trouble({ items, broken, onFix }: { items: string[]; /** Or only something it asks for that is not there. */ broken: boolean; onFix: () => void }) {
   const [open, setOpen] = React.useState(false);
   const more = items.length - 1;
   return (
     <Line icon={<CircleAlert className={cn("size-4 shrink-0", broken ? "text-danger" : "text-warning")} aria-hidden />} actions={[{ label: broken ? "Fix it" : "Make it", onClick: onFix }]}>
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="block w-full min-w-0 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
-        {(open ? items : items.slice(0, 1)).map((t) => (
-          <span key={t} className={cn("block text-muted-foreground", open ? "break-words" : "truncate")}>
-            {t}
-          </span>
-        ))}
-        {!open && more > 0 && <span className="text-xs text-muted-foreground">and {more} more</span>}
+        {(open || !broken) && (
+          <>
+            {(open ? items : items.slice(0, 1)).map((t) => (
+              <span key={t} className={cn("block text-muted-foreground", open ? "break-words" : "truncate")}>
+                {t}
+              </span>
+            ))}
+            {!open && more > 0 && <span className="text-xs text-muted-foreground">and {more} more</span>}
+          </>
+        )}
+        {broken && !open && <span className="block truncate text-muted-foreground">Something in it does not work.</span>}
       </button>
     </Line>
   );

@@ -1,5 +1,4 @@
 import { formatArtifactErrors, sayArtifactError } from "./artifact-bridge";
-import { parseStackTrace } from "@/lib/engine/debug";
 import { MAX_PROMPT_ERRORS, type Triage } from "./artifact-verify";
 
 /**
@@ -238,16 +237,8 @@ export function repairInstruction(
 ): string {
   const messages = triage.fatal.slice(0, MAX_PROMPT_ERRORS).map(sayArtifactError);
 
-  // Workspace frames first, node_modules noise last — `parseStackTrace` already
-  // sorts them that way, and the top frame is usually the whole answer.
-  const frames = triage.fatal
-    .flatMap((e) => parseStackTrace(e.message))
-    .slice(0, 3)
-    .map((f) => `- ${f.file}:${f.line}${f.fn ? ` in ${f.fn}` : ""}`);
-
   return [
     formatArtifactErrors(messages),
-    frames.length ? `Frames from the stack:\n${frames.join("\n")}` : "",
     `It ran from ${path}. The cause can be in any file it uses.`,
     STRATEGY_TEXT[strategy],
     "Send only the parts that change, with `str_replace` of the `workspace` tool. If you cannot use it, write the whole corrected file in one fenced code block with its path.",

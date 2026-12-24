@@ -269,14 +269,9 @@ describe("repairInstruction", () => {
     expect(out.match(/^- TypeError/gm)?.length ?? 0).toBeLessThanOrEqual(5);
   });
 
-  it("includes stack frames when the error carries them", () => {
-    const withStack = triageArtifactErrors([
-      {
-        kind: "error",
-        message: "TypeError: x is not a function\n    at Nav (App.jsx:12:5)",
-      },
-    ]);
-    expect(repairInstruction(withStack, "minimal_fix", "App.jsx")).toContain("App.jsx:12");
+  it("names the file, the line in it and what stands there", () => {
+    const at = triageArtifactErrors([{ kind: "error", message: "TypeError: x is not a function", file: "Nav.jsx", line: 12, code: "x();" }]);
+    expect(repairInstruction(at, "minimal_fix", "App.jsx")).toContain("- TypeError: x is not a function (Nav.jsx, line 12: x();)");
   });
 
   it("quotes no host or warning text", () => {

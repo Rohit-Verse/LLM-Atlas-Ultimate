@@ -33,5 +33,8 @@ export async function verifyArtifactInBrowser(
   const transform = needsTransform(target.entry, target.artifact.type, target.files)
     ? ((await import("@babel/standalone")).transform as unknown as Transform)
     : undefined;
-  return verifyArtifact({ target, origin, head, transform }, async (doc) => runArtifactDoc(await withRuntime(doc, origin)));
+  return verifyArtifact({ target, origin, head, transform }, async (built) => {
+    const doc = await withRuntime(built, origin);
+    return { ...(await runArtifactDoc(doc)), doc };
+  });
 }

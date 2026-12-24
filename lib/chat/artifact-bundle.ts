@@ -20,7 +20,7 @@ import { LIBRARY_TITLES, fontNamed, libraryFile, libraryGlobal, packageOf } from
 /** Babel, as far as it is used here. */
 export type Transform = (
   code: string,
-  options: { filename: string; presets: unknown[]; plugins: unknown[]; comments?: boolean; sourceType?: "module" | "script" },
+  options: { filename: string; presets: unknown[]; plugins: unknown[]; comments?: boolean; sourceType?: "module" | "script"; retainLines?: boolean },
 ) => { code?: string | null };
 
 export interface Bundle {
@@ -195,6 +195,8 @@ function compile(path: string, src: string, transform: Transform, errors: Set<st
     const { code } = transform(META.reduce((s, [find, put]) => s.replace(find, put), src), {
       filename: path,
       comments: false,
+      // So that a fault is found in the file by the line it has here (`page-place.ts`).
+      retainLines: true,
       sourceType: "module",
       presets: [
         ["react", {}],
@@ -221,6 +223,7 @@ export function compileScript(path: string, src: string, transform: Transform): 
   return (
     transform(src, {
       filename: path,
+      retainLines: true,
       sourceType: "script",
       presets: [["react", {}], ["typescript", { allExtensions: true, isTSX: true, onlyRemoveTypeImports: true }]],
       plugins: ["transform-block-scoping"],
