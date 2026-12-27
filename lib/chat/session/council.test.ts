@@ -11,6 +11,11 @@ afterEach(() => resetSnapshot());
 const say = (text: string): WireEvent => ({ type: "delta", text });
 const silent = (signal: AbortSignal) => new Promise<never>((_, no) => (signal.aborted ? no(new Error("aborted")) : signal.addEventListener("abort", () => no(new Error("aborted")), { once: true })));
 
+/** Says nothing until it is cut off. */
+async function* mute(signal: AbortSignal): AsyncGenerator<WireEvent> {
+  yield await silent(signal);
+}
+
 function hear(answer: Record<string, (signal: AbortSignal) => AsyncIterable<WireEvent>>, seats: string[], reserves: string[] = [], waits = {}) {
   const seen: CouncilAnswer[][] = [];
   const run = new AbortController();
@@ -41,9 +46,7 @@ describe("hearCouncil", () => {
         a: async function* () {
           yield { type: "error", message: "busy" };
         },
-        b: async function* (signal) {
-          await silent(signal);
-        },
+        b: mute,
         c: says("I can."),
         d: says("So can I."),
       },
@@ -65,7 +68,7 @@ describe("hearCouncil", () => {
   });
 
   it("ends when it is stopped", async () => {
-    const h = hear({ a: async function* (s) { await silent(s); }, b: async function* (s) { await silent(s); } }, ["a", "b"], ["a"]);
+    const h = hear({ a: mute, b: mute }, ["a", "b"], ["a"]);
     h.run.abort();
     expect(heard(await h.over)).toEqual([]);
   });

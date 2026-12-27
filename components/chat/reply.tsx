@@ -15,6 +15,7 @@ import { MadeCard } from "@/components/chat/made-card";
 import { HandoffCard } from "@/components/handoff/handoff-card";
 import { MemoryProposals } from "@/components/chat/memory-proposals";
 import { Sources } from "@/components/chat/sources";
+import { UsedLine } from "@/components/chat/used";
 import { NothingWritten, stoppedAt, Unfinished } from "@/components/chat/unfinished";
 import { MODEL_POPOVER, ModelList } from "@/components/catalog/model-picker";
 import { CopyButton, Versions } from "@/components/conversation/message";
@@ -127,6 +128,7 @@ export const Reply = React.memo(function Reply({
       {view.made.length > 0 && <MadeCard message={m} paths={view.made} live={live} onOpen={(path) => act.openMade(path, m.id)} />}
       {conversationId && !!m.producedFiles?.length && <FileChips conversationId={conversationId} files={m.producedFiles} onOpen={(path) => act.openMade(path, m.id)} />}
       {!live && !!m.sources?.length && <Sources sources={m.sources} note={m.sourceNote} />}
+      {!live && m.used && !view.failure && <UsedLine used={m.used} />}
 
       {!live && (
         <>

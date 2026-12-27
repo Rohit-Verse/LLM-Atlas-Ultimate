@@ -19,6 +19,8 @@ export interface Described {
   rules: string;
   /** Its files, or their names and what in them fits the question. */
   files: string;
+  /** Which of them it was given: a name, or a name and the place. */
+  given: string[];
   /** What there is to search, when it was not all read out. */
   toSearch: ProjectText[];
 }
@@ -31,6 +33,9 @@ const MOST_NAMES = 60;
 
 export const formatPassages = (found: readonly Passage[]): string =>
   found.map((p) => `<document name="${p.file}" part="${p.where}">\n${p.text}\n</document>`).join("\n\n");
+
+/** "book.pdf, page 90", once for each file: the place that fits best. */
+export const placesOf = (found: readonly Passage[]): string[] => [...new Map([...found].reverse().map((p) => [p.file, p.where && p.where !== "all" ? `${p.file}, ${p.where}` : p.file])).values()].reverse();
 
 const names = (files: readonly ProjectText[]): string =>
   [
@@ -56,6 +61,7 @@ export function describeProject(k: Knowledge, question: string, window = 128_000
   const whole = tokens <= Math.min(MOST_TOKENS, window * MOST_OF_WINDOW);
   const toSearch = [...(whole ? [] : files), ...code];
   const parts: string[] = [];
+  const given = whole ? files.map((f) => f.name) : [];
   if (whole && files.length) {
     parts.push(`The files of the project “${k.name}”:\n\n${files.map((f) => `<document name="${f.name}">\n${f.text.trim()}\n</document>`).join("\n\n")}`);
   }
@@ -68,6 +74,7 @@ export function describeProject(k: Knowledge, question: string, window = 128_000
     );
     const found = searchFiles(toSearch, question);
     if (found.length) parts.push(`Passages that may be about the question:\n\n${formatPassages(found)}`);
+    given.push(...placesOf(found));
   }
-  return { rules, files: parts.join("\n\n"), toSearch };
+  return { rules, files: parts.join("\n\n"), given, toSearch };
 }

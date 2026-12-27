@@ -6,7 +6,7 @@
  * same ones that a project's files have.
  */
 import { estimateTokens } from "@/lib/chat/chunk";
-import { formatPassages } from "@/lib/projects/knowledge";
+import { formatPassages, placesOf } from "@/lib/projects/knowledge";
 import type { ProjectText } from "@/lib/projects/files";
 import { pagesNamed, searchFiles } from "@/lib/projects/search";
 import type { Attachment, ChatMessage } from "../types";
@@ -26,6 +26,8 @@ export interface LongFiles {
   history: ChatMessage[];
   /** What its tools look through. */
   toSearch: ProjectText[];
+  /** Which places in them it was given. */
+  given: string[];
   /** What it is told of them, beside the messages. */
   block: string;
 }
@@ -36,7 +38,7 @@ export async function longFiles(history: ChatMessage[], question: string, window
   // Where a name was used twice, the later one.
   const long = new Map<string, Attachment>();
   for (const m of history) for (const a of m.attachments ?? []) if (isLong(a)) long.set(a.name, a);
-  if (!long.size) return { history, toSearch: [], block: "" };
+  if (!long.size) return { history, toSearch: [], given: [], block: "" };
 
   const texts = new Map<string, string>();
   for (const a of long.values()) {
@@ -61,12 +63,13 @@ export async function longFiles(history: ChatMessage[], question: string, window
         }
       : m,
   );
-  if (!toSearch.length) return { history: given, toSearch, block: "" };
+  if (!toSearch.length) return { history: given, toSearch, given: [], block: "" };
 
   const found = searchFiles(toSearch, question, 8);
   return {
     history: given,
     toSearch,
+    given: placesOf(found),
     block: [
       "These attached files are too long to read out here:\n" + toSearch.map((f) => `- ${f.name} (${f.text.length.toLocaleString("en-US")} characters)`).join("\n"),
       "Look things up in them with search_documents, and read on with read_document. " +

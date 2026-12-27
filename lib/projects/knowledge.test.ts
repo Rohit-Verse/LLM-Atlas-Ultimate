@@ -5,7 +5,7 @@ const project = (over: Partial<Knowledge> = {}): Knowledge => ({ name: "Bakery",
 
 describe("what a model is told about a project", () => {
   it("is nothing for an empty one", () => {
-    expect(describeProject(project(), "Hello")).toEqual({ rules: "", files: "", toSearch: [] });
+    expect(describeProject(project(), "Hello")).toEqual({ rules: "", files: "", given: [], toSearch: [] });
   });
 
   it("gives instructions, notes and small files whole, and nothing to search", () => {

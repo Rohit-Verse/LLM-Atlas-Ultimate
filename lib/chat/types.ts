@@ -85,6 +85,17 @@ export interface StudyLog {
   steps: StudyStep[];
 }
 
+/** What a reply had to go by, beside the conversation itself. */
+export interface Used {
+  /** What Atlas remembers about the person, as far as the question is about it. */
+  memories?: string[];
+  project?: { id: string; name: string; instructions: boolean; notes: string[] };
+  /** The files it was given, with the place where it was not all of one. */
+  files?: string[];
+  /** Atlas's own way of doing it, such as making an Excel file. */
+  skills?: string[];
+}
+
 /** What one model of a council said. */
 export interface CouncilAnswer {
   model: string;
@@ -137,6 +148,7 @@ export interface ChatMessage {
   cutShort?: string;
   /** What does not hold up about the sources, e.g. that the answer cites none of them. */
   sourceNote?: string;
+  used?: Used;
   /** Of a reply that was written from what several models said. */
   council?: CouncilAnswer[];
   /** Of a message that was looked into before it was answered. */

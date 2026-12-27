@@ -46,6 +46,42 @@ test("a project shapes a chat answer and a coding task alike", async ({ page, pa
   expectNoErrors(pageErrors);
 });
 
+test("what is to be remembered in a project stays in it, and a reply says what it went by", async ({ page, pageErrors }) => {
+  const asked: Asked[] = [];
+  await scriptedModel(page, (a) => {
+    asked.push(a);
+    return [text(/When/.test(a.last) ? "At seven." : "Noted.")];
+  });
+  await page.goto("/projects");
+  await page.getByRole("button", { name: "New project" }).first().click();
+  await page.getByRole("dialog").getByRole("textbox").fill("Bakery");
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Files to add").setInputFiles({ name: "prices.md", mimeType: "text/markdown", buffer: Buffer.from("Rye loaf: 4.80") });
+  await expect(page.getByText("prices.md")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("textbox", { name: "Message in Bakery" }).fill("Remember that the shop opens at seven");
+  await page.keyboard.press("Enter");
+  await expect(answer(page, "Noted.")).toBeVisible({ timeout: 30_000 });
+
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("When does the shop open?");
+  await page.keyboard.press("Enter");
+  await expect(answer(page, "At seven.")).toBeVisible({ timeout: 20_000 });
+  expect(asked.at(-1)!.system).toContain("the shop opens at seven");
+  await page.getByRole("button", { name: "Used 1 memory and prices.md" }).last().click();
+  await expect(page.getByText("Remembered in Bakery").last()).toBeVisible();
+  await page.getByRole("link", { name: "Open the project" }).last().click();
+  await expect(page.getByRole("heading", { name: "Bakery", level: 1 })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("the shop opens at seven").first()).toBeVisible();
+
+  // Another chat knows nothing of it.
+  await page.goto("/chat");
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("When does it open?");
+  await page.keyboard.press("Enter");
+  await expect(answer(page, "At seven.")).toBeVisible({ timeout: 20_000 });
+  expect(asked.at(-1)!.system).not.toContain("the shop opens at seven");
+  await expect(page.getByRole("button", { name: /^Used/ })).toHaveCount(0);
+  expectNoErrors(pageErrors);
+});
+
 test("a chat goes on in Code with its files and its page, and is told how it ended", async ({ page, pageErrors }) => {
   const rest = gate();
   const inCode: Asked[] = [];

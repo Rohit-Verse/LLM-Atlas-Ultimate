@@ -33,7 +33,7 @@ import type { ProjectText, StoredProjectFile } from "@/lib/projects/files";
 import { toRouterMessages, type RequestOptions, type RouterMsg } from "@/lib/chat/request";
 import { toolProtocolFor, toolSupportFor } from "@/lib/chat/tool-support";
 import { toolDefsFor, type ToolAvailability } from "@/lib/chat/tools";
-import type { Attachment, ChatMessage, WebSource } from "@/lib/chat/types";
+import type { Attachment, ChatMessage, Used, WebSource } from "@/lib/chat/types";
 import { buildWorkspaceContext, openFileContext, withoutOldCode } from "@/lib/chat/workspace/context";
 import type { BuildStores } from "@/lib/chat/workspace/fs";
 import { formatLedger, tasksFrom } from "@/lib/chat/workspace/tasks";
@@ -118,6 +118,12 @@ export interface PrepareTurnInput {
   now: number;
 }
 
+/** Without what there was none of. */
+function usedOf(u: Used): Used | undefined {
+  const some = Object.entries(u).filter(([, v]) => (Array.isArray(v) ? v.length : v));
+  return some.length ? Object.fromEntries(some) : undefined;
+}
+
 /** The async stores a turn reads. Injected so tests can stand them in. */
 export interface PrepareTurnPorts {
   /** Whether the user's plan includes parallel sub-agents. Absent: it does. */
@@ -140,6 +146,8 @@ export interface PreparedTurn {
   history: ChatMessage[];
   lastUser: ChatMessage | undefined;
   /** Sources the answer may cite, as handed to the request. */
+  /** What it goes by beside the conversation, for the person to see. */
+  used?: Used;
   /** The sources of the turn, each with its number. The tools add what they find. */
   cited: SourceBook;
   /** Whether turns were folded away, which offers `recall_context`. */
@@ -234,7 +242,7 @@ export async function prepareTurn(
 
   const model = getModelById(modelId);
   // Of a long file its message has only the beginning. The rest is read or searched.
-  const long = (ports.wholeText && (await optional(() => longFiles(history, about, model?.contextWindow ?? 128_000, ports.wholeText!)))) || { history, toSearch: [], block: "" };
+  const long = (ports.wholeText && (await optional(() => longFiles(history, about, model?.contextWindow ?? 128_000, ports.wholeText!)))) || { history, toSearch: [], given: [], block: "" };
   history = long.history;
   const toSearch = [...long.toSearch, ...(described?.toSearch ?? [])];
   // What no text says is looked at, by a model that can.
@@ -410,6 +418,12 @@ export async function prepareTurn(
   return {
     history,
     lastUser,
+    used: usedOf({
+      memories,
+      project: project && (project.instructions.trim() || project.notes.length) ? { id: project.id, name: project.name, instructions: !!project.instructions.trim(), notes: [...project.notes] } : undefined,
+      files: [...long.given, ...(described?.given ?? [])],
+      skills: python ? recipes.map((s) => s.name) : [],
+    }),
     cited,
     foldedContext,
     buildMode,

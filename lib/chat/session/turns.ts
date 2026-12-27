@@ -592,6 +592,7 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
   if (!turn || signal.aborted) return void (await store().persistMessage(asstId, chat));
 
   const { budget } = turn;
+  if (turn.used) store().patchMessage(asstId, { used: turn.used }, chat);
   runs().setSide(chat, { systemChars: turn.system.length });
   // The page of the reply this one replaces is gone from its files.
   if (left?.size) refreshFiles();
