@@ -16,14 +16,14 @@
  *  - preferences (model, permission mode, overrides, hooks, review): here,
  *    through zustand's localStorage persistence.
  *
- * The terminal is not state here: it is a stream (`lib/code/terminal-bus.ts`)
+ * The terminal is not state here: it is a stream (`lib/terminal/bus.ts`)
  * that an xterm renders, fed by the interactive shell and by everything the
  * agent and the checks run.
  */
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { getWorkspace, isTextPath, type ShellSession, type Workspace } from "@/lib/code/workspace";
+import { getWorkspace, isTextPath, type Workspace } from "@/lib/code/workspace";
 import { directWorkspace, persistWorkspace, type PersistedWorkspace } from "@/lib/code/project/persist";
 import { connectLocalWorkspace, type RunnerCreds, type RunnerInfo } from "@/lib/code/env/local-runner";
 import {
@@ -74,8 +74,10 @@ import {
   type PolicyDecision,
   type ToolPolicy,
 } from "@/lib/code/engine/permissions";
+import type { Git } from "@/lib/code/git";
 import { problemsFromVerdicts, type Problem } from "@/lib/code/problems";
-import { atlasBus, shellBus } from "@/lib/code/terminal-bus";
+import { atlasBus, codeTerminals } from "@/lib/code/terminals";
+import { startJob } from "@/lib/work/jobs";
 import { changesOf, codeSessions, ownChanges, takeLegacySessions, type CodeSessionMeta, type CodeSessionState } from "@/lib/code/sessions";
 import { toast } from "@/components/ui/toast";
 import { getModelById } from "@/lib/catalog";
@@ -86,7 +88,6 @@ import { compactConversation } from "@/lib/agent-core/compact";
 import type { LoopMessage, WireEvent } from "@/lib/agent-core/loop";
 import { THINKING } from "@/lib/agent-core/thinking";
 import type { LegacyUiEvent, TraceEvent, Verdict } from "@/lib/engine/types";
-import { applyHunkDecisions, splitHunks } from "@/lib/engine/changeset";
 import { appendTrace, patchTraceEvent, projectUiEvents, type TraceInput } from "@/lib/engine/trace";
 import { compactHistory, estimateTokens } from "@/lib/engine/context";
 import { mergeRoles, type AgentRole } from "@/lib/engine/orchestrator";
@@ -208,7 +209,7 @@ interface CodeState {
   reveal: { path: string; line: number; nonce: number } | null;
 
   shells: ShellInfo[];
-  shellState: "off" | "starting" | "on" | "unavailable";
+
   servers: DevServer[];
   previewPort: number | null;
   problems: Problem[];
@@ -244,7 +245,8 @@ interface CodeState {
   resolveApproval: (allow: boolean, always?: boolean) => void;
   /** A plan waiting for approval (plan mode). */
   pendingPlan: { plan: string } | null;
-  resolvePlan: (decision: PlanDecision) => void;
+  /** `said` is what of the feedback the person typed; the rest is what they pointed at. */
+  resolvePlan: (decision: PlanDecision & { said?: string }) => void;
   /** A question the agent asked. */
   pendingQuestion: { question: string; options?: string[] } | null;
   answerQuestion: (answer: string) => void;
@@ -300,10 +302,6 @@ interface CodeState {
   renamePath: (from: string, to: string) => Promise<string | null>;
   deletePath: (path: string) => Promise<void>;
 
-  startShell: (cols: number, rows: number) => Promise<void>;
-  shellInput: (data: string) => void;
-  shellResize: (cols: number, rows: number) => void;
-  restartShell: () => Promise<void>;
 
   /** `context` is said to the model with the goal and not shown as the person's words. */
   runTask: (goal: string, keyHeaders: Record<string, string>, more?: { context?: string; from?: CodeSessionMeta["from"]; about?: readonly PointedAt[] }) => Promise<void>;
@@ -313,6 +311,8 @@ interface CodeState {
   clearConversation: () => void;
 
   killShell: (id: string) => void;
+  /** The last of what it printed. */
+  shellOutput: (id: string) => string;
 
   /** Put files where a chat had them. Those that would replace another file go into `from-chat/`, and are returned. */
   bringIn: (files: readonly { path: string; data: Blob | string }[]) => Promise<string[]>;
@@ -322,11 +322,14 @@ interface CodeState {
   /** A file as it is now in the workspace, or null if it is gone. */
   readCurrent: (path: string) => Promise<string | null>;
   /** Put back some of a file's hunks, judged against the file as it is now. */
-  revertHunks: (path: string, hunkIndexes: number[]) => Promise<void>;
-  revertFile: (path: string) => Promise<void>;
+  /** Files as they were, or as part of them was. Null for one that is to go. */
+  putBack: (files: readonly { path: string; to: string | null }[]) => Promise<void>;
   /** Accept the changes: they stop being listed for review. */
   acceptChanges: (paths?: string[]) => void;
-  revertChange: (id: string) => Promise<void>;
+  /** The files of the open project, for those that only look. */
+  workspace: () => Workspace | null;
+  /** Git in the open folder, when that is on the person's own computer and has it. */
+  git: () => Git | null;
   /** Text files that differ from the GitHub commit the project was imported from. */
   originChanges: () => Promise<FileChange[]>;
   /** Record a publish: the project is now at that commit on that branch. */
@@ -348,8 +351,6 @@ let bootSeq = 0;
 let turnOver: Promise<void> = Promise.resolve();
 let ws: PersistedWorkspace | null = null;
 let shells: ShellManager | null = null;
-let shell: ShellSession | null = null;
-let shellTyped = false;
 let shellSettle: ReturnType<typeof setTimeout> | null = null;
 let runtimeListeners = false;
 let abortCtrl: AbortController | null = null;
@@ -357,7 +358,8 @@ let abortCtrl: AbortController | null = null;
 let approvals: (Approval & { resolve: (ok: boolean) => void })[] = [];
 let planResolve: ((d: PlanDecision) => void) | null = null;
 let questionResolve: ((a: string) => void) | null = null;
-let steeringBuf: string[] = [];
+/** Said while Atlas works, and not heard yet. */
+let steeringBuf: { id: string; text: string; about: readonly PointedAt[] }[] = [];
 /** What the agent has read, and which notes it has seen: per conversation. */
 let seen = new SeenFiles();
 let nodeV: Promise<string | undefined> | undefined;
@@ -452,7 +454,6 @@ const EMPTY_WORKSPACE = {
   activePath: null,
   reveal: null,
   shells: [],
-  shellState: "off",
   servers: [],
   previewPort: null,
   previewUrl: null,
@@ -688,17 +689,36 @@ export const useCodeStore = create<CodeState>()(
         });
       };
 
-      /** The shell printed something: once it goes quiet, save what it changed. */
-      const onShellData = (data: string) => {
-        shellBus.write(data);
-        if (!shellTyped) return;
+      /** A command somebody typed printed something: once it goes quiet, save what it changed. */
+      const settleSoon = () => {
         if (shellSettle) clearTimeout(shellSettle);
         shellSettle = setTimeout(() => {
           shellSettle = null;
-          shellTyped = false;
           void ws?.reconcile();
         }, SHELL_SETTLE_MS);
       };
+      /** The person's terminals run in this workspace from now on, where it has a shell. */
+      const connectTerminals = (w: Workspace) =>
+        codeTerminals.connect(
+          w.kind === "memory"
+            ? null
+            : async (onData, size) => {
+                let typed = false;
+                const session = await w.openShell((data) => {
+                  onData(data);
+                  if (typed) settleSoon();
+                }, size);
+                return (
+                  session && {
+                    ...session,
+                    write: (data) => {
+                      if (/[\r\n]/.test(data)) typed = true;
+                      session.write(data);
+                    },
+                  }
+                );
+              },
+        );
 
       return {
         status: "idle",
@@ -731,7 +751,6 @@ export const useCodeStore = create<CodeState>()(
         activePath: null,
         reveal: null,
         shells: [],
-        shellState: "off",
         servers: [],
         previewPort: null,
         problems: [],
@@ -800,7 +819,7 @@ export const useCodeStore = create<CodeState>()(
           setTrace((t) =>
             t.map((e) =>
               e.kind === "plan" && e.status === "pending"
-                ? { ...e, status: decision.approved ? "approved" : "rejected", feedback: decision.feedback }
+                ? { ...e, status: decision.approved ? "approved" : "rejected", feedback: decision.said ?? decision.feedback, ...(decision.approved && decision.plan ? { plan: decision.plan } : {}) }
                 : e,
             ),
           );
@@ -833,8 +852,9 @@ export const useCodeStore = create<CodeState>()(
         queueSteering(text, about = []) {
           const clean = text.trim();
           if ((!clean && !about.length) || !get().running) return;
-          steeringBuf.push([clean, pointedText(about)].filter(Boolean).join("\n\n"));
-          pushTrace({ kind: "steering", id: uid(), text: clean, ...(about.length ? { about: about.map((a) => a.label) } : {}) });
+          const id = uid();
+          steeringBuf.push({ id, text: clean, about });
+          pushTrace({ kind: "steering", id, text: clean, ...(about.length ? { about: about.map((a) => a.label) } : {}) });
         },
 
         sessionId: null,
@@ -915,8 +935,7 @@ export const useCodeStore = create<CodeState>()(
             await refreshCheckpoints();
             if (left()) return;
 
-            shell?.kill();
-            shell = null;
+            codeTerminals.reset();
             let files: Record<string, import("@/lib/code/project/files").FileContent> = {};
             let note = "";
             let local: RunnerInfo | null = null;
@@ -964,11 +983,10 @@ export const useCodeStore = create<CodeState>()(
               runtimeListeners = true;
               getWorkspace().onRuntime((state) => {
                 if (raw?.kind === "local") return;
+                set({ commands: COMMANDS[state] });
                 // One that came late after all gives the terminal its chance too.
-                set((s) => ({
-                  commands: COMMANDS[state],
-                  shellState: state === "failed" ? "unavailable" : s.shellState === "unavailable" ? "off" : s.shellState,
-                }));
+                if (state === "failed") codeTerminals.connect(null);
+                else if (raw && codeTerminals.get().place === "none") connectTerminals(raw);
               });
               raw.onServerReady((port, url) => {
                 set((s) => ({
@@ -996,7 +1014,6 @@ export const useCodeStore = create<CodeState>()(
               });
             }
             void updateProject(pid, { openedAt: Date.now() });
-            shellBus.clear();
             atlasBus.clear();
             await get().refreshTree();
             const first = ["README.md", "ATLAS.md"].find((p) => get().paths.includes(p)) ?? get().paths[0];
@@ -1007,8 +1024,8 @@ export const useCodeStore = create<CodeState>()(
               status: "ready",
               bootNote: note,
               commands: local ? (local.noExec ? "off" : "on") : COMMANDS[getWorkspace().runtime],
-              shellState: raw.kind === "memory" ? "unavailable" : "off",
             });
+            connectTerminals(raw);
 
             // Dependencies are not saved with the project; put them back.
             if (raw.kind === "webcontainer" && files["package.json"] !== undefined) {
@@ -1030,8 +1047,7 @@ export const useCodeStore = create<CodeState>()(
           booting = null;
           await get().halt();
           shells?.killAll();
-          shell?.kill();
-          shell = null;
+          codeTerminals.reset();
           ws = null;
           set({ status: "idle", bootNote: "", project: null, ...EMPTY_TASK, ...EMPTY_WORKSPACE });
         },
@@ -1245,53 +1261,6 @@ export const useCodeStore = create<CodeState>()(
           await get().refreshTree();
         },
 
-        async startShell(cols, rows) {
-          if (!raw || shell || get().shellState === "starting") return;
-          if (raw.kind === "memory") {
-            set({ shellState: "unavailable" });
-            return;
-          }
-          set({ shellState: "starting" });
-          const mine = bootSeq;
-          try {
-            const session = await raw.openShell(onShellData, { cols, rows });
-            // Another project was opened while this waited for Node.
-            if (mine !== bootSeq) return session?.kill();
-            if (!session) {
-              set({ shellState: "unavailable" });
-              return;
-            }
-            shell = session;
-            set({ shellState: "on" });
-            void session.exit.then(() => {
-              if (shell === session) {
-                shell = null;
-                set({ shellState: "off" });
-                shellBus.write("\r\n\x1b[2m[shell exited; press Enter to start a new one]\x1b[0m\r\n");
-              }
-            });
-          } catch (e) {
-            set({ shellState: "off" });
-            shellBus.write(`\r\n[could not start a shell: ${(e as Error).message}]\r\n`);
-          }
-        },
-
-        shellInput(data) {
-          if (!shell) return;
-          if (/[\r\n]/.test(data)) shellTyped = true;
-          shell.write(data);
-        },
-
-        shellResize(cols, rows) {
-          shell?.resize(cols, rows);
-        },
-
-        async restartShell() {
-          shell?.kill();
-          shell = null;
-          set({ shellState: "off" });
-        },
-
         async runTask(rawGoal, keyHeaders, more) {
           const pid = projectId();
           const w = ws;
@@ -1465,7 +1434,8 @@ export const useCodeStore = create<CodeState>()(
             );
             const turn = runCodeTurn(
               {
-                stream: (mid, messages, tools) =>
+                startHelper: (title) => startJob(`code:${get().sessionId}`, { kind: "helper", title }, signal),
+                stream: (mid, messages, tools, own) =>
                   postSSE<WireEvent>(
                     "/api/v1/router/chat",
                     {
@@ -1478,7 +1448,7 @@ export const useCodeStore = create<CodeState>()(
                       maxTokens: outputBudget(getModelById(mid)?.maxOutput, CODE_OUTPUT_TOKENS),
                       ...(tools?.length ? { tools, toolChoice: "auto" } : {}),
                     },
-                    signal,
+                    own ?? signal,
                     keyHeaders,
                   ),
                 ws: w,
@@ -1528,9 +1498,9 @@ export const useCodeStore = create<CodeState>()(
                 reviewerModelId: get().reviewerModelId || undefined,
                 costCeilingUsd: get().costCeilingUsd,
                 drainSteering: () =>
-                  steeringBuf.splice(0).map((text) => ({
+                  steeringBuf.splice(0).map(({ text, about }) => ({
                     role: "user" as const,
-                    content: `[The user added, while you were working]: ${text}`,
+                    content: `[The user added, while you were working]: ${[text, pointedText(about)].filter(Boolean).join("\n\n")}`,
                   })),
                 signal,
                 onEvent: (ev) => {
@@ -1705,6 +1675,7 @@ export const useCodeStore = create<CodeState>()(
           } catch (e) {
             if ((e as Error).name !== "AbortError") systemNote((e as Error).message, "error");
           } finally {
+            const stopped = !!abortCtrl?.signal.aborted;
             if (flushTimer != null) {
               clearTimeout(flushTimer);
               flushPending();
@@ -1752,6 +1723,13 @@ export const useCodeStore = create<CodeState>()(
             await persistSession();
             await refreshCheckpoints();
             over();
+            // Said when it was too late for this turn, so it begins the next one.
+            const late = stopped || projectId() !== pid ? [] : steeringBuf.splice(0);
+            if (late.length) {
+              const ids = new Set(late.map((l) => l.id));
+              setTrace((t) => t.filter((e) => !ids.has(e.id)));
+              void get().runTask(late.map((l) => l.text).filter(Boolean).join("\n\n"), keyHeaders, { about: late.flatMap((l) => l.about) });
+            }
           }
         },
 
@@ -1779,6 +1757,8 @@ export const useCodeStore = create<CodeState>()(
           set(EMPTY_TASK);
         },
 
+        shellOutput: (id) => shells?.tail(id, 20_000) ?? "",
+
         killShell(id) {
           shells?.kill(id);
         },
@@ -1792,36 +1772,17 @@ export const useCodeStore = create<CodeState>()(
           return ws.readFile(path).catch(() => null);
         },
 
-        async revertHunks(path, hunkIndexes) {
-          if (!ws) return;
-          const net = netChanges(get().changes).find((n) => n.path === path);
-          if (!net) return;
-          const current = await ws.readFile(path).catch(() => null);
-          const before = net.before ?? "";
-          const hunks = splitHunks(path, before, current ?? "");
-          for (const i of hunkIndexes) if (hunks[i]) hunks[i].accepted = false;
-          const next = applyHunkDecisions(before, hunks);
-          if (net.before === null && hunks.every((h) => !h.accepted)) {
-            await ws.deleteFile(path).catch(() => {});
-            recordChange({ id: uid(), path, before: current, after: null, tool: "restore", ts: Date.now() });
-          } else {
-            await ws.writeFile(path, next);
-            recordChange({ id: uid(), path, before: current, after: next, tool: "restore", ts: Date.now() });
+        async putBack(files) {
+          if (!ws || get().running) return;
+          for (const { path, to } of files) {
+            const before = await ws.readFile(path).catch(() => null);
+            if (before === to) continue;
+            if (to === null) await ws.deleteFile(path).catch(() => {});
+            else await ws.writeFile(path, to);
+            recordChange({ id: uid(), path, before, after: to, tool: "restore", ts: Date.now() });
           }
           await get().refreshTree();
-          await syncTabs([path]);
-        },
-
-        async revertFile(path) {
-          if (!ws) return;
-          const net = netChanges(get().changes).find((n) => n.path === path);
-          if (!net) return;
-          const current = await ws.readFile(path).catch(() => null);
-          if (net.before === null) await ws.deleteFile(path).catch(() => {});
-          else await ws.writeFile(path, net.before);
-          recordChange({ id: uid(), path, before: current, after: net.before, tool: "restore", ts: Date.now() });
-          await get().refreshTree();
-          await syncTabs([path]);
+          await syncTabs(files.map((f) => f.path));
         },
 
         acceptChanges(paths) {
@@ -1838,18 +1799,11 @@ export const useCodeStore = create<CodeState>()(
           saveSoon();
         },
 
-        async revertChange(id) {
-          if (!ws) return;
-          const change = get().changes.find((c) => c.id === id);
-          if (!change) return;
-          if (change.before === null) await ws.deleteFile(change.path).catch(() => {});
-          else await ws.writeFile(change.path, change.before);
-          set((s) => {
-            const changes = s.changes.filter((c) => c.id !== id);
-            return { changes, changedMap: recomputeChanged(changes) };
-          });
-          await get().refreshTree();
-          await syncTabs([change.path]);
+        workspace: () => ws,
+
+        git() {
+          const git = (ws as (Workspace & { git?: Git }) | null)?.git;
+          return git && get().project?.local ? git : null;
         },
 
         async originChanges() {

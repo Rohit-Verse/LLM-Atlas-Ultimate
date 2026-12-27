@@ -19,20 +19,21 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { createPortal } from "react-dom";
-import { Braces, Download, FileText, Files, Folder, FolderMinus, FoldVertical, Globe, MessagesSquare, PanelsTopLeft, Pencil, Pin, PinOff, Plus, SquareTerminal, Trash2 } from "lucide-react";
-import { AskCard } from "@/components/chat/cards";
+import { Braces, Download, FileDiff, FileText, Files, Folder, FolderMinus, FoldVertical, Globe, Layers, ListChecks, MessageCircleQuestion, MessagesSquare, PanelsTopLeft, Pencil, Pin, PinOff, Plus, SquareTerminal, Trash2 } from "lucide-react";
+import { AskCard, listed, START, startPlan, useOpenAsk } from "@/components/chat/cards";
 import { ChatComposer } from "@/components/chat/composer";
 import { newestOf, useAttached } from "@/components/chat/hooks/use-chat-files";
 import { useChatPanes } from "@/components/chat/hooks/use-chat-panes";
 import { useConversation, useReplyActions, useVoiceRunner } from "@/components/chat/hooks/use-conversation";
 import { MadeFilesProvider } from "@/components/chat/made-card";
 import { deleteChat, DELETE_NOTE } from "@/components/chat/recents";
+import { ChatChangesPane } from "@/components/chat/panes/changes";
 import { ChatFilesPane } from "@/components/chat/panes/files";
 import { ReplyActionsProvider } from "@/components/chat/reply";
 import { Greeting, Ideas } from "@/components/chat/start";
 import { ChatThread } from "@/components/chat/thread";
 import { conversationIdFromPath, useConversationUrl } from "@/components/chat/use-conversation-url";
-import { ThreadActionsProvider, type ThreadActions } from "@/components/conversation/actions";
+import { ThreadActionsProvider, useThreadActions, type ThreadActions } from "@/components/conversation/actions";
 import { Thread } from "@/components/conversation/thread";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import {
@@ -49,7 +50,7 @@ import {
 import { toast } from "@/components/ui/toast";
 import { Header, PaneButtons, usePaneKeys } from "@/components/workbench/header";
 import { RenameField } from "@/components/workbench/recents";
-import { Workbench, type Pane } from "@/components/workbench/workbench";
+import { Workbench, roomBeside, type Pane } from "@/components/workbench/workbench";
 import { announce } from "@/lib/atlas-events";
 import type { BrowserPage } from "@/lib/browser/address";
 import { getModelById } from "@/lib/catalog";
@@ -59,7 +60,13 @@ import { downloadText, slugify, toJSON, toMarkdown } from "@/lib/chat/export";
 import { isTable } from "@/lib/chat/file-kinds";
 import { visualPage } from "@/lib/chat/visual-doc";
 import { toRelativePath } from "@/lib/chat/workspace/fs";
-import { textFile, type Carry } from "@/lib/chat/carry";
+import type { Carry } from "@/lib/chat/carry";
+import { BackgroundPane } from "@/components/background/background-pane";
+import { jobsOf, stopJob, useJobsStore } from "@/lib/work/jobs";
+import { answerAsk } from "@/lib/chat/session/asks";
+import { sideOfChat } from "@/lib/chat/side";
+import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
+import { chatAtlasBus, chatTerminals } from "@/lib/chat/shell/terminals";
 import { useChatStore } from "@/lib/store/chat-store";
 import { useIncognitoStore } from "@/lib/store/incognito-store";
 import { usePanels } from "@/lib/store/panels-store";
@@ -69,27 +76,38 @@ import { NewProject } from "@/components/projects/new-project";
 import { useGo } from "@/components/workbench/use-go";
 import { projectPageHref } from "@/lib/projects/links";
 import { useSurfaceApi } from "@/lib/workbench/surfaces";
-import type { PaneId } from "@/lib/workbench/layout";
-import { keyFor, useWorkbench } from "@/lib/workbench/store";
+import { isShown, type PaneId } from "@/lib/workbench/layout";
+import { keyFor, layoutOf, useWorkbench } from "@/lib/workbench/store";
 import type { PointedAt } from "@/lib/workbench/context";
 
 // Fetched when they are opened: most chats need none of them.
 const PreviewPane = dynamic(() => import("@/components/chat/panes/preview").then((m) => m.PreviewPane), { ssr: false });
 const AtlasBrowser = dynamic(() => import("@/components/browser/atlas-browser").then((m) => m.AtlasBrowser), { ssr: false });
+const SidePane = dynamic(() => import("@/components/side/side-pane").then((m) => m.SidePane), { ssr: false });
+const PlanPane = dynamic(() => import("@/components/plan/plan-pane").then((m) => m.PlanPane), { ssr: false });
+const TerminalPane = dynamic(() => import("@/components/terminal/terminal-pane").then((m) => m.TerminalPane), { ssr: false });
 const VoiceMode = dynamic(() => import("@/components/voice/voice-mode").then((m) => m.VoiceMode), { ssr: false });
 
 /** What was pointed at in a page goes into the message, as something that can be taken out again. */
 function point(what: PointedAt) {
-  usePanels.getState().intoMessage?.({ attachment: { ...textFile(what.label, what.text), name: what.label } });
+  const { id, label: name, text } = what;
+  usePanels.getState().intoMessage?.({ attachment: { id, name, text, kind: "text", mime: "text/plain", size: text.length, pointed: what.comment ? "comment" : "at" } });
+  // After a comment comes the next one, not the message.
+  if (what.comment) return void toast("Added to your message");
   // A narrow window shows one thing at a time, and now that is the message.
   useWorkbench.getState().showPane(keyFor("chat", useChatStore.getState().activeId), "thread");
 }
 
+const TERMINAL_NOTES = {
+  waiting: "The terminal works on the files of a chat, and this one has not begun. Say something first.",
+  starting: "Opening the terminal.",
+  none: "The terminal could not be loaded. Check your connection and reload the page.",
+};
 const BLANK_PAGE: BrowserPage = { kind: "search", query: "" };
 
 export function ChatClient({ children }: { /** The page of the address, which draws nothing. */ children?: React.ReactNode }) {
   const c = useConversation();
-  const { activeId, chat, empty, temporary, projects, project, assignProject, work, runKey, openAsk, latest, say, fill, fix, leave, newChat } = c;
+  const { activeId, chat, empty, temporary, projects, project, assignProject, work, runKey, openAsk, takeComments, latest, say, fill, fix, leave, newChat } = c;
   const setModel = useUIStore((s) => s.setActiveModel);
   const pathname = usePathname();
   /** A chat is on its way, so nothing here is new. */
@@ -196,11 +214,21 @@ export function ChatClient({ children }: { /** The page of the address, which dr
   const [origin, setOrigin] = React.useState("");
   React.useEffect(() => setOrigin(window.location.origin), []);
 
+  // A plan is read where there is room for it.
+  const planShown = useWorkbench((s) => isShown(layoutOf(s, panes.layoutKey), "plan") && roomBeside());
+  const planned = openAsk?.kind === "plan";
+  React.useEffect(() => {
+    if (planned && roomBeside()) show("plan");
+  }, [planned, show]);
+
   const threadActions = React.useMemo<ThreadActions>(
     () => ({
       say,
       fill,
       answerWith: setModel,
+      takeComments,
+      openPlan: () => show("plan"),
+      planShown,
       openUrl: (url) => {
         setPage({ kind: "web", url });
         show("browser");
@@ -211,7 +239,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
         show("preview");
       },
     }),
-    [say, fill, setModel, show, openWork],
+    [say, fill, setModel, show, openWork, planShown, takeComments],
   );
 
   // Something was made while this answer is written: worth seeing, once.
@@ -224,7 +252,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
   }, [made, activeId, showWork]);
 
   const { busy } = c;
-  const { files: kept, reads, open: openFile, picked, version, maker, look, keep, restore } = work;
+  const { files: kept, reads, open: openFile, picked, version, maker, look, keep, remove, restore } = work;
   const preview = React.useMemo(
     () => (
       <PreviewPane
@@ -263,6 +291,14 @@ export function ChatClient({ children }: { /** The page of the address, which dr
   const attached = useAttached();
   const fileCount = texts.length + work.produced.length + attached.length;
 
+  /** A command in the terminal changed files: read them again, if they are the ones on screen. */
+  const changedInTerminal = React.useCallback((chat: string) => {
+    if (useChatStore.getState().activeId !== chat) return;
+    latest.current.work.refresh();
+    latest.current.work.refreshProduced();
+  }, [latest]);
+
+  const live = useJobsStore((s) => jobsOf(`chat:${runKey}`)(s).filter((j) => j.state === "running").length);
   const list = React.useMemo<Pane[]>(
     () => [
       { id: "preview", title: "Preview", icon: PanelsTopLeft, keep: true, body: () => preview },
@@ -274,6 +310,32 @@ export function ChatClient({ children }: { /** The page of the address, which dr
         keys: "Ctrl+Shift+B",
         body: () => <AtlasBrowser project={null} start={page} origin={origin} head="" onPoint={point} />,
       },
+      {
+        id: "changes",
+        title: "Changes",
+        icon: FileDiff,
+        keys: "Ctrl+Shift+D",
+        body: () => <ChatChangesPane files={kept} maker={maker} busy={busy} onPoint={point} onKeep={(path, code) => keep(path, code, undefined, true)} onRemove={remove} onShowFile={openWork} />,
+      },
+      {
+        id: "terminal",
+        title: "Terminal",
+        icon: SquareTerminal,
+        keep: true,
+        keys: "Ctrl+`",
+        body: ({ shown }) => (
+          <TerminalPane key={activeId} terminals={chatTerminals(activeId, changedInTerminal)} atlas={chatAtlasBus(activeId)} shown={shown} onPoint={point} notes={TERMINAL_NOTES} />
+        ),
+      },
+      { id: "side", title: "Side chat", icon: MessageCircleQuestion, keep: true, keys: "Ctrl+;", body: () => <ChatSidePane chat={activeId} /> },
+      {
+        id: "tasks",
+        title: "Background",
+        icon: Layers,
+        badge: live ? <span className="tnum text-2xs text-muted-foreground">{live}</span> : undefined,
+        body: () => <ChatBackgroundPane chat={runKey} />,
+      },
+      { id: "plan", title: "Plan", icon: ListChecks, body: ({ alone }) => <ChatPlanPane chat={runKey} alone={alone} /> },
       {
         id: "files",
         title: "Files",
@@ -293,7 +355,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
         ),
       },
     ],
-    [preview, page, origin, activeId, texts, fileCount, work.produced, attached, openPath, openWork],
+    [preview, page, origin, activeId, texts, fileCount, work.produced, attached, openPath, openWork, kept, maker, busy, keep, remove, changedInTerminal, runKey, live],
   );
   usePaneKeys(panes.layoutKey, list);
 
@@ -493,7 +555,38 @@ export function ChatClient({ children }: { /** The page of the address, which dr
 }
 
 const ON_BAR: readonly PaneId[] = ["browser", "files"];
-const WITH_PREVIEW: readonly PaneId[] = ["preview", ...ON_BAR];
+const WITH_PREVIEW: readonly PaneId[] = ["preview", "browser", "changes", "files"];
+
+function ChatBackgroundPane({ chat }: { chat: string }) {
+  return <BackgroundPane jobs={useJobsStore(jobsOf(`chat:${chat}`))} onStop={stopJob} />;
+}
+
+function ChatSidePane({ chat }: { chat: string | null }) {
+  const modelId = useUIStore((s) => s.activeModelId);
+  const headers = useUserKeyHeaders();
+  return <SidePane chat={chat && `chat:${chat}`} work={() => sideOfChat(chat!, modelId, headers)} onPoint={point} />;
+}
+
+/** The plan that waits for a yes, or the last one that got it, and how far it is. */
+function ChatPlanPane({ chat, alone }: { chat: string; alone: boolean }) {
+  const ask = useOpenAsk(chat);
+  const open = ask?.kind === "plan" ? ask : null;
+  const { takeComments } = useThreadActions();
+  const said = useChatStore((s) => s.messages.findLast((m) => m.plan));
+  const items = React.useMemo(() => listed(said?.todos ?? []), [said?.todos]);
+  return (
+    <PlanPane
+      plan={open?.plan ?? said?.plan ?? null}
+      waiting={!!open}
+      alone={alone}
+      items={items}
+      choices={START}
+      onApprove={(_, plan) => open && startPlan(chat, open, plan, takeComments?.().text)}
+      onKeepPlanning={() => open && answerAsk(chat, open, { approved: false })}
+      onPoint={point}
+    />
+  );
+}
 
 /** What this chat has cost so far. Added up when the menu is opened. */
 function Spent() {

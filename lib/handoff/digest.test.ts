@@ -9,7 +9,7 @@ const m = (role: ChatMessage["role"], content: string, extra: Partial<ChatMessag
 describe("digestOf", () => {
   it("keeps the first wish and the last words when there is no room for all", () => {
     const long = Array.from({ length: 30 }, (_, i) => m(i % 2 ? "assistant" : "user", `Message ${i}. ${"word ".repeat(200)}`));
-    const text = digestOf(long, 6_000);
+    const text = digestOf(long, { most: 6_000 });
     expect(text).toMatch(/^Person: Message 0\./);
     expect(text).toContain("Atlas: Message 29.");
     expect(text).toMatch(/\(… \d+ messages left out here\)/);

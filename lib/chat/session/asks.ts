@@ -15,7 +15,9 @@ import type { PendingApproval } from "@/lib/mcp/approval";
 
 export interface PlanDecision {
   approved: boolean;
-  /** What the person wants different. */
+  /** The plan as they left it. They may have changed it before their yes. */
+  plan?: string;
+  /** What the person wants different, also beside a yes. */
   feedback?: string;
 }
 

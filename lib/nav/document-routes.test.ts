@@ -11,12 +11,16 @@ describe("the pages of one document", () => {
   });
 
   it("get their headers in next.config.mjs, and Safari its own for Code", async () => {
-    const [all, safari] = await config.headers!();
+    const [all, scripts, strictScripts, safari] = await config.headers!();
     expect(all.source).toBe(`/:page(${FRAMED.join("|")})/:path*`);
     expect(Object.fromEntries(all.headers.map((h) => [h.key, h.value]))).toEqual({
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Embedder-Policy": "credentialless",
     });
+    // Else the browser refuses every worker, and with them Python.
+    expect([scripts.source, strictScripts.source]).toEqual(["/_next/static/:path*", "/_next/static/:path*"]);
+    expect([scripts.headers[0].value, strictScripts.headers[0].value]).toEqual(["credentialless", "require-corp"]);
+    expect(strictScripts.has).toEqual(safari.has);
     expect(safari.source).toBe("/code/:path*");
     expect(safari.has).toEqual([{ type: "header", key: "user-agent", value: STRICT_ONLY.source.slice(1, -1) }]);
     expect(safari.headers).toContainEqual({ key: "Cross-Origin-Embedder-Policy", value: "require-corp" });

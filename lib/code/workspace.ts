@@ -19,6 +19,7 @@
 import { STRICT_ONLY } from "@/lib/nav/document-routes";
 import { inSkippedDir, isTextPath, SKIP_DIRS, type FileContent } from "./project/files";
 
+import type { ShellSession } from "@/lib/terminal/terminals";
 export { isTextPath } from "./project/files";
 
 export interface FileEntry {
@@ -61,12 +62,7 @@ export interface ProcessHandle {
 }
 
 /** An interactive shell on a pseudo-terminal: what the user types into. */
-export interface ShellSession {
-  write(data: string): void;
-  resize(cols: number, rows: number): void;
-  kill(): void;
-  exit: Promise<number>;
-}
+export type { ShellSession };
 
 export interface Workspace {
   readonly kind: "webcontainer" | "memory" | "local";

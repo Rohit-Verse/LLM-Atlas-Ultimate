@@ -13,6 +13,12 @@ export interface ThreadActions {
   openFile?: (path: string, line?: number) => void;
   /** Show one file's change, or all of them. */
   openChanges?: (path?: string) => void;
+  /** The comments in the message box, as the model reads them. They leave the box: a yes takes them along. */
+  takeComments?: () => { text: string; labels: string[] };
+  /** Read the plan in a pane of its own. */
+  openPlan?: () => void;
+  /** It is on screen there, so nothing has to show it a second time. */
+  planShown?: boolean;
   openUrl?: (url: string) => void;
   /** Send this as the person's next message. */
   say?: (text: string) => void;

@@ -1,3 +1,5 @@
+import path from "node:path";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // Allow parallel dev servers (or dev + build) without fighting over .next:
@@ -30,6 +32,11 @@ const nextConfig = {
     // client state, so there is nothing that goes stale in 30s.
     staleTimes: { dynamic: 30, static: 180 },
   },
+  webpack(config, { isServer, webpack }) {
+    // The shell of Chat's terminal is made for browsers and still asks for this one part of Node.
+    if (!isServer) config.plugins.push(new webpack.NormalModuleReplacementPlugin(/^node:zlib$/, path.resolve(import.meta.dirname, "lib/shims/zlib.ts")));
+    return config;
+  },
   async redirects() {
     // Addresses that were kept, bookmarked or linked to before their pages were joined.
     return [
@@ -57,6 +64,13 @@ const nextConfig = {
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
           { key: "Cross-Origin-Embedder-Policy", value: "credentialless" },
         ],
+      },
+      // A worker (Python, reading an office file) is refused by such a page unless its script says the same.
+      { source: "/_next/static/:path*", headers: [{ key: "Cross-Origin-Embedder-Policy", value: "credentialless" }] },
+      {
+        source: "/_next/static/:path*",
+        has: [{ type: "header", key: "user-agent", value: "(?!.*(?:Chrome|Chromium|Android)).*Safari.*" }],
+        headers: [{ key: "Cross-Origin-Embedder-Policy", value: "require-corp" }],
       },
       {
         source: "/code/:path*",

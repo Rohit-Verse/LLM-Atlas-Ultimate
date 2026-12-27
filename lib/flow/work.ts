@@ -5,24 +5,17 @@
  * opening the page costs.
  */
 
-import { runAgentLoop, type WireEvent } from "@/lib/agent-core/loop";
 import { withGate } from "@/lib/agent-core/gate";
-import { createRecovery } from "@/lib/agent-core/recovery";
-import { followSwaps } from "@/lib/agent-core/swap";
-import { THINKING } from "@/lib/agent-core/thinking";
+import { smallRun } from "@/lib/agent-core/small-run";
 import { todayLine } from "@/lib/agent-core/today";
-import type { MessagePart } from "@/lib/agent-core/types";
 import { defaultAgentModel } from "@/lib/catalog/defaults";
-import { fallbackModelsFor } from "@/lib/catalog/fallback";
 import { pythonFor } from "@/lib/chat/exec/runtime";
-import { settleParts, snapshotParts } from "@/lib/chat/parts";
 import { executeTool, toolDefsFor } from "@/lib/chat/tools";
 import { atlasGraph } from "@/lib/graph/atlas-graph";
 import { getRouteEnv } from "@/lib/hooks/use-route-env";
 import { loadNews } from "@/lib/news/client-corpus";
 import { readPage, searchFromHere } from "@/lib/research/client";
-import { postSSE } from "@/lib/sse-client";
-import { isConcurrencySafeTool, needsApproval } from "@/lib/tools/spec";
+import { needsApproval } from "@/lib/tools/spec";
 import type { FlowStep } from "./graph";
 import type { StepInput, Work } from "./run";
 
@@ -72,58 +65,30 @@ export function workWith(headers: Record<string, string>): Work {
         }).filter((t) => may(t.function.name))
       : [];
     const exec = can.has("python") ? await pythonFor("flow") : undefined;
-    const model = createRecovery({ modelId, signal, fallbacks: () => fallbackModelsFor(modelId, env) });
-    const follow = followSwaps(model, { onWaiting: onNote, onSwap: () => onNote(undefined) });
     const { system, user } = promptFor(step, inputs, objections);
-    const parts: MessagePart[] = [];
-    let error: string | undefined;
-    let text = "";
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const draw = () => {
-      timer ??= setTimeout(() => {
-        timer = undefined;
-        onParts(snapshotParts(parts), text);
-      }, 60);
-    };
-    try {
-      const done = await runAgentLoop(
-        [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        {
-          toolDefs,
-          maxRounds: ROUNDS,
-          stream: (messages, tools) =>
-            postSSE<WireEvent>("/api/v1/router/chat", { modelId: model.modelId, messages, tools, freeSwap: true, thinkingTokens: THINKING.step }, signal, headers),
-          recover: model.recover,
-          maxNudges: 1,
-          runTool: withGate(
-            (name, args) =>
-              executeTool(name, args, {
-                signal,
-                search: searchFromHere,
-                fetchPage: readPage,
-                exec,
-                atlas: { graph: () => atlasGraph(), news: loadNews, routeEnv: env },
-              }),
-            { decide: (name) => (may(name) ? "allow" : "deny"), signal },
-          ),
-          isConcurrencySafe: isConcurrencySafeTool,
-          signal,
-          parts,
-        },
-        (ev) => {
-          follow(ev);
-          if (ev.type === "text") text = ev.content;
-          else if (ev.type === "text_reset") text = "";
-          else if (ev.type === "error") error = ev.message;
-          draw();
-        },
-      );
-      return { text: done.content, parts: settleParts(parts), model: model.modelId, error: done.errored ? (error ?? "The model did not finish.") : undefined };
-    } finally {
-      clearTimeout(timer);
-    }
+    return smallRun({
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      modelId,
+      headers,
+      toolDefs,
+      rounds: ROUNDS,
+      signal,
+      onParts,
+      onNote,
+      runTool: withGate(
+        (name, args) =>
+          executeTool(name, args, {
+            signal,
+            search: searchFromHere,
+            fetchPage: readPage,
+            exec,
+            atlas: { graph: () => atlasGraph(), news: loadNews, routeEnv: env },
+          }),
+        { decide: (name) => (may(name) ? "allow" : "deny"), signal },
+      ),
+    });
   };
 }

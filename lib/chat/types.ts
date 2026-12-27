@@ -30,6 +30,8 @@ export interface Attachment {
   text?: string;
   /** What comes after `text`, such as "36 more pages". */
   more?: string;
+  /** No file: what the person pointed at in a pane, "comment" when they wrote something to it. `text` is for the model, as it is. */
+  pointed?: "at" | "comment";
   /** Set when parsing failed; text holds the reason. */
   failed?: boolean;
   /**

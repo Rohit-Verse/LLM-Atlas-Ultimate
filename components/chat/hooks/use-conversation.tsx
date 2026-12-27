@@ -47,6 +47,7 @@ import { useProjectsStore } from "@/lib/store/projects-store";
 import { useToolSupportStore } from "@/lib/store/tool-support-store";
 import { useUIStore } from "@/lib/store/ui-store";
 import { notify } from "@/lib/workbench/activity";
+import { ONLY_COMMENTS } from "@/lib/workbench/context";
 
 const NO_FILES: Attachment[] = [];
 
@@ -179,18 +180,26 @@ export function useConversation({ page }: { /** What is on the screen beside it,
   };
 
   // Whatever outlives a render reads the present through this.
-  const latest = React.useRef({ turns, work, tts, text, runKey });
-  latest.current = { turns, work, tts, text, runKey };
+  const latest = React.useRef({ turns, work, tts, text, runKey, files, boxKey });
+  latest.current = { turns, work, tts, text, runKey, files, boxKey };
+  const takeComments = React.useCallback(() => {
+    const { files, boxKey } = latest.current;
+    const comments = files.filter((f) => f.pointed === "comment");
+    if (comments.length) hold(boxKey, (f) => f.filter((a) => a.pointed !== "comment"));
+    return { text: comments.map((c) => c.text).join("\n\n"), labels: comments.map((c) => c.name) };
+  }, [hold]);
 
   const keyNeeded: "none" | "model" | null = providers.loading ? null : !providers.any && !hasKey ? "none" : needsKeyFor(modelId, hasKey, providers.servePaid) ? "model" : null;
   const openAsk = useOpenAsk(runKey);
 
   const submit = () => {
-    const said = text.trim();
+    const about = files.filter((f) => f.pointed);
+    const said = text.trim() || (about.some((f) => f.pointed === "comment") ? ONLY_COMMENTS : "");
     if (openAsk) {
       if (!said) return;
       setText("");
-      return answerInWords(runKey, openAsk, said);
+      hold(boxKey, (f) => f.filter((a) => !a.pointed));
+      return answerInWords(runKey, openAsk, [said, ...about.map((a) => a.text)].join("\n\n"));
     }
     if (editing) {
       if (!said) return;
@@ -429,6 +438,7 @@ export function useConversation({ page }: { /** What is on the screen beside it,
     busy: streaming || turns.settling || !!checking,
     around,
     openAsk,
+    takeComments,
     above,
     box,
     latest,

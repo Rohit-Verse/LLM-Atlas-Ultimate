@@ -3,7 +3,7 @@
 /** Files in a conversation: what a person sends with a message, and the pictures Atlas makes. */
 
 import * as React from "react";
-import { Download, FileArchive, FileText, Image as ImageIcon, Presentation, Table2, X, type LucideIcon } from "lucide-react";
+import { Download, FileArchive, FileText, Image as ImageIcon, MessageSquareText, MousePointerClick, Presentation, Table2, X, type LucideIcon } from "lucide-react";
 import { Chip } from "@/components/conversation/composer-box";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -14,7 +14,7 @@ import type { Attachment, AttachmentKind } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
 
 const ICONS: Partial<Record<AttachmentKind, LucideIcon>> = { image: ImageIcon, csv: Table2, xlsx: Table2, pptx: Presentation, file: FileArchive };
-export const attachmentIcon = (att: Attachment): LucideIcon => ICONS[att.kind] ?? FileText;
+export const attachmentIcon = (att: Attachment): LucideIcon => (att.pointed === "comment" ? MessageSquareText : att.pointed ? MousePointerClick : (ICONS[att.kind] ?? FileText));
 
 /** Give a file back to whoever attached it. */
 export const takeBack = (att: Attachment): void =>
@@ -72,6 +72,7 @@ export function AttachmentChip({ att, onRemove }: { att: Attachment; onRemove?: 
 function said(att: Attachment): string {
   if (att.failed) return "This file did not reach Atlas.";
   if (att.dataUrl) return "";
+  if (att.pointed) return "This goes to Atlas with your message.";
   if (att.kind === "file") return "This is not text, so Atlas opens it with Python when you ask about it.";
   return att.more ? `Atlas reads this part right away. The rest, ${att.more}, it opens when you ask about it.` : "";
 }
@@ -91,7 +92,7 @@ export function AttachmentViewer({ att, open, onOpenChange }: { att: Attachment;
         ) : (
           <div className="min-h-0 overflow-auto rounded-lg bg-code empty:hidden">{att.text && <pre className="whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed">{att.text}</pre>}</div>
         )}
-        {!att.failed && (
+        {!att.failed && !att.pointed && (
           <div className="flex justify-end">
             <Button variant="outline" size="sm" onClick={() => takeBack(att)}>
               <Download />

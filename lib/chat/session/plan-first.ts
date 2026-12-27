@@ -14,6 +14,7 @@ import type { FinishWord } from "@/lib/agent-core/loop";
 import { looksLikePlan } from "@/lib/agent-core/replies";
 import type { AgentToolResult } from "@/lib/agent-core/types";
 import { filesIn } from "@/lib/chat/artifact-extract";
+import { approval } from "@/lib/plan/steps";
 import { classify } from "@/lib/tools/spec";
 import type { PlanDecision } from "./asks";
 
@@ -32,7 +33,7 @@ export const WRITE_PLAN =
   "one line with the goal, then the numbered steps in the order you will do them, with the name of each file you will make, then what they will have at the end and how you will check it. " +
   "No code and no files: they come after the yes. This step has no tools.";
 
-const APPROVED = "The user approved the plan. Carry it out now, step by step, and check the result. They can see the plan, so do not repeat it.";
+const CARRY_OUT = "Carry it out now, step by step, and check the result. They can see the plan, so do not repeat it.";
 const revise = (feedback: string) => `The user wants the plan changed: ${feedback}\nRevise it and call ${PLAN_TOOL} with the new plan.`;
 
 /** Commands that only look, in tools that can also change something. */
@@ -77,16 +78,17 @@ export function createPlanGate(o: {
   ask: (plan: string) => Promise<PlanDecision>;
   /** A connector's own word that a tool only reads. It still asks before it runs. */
   connectorReads?: (name: string) => boolean;
-  onApproved?: (plan: string) => void;
+  /** Says whether the steps of it are on the checklist now. */
+  onApproved?: (plan: string) => Promise<boolean> | boolean;
 }): PlanGate {
   let planning = true;
   const put = async (plan: string) => {
-    const decision = await o.ask(plan);
-    if (decision.approved) {
-      planning = false;
-      o.onApproved?.(plan);
-    }
-    return decision;
+    const said = await o.ask(plan);
+    const { approved, feedback } = said;
+    if (!approved) return { approved, feedback, yes: "" };
+    planning = false;
+    const listed = await o.onApproved?.(approval(plan, said, false).plan);
+    return { approved, feedback, yes: approval(plan, said, !!listed).words + CARRY_OUT };
   };
   return {
     get planning() {
@@ -99,8 +101,8 @@ export function createPlanGate(o: {
         : `Not yet: the plan has not been approved, so nothing may change. Read and search as you need, then call ${PLAN_TOOL} with the plan.`,
     async propose(plan) {
       if (!planning) return { content: "The plan is approved already. Carry on with the work." };
-      const { approved, feedback } = await put(plan);
-      if (approved) return { content: APPROVED, display: "approved" };
+      const { approved, feedback, yes } = await put(plan);
+      if (approved) return { content: yes, display: "approved" };
       return {
         content: feedback ? revise(feedback) : "The user has not approved the plan. Ask in one sentence what they would like to change, and stop there.",
         display: "sent back",
@@ -110,8 +112,8 @@ export function createPlanGate(o: {
       if (!planning) return null;
       if (filesIn(content).length) return { write: true };
       if (!looksLikePlan(content)) return null;
-      const { approved, feedback } = await put(content);
-      return approved ? `[Atlas] ${APPROVED}` : feedback ? `[Atlas] ${revise(feedback)}` : null;
+      const { approved, feedback, yes } = await put(content);
+      return approved ? `[Atlas] ${yes}` : feedback ? `[Atlas] ${revise(feedback)}` : null;
     },
   };
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { ExternalLink, GitBranch, Loader2 } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
+import { CommitField, CommitFiles } from "@/components/code/publish-parts";
 import {
   Dialog,
   DialogContent,
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useKeysStore } from "@/lib/store/keys-store";
 import { useCodeStore } from "@/lib/store/code-store";
+import { usePanels } from "@/lib/store/panels-store";
 import {
   branchNameProblem,
   suggestBranchName,
@@ -20,12 +22,6 @@ import {
   type PushRequest,
   type PushResult,
 } from "@/lib/github/push";
-
-const KIND_STYLE: Record<FileChange["kind"], string> = {
-  added: "text-success",
-  modified: "text-amber",
-  deleted: "text-danger",
-};
 
 /**
  * Publish the workspace's changes to the GitHub repository it was imported
@@ -73,21 +69,7 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     if (!branchTouched) setBranch(suggestBranchName(message));
   }, [message, branchTouched]);
 
-  if (!origin) {
-    return (
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Publish to GitHub</DialogTitle>
-            <DialogDescription>
-              Publishing works for a project imported from a GitHub repository. Import one from Code
-              projects, and the changes you make can be pushed back as a branch and pull request.
-            </DialogDescription>
-          </DialogHeader>
-        </DialogContent>
-      </Dialog>
-    );
-  }
+  if (!origin) return null;
 
   const selected = (changes ?? []).filter((c) => !excluded.has(c.path));
   const continuing = !!origin.headBranch && branch === origin.headBranch;
@@ -131,125 +113,100 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <GitBranch className="size-4" /> Publish to {origin.owner}/{origin.repo}
-          </DialogTitle>
+          <DialogTitle>{result ? "Published" : `Publish to ${origin.owner}/${origin.repo}`}</DialogTitle>
           <DialogDescription>
-            Commits the checked files to {continuing ? "the existing branch" : "a new branch"} from{" "}
-            <span className="font-mono">{origin.sha.slice(0, 7)}</span>
-            {openPr && !continuing ? `, then opens a pull request into ${origin.ref}` : ""}. Nothing is
-            sent until you press Publish.
+            {result
+              ? `${result.commitSha.slice(0, 7)} is on the branch ${result.branch}.`
+              : `The files go to ${continuing ? "the branch you published before" : "a new branch"}${openPr && !continuing ? `, with a pull request into ${origin.ref}` : ""}. Nothing is sent before you press Publish.`}
           </DialogDescription>
         </DialogHeader>
 
         {result ? (
-          <div role="status" className="space-y-2 text-sm">
-            <p>
-              Pushed <span className="font-mono">{result.commitSha.slice(0, 7)}</span> to{" "}
-              <span className="font-mono">{result.branch}</span>.{" "}
-              <a className="inline-flex items-center gap-1 underline" href={result.commitUrl} target="_blank" rel="noreferrer">
-                View commit <ExternalLink className="size-3" />
-              </a>
-            </p>
+          <div role="status" className="flex flex-wrap gap-4 text-sm">
             {result.pullRequestUrl && (
-              <p>
-                <a className="inline-flex items-center gap-1 underline" href={result.pullRequestUrl} target="_blank" rel="noreferrer">
-                  Pull request #{result.pullRequestNumber} <ExternalLink className="size-3" />
-                </a>
-              </p>
+              <a className="inline-flex items-center gap-1.5 underline underline-offset-2" href={result.pullRequestUrl} target="_blank" rel="noreferrer">
+                Pull request {result.pullRequestNumber} <ExternalLink className="size-3.5" aria-hidden />
+              </a>
             )}
-            {result.pullRequestError && <p className="text-amber">{result.pullRequestError}</p>}
+            <a className="inline-flex items-center gap-1.5 underline underline-offset-2" href={result.commitUrl} target="_blank" rel="noreferrer">
+              The commit <ExternalLink className="size-3.5" aria-hidden />
+            </a>
+            {result.pullRequestError && <p className="basis-full text-danger">{result.pullRequestError}</p>}
           </div>
+        ) : changes === null ? (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" aria-hidden /> Comparing with GitHub
+          </p>
+        ) : changes.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nothing has changed since it was last taken from GitHub or published.</p>
         ) : (
-          <div className="space-y-3">
-            <div className="max-h-48 overflow-y-auto rounded-md border border-border p-2 font-mono text-2xs">
-              {changes === null ? (
-                <span className="flex items-center gap-2 text-muted-foreground">
-                  <Loader2 className="size-3 animate-spin" /> Comparing with {origin.sha.slice(0, 7)}…
-                </span>
-              ) : changes.length === 0 ? (
-                <span className="text-muted-foreground">No changes since the last import or publish.</span>
-              ) : (
-                changes.map((c) => (
-                  <label key={c.path} className="flex items-center gap-2 py-0.5">
-                    <input
-                      type="checkbox"
-                      checked={!excluded.has(c.path)}
-                      onChange={(e) =>
-                        setExcluded((s) => {
-                          const n = new Set(s);
-                          if (e.target.checked) n.delete(c.path);
-                          else n.add(c.path);
-                          return n;
-                        })
-                      }
-                    />
-                    <span className={`w-14 shrink-0 ${KIND_STYLE[c.kind]}`}>{c.kind}</span>
-                    <span className="truncate">{c.path}</span>
-                  </label>
-                ))
-              )}
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="publish-message" className="text-xs font-medium">
-                Commit message
-              </label>
-              <Input id="publish-message" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Fix login redirect loop" />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="publish-branch" className="text-xs font-medium">
-                Branch
-              </label>
+          <div className="space-y-4">
+            <CommitFiles files={changes} left={excluded} onLeft={setExcluded} />
+            <CommitField id="publish-message" label="What did you change?">
+              <Input id="publish-message" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Fix the login redirect" />
+            </CommitField>
+            <CommitField id="publish-branch" label="Branch" note={branchProblem && message.trim() && <p className="text-xs text-danger">{branchProblem}</p>}>
               <Input
                 id="publish-branch"
-                className="font-mono"
                 value={branch}
                 onChange={(e) => {
                   setBranch(e.target.value);
                   setBranchTouched(true);
                 }}
               />
-              {branchProblem && message.trim() && <p className="text-2xs text-danger">{branchProblem}</p>}
-              {continuing && <p className="text-2xs text-muted-foreground">Adds a commit to the branch you published before.</p>}
-            </div>
+            </CommitField>
             {!continuing && (
-              <div className="space-y-1">
-                <label className="flex items-center gap-2 text-xs">
-                  <input type="checkbox" checked={openPr} onChange={(e) => setOpenPr(e.target.checked)} />
-                  Open a pull request into <span className="font-mono">{origin.ref}</span>
+              <div className="space-y-2">
+                <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+                  <input type="checkbox" className="size-4 accent-[rgb(var(--action))]" checked={openPr} onChange={(e) => setOpenPr(e.target.checked)} />
+                  Open a pull request into {origin.ref}
                 </label>
                 {openPr && (
                   <textarea
-                    aria-label="Pull request description"
-                    className="h-20 w-full rounded-md border border-border bg-transparent p-2 text-xs"
-                    placeholder="What changed and why (optional)"
+                    aria-label="What the pull request says"
+                    className="h-20 w-full rounded-lg border border-border-strong bg-surface px-3 py-2 text-sm placeholder:text-faint focus-visible:border-action focus-visible:outline-none"
+                    placeholder="What changed and why, if you like"
                     value={prBody}
                     onChange={(e) => setPrBody(e.target.value)}
                   />
                 )}
               </div>
             )}
-
-            {!githubKey && (
-              <p className="text-xs text-amber">
-                Add a GitHub token with write access in Chat&apos;s GitHub settings to publish.
-              </p>
-            )}
-            {running && <p className="text-xs text-amber">Stop the running agent task before publishing.</p>}
-            {error && (
-              <p role="alert" className="text-xs text-danger">
-                {error}
-              </p>
-            )}
-            <div className="flex justify-end">
-              <Button onClick={publish} disabled={!canPublish}>
-                {busy ? <Loader2 className="size-4 animate-spin" /> : <GitBranch className="size-4" />}
-                Publish {selected.length} file{selected.length === 1 ? "" : "s"}
-              </Button>
-            </div>
           </div>
         )}
+
+        {!result && !githubKey && (
+          <p className="text-sm text-muted-foreground">
+            Publishing needs a GitHub token that may write to this repository.{" "}
+            <button
+              type="button"
+              className="text-foreground underline underline-offset-2"
+              onClick={() => {
+                onOpenChange(false);
+                usePanels.getState().openSettings("connectors");
+              }}
+            >
+              Add it in Settings
+            </button>
+          </p>
+        )}
+        {running && <p className="text-sm text-muted-foreground">Atlas is still working on the files. Wait for it, or stop it first.</p>}
+        {error && (
+          <p role="alert" className="text-sm text-danger">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            {result ? "Close" : "Cancel"}
+          </Button>
+          {!result && (
+            <Button onClick={publish} disabled={!canPublish}>
+              {busy && <Loader2 className="animate-spin" />}
+              Publish {selected.length} {selected.length === 1 ? "file" : "files"}
+            </Button>
+          )}
+        </div>
       </DialogContent>
     </Dialog>
   );

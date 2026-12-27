@@ -5,7 +5,7 @@ import { Maximize2, Minimize2, X, type LucideIcon } from "lucide-react";
 import { ContextMenu } from "@/components/ui/context-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { useIsomorphicLayoutEffect } from "@/lib/hooks/use-media-query";
-import { place, resize, type Group, type Layout, type PaneId, type Rect, type Zone } from "@/lib/workbench/layout";
+import { groupsOf, place, resize, type Group, type Layout, type PaneId, type Rect, type Zone } from "@/lib/workbench/layout";
 import { layoutOf, stacked, useWorkbench } from "@/lib/workbench/store";
 import { cn } from "@/lib/utils";
 
@@ -19,11 +19,31 @@ export interface Pane {
   badge?: React.ReactNode;
   /** E.g. "Ctrl+Shift+B". */
   keys?: string;
-  body: (state: { shown: boolean }) => React.ReactNode;
+  /** `alone`: the conversation is not on screen with it. */
+  body: (state: { shown: boolean; alone: boolean }) => React.ReactNode;
 }
+
+/** Only the row of tabs moves, and nothing around it. */
+const intoSight = (tab: HTMLElement | null) => {
+  const row = tab?.closest<HTMLElement>('[role="tablist"]');
+  if (!tab || !row) return;
+  const t = tab.parentElement!.getBoundingClientRect();
+  const r = row.getBoundingClientRect();
+  if (t.right > r.right) row.scrollLeft += t.right - r.right;
+  else if (t.left < r.left) row.scrollLeft -= r.left - t.left;
+};
 
 /** Below this the workspace is one stack of tabs: two columns would both be too thin to use. */
 const SPLIT_FROM = 780;
+
+/** Whether a pane that opens by itself would stand beside the conversation. Over it, it would hide what is being said. */
+export const roomBeside = (): boolean => (document.querySelector("[data-workbench]")?.clientWidth ?? 0) >= SPLIT_FROM;
+
+/** The plan comes up by itself. Everything else was opened to be looked at, and is not to be covered. */
+const GIVES_WAY = new Set<PaneId>(["thread", "plan"]);
+
+/** The same, for what is worth seeing but not asked for. */
+export const mayComeUp = (layoutKey: string): boolean => roomBeside() && groupsOf(layoutOf(useWorkbench.getState(), layoutKey)).every((g) => GIVES_WAY.has(g.active));
 const STRIP = 40;
 
 /**
@@ -167,7 +187,7 @@ export function Workbench({
   const stripOf = (g: Group) => (g.tabs.length === 1 && g.tabs[0] === "thread" ? 0 : STRIP);
 
   return (
-    <div ref={box} className="relative h-full min-h-0 w-full overflow-hidden">
+    <div ref={box} data-workbench className="relative h-full min-h-0 w-full overflow-hidden">
       {groups.map(({ group: g, rect: r }) => {
         const strip = stripOf(g);
         if (!strip) return null;
@@ -192,6 +212,8 @@ export function Workbench({
                   >
                     <button
                       type="button"
+                      // With many open, the one that is shown is still in sight.
+                      ref={on ? intoSight : undefined}
                       role="tab"
                       id={`${layoutKey}-tab-${id}`}
                       aria-selected={on}
@@ -208,7 +230,7 @@ export function Workbench({
                         showPane(layoutKey, next);
                         document.getElementById(`${layoutKey}-tab-${next}`)?.focus();
                       }}
-                      className={cn("flex h-full touch-none items-center gap-1.5 rounded-lg pl-2", id === "thread" ? "pr-2" : "pr-1")}
+                      className={cn("flex h-full touch-none items-center gap-1.5 whitespace-nowrap rounded-lg pl-2", id === "thread" ? "pr-2" : "pr-1")}
                     >
                       <Icon className="size-3.5 shrink-0" aria-hidden />
                       {title(id)}
@@ -283,7 +305,7 @@ export function Workbench({
             className={cn("absolute overflow-hidden", !shown && "invisible pointer-events-none", r.x > 0 && "border-l border-border")}
             style={{ left: pc(r.x), top: `calc(${pc(r.y)} + ${strip}px)`, width: pc(r.w), height: `calc(${pc(r.h)} - ${strip}px)` }}
           >
-            {id === "thread" ? thread : <PaneBody pane={pane!} shown={shown} />}
+            {id === "thread" ? thread : <PaneBody pane={pane!} shown={shown} alone={!groups.some((g) => g.group.active === "thread")} />}
           </section>
         );
       })}
@@ -347,8 +369,8 @@ export function Workbench({
 const pc = (f: number) => `${(f * 100).toFixed(4)}%`;
 
 /** Only when the pane itself changed or came forward: a dragged border re-renders none of them. */
-const PaneBody = React.memo(function PaneBody({ pane, shown }: { pane: Pane; shown: boolean }) {
-  return <>{pane.body({ shown })}</>;
+const PaneBody = React.memo(function PaneBody({ pane, shown, alone }: { pane: Pane; shown: boolean; alone: boolean }) {
+  return <>{pane.body({ shown, alone })}</>;
 });
 
 function DropMark({ rect, zone }: { rect?: Rect; zone: Zone }) {

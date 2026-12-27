@@ -4,7 +4,6 @@
     "components/auth/auth-plate.tsx",
     "components/auth/auth-shell.tsx",
     "components/catalog/catalog-updates.tsx",
-    "components/code/changes-view.tsx",
     "components/voice/voice-mode.tsx",
     "components/voice/voice-settings.tsx"
   ],

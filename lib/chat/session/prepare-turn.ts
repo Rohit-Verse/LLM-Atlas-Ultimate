@@ -250,7 +250,7 @@ export async function prepareTurn(
   // inherit the verdict of the send they came from.
   const intent = detectBuildIntent({
     text: asked,
-    attachments: lastUser?.attachments?.map((a) => ({ kind: a.kind, name: a.name })),
+    attachments: lastUser?.attachments?.filter((a) => !a.pointed).map((a) => ({ kind: a.kind, name: a.name })),
     workspaceFileCount: files.files.length,
   });
   const buildMode = isBuild(settings.agenticMode, intent) && !!conversationId;
@@ -270,7 +270,7 @@ export async function prepareTurn(
   const ofProject = held.files.flatMap((f) => (f.file ? [{ path: f.name, blob: f.file }] : []));
   const inChat = filesAtHand(input.path);
   const atHand = [...ofProject.filter((f) => !inChat.some((x) => x.path === f.path)).map((f): FileAtHand => ({ path: f.path, size: f.blob.size, from: "project" })), ...inChat];
-  const names = [...files.files.map((f) => f.path), ...(lastUser?.attachments?.map((a) => a.name) ?? []), ...atHand.filter((f) => !f.from || (f.from === "project" && asked.toLowerCase().includes(f.path.toLowerCase()))).map((f) => f.path)];
+  const names = [...files.files.map((f) => f.path), ...(lastUser?.attachments?.filter((a) => !a.pointed).map((a) => a.name) ?? []), ...atHand.filter((f) => !f.from || (f.from === "project" && asked.toLowerCase().includes(f.path.toLowerCase()))).map((f) => f.path)];
   const forPython = closed || wantsPython(asked, names);
   const python = settings.codeExecution && !!conversationId && (!buildMode || forPython);
 

@@ -39,6 +39,9 @@ import { CODE_READ_TOOLS, CODE_TOOL_DEFS, CODE_TOOL_NAMES, GIT_TOOL_DEF, SeenFil
 import { parsePackage } from "../tools/commands";
 import type { ShellManager } from "../tools/shells";
 import type { Workspace } from "../workspace";
+import { allDone, filesNamed, tasksFrom, tickWritten, todosFrom } from "@/lib/chat/workspace/tasks";
+import { approval, todosOf } from "@/lib/plan/steps";
+import { STOPPED_BY_PERSON, orStopped, type JobHandle } from "@/lib/work/jobs";
 import { looksLikePlan } from "@/lib/agent-core/replies";
 import { isBrowserTool } from "@/lib/browser/tools";
 import { createFinishCheck } from "./finish";
@@ -146,6 +149,8 @@ export type CodeEvent =
 
 export interface PlanDecision {
   approved: boolean;
+  /** The plan as they left it. They may have changed it before their yes. */
+  plan?: string;
   /** The mode to carry the plan out in. */
   mode?: Exclude<PermissionMode, "plan">;
   feedback?: string;
@@ -153,7 +158,8 @@ export interface PlanDecision {
 
 export interface CodeTurnPorts {
   /** One streaming request to the router, keys and signal already bound. */
-  stream: (modelId: string, messages: LoopMessage[], tools?: ToolDef[]) => AsyncIterable<WireEvent>;
+  /** `signal` belongs to a helper that can be stopped by itself. */
+  stream: (modelId: string, messages: LoopMessage[], tools?: ToolDef[], signal?: AbortSignal) => AsyncIterable<WireEvent>;
   ws: Workspace;
   shells: ShellManager;
   /** Files read and directories whose notes were shown, kept across turns. */
@@ -171,6 +177,8 @@ export interface CodeTurnPorts {
   externalToolDefs?: ToolDef[];
   /** Open what was changed and use it. Null when there is nothing to see. */
   tryPage?: (changed: readonly string[]) => Promise<{ command: string; pass: boolean; evidence: string } | null>;
+  /** Show a helper among the work that goes on, where it can be stopped. */
+  startHelper?: (title: string) => JobHandle;
   askUser?: (q: { question: string; options?: string[] }) => Promise<string>;
   approvePlan?: (plan: string) => Promise<PlanDecision>;
   requestApproval?: (name: string, args: string, callId: string) => Promise<boolean>;
@@ -330,6 +338,9 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
   /** Files changed that `changes` cannot show. */
   let touched = false;
   let todos: Todo[] = [];
+  /** They are the steps of the plan, which the model has not made its own yet: files that are written tick them. */
+  let fromPlan = false;
+  const wrote = new Map<string, number>();
   /** Commands that passed since the last change, so a check already run is not run again. */
   const passed = new Set<string>();
   const local = ports.ws.kind === "local";
@@ -412,6 +423,20 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     ...(ports.externalToolDefs ?? []),
   ];
 
+  /** After the yes: the plan is carried out, with its steps as the checklist. */
+  const begin = (shown: string, decision: PlanDecision): string => {
+    const mode = decision.mode ?? "acceptEdits";
+    o.setMode(mode);
+    onEvent({ type: "mode", mode });
+    const steps = todosOf(approval(shown, decision, false).plan);
+    if (steps.length) {
+      fromPlan = true;
+      onEvent({ type: "todos", todos: (todos = steps) });
+    }
+    const { words } = approval(shown, decision, steps.length > 0);
+    return `${words}Plan mode is over (now: ${mode}). Carry it out now, step by step, ${steps.length ? "marking each as you finish it with todo_write" : "keeping a todo_write checklist"}, and verify as you go.`;
+  };
+
   /**
    * Run one call, ungated. `depth` 1 is a sub-agent: no nesting, no
    * questions, no plan approval, and no checklist of its own.
@@ -424,6 +449,11 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
       }
       const r = await runCodeTool(name, args, toolCtx);
       if (r.changes) changes.push(...r.changes);
+      if (fromPlan && r.changes) {
+        for (const c of r.changes) if (c.after !== null) wrote.set(c.path, (wrote.get(c.path) ?? 0) + 1);
+        const next = tickWritten(tasksFrom("", todos), wrote);
+        if (next) onEvent({ type: "todos", todos: (todos = todosFrom(next)) });
+      }
       if (r.touched) touched = true;
       if (r.changes?.length || r.touched) passed.clear();
       if (name === "bash" && !r.isError) passed.add(String(parse(args).command ?? "").trim());
@@ -437,6 +467,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
         const next = parseTodos(args);
         if (!next) return { content: "todos must be an array of {content, status}.", isError: true };
         todos = next;
+        fromPlan = false;
         onEvent({ type: "todos", todos });
         const done = todos.filter((t) => t.status === "completed").length;
         const active = todos.filter((t) => t.status === "in_progress");
@@ -464,15 +495,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
         if (!plan) return { content: "plan is required: write it in markdown.", isError: true };
         const decision = await ports.approvePlan!(plan);
         if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-        if (decision.approved) {
-          const mode = decision.mode ?? "acceptEdits";
-          o.setMode(mode);
-          onEvent({ type: "mode", mode });
-          return {
-            content: `The user approved the plan. Plan mode is over (now: ${mode}). Carry the plan out now, step by step, keeping a todo_write checklist, and verify as you go.`,
-            display: "approved",
-          };
-        }
+        if (decision.approved) return { content: begin(plan, decision), display: "approved" };
         return {
           content: `The user did not approve the plan.${decision.feedback ? ` Their feedback: ${decision.feedback}` : ""} Stay in plan mode: revise the plan and call exit_plan_mode again, or ask what they want.`,
           display: "not approved",
@@ -548,7 +571,10 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     let used = 0;
     const run = gate(1);
     const followAgent = followSwaps(model);
-    const result = await runAgentLoop(
+    const job = ports.startHelper?.(String(a.description ?? "").trim().slice(0, 80) || label);
+    const stop = job?.signal ?? signal;
+    let cost = 0;
+    const work = runAgentLoop(
       [
         {
           role: "system",
@@ -557,7 +583,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
         { role: "user", content: prompt },
       ],
       {
-        stream: (messages, tools) => ports.stream(model.modelId, messages, tools),
+        stream: (messages, tools) => ports.stream(model.modelId, messages, tools, stop),
         recover: model.recover,
         maxNudges: 1,
         didChange: (_n, _a, r) => changedSomething(r),
@@ -565,6 +591,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
         ...compactWith(model),
         runTool: async (name, toolArgs, id) => {
           used++;
+          job?.update({ note: `Step ${used}, ${name}` });
           onEvent({ type: "tool_progress", id: callId, note: `${label} · ${used} tool${used === 1 ? "" : "s"} · ${name}` });
           const r = await run(name, toolArgs, id);
           onEvent({ type: "agent_step", id: callId, step: { name, args: toolArgs.slice(0, 400), display: r.display, isError: r.isError } });
@@ -581,17 +608,29 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
         maxParallel: MAX_PARALLEL,
         shouldStop: overBudget,
         trimTranscript: (convo, boundary) => trimToolTranscript(convo, boundary, trimPolicyFor(getModelById(model.modelId))),
-        signal,
+        signal: stop,
       },
       (ev) => {
         followAgent(ev);
         if (ev.type === "usage") {
+          cost += ports.costOf(model.modelId, ev.promptTokens, ev.completionTokens);
+          job?.update({ costUsd: cost });
           charge(model.modelId, ev.promptTokens, ev.completionTokens);
           onEvent({ type: "usage", promptTokens: ev.promptTokens, completionTokens: ev.completionTokens, modelId: model.modelId });
         }
       },
     );
+    let result: Awaited<typeof work>;
+    try {
+      result = await orStopped(stop, work);
+    } catch (e) {
+      // Only this one was stopped: the work it was sent out from goes on.
+      if (job?.stopped() && !signal.aborted) return { content: STOPPED_BY_PERSON, display: "stopped", isError: true };
+      job?.end("failed", (e as Error).message);
+      throw e;
+    }
     const report = result.content.trim() || "The sub-agent finished without a report.";
+    job?.end(result.errored && !result.content.trim() ? "failed" : "done", report);
     return {
       content: report,
       display: `${label} · ${used} tool${used === 1 ? "" : "s"}`,
@@ -608,6 +647,12 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
   let lastFailure = "";
   const runTool = gate(0);
   const finishCheck = createFinishCheck();
+  /** What the person added after the last tool, or during the checks. The turn is not over before it is heard. */
+  const saidMore = () => {
+    const more = o.drainSteering?.() ?? [];
+    messages.push(...more);
+    return more.length > 0;
+  };
 
   for (;;) {
     if (!(await runMain())) {
@@ -615,6 +660,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
       break;
     }
     if (signal.aborted) break;
+    if (saidMore()) continue;
     if (o.getMode() === "plan") {
       const next = await offerWrittenPlan();
       if (!next) break;
@@ -637,7 +683,9 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     }
     if (!round.length) break;
     verdicts.splice(0, verdicts.length, ...round);
-    if (round.every((v) => v.pass) || signal.aborted) break;
+    if (signal.aborted) break;
+    if (saidMore()) continue;
+    if (round.every((v) => v.pass)) break;
 
     const failed = describeFailures(round);
     const stuck = sameFailure(failed, lastFailure);
@@ -668,12 +716,7 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
     if (!ports.approvePlan || !looksLikePlan(summary)) return null;
     const decision = await ports.approvePlan(summary);
     if (signal.aborted) return null;
-    if (decision.approved) {
-      const mode = decision.mode ?? "acceptEdits";
-      o.setMode(mode);
-      onEvent({ type: "mode", mode });
-      return `[Atlas] The user approved the plan. Plan mode is over (now: ${mode}). Carry it out now, step by step, and verify as you go.`;
-    }
+    if (decision.approved) return `[Atlas] ${begin(summary, decision)}`;
     return decision.feedback ? `[Atlas] The user wants the plan changed: ${decision.feedback}\nRevise it and call exit_plan_mode with the new plan.` : null;
   }
 
@@ -778,7 +821,8 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
             finishCheck(content, {
               mode: o.getMode(),
               changed: touched || netChanges(changes).length > 0,
-              todos,
+              // Of a plan's own steps, only a file that was never written can be known to be missing.
+              todos: fromPlan ? todos.filter((t) => t.status !== "completed" && filesNamed(t.content).length) : todos,
               canPropose: !!ports.approvePlan,
             }),
           ...compactWith(main, facts),
@@ -890,6 +934,12 @@ export async function runCodeTurn(ports: CodeTurnPorts, o: CodeTurnOptions): Pro
       }
       return false;
     }
+  }
+
+  // The model never took over the steps of the plan, and has done what they say.
+  if (fromPlan && ok && !signal.aborted && verdicts.every((v) => v.pass)) {
+    const all = allDone(tasksFrom("", todos));
+    if (all) onEvent({ type: "todos", todos: todosFrom(all) });
   }
 
   // ── Review ──────────────────────────────────────────────────────────────

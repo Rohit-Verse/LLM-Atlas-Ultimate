@@ -34,7 +34,11 @@ import { partsOf, writtenText } from "@/lib/chat/parts";
 import { dequeue, enqueue, holdQueue, moveQueue, releaseQueue, useQueueStore } from "@/lib/chat/queue";
 import { resumeInstruction, shouldAutoResume } from "@/lib/chat/resume";
 import { shouldOfferTools, toolSupportFor } from "@/lib/chat/tool-support";
+import { chatAtlasBus, showScript } from "@/lib/chat/shell/terminals";
 import { activePath, leftBehind } from "@/lib/chat/tree";
+import { tasksFrom } from "@/lib/chat/workspace/tasks";
+import { todosOf } from "@/lib/plan/steps";
+import { startJob } from "@/lib/work/jobs";
 import { uuid, type Attachment, type ChatMessage, type WebSource } from "@/lib/chat/types";
 import { toRelativePath } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
@@ -542,15 +546,23 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
     ? createPlanGate({
         ask: (text) => put(chat, { kind: "plan", plan: text }, signal),
         connectorReads: (name) => resolveTool(c.connectors, name)?.tool.annotations?.readOnlyHint === true,
-        onApproved: (text) => {
+        onApproved: async (text) => {
           // As in Code: the yes ends plan mode, and the next message is an ordinary one.
           live().set({ planMode: false });
           sink.patch({ plan: text });
+          // Its steps are what is worked through, where files are made: those tick them.
+          const steps = todosOf(text);
+          const ledger = turn.stores?.ledger;
+          if (!steps.length || !ledger) return false;
+          await ledger.replace(tasksFrom(chat, steps));
+          sink.patch({ todos: steps });
+          return true;
         },
       })
     : undefined;
   const browser = browserOfChat(chat, signal, () => c.openFile);
-  const { runTool } = makeChatToolRunner({
+  const scripts = new Set<string>();
+  const runner = makeChatToolRunner({
     plan,
     browser,
     modelId,
@@ -571,7 +583,11 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
     toolPolicy: () => live().toolPolicy,
     requestApproval: (pending) => put(chat, { kind: "approval", pending }, signal),
     host: {
-      onToolProgress: (callId, chunk) => runs().appendProgress(chat, callId, chunk),
+      startJob: (what) => startJob(`chat:${chat}`, what, signal),
+      onToolProgress: (callId, chunk) => {
+        runs().appendProgress(chat, callId, chunk);
+        if (scripts.has(callId)) chatAtlasBus(chat).writeAgent(chunk);
+      },
       askUser: ({ question, options }) => put(chat, { kind: "question", question, options }, signal),
       onTodos: (todos) => sink.patch({ todos }),
       onWorkspaceChanged: refreshFiles,
@@ -582,6 +598,15 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
       },
     },
   });
+
+  /** What it runs shows in the terminal as well. */
+  const runTool: typeof runner.runTool = (name, args, callId) => {
+    if (name === "run_python") {
+      scripts.add(callId);
+      showScript(chat, args);
+    }
+    return runner.runTool(name, args, callId);
+  };
 
   let failed = false;
   let unapproved = false;

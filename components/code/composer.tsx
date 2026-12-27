@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AtSign, Check, ChevronDown, FileText, Hand, ListChecks, MousePointerClick, Paperclip, Pencil, Plus, Settings2, SlashSquare, Zap } from "lucide-react";
+import { AtSign, Check, ChevronDown, FileText, Hand, ListChecks, MessageSquareText, MousePointerClick, Paperclip, Pencil, Plus, Settings2, SlashSquare, Zap } from "lucide-react";
 import { ModelPicker } from "@/components/catalog/model-picker";
 import { usePromptOffers } from "@/components/conversation/prompt-offers";
 import { Chip, ComposerBox, type Completion } from "@/components/conversation/composer-box";
@@ -152,12 +152,12 @@ export function CodeComposer({
         complete={complete}
         onFiles={onFiles}
         focusKey={focusKey}
-        hasExtras={files.length > 0}
+        hasExtras={files.length > 0 || points.some((p) => p.comment)}
         chips={
           files.length + points.length > 0 && (
             <>
               {points.map((p) => (
-                <Chip key={p.id} icon={<MousePointerClick />} title={p.text} onRemove={() => onRemovePoint?.(p.id)} removeLabel={`Remove ${p.label}`}>
+                <Chip key={p.id} icon={p.comment ? <MessageSquareText /> : <MousePointerClick />} title={p.text} onRemove={() => onRemovePoint?.(p.id)} removeLabel={`Remove ${p.label}`}>
                   {p.label}
                 </Chip>
               ))}

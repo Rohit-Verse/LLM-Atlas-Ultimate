@@ -243,6 +243,65 @@ describe("runCodeTurn", () => {
     expect(await ws.readFile("a.txt")).toBe("x");
   });
 
+  it("carries out the plan as the person left it, and ticks its steps by the files", async () => {
+    const t = setup(
+      createMemoryWorkspace({}),
+      [
+        [call("c1", "exit_plan_mode", { plan: "1. write a.txt\n2. look at it" }), { type: "done" }],
+        (messages) => {
+          expect(String(messages.at(-1)!.content)).toContain("This is the plan now:\n\n1. write b.txt\n2. look at it");
+          return [call("c2", "write_file", { path: "b.txt", content: "x" }), { type: "done" }];
+        },
+        say("Done."),
+      ],
+      { initialMode: "plan" },
+      { approvePlan: async () => ({ approved: true, mode: "auto", plan: "1. write b.txt\n2. look at it" }) },
+    );
+    await t.run();
+    const lists = t.events.flatMap((e) => (e.type === "todos" ? [e.todos.map((x) => x.status)] : []));
+    expect(lists).toEqual([["in_progress", "pending"], ["completed", "in_progress"], ["completed", "completed"]]);
+    expect(t.calls).toHaveLength(3);
+  });
+
+  it("hears what is said while its work is being checked", async () => {
+    let late: LoopMessage[] = [];
+    const ws = shellWorkspace({ "package.json": PKG, "a.txt": "" }, async () => {
+      late = [{ role: "user", content: "make it blue" }];
+      return true;
+    });
+    let heard = "";
+    const t = setup(
+      ws,
+      [
+        [call("c1", "write_file", { path: "a.js", content: "x" }), { type: "done" }],
+        say("Done."),
+        (messages) => ((heard = String(messages.at(-1)!.content)), say("It is blue.")),
+        say("It is blue."),
+      ],
+      { drainSteering: () => (heard ? [] : late.splice(0)) },
+    );
+    await t.run();
+    expect(heard).toBe("make it blue");
+  });
+
+  it("stops one helper and goes on with the rest", async () => {
+    const own = new AbortController();
+    const t = setup(
+      createMemoryWorkspace({}),
+      [
+        [call("c1", "task", { description: "Look", prompt: "Look around" }), { type: "done" }],
+        () => (own.abort(), say("never read")),
+        (messages) => {
+          expect(String(messages.at(-1)!.content)).toContain("The person stopped this");
+          return say("Without it, then.");
+        },
+      ],
+      {},
+      { startHelper: () => ({ signal: own.signal, stopped: () => true, update() {}, print() {}, end() {} }) },
+    );
+    expect((await t.run()).messages.at(-1)!.content).toBe("Without it, then.");
+  });
+
   it("refuses edits in plan mode until the plan is approved, then carries on", async () => {
     const ws = createMemoryWorkspace({});
     let asked = "";

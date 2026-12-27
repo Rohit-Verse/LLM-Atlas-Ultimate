@@ -13,6 +13,7 @@ import {
   GitBranch,
   Globe,
   Layers,
+  ListChecks,
   MessageSquare,
   MessagesSquare,
   Pencil,
@@ -21,7 +22,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ApprovalCard, Checklist, PlanCard, QuestionCard } from "@/components/conversation/cards";
-import { ThreadActionsProvider, type ThreadActions } from "@/components/conversation/actions";
+import { ThreadActionsProvider, useThreadActions, type ThreadActions } from "@/components/conversation/actions";
 import { Suggestion, Thread } from "@/components/conversation/thread";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -37,14 +38,19 @@ import { Header, PaneButtons, usePaneKeys } from "@/components/workbench/header"
 import { conversationPath } from "@/components/chat/use-conversation-url";
 import { useGo } from "@/components/workbench/use-go";
 import { RenameField } from "@/components/workbench/recents";
-import { Workbench, type Pane } from "@/components/workbench/workbench";
-import { ChangesView } from "@/components/code/changes-view";
+import { Workbench, mayComeUp, roomBeside, type Pane } from "@/components/workbench/workbench";
+import { CommitDialog } from "@/components/code/commit-dialog";
 import { CodeComposer } from "@/components/code/composer";
 import { ConnectForm, RunnerInstructions } from "@/components/code/connect-folder";
 import { BrowserPane } from "@/components/code/panes/browser";
+import { CodeChangesPane } from "@/components/code/panes/changes";
 import { FilesPane } from "@/components/code/panes/files";
-import { ProcessesPane } from "@/components/code/panes/processes";
-import { TerminalPane } from "@/components/code/panes/terminal";
+import { BackgroundPane } from "@/components/background/background-pane";
+import { TerminalPane } from "@/components/terminal/terminal-pane";
+import { SidePane } from "@/components/side/side-pane";
+import { sideOfTask } from "@/lib/code/side";
+import { jobsOf, stopJob, useJobsStore, type Job } from "@/lib/work/jobs";
+import { PlanPane } from "@/components/plan/plan-pane";
 import { PublishDialog } from "@/components/code/publish-dialog";
 import { clearStart, peekStart, useCodeShell } from "@/components/code/shell";
 import { Starting } from "@/components/code/starting";
@@ -53,6 +59,7 @@ import { discuss } from "@/lib/handoff/to-chat";
 import type { Handover } from "@/lib/handoff/to-code";
 import { describeApproval } from "@/lib/code/approval-text";
 import { taskHref } from "@/lib/code/links";
+import { atlasBus, codeTerminals } from "@/lib/code/terminals";
 import { downloadProject } from "@/lib/code/project/actions";
 import { renameProject } from "@/lib/projects/actions";
 import { projectPageHref } from "@/lib/projects/links";
@@ -64,15 +71,29 @@ import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
 import { useCodeIndex } from "@/lib/store/code-index-store";
 import { usePanels } from "@/lib/store/panels-store";
 import { useCodeStore } from "@/lib/store/code-store";
-import { keyFor, useWorkbench } from "@/lib/workbench/store";
-import type { PaneId } from "@/lib/workbench/layout";
-import type { PointedAt } from "@/lib/workbench/context";
+import { keyFor, layoutOf, useWorkbench } from "@/lib/workbench/store";
+import { isShown, type PaneId } from "@/lib/workbench/layout";
+import { ONLY_COMMENTS, pointedText, type PointedAt } from "@/lib/workbench/context";
 import { useAtWork } from "@/lib/browser/stage";
 
 /** The panes with a button of their own; the others are in the menu beside them. */
 const ON_BAR: readonly PaneId[] = ["browser", "changes", "terminal"];
 
-type DialogId = "publish" | "delete" | null;
+const TERMINAL_NOTES = {
+  waiting: "Starting Node. The first time can take a minute.",
+  starting: "Starting Node. The first time can take a minute.",
+  none: "Node could not start in this browser, so there is no terminal here.",
+};
+
+const START = [
+  { label: "Start", value: "acceptEdits" },
+  { label: "Start, and ask nothing", value: "auto" },
+];
+const startPlan = (mode: string, plan: string, comments?: { text: string; labels: string[] }) =>
+  useCodeStore.getState().resolvePlan({ approved: true, plan, mode: mode as "acceptEdits" | "auto", ...(comments?.text && { feedback: comments.text, said: comments.labels.join(", ") }) });
+const keepPlanning = () => useCodeStore.getState().resolvePlan({ approved: false });
+
+type DialogId = "publish" | "commit" | "delete" | null;
 
 export function CodeWorkspace({ projectId }: { projectId: string }) {
   const isolated = useIsolation();
@@ -170,13 +191,25 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
   const point = React.useCallback((what: PointedAt) => {
     // The same thing twice says no more than once.
     setPoints((all) => [...all.filter((p) => p.label !== what.label || p.text !== what.text), what]);
+    // After a comment comes the next one, not the message.
+    if (what.comment) return void toast("Added to your message");
     setAsked((n) => n + 1);
     // A narrow window shows one thing at a time, and now that is the message.
     useWorkbench.getState().showPane(layoutKey, "thread");
   }, [layoutKey]);
 
+  const pointed = React.useRef(points);
+  pointed.current = points;
+  const takeComments = React.useCallback(() => {
+    const comments = pointed.current.filter((p) => p.comment);
+    if (comments.length) setPoints((all) => all.filter((p) => !p.comment));
+    return { text: pointedText(comments), labels: comments.map((c) => c.label) };
+  }, []);
+
+  const [dialog, setDialog] = React.useState<DialogId>(null);
   const changeCount = useCodeStore((s) => Object.keys(s.changedMap).length);
-  const live = useCodeStore((s) => s.shells.filter((x) => x.status === "running").length);
+  const helpers = useJobsStore((s) => jobsOf(`code:${sessionId}`)(s).filter((j) => j.state === "running").length);
+  const live = useCodeStore((s) => s.shells.filter((x) => x.status === "running").length) + helpers;
   const panes = React.useMemo<Pane[]>(
     () => [
       { id: "browser", title: "Browser", icon: Globe, keep: true, keys: "Ctrl+Shift+B", body: () => <BrowserPane onPoint={point} /> },
@@ -186,21 +219,40 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
         icon: FileDiff,
         keys: "Ctrl+Shift+D",
         badge: changeCount ? <span className="tnum text-2xs text-muted-foreground">{changeCount}</span> : undefined,
-        body: () => <ChangesView />,
+        body: () => (
+          <CodeChangesPane
+            onPoint={point}
+            onShowFile={(path) => {
+              show("files");
+              void useCodeStore.getState().openFile(path);
+            }}
+            onPublish={() => setDialog("publish")}
+            onCommit={() => setDialog("commit")}
+          />
+        ),
       },
-      { id: "terminal", title: "Terminal", icon: SquareTerminal, keep: true, keys: "Ctrl+`", body: ({ shown }) => <TerminalPane shown={shown} /> },
+      { id: "terminal", title: "Terminal", icon: SquareTerminal, keep: true, keys: "Ctrl+`", body: ({ shown }) => <TerminalPane terminals={codeTerminals} atlas={atlasBus} shown={shown} onPoint={point} notes={TERMINAL_NOTES} /> },
       { id: "files", title: "Files", icon: Folder, keep: true, keys: "Ctrl+Shift+F", body: () => <FilesPane /> },
+      { id: "side", title: "Side chat", icon: MessagesSquare, keep: true, keys: "Ctrl+;", body: () => <CodeSidePane onPoint={point} /> },
+      { id: "plan", title: "Plan", icon: ListChecks, body: ({ alone }) => <CodePlanPane alone={alone} onPoint={point} /> },
       {
         id: "tasks",
         title: "Background",
         icon: Layers,
         badge: live ? <span className="tnum text-2xs text-muted-foreground">{live}</span> : undefined,
-        body: () => <ProcessesPane />,
+        body: () => <CodeBackgroundPane />,
       },
     ],
-    [point, changeCount, live],
+    [point, show, changeCount, live],
   );
   usePaneKeys(layoutKey, panes);
+
+  // A plan is read where there is room for it, the first time by itself.
+  const planShown = useWorkbench((s) => isShown(layoutOf(s, layoutKey), "plan") && roomBeside());
+  const planned = useCodeStore((s) => !!s.pendingPlan);
+  React.useEffect(() => {
+    if (planned && roomBeside()) show("plan");
+  }, [planned, show]);
 
   // A server coming up is worth seeing, once: closing the pane is an answer.
   const previewUrl = useCodeStore((s) => s.previewUrl);
@@ -214,10 +266,10 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
   const trying = useAtWork((s) => !!s[`code:${projectId}`]);
   const watched = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (!trying || !sessionId || watched.current === sessionId || window.innerWidth < 1024) return;
+    if (!trying || !sessionId || watched.current === sessionId || !mayComeUp(layoutKey)) return;
     watched.current = sessionId;
     show("browser");
-  }, [trying, sessionId, show]);
+  }, [trying, sessionId, show, layoutKey]);
 
   // So is the page a task has made. It needs no server, so nothing else says it is there.
   const shownFor = React.useRef<string | null>(null);
@@ -228,15 +280,15 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
     // It may have used up part of the free allowance.
     if (ended) refreshQuota();
     const s = useCodeStore.getState();
-    if (!ended || !s.sessionId || shownFor.current === s.sessionId || s.previewUrl || window.innerWidth < 1024) return;
+    if (!ended || !s.sessionId || shownFor.current === s.sessionId || s.previewUrl || !mayComeUp(layoutKey)) return;
     if (!Object.keys(s.changedMap).some((p) => /\.(html?|css|m?js|jsx|tsx?|svg)$/i.test(p))) return;
     const id = s.sessionId;
     void s.readProject().then((files) => {
-      if (howItRuns(files).kind !== "page" || useCodeStore.getState().sessionId !== id) return;
+      if (howItRuns(files).kind !== "page" || useCodeStore.getState().sessionId !== id || !mayComeUp(layoutKey)) return;
       shownFor.current = id;
       show("browser");
     });
-  }, [running, show]);
+  }, [running, show, layoutKey]);
 
   const actions = React.useMemo<ThreadActions>(
     () => ({
@@ -245,15 +297,15 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
         void useCodeStore.getState().openFile(path, line);
       },
       openChanges: () => show("changes"),
+      takeComments,
     }),
-    [show],
+    [show, takeComments],
   );
 
   // ── Message box ────────────────────────────────────────────────────────────
 
   const [text, setText] = useDraft(`code:${projectId}:${sessionId ?? "new"}`);
   const [files, setFiles] = React.useState<File[]>([]);
-  const [dialog, setDialog] = React.useState<DialogId>(null);
   const [naming, setNaming] = React.useState<"task" | "project" | null>(null);
   const paths = useCodeStore((s) => s.paths);
   const approval = useCodeStore((s) => s.pendingApproval);
@@ -270,18 +322,19 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
 
   const submit = () => {
     const s = useCodeStore.getState();
-    const said = text.trim();
+    const about = points;
+    const said = text.trim() || (about.some((p) => p.comment) ? ONLY_COMMENTS : "");
     if (!said && !files.length) return;
     setText("");
-    if (question) return s.answerQuestion(said);
-    if (plan) return s.resolvePlan({ approved: false, feedback: said });
+    setPoints([]);
+    const whole = [said, pointedText(about)].filter(Boolean).join("\n\n");
+    if (question) return s.answerQuestion(whole);
+    if (plan) return s.resolvePlan({ approved: false, feedback: whole, said: [text.trim() && `“${text.trim()}”`, ...about.map((p) => p.label)].filter(Boolean).join(", ") });
     if (approval) {
       // "No, do this instead."
-      s.queueSteering(said);
+      s.queueSteering(said, about);
       return s.resolveApproval(false);
     }
-    const about = points;
-    setPoints([]);
     if (s.running) return s.queueSteering(said, about);
     const sent = files;
     setFiles([]);
@@ -308,12 +361,11 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
       ) : plan ? (
         <PlanCard
           plan={plan.plan}
-          choices={[
-            { label: "Start", value: "acceptEdits" },
-            { label: "Start, and ask nothing", value: "auto" },
-          ]}
-          onApprove={(mode) => useCodeStore.getState().resolvePlan({ approved: true, mode: mode as "acceptEdits" | "auto" })}
-          onKeepPlanning={() => useCodeStore.getState().resolvePlan({ approved: false })}
+          choices={START}
+          onApprove={(mode, text) => startPlan(mode, text, takeComments())}
+          onKeepPlanning={keepPlanning}
+          onOpen={() => show("plan")}
+          shown={planShown}
         />
       ) : question ? (
         <QuestionCard
@@ -513,6 +565,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
         <Workbench layoutKey={layoutKey} thread={thread} threadTitle="Task" threadIcon={MessagesSquare} panes={panes} />
       </ThreadActionsProvider>
       <PublishDialog open={dialog === "publish"} onOpenChange={close} />
+      <CommitDialog open={dialog === "commit"} onOpenChange={close} suggested={name ?? ""} />
       <ConfirmDialog
         open={dialog === "delete"}
         onOpenChange={close}
@@ -530,10 +583,39 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
   );
 }
 
-function TaskList() {
+function CodeBackgroundPane() {
+  const shells = useCodeStore((s) => s.shells);
+  const task = useCodeStore((s) => s.sessionId);
+  const helpers = useJobsStore(jobsOf(`code:${task}`));
+  const jobs = React.useMemo<Job[]>(
+    () => [
+      ...helpers,
+      ...shells.map((s): Job => ({
+        id: s.id,
+        kind: s.ports?.length ? "server" : "command",
+        title: s.command,
+        state: s.status === "running" ? "running" : s.status === "killed" ? "stopped" : s.exitCode ? "failed" : "done",
+        note: s.status === "running" ? (s.ports?.length ? `Serving on port ${s.ports.join(" and ")}` : undefined) : s.exitCode ? `Failed with code ${s.exitCode}` : undefined,
+        startedAt: s.startedAt,
+        endedAt: s.endedAt,
+      })),
+    ],
+    [helpers, shells],
+  );
+  const store = useCodeStore.getState();
+  return <BackgroundPane jobs={jobs} onStop={(id) => (id.startsWith("job-") ? stopJob(id) : store.killShell(id))} outputOf={(id) => store.shellOutput(id)} />;
+}
+
+function CodeSidePane({ onPoint }: { onPoint: (what: PointedAt) => void }) {
+  const task = useCodeStore((s) => s.sessionId);
+  const modelId = useCodeStore((s) => s.modelId);
+  const headers = useUserKeyHeaders();
+  return <SidePane chat={task && `code:${task}`} work={() => sideOfTask(modelId, headers)} onPoint={onPoint} />;
+}
+
+function useItems() {
   const todos = useCodeStore((s) => s.todos);
-  const running = useCodeStore((s) => s.running);
-  const items = React.useMemo(
+  return React.useMemo(
     () =>
       todos.map((t) => ({
         text: t.status === "in_progress" && t.activeForm ? t.activeForm : t.content,
@@ -541,7 +623,18 @@ function TaskList() {
       })),
     [todos],
   );
-  return <Checklist items={items} running={running} />;
+}
+
+function CodePlanPane({ alone, onPoint }: { alone: boolean; onPoint: (what: PointedAt) => void }) {
+  const waiting = useCodeStore((s) => s.pendingPlan?.plan);
+  const { takeComments } = useThreadActions();
+  const approved = useCodeStore((s) => s.trace.findLast((e) => e.kind === "plan" && e.status === "approved"));
+  const items = useItems();
+  return <PlanPane plan={waiting ?? (approved?.kind === "plan" ? approved.plan : null)} waiting={!!waiting} alone={alone} items={items} choices={START} onApprove={(mode, text) => startPlan(mode, text, takeComments?.())} onKeepPlanning={keepPlanning} onPoint={onPoint} />;
+}
+
+function TaskList() {
+  return <Checklist items={useItems()} />;
 }
 
 function Approval() {

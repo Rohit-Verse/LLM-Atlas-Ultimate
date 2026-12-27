@@ -1,14 +1,13 @@
 "use client";
 
 import * as React from "react";
+import { mayComeUp } from "@/components/workbench/workbench";
 import { useChatStore } from "@/lib/store/chat-store";
 import type { PaneId } from "@/lib/workbench/layout";
 import { keyFor, newKey, useWorkbench } from "@/lib/workbench/store";
 
 /** Chats whose work has come up beside them by itself. Once each: closing it is an answer. */
 const cameUp = new Set<string>();
-/** A pane beside the conversation needs this much window. Under it, one would cover what is being read. */
-const ROOM_FOR_TWO = 900;
 
 /** The panes of the chat on screen, and when one opens without being asked for. */
 export function useChatPanes(activeId: string | null) {
@@ -31,7 +30,7 @@ export function useChatPanes(activeId: string | null) {
 
   const showWork = React.useCallback(() => {
     const id = useChatStore.getState().activeId;
-    if (!id || cameUp.has(id) || window.innerWidth < ROOM_FOR_TWO) return;
+    if (!id || cameUp.has(id) || !mayComeUp(keyFor("chat", id))) return;
     cameUp.add(id);
     show("preview");
   }, [show]);

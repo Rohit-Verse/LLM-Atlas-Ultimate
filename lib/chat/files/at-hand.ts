@@ -22,7 +22,7 @@ const MOST_NAMED = 20;
 export function filesAtHand(messages: readonly ChatMessage[]): FileAtHand[] {
   const files = new Map<string, FileAtHand>();
   for (const m of messages) {
-    for (const a of m.attachments ?? []) if (!a.failed && a.kind !== "image") files.set(a.name, { path: a.name, size: a.size, from: "message" });
+    for (const a of m.attachments ?? []) if (!a.failed && !a.pointed && a.kind !== "image") files.set(a.name, { path: a.name, size: a.size, from: "message" });
     for (const f of m.producedFiles ?? []) files.set(f.path, { path: f.path, size: f.size });
   }
   return [...files.values()];

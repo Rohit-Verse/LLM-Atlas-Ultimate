@@ -10,7 +10,7 @@ import { listBlobs } from "@/lib/chat/files/blob-repo";
 import { growingFiles, mayHoldFiles, workedOn } from "@/lib/chat/made-files";
 import { isRunning, NO_CONVERSATION, useChatRunStore } from "@/lib/chat/session/run-store";
 import { titleIn } from "@/lib/chat/artifact-extract";
-import { toRelativePath } from "@/lib/chat/workspace/fs";
+import { bindWorkspace, toRelativePath, toWorkspacePath } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import { leftBehind } from "@/lib/chat/tree";
 import { adoptFiles, filesFromMessages, keepFile, restoreVersion, versionsHere } from "@/lib/chat/workspace/sync";
@@ -176,7 +176,9 @@ export function useChatFiles(activeId: string | null) {
 
   const [pick, setPick] = React.useState<Pick | null>(null);
   const mine = pick?.chat === activeId ? pick : null;
-  const all = React.useMemo(() => [...new Set([...files.map((f) => f.path), ...made])], [files, made]);
+  /** Taken away since the newest reply that made something, which still says that it made them. */
+  const [gone, setGone] = React.useState<{ maker?: string; paths: string[] }>({ paths: [] });
+  const all = React.useMemo(() => [...new Set([...files.map((f) => f.path), ...made.filter((p) => gone.maker !== maker || !gone.paths.includes(p))])], [files, made, gone, maker]);
   const open = onScreen(all, made, mine?.path, !!mine && mine.after === maker);
   const version = mine && mine.after === maker && mine.path === open ? mine.version : null;
 
@@ -193,10 +195,10 @@ export function useChatFiles(activeId: string | null) {
 
   /** By hand, as a new version. */
   const keep = React.useCallback(
-    async (path: string, code: string, title?: string) => {
+    async (path: string, code: string, title?: string, quietly?: boolean) => {
       if (!activeId) return;
       await keepFile(activeId, { path, code, title });
-      look(path);
+      if (!quietly) look(path);
       refresh();
     },
     [activeId, look, refresh],
@@ -209,6 +211,18 @@ export function useChatFiles(activeId: string | null) {
       announce(`${path} is version ${number} again`);
     },
     [activeId, look, refresh],
+  );
+
+  /** Its versions stay, so a reply that is gone back to brings it back. */
+  const remove = React.useCallback(
+    async (path: string) => {
+      const at = toWorkspacePath(path);
+      if (!activeId || !at) return;
+      await (await bindWorkspace(activeId)).files.remove(at);
+      setGone((g) => ({ maker, paths: [...(g.maker === maker ? g.paths : []), path] }));
+      refresh();
+    },
+    [activeId, maker, refresh],
   );
 
   const [blobTick, setBlobTick] = React.useState(0);
@@ -243,6 +257,7 @@ export function useChatFiles(activeId: string | null) {
     look,
     lookAt,
     keep,
+    remove,
     restore,
     refresh,
     /** What tools made that is not text: pictures, spreadsheets. */
@@ -297,7 +312,7 @@ export function useAttached(): Attachment[] {
       const newest = new Map<string, Attachment>();
       for (const a of s.messages.flatMap((m) => (m.role === "user" ? (m.attachments ?? []) : []))) {
         newest.delete(a.name);
-        if (!a.failed) newest.set(a.name, a);
+        if (!a.failed && !a.pointed) newest.set(a.name, a);
       }
       return [...newest.values()].reverse();
     }),

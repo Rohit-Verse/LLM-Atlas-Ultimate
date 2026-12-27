@@ -205,6 +205,7 @@ export function attachmentsToPromptText(atts: readonly Attachment[], python = fa
   return atts
     .filter((a) => a.kind !== "image" && (a.text || a.kind === "file"))
     .map((a) => {
+      if (a.pointed) return a.text;
       const note =
         a.kind === "file"
           ? `[This is not text.${python ? " Python can open it." : " It cannot be read here."}]`

@@ -23,6 +23,7 @@ import type { ExecFile } from "@/lib/chat/exec/runtime";
 import { mimeForPath, removeBlob, writeBlob } from "@/lib/chat/files/blob-repo";
 import type { FileAtHand } from "@/lib/chat/files/at-hand";
 import { filesOfChat } from "@/lib/chat/files/chat-files";
+import { keepMade } from "@/lib/chat/files/keep-made";
 import {
   encodeSubagentProgress,
   isSubagentTool,
@@ -35,8 +36,7 @@ import {
 } from "@/lib/chat/subagent";
 import { runAgentLoop, type LoopMessage, type WireEvent } from "@/lib/agent-core/loop";
 import { executeTool, toolDefsFor, type ToolContext, type ToolResult } from "@/lib/chat/tools";
-import { bindWorkspace, toWorkspacePath } from "@/lib/chat/workspace/fs";
-import { WS_MAX_FILE_BYTES } from "@/lib/chat/workspace/types";
+import { bindWorkspace } from "@/lib/chat/workspace/fs";
 import { runMcpTool } from "@/lib/mcp/bridge";
 import { callConnectorTool } from "@/lib/mcp/client";
 import { formatArgsForReview, type PendingApproval } from "@/lib/mcp/approval";
@@ -50,8 +50,19 @@ import {
   gatedInChat,
   type ApprovalPolicy,
 } from "@/lib/tools/policy";
+import { STOPPED_BY_PERSON, orStopped, type Job, type JobHandle } from "@/lib/work/jobs";
 import type { PlanGate } from "./plan-first";
 import type { PreparedTurn } from "./prepare-turn";
+
+/** The first line of a script that says something. */
+function scriptTitle(args: string): string {
+  try {
+    const lines = String((JSON.parse(args) as { code?: unknown }).code ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+    return (lines.find((l) => !/^(import|from)\s/.test(l)) ?? lines[0] ?? "Python").replace(/^#+\s*/, "").slice(0, 80);
+  } catch {
+    return "Python";
+  }
+}
 
 /** One request to the router. The host binds the URL, signal and key headers. */
 export type ChatPost = (body: Record<string, unknown>) => AsyncIterable<WireEvent>;
@@ -62,6 +73,8 @@ export interface ChatToolHost {
   onBlobWritten?: (file: { path: string; size: number; mime: string }) => void;
   onWorkspaceChanged?: () => void;
   onToolProgress?: (callId: string, chunk: string) => void;
+  /** Show it among the work that goes on, where it can be stopped by itself. */
+  startJob?: (what: Pick<Job, "kind" | "title">) => JobHandle;
   /** Put a question to the user; resolves with their answer ("" if none). */
   askUser?: ToolContext["askUser"];
   /** The model rewrote its checklist. */
@@ -144,6 +157,21 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
    * its own small budget, paid for out of the parent's.
    */
   const runOneSubagent = async (task: SubagentTask): Promise<SubagentOutcome> => {
+    const job = host.startJob?.({ kind: "helper", title: task.title });
+    try {
+      const out = await orStopped(job?.signal ?? signal, helper(task, job));
+      job?.end("done", out.report);
+      return out;
+    } catch (e) {
+      if (job?.stopped() && !signal.aborted) throw new Error(STOPPED_BY_PERSON);
+      job?.end("failed", (e as Error).message);
+      throw e;
+    }
+  };
+
+  const helper = async (task: SubagentTask, job?: JobHandle): Promise<SubagentOutcome> => {
+    const stop = job?.signal ?? signal;
+    let looked = 0;
     const agentBudget = new BuildBudget({
       ...turn.budget.limits,
       maxRounds: SUBAGENT_LIMITS.maxRounds,
@@ -152,7 +180,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
       maxContinuations: 0,
     });
     let spent = 0;
-    const model = createRecovery({ modelId: opts.modelId, signal, fallbacks: () => opts.fallbackModels?.(opts.modelId) ?? [] });
+    const model = createRecovery({ modelId: opts.modelId, signal: stop, fallbacks: () => opts.fallbackModels?.(opts.modelId) ?? [] });
     const result = await runAgentLoop(
       [
         { role: "system", content: `${subagentPrompt(task)}\n\n${todayLine()}` },
@@ -170,9 +198,10 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
         // Read-only by omission: no exec, no memory store and no connectors are
         // passed, so no prompt can reach them. The files are the one exception,
         // and `readOnly` is enforced by the tool itself.
-        runTool: (name, rawArgs) =>
-          ports.executeTool(name, rawArgs, {
-            signal,
+        runTool: (name, rawArgs) => {
+          job?.update({ note: `Step ${++looked}, ${name.replace(/_/g, " ")}` });
+          return ports.executeTool(name, rawArgs, {
+            signal: stop,
             cite,
             search: opts.search,
             fetchPage: opts.fetchPage,
@@ -182,7 +211,8 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
             githubToken: opts.githubToken,
             workspace: turn.stores?.files,
             readOnly: true,
-          }),
+          });
+        },
         toolDefs: toolDefsFor({
           webSearch: opts.settings.webSearch,
           hasProject: !!projectFiles?.length,
@@ -201,13 +231,14 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
         recover: model.recover,
         maxNudges: 1,
         sources: turn.cited,
-        signal,
+        signal: stop,
         shouldStop: () => agentBudget.stop(),
       },
       (ev) => {
         if (ev.type !== "usage") return;
         const cost = opts.costOf(ev);
         spent += cost;
+        job?.update({ costUsd: spent });
         agentBudget.chargeUsd(cost);
       },
     );
@@ -226,31 +257,31 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
   const onExecFile = async (file: ExecFile) => {
     if (!conversationId) throw new Error("there is no chat to keep it in");
     const stores = turn.stores ?? (await ports.bindWorkspace(conversationId));
-    const abs = toWorkspacePath(file.path);
-    // Text joins the other files, and with them the preview and the versions.
-    if (file.text !== undefined && abs && file.text.length <= WS_MAX_FILE_BYTES) {
-      await stores.files.write(abs, file.text);
-      await ports.removeBlob(conversationId, file.path);
-      madeNow.delete(file.path);
-      host.onWorkspaceChanged?.();
-      return;
-    }
-    // Everything else is a file to take away: what is not text, and tables too
-    // long to be read. One path is one file, so the shorter one before it goes.
-    const bytes = file.bytes ?? new TextEncoder().encode(file.text ?? "");
-    const written = await ports.writeBlob(conversationId, file.path, bytes.slice().buffer as ArrayBuffer, opts.asstId);
-    if (!written.ok) throw new Error(written.reason ?? "there is no room for it");
-    if (abs && file.text !== undefined && (await stores.files.read(abs))) {
-      await stores.files.remove(abs);
-      host.onWorkspaceChanged?.();
-    }
-    madeNow.set(file.path, { path: file.path, size: bytes.byteLength });
-    host.onBlobWritten?.({ path: file.path, size: bytes.byteLength, mime: mimeForPath(file.path) });
+    const { size, texts } = await keepMade(conversationId, file, { files: stores.files, writeBlob: ports.writeBlob, removeBlob: ports.removeBlob }, opts.asstId);
+    if (texts) host.onWorkspaceChanged?.();
+    if (size === null) return void madeNow.delete(file.path);
+    madeNow.set(file.path, { path: file.path, size });
+    host.onBlobWritten?.({ path: file.path, size, mime: mimeForPath(file.path) });
   };
 
-  const run = async (name: string, args: string, callId: string): Promise<AgentToolResult> =>
+  /** A script can take minutes, so it is one of the things that can be stopped by themselves. */
+  const run = async (name: string, args: string, callId: string): Promise<AgentToolResult> => {
+    const job = name === "run_python" ? host.startJob?.({ kind: "script", title: scriptTitle(args) }) : undefined;
+    if (!job) return execute(name, args, callId, signal);
+    try {
+      const r = await orStopped(job.signal, execute(name, args, callId, job.signal, job.print));
+      job.end(r.isError ? "failed" : "done", r.content);
+      return r;
+    } catch (e) {
+      if (job.stopped() && !signal.aborted) return { content: STOPPED_BY_PERSON, isError: true, display: "stopped" };
+      job.end("failed", (e as Error).message);
+      throw e;
+    }
+  };
+
+  const execute = async (name: string, args: string, callId: string, stop: AbortSignal, print?: (text: string) => void): Promise<AgentToolResult> =>
     ports.executeTool(name, args, {
-      signal,
+      signal: stop,
       cite,
       noCards: turn.buildMode,
       browser: opts.browser,
@@ -269,7 +300,10 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
         return [...(turn.projectFiles ?? []).filter((f) => !names.has(f.path)), ...own];
       },
       onExecFile,
-      onToolProgress: (chunk) => host.onToolProgress?.(callId, chunk),
+      onToolProgress: (chunk) => {
+        print?.(chunk);
+        host.onToolProgress?.(callId, chunk);
+      },
       subagentTurn,
       // What the build has left, so a fan-out it cannot afford is refused.
       subagentHeadroomUsd: turn.budget.limits.maxUsd - turn.budget.spentUsd,

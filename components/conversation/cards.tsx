@@ -11,6 +11,7 @@ import { Check, ChevronDown, Circle, CircleDot, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Collapsible } from "@/components/ui/collapsible";
 import { Markdown } from "@/components/markdown";
+import { usePlanText } from "@/lib/plan/draft";
 import { cn } from "@/lib/utils";
 
 export function Card({ children, label, className }: { children: React.ReactNode; label: string; className?: string }) {
@@ -144,36 +145,43 @@ export function PlanCard({
   plan,
   onApprove,
   onOpen,
+  shown,
   onKeepPlanning,
   choices,
 }: {
   plan: string;
   /** The first is the main one. */
   choices: { label: string; value: string }[];
-  onApprove: (value: string) => void;
+  /** With the plan as the person left it. */
+  onApprove: (value: string, plan: string) => void;
   onKeepPlanning: () => void;
   /** Read it in a pane of its own. */
   onOpen?: () => void;
+  /** It is on screen there. */
+  shown?: boolean;
 }) {
-  useNumberKeys(choices.length, (i) => onApprove(choices[i].value));
+  const [text] = usePlanText(plan);
+  useNumberKeys(choices.length, (i) => onApprove(choices[i].value, text));
   return (
     <Card label="Plan approval">
       <div className="mb-2 flex items-center gap-2">
         <p role="alert" className="flex-1 text-sm font-medium text-foreground">
           Here is the plan. Start?
         </p>
-        {onOpen && (
+        {onOpen && !shown && (
           <Button size="sm" variant="ghost" className="-my-1.5 -mr-1.5" onClick={onOpen}>
             Open plan
           </Button>
         )}
       </div>
-      <div className="prose-atlas max-h-[38vh] overflow-y-auto rounded-xl bg-surface-2/60 px-3.5 py-2.5 text-sm">
-        <Markdown>{plan}</Markdown>
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      {!shown && (
+        <div className="prose-atlas mb-3 max-h-[38vh] overflow-y-auto rounded-xl bg-surface-2/60 px-3.5 py-2.5 text-sm">
+          <Markdown>{text}</Markdown>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
         {choices.map((c, i) => (
-          <Button key={c.value} size="sm" variant={i === 0 ? "primary" : "secondary"} onClick={() => onApprove(c.value)}>
+          <Button key={c.value} size="sm" variant={i === 0 ? "primary" : "secondary"} onClick={() => onApprove(c.value, text)}>
             {c.label} <Key>{i + 1}</Key>
           </Button>
         ))}
@@ -195,11 +203,12 @@ export interface ChecklistItem {
  * The agent's own list: one line with how far it is and what it is on, which
  * opens into the whole of it.
  */
-export function Checklist({ items, running, className }: { items: ChecklistItem[]; running: boolean; className?: string }) {
+export function Checklist({ items, className }: { items: ChecklistItem[]; className?: string }) {
   const [open, setOpen] = React.useState(false);
   const done = items.filter((i) => i.state === "done").length;
   const now = items.find((i) => i.state === "doing");
-  if (!items.length || (done === items.length && !running)) return null;
+  // One that is done says nothing about what comes next.
+  if (done === items.length) return null;
   return (
     <div className={cn("mb-2 rounded-2xl border border-border bg-surface", className)}>
       <button
@@ -211,7 +220,7 @@ export function Checklist({ items, running, className }: { items: ChecklistItem[
         <span className="tnum shrink-0 text-xs text-muted-foreground">
           {done} of {items.length}
         </span>
-        <span className="min-w-0 flex-1 truncate text-foreground/90">{now?.text ?? (done === items.length ? "All done" : items.find((i) => i.state === "todo")?.text)}</span>
+        <span className="min-w-0 flex-1 truncate text-foreground/90">{(now ?? items.find((i) => i.state !== "done"))?.text}</span>
         <ChevronDown aria-hidden className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
       </button>
       <Collapsible open={open}>

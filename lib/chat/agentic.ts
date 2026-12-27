@@ -18,6 +18,7 @@
  * can be argued with.
  */
 
+import { commentIn } from "@/lib/workbench/context";
 import { isUnfinished } from "./told";
 import type { ChatMessage } from "./types";
 
@@ -128,7 +129,9 @@ const ASKS_BACK = /\?[\s*_"')]*$/;
  */
 export function askedFor(path: readonly ChatMessage[]): string {
   const at = path.findLastIndex((m) => m.role === "user");
-  let text = path[at]?.content ?? "";
+  // Comments on lines of a file ask for something as much as the message does.
+  const comments = path[at]?.attachments?.flatMap((a) => (a.pointed === "comment" ? [commentIn(a.text ?? "")] : [])) ?? [];
+  let text = [path[at]?.content ?? "", ...comments].filter(Boolean).join("\n");
   const said = text.trim();
   if ((QUESTION_SHAPED.test(said) || ABOUT_ELSE.test(said)) && !BUILD_INSTRUCTION.test(said)) return text;
   let goesOn = GO_ON.test(said);

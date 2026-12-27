@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseProblems, problemsFromVerdicts } from "./problems";
-import { TerminalBus } from "./terminal-bus";
+import { TerminalBus } from "@/lib/terminal/bus";
 
 describe("parseProblems", () => {
   it("reads TypeScript errors in both formats", () => {

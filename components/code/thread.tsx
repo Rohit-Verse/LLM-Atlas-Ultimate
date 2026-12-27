@@ -195,11 +195,11 @@ function Fold({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex min-h-7 items-center gap-2 text-muted-foreground transition-colors hover:text-foreground"
+        className="flex min-h-7 max-w-full items-center gap-2 text-muted-foreground transition-colors hover:text-foreground"
       >
         <Icon className="size-4 shrink-0" />
-        {label}
-        {note && <span className="min-w-0 truncate">“{note}”</span>}
+        <span className="shrink-0">{label}</span>
+        {note && <span className="min-w-0 truncate">{note}</span>}
       </button>
       <Collapsible open={open}>
         <div className="prose-atlas mt-1 rounded-xl bg-surface-2/60 px-3.5 py-2.5">{children}</div>

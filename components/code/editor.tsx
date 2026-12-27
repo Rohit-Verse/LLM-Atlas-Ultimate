@@ -10,11 +10,9 @@ const loading = () => (
 );
 
 const Monaco = dynamic(() => import("@monaco-editor/react").then((m) => m.default), { ssr: false, loading });
-const MonacoDiff = dynamic(() => import("@monaco-editor/react").then((m) => m.DiffEditor), { ssr: false, loading });
 
 type MonacoApi = typeof import("monaco-editor");
 type Editor = import("monaco-editor").editor.IStandaloneCodeEditor;
-type DiffEditor = import("monaco-editor").editor.IStandaloneDiffEditor;
 
 const hex = (name: string) => tokenHex(name, false);
 
@@ -204,61 +202,6 @@ export function CodeEditor({
         doReveal(pendingReveal.current);
       }}
       options={{ ...OPTIONS, cursorBlinking: "smooth" }}
-    />
-  );
-}
-
-/**
- * Before and after, side by side (or inline when narrow). Read-only: changes
- * are kept or put back through the hunk list beside it.
- */
-export function CodeDiffEditor({
-  original,
-  modified,
-  language,
-  path,
-  inline,
-  revealLine,
-}: {
-  original: string;
-  modified: string;
-  language: string;
-  path: string;
-  inline?: boolean;
-  revealLine?: { line: number; nonce: number } | null;
-}) {
-  const theme = useAtlasTheme();
-  const ref = React.useRef<DiffEditor | null>(null);
-  React.useEffect(() => {
-    const ed = ref.current?.getModifiedEditor();
-    if (ed && revealLine) ed.revealLineInCenter(Math.max(1, revealLine.line));
-  }, [revealLine?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <MonacoDiff
-      original={original}
-      modified={modified}
-      language={language}
-      originalModelPath={`diff-before://${path}`}
-      modifiedModelPath={`diff-after://${path}`}
-      // Without these the wrapper disposes the models before the widget lets
-      // go of them, and unmounting the view throws ("TextModel got disposed
-      // before DiffEditorWidget model got reset"). The models are keyed by
-      // path, so keeping them reuses one pair per file.
-      keepCurrentOriginalModel
-      keepCurrentModifiedModel
-      theme={theme.name}
-      beforeMount={theme.beforeMount}
-      onMount={(ed) => {
-        ref.current = ed;
-      }}
-      options={{
-        ...OPTIONS,
-        readOnly: true,
-        originalEditable: false,
-        renderSideBySide: !inline,
-        renderOverviewRuler: false,
-        enableSplitViewResizing: true,
-      }}
     />
   );
 }

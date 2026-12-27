@@ -1,8 +1,8 @@
 /**
- * What the terminal shows: two streams, one per tab. The person's own shell,
- * and what Atlas and the project's checks run, which are separate processes.
- * They used to share a screen, so a build Atlas started printed into the middle
- * of a command somebody was typing.
+ * What one terminal shows. Each has its own: the person's, one for every tab,
+ * and one for what Atlas and the project's checks run. They used to share a
+ * screen, so a build Atlas started printed into the middle of a command
+ * somebody was typing.
  *
  * Kept outside React with a capped scrollback, so the terminal can be
  * collapsed, remounted or opened late and still show what happened.
@@ -64,8 +64,3 @@ export class TerminalBus {
     };
   }
 }
-
-/** The person's own shell. */
-export const shellBus = new TerminalBus();
-/** What Atlas runs. */
-export const atlasBus = new TerminalBus();

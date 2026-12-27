@@ -28,7 +28,7 @@ describe("what a chat waits for", () => {
     const first = ask("c1", { kind: "plan", plan: "1. Do it" });
     const { rerender } = render(<AskCard chat="c1" remember={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /Start/ }));
-    expect(await first).toEqual({ approved: true });
+    expect(await first).toEqual({ approved: true, plan: "1. Do it" });
     const second = ask("c1", { kind: "plan", plan: "1. Do less" });
     rerender(<AskCard chat="c1" remember={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: /Keep planning/ }));
