@@ -67,6 +67,7 @@ import { answerAsk } from "@/lib/chat/session/asks";
 import { sideOfChat } from "@/lib/chat/side";
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
 import { chatAtlasBus, chatTerminals } from "@/lib/chat/shell/terminals";
+import { useChatRunStore } from "@/lib/chat/session/run-store";
 import { useChatStore } from "@/lib/store/chat-store";
 import { useIncognitoStore } from "@/lib/store/incognito-store";
 import { usePanels } from "@/lib/store/panels-store";
@@ -75,6 +76,7 @@ import { ToCode } from "@/components/handoff/to-code";
 import { NewProject } from "@/components/projects/new-project";
 import { useGo } from "@/components/workbench/use-go";
 import { projectPageHref } from "@/lib/projects/links";
+import { planText, studied } from "@/lib/research/study";
 import { useSurfaceApi } from "@/lib/workbench/surfaces";
 import { isShown, type PaneId } from "@/lib/workbench/layout";
 import { keyFor, layoutOf, useWorkbench } from "@/lib/workbench/store";
@@ -572,11 +574,15 @@ function ChatPlanPane({ chat, alone }: { chat: string; alone: boolean }) {
   const ask = useOpenAsk(chat);
   const open = ask?.kind === "plan" ? ask : null;
   const { takeComments } = useThreadActions();
-  const said = useChatStore((s) => s.messages.findLast((m) => m.plan));
-  const items = React.useMemo(() => listed(said?.todos ?? []), [said?.todos]);
+  const said = useChatStore((s) => s.messages.findLast((m) => m.plan || m.research));
+  const now = useChatRunStore((s) => s.side[chat]?.research);
+  // What research set out to find is its plan, while it looks and afterwards.
+  const live = now && !now.done && now.questions.length ? now : null;
+  const study = live ?? said?.research;
+  const items = React.useMemo(() => (study ? studied(study, !live) : listed(said?.todos ?? [])), [study, live, said?.todos]);
   return (
     <PlanPane
-      plan={open?.plan ?? said?.plan ?? null}
+      plan={open?.plan ?? (study ? planText(study.questions.map((text) => ({ text }))) : said?.plan) ?? null}
       waiting={!!open}
       alone={alone}
       items={items}

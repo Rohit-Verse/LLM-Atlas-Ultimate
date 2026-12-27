@@ -56,6 +56,9 @@ test("research shows its questions first, takes a change to them, reads the page
   expect(read.sort()).toEqual(["https://example.org/height", "https://example.org/lift"]);
   expect(wrote[0].system).toContain("2. How fast is the lift?");
   await expect(page.getByRole("button", { name: /source/i }).first()).toBeVisible();
+  // The plan stays to be read, with what was found out ticked off.
+  await expect(pane.getByLabel("Done")).toHaveCount(2);
+  await expect(pane.getByText("How fast is the lift?")).toBeVisible();
   // One piece of research, not every message from now on.
   await expect(page.getByRole("button", { name: "Turn research off" })).toHaveCount(0);
 

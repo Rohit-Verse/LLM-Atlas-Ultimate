@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StudyLog } from "@/lib/chat/types";
-import { gapsIn, planText, questionsIn, questionsOf, study, type StudyPorts } from "./study";
+import { gapsIn, planText, questionsIn, questionsOf, studied, study, type StudyPorts } from "./study";
 
 const PLAN = "1. How tall is the tower? | tower height\n2. Who built it? | tower builder\n3. What do critics say? | tower criticism";
 const PAGES: Record<string, string> = {
@@ -93,6 +93,14 @@ describe("study", () => {
     const slow = world({ now: () => (t += 60_000) });
     expect((await study("The tower", "", "", slow.ports))!.log.steps.length).toBeLessThan(8);
   });
+});
+
+it("shows how far each question is", () => {
+  const log: StudyLog = { questions: ["a?", "b?"], steps: [] };
+  expect(studied(log, false).map((q) => q.state)).toEqual(["doing", "doing"]);
+  log.steps.push({ kind: "check", what: "", state: "done", gaps: ["b?"] });
+  expect(studied(log, false).map((q) => q.state)).toEqual(["done", "doing"]);
+  expect(studied(log, true).map((q) => q.state)).toEqual(["done", "done"]);
 });
 
 describe("what a model writes", () => {

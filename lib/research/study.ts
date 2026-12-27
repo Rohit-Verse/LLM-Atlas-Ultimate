@@ -220,6 +220,12 @@ function hostOf(url: string): string {
   }
 }
 
+/** The questions, and how far each is: by the last look at what is missing, until all of it is done. */
+export function studied(log: StudyLog, done: boolean): { text: string; state: "doing" | "done" }[] {
+  const checked = log.steps.findLast((s) => s.kind === "check" && s.state === "done");
+  return log.questions.map((text) => ({ text, state: done || (checked && !checked.gaps?.includes(text)) ? "done" : "doing" }));
+}
+
 /** For the model that writes it up. */
 export const writeUp = (questions: readonly string[]): string =>
   "The person asked for research. It was done for you: the search results below hold what the best pages say. Write it up now, from them.\n" +
