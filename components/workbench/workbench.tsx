@@ -88,6 +88,8 @@ export function Workbench({
   const front = useWorkbench((s) => s.front[layoutKey] ?? null);
   const { closePane, showPane, dropPane, resizeAt, maximise } = useWorkbench.getState();
   const narrow = width > 0 && width < SPLIT_FROM;
+  // The buttons over it and the shortcuts have to know what is in sight.
+  useIsomorphicLayoutEffect(() => useWorkbench.getState().setNarrow(narrow), [narrow]);
   const known = React.useMemo(() => new Map(panes.map((p) => [p.id as PaneId, p])), [panes]);
 
   // While a border is dragged only this component knows; the store hears once.

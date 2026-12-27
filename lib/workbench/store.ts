@@ -55,6 +55,9 @@ interface WorkbenchState {
   share: Record<Surface, number>;
   /** What was last brought forward, which is what a narrow window shows. Not kept. */
   front: Record<string, PaneId>;
+  /** The window has room for one thing at a time. Not kept. */
+  narrow: boolean;
+  setNarrow: (narrow: boolean) => void;
   update: (key: string, next: (l: Layout) => Layout) => void;
   openPane: (key: string, pane: PaneId) => void;
   closePane: (key: string, pane: PaneId) => void;
@@ -72,6 +75,12 @@ interface WorkbenchState {
 const EMPTY = threadOnly();
 
 export const layoutOf = (s: Pick<WorkbenchState, "layouts">, key: string): Layout => s.layouts[key]?.layout ?? EMPTY;
+
+/** What the person sees of it: in a narrow window an open pane can be behind the conversation. */
+export function onScreen(s: Pick<WorkbenchState, "layouts" | "front" | "narrow">, key: string): Layout {
+  const layout = layoutOf(s, key);
+  return s.narrow ? stacked(layout, s.front[key] ?? null) : layout;
+}
 
 const isThreadOnly = (l: Layout) => l.root.kind === "group" && l.root.tabs.length === 1;
 
@@ -94,6 +103,8 @@ export const useWorkbench = create<WorkbenchState>()(
       layouts: {},
       share: { chat: 0.44, code: 0.42 },
       front: {},
+      narrow: false,
+      setNarrow: (narrow) => set((s) => (s.narrow === narrow ? s : { narrow })),
 
       update: (key, next) =>
         set((s) => {
@@ -116,7 +127,7 @@ export const useWorkbench = create<WorkbenchState>()(
         set((s) => (s.front[key] === pane ? { front: { ...s.front, [key]: "thread" } } : s));
       },
       togglePane: (key, pane) => {
-        if (isShown(layoutOf(get(), key), pane)) get().closePane(key, pane);
+        if (isShown(onScreen(get(), key), pane)) get().closePane(key, pane);
         else get().openPane(key, pane);
       },
       showPane: (key, pane) => {

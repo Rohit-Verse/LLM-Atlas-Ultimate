@@ -14,6 +14,9 @@ export function conversationPath(id: string | null | undefined): string {
   return id ? `/chat/${encodeURIComponent(id)}` : "/chat";
 }
 
+/** What the route itself is called: `chat/layout.tsx`. */
+const PLAIN_TITLE = "Chat · LLM Atlas";
+
 /**
  * Keep the address bar and the open conversation in step.
  *
@@ -66,17 +69,17 @@ export function useConversationUrl(open: (id: string) => void) {
     else window.history.pushState(null, "", target);
   }, [activeId, hydrated]);
 
-  // The tab says which conversation it is. Re-applied on every address change
-  // too: the router writes the route's own metadata title when it navigates.
+  // The tab says which conversation it is.
   const title = useChatStore((s) => s.conversations.find((c) => c.id === s.activeId)?.title);
   React.useEffect(() => {
-    const apply = () => {
-      document.title = title ? `${title} · LLM Atlas` : "Chat · LLM Atlas";
-    };
-    apply();
-    // Again after the router has written the route's metadata title, which on
-    // a router navigation (⌘K, a link) lands after this effect.
-    const t = setTimeout(apply, 100);
-    return () => clearTimeout(t);
+    document.title = title ? `${title} · LLM Atlas` : PLAIN_TITLE;
+    if (!title) return;
+    // The router writes the title of the route when it has it, which can be
+    // long after this. Only that one is replaced: another is of the next page.
+    const seen = new MutationObserver(() => {
+      if (document.title === PLAIN_TITLE) document.title = `${title} · LLM Atlas`;
+    });
+    seen.observe(document.head, { childList: true, subtree: true, characterData: true });
+    return () => seen.disconnect();
   }, [title, pathname]);
 }

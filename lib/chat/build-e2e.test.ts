@@ -51,13 +51,17 @@ describe("asking for a page and then for a change", () => {
     const chat = openChat();
     const todos = ["Write style.css (theme)", "Write index.html (home)", "Final check of links"].map((content, i) => ({ content, status: i ? "pending" : "in_progress" }));
     const seen: string[] = [];
-    const see = async () => void seen.push((await workspaceSnapshot(chat.id)).tasks.map((t) => t.status[0]).join(""));
-    const pause = () => new Promise<void>((r) => setTimeout(r, 200));
+    const see = async () => {
+      const now = async () => (await workspaceSnapshot(chat.id)).tasks.map((t) => t.status[0]).join("");
+      // Saved a moment after it is written, and a busy computer takes longer.
+      for (let i = 0; i < 100 && (await now()) === "app"; i++) await new Promise((r) => setTimeout(r, 50));
+      seen.push(await now());
+    };
     const first = await chat.say(
       "Build a website for a bakery with a home page and shared styles",
       [
         [call("todo_write", { todos })],
-        [block("style.css", "body { color: brown }"), pause, see, block("index.html", PAGE), text("\nAll the files are complete: `style.css` and `index.html`.")],
+        [block("style.css", "body { color: brown }"), see, block("index.html", PAGE), text("\nAll the files are complete: `style.css` and `index.html`.")],
       ],
       { settings: { agenticMode: "always" } },
     );

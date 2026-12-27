@@ -213,7 +213,9 @@ test("a side chat knows the conversation, adds nothing to it, and an answer can 
   // While the main answer is still being written.
   await open(page, "Side chat");
   const side = pane(page, "Side chat");
-  await side.getByRole("textbox", { name: "Side chat message" }).fill("What does it need?");
+  // Opened to be typed in: it has the keyboard.
+  await expect(side.getByRole("textbox", { name: "Side chat message" })).toBeFocused();
+  await page.keyboard.type("What does it need?");
   await page.keyboard.press("Enter");
   await expect(side.getByText("It needs a starter.")).toBeVisible({ timeout: 20_000 });
   rest.go();
@@ -224,6 +226,7 @@ test("a side chat knows the conversation, adds nothing to it, and an answer can 
   expect(main[1]).not.toContain("starter");
 
   await side.getByRole("button", { name: "Send to main conversation" }).click();
+  await expect(box(page)).toBeFocused();
   await say(page, "Go by this");
   await expect(answer(page, "Then begin with the starter.")).toBeVisible({ timeout: 20_000 });
   expectNoErrors(pageErrors);

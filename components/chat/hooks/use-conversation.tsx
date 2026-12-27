@@ -244,7 +244,11 @@ export function useConversation({ page }: { /** What is on the screen beside it,
   React.useEffect(() => {
     const intoMessage = (what: { text?: string; attachment?: Attachment }) => {
       if (what.text) fill(what.text);
-      if (what.attachment) hold(boxKey, (f) => [...f, what.attachment!]);
+      if (what.attachment) {
+        hold(boxKey, (f) => [...f, what.attachment!]);
+        // After a comment comes the next one, not the message.
+        if (what.attachment.pointed !== "comment") setFocus((n) => n + 1);
+      }
       usePanels.getState().closeSettings();
     };
     usePanels.setState({ intoMessage });

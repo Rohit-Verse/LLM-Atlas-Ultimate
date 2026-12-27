@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { groupsOf, isOpen, isShown, openPanes, place } from "./layout";
-import { keyFor, layoutOf, newKey, stacked, useWorkbench } from "./store";
+import { keyFor, layoutOf, newKey, onScreen, stacked, useWorkbench } from "./store";
 
 const KEY = "code:p1";
 const now = () => layoutOf(useWorkbench.getState(), KEY);
@@ -73,5 +73,19 @@ describe("workbench store", () => {
     expect(openPanes(one)).toEqual(["thread", "browser", "terminal"]);
     expect(isShown(one, "terminal")).toBe(true);
     expect(isShown(stacked(now(), null), "thread")).toBe(true);
+  });
+
+  it("brings an open pane forward in a narrow window, where the conversation covers it", () => {
+    const { openPane, showPane, togglePane, setNarrow } = useWorkbench.getState();
+    const seen = () => onScreen(useWorkbench.getState(), KEY);
+    openPane(KEY, "side");
+    setNarrow(true);
+    showPane(KEY, "thread");
+    expect(isShown(seen(), "side")).toBe(false);
+    togglePane(KEY, "side");
+    expect(isShown(seen(), "side")).toBe(true);
+    togglePane(KEY, "side");
+    expect(openPanes(now())).toEqual(["thread"]);
+    setNarrow(false);
   });
 });

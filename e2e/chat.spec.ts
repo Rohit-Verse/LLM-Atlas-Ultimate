@@ -33,6 +33,7 @@ test("an answer arrives, and is still there after the page was loaded again", as
   await expect(page.getByRole("link", { name: "A chat with a name" })).toBeVisible();
   await page.reload();
   await expect(reply(page, "A token is a piece of text.")).toBeVisible({ timeout: 20_000 });
+  await expect(page).toHaveTitle("A chat with a name · LLM Atlas");
   expectNoErrors(pageErrors);
 });
 
