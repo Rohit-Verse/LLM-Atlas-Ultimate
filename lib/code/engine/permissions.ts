@@ -59,8 +59,8 @@ const READ = new Set([
   "web_fetch",
   "skill",
   // Borrowed from Chat. The memory is Atlas's own, and the person can see and change it.
-  "search_project_files",
-  "read_project_file",
+  "search_documents",
+  "read_document",
   "memory",
   "github",
   "atlas_graph",

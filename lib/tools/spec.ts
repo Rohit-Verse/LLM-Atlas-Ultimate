@@ -69,18 +69,19 @@ export const BUILTIN_CLASSES: Record<string, ToolClass> = {
   ask_user: { name: "ask_user", surface: "core", sideEffect: "read", title: "Ask you" },
   todo_write: { name: "todo_write", surface: "core", sideEffect: "read", title: "Checklist" },
   exit_plan_mode: { name: "exit_plan_mode", surface: "core", sideEffect: "read", title: "Show you the plan" },
-  search_project_files: {
-    name: "search_project_files",
+  search_documents: {
+    name: "search_documents",
     surface: "core",
     sideEffect: "read",
-    title: "Search project files",
+    title: "Search the files",
   },
-  read_project_file: {
-    name: "read_project_file",
+  read_document: {
+    name: "read_document",
     surface: "core",
     sideEffect: "read",
-    title: "Read project file",
+    title: "Read a file",
   },
+  look_at_page: { name: "look_at_page", surface: "core", sideEffect: "read", title: "Look at a page" },
   workspace: { name: "workspace", surface: "core", sideEffect: "write", title: "Files of this chat" },
   memory: { name: "memory", surface: "core", sideEffect: "write", title: "Memory" },
   search_past_chats: {

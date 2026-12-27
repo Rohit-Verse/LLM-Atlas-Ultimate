@@ -41,7 +41,7 @@ describe("the table cannot drift from the registry", () => {
 describe("classify", () => {
   it("knows a built-in", () => {
     expect(classify("web_search")).toMatchObject({ surface: "core", sideEffect: "network" });
-    expect(classify("read_project_file").sideEffect).toBe("read");
+    expect(classify("read_document").sideEffect).toBe("read");
   });
 
   it("knows an Atlas tool", () => {
@@ -65,7 +65,7 @@ describe("classify", () => {
 
 describe("needsApproval", () => {
   it("lets reads and network calls through", () => {
-    for (const n of ["read_project_file", "atlas_graph", "web_search", "github", "skill"]) {
+    for (const n of ["read_document", "atlas_graph", "web_search", "github", "skill"]) {
       expect(needsApproval(n)).toBe(false);
     }
   });

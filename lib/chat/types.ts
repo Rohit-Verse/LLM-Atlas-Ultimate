@@ -30,6 +30,11 @@ export interface Attachment {
   text?: string;
   /** What comes after `text`, such as "36 more pages". */
   more?: string;
+  /** Of a PDF: how many pages it has, and which of them are only pictures. */
+  pages?: number;
+  scans?: number[];
+  /** `text` is only the beginning, and the tools for documents have the rest. Only in a request, never kept. */
+  searched?: boolean;
   /** No file: what the person pointed at in a pane, "comment" when they wrote something to it. `text` is for the model, as it is. */
   pointed?: "at" | "comment";
   /** Set when parsing failed; text holds the reason. */
@@ -60,6 +65,31 @@ export interface WebSource {
   title: string;
   url: string;
   snippet: string;
+}
+
+/** One thing research did: a search, a page it opened, or the look at what is still missing. */
+export interface StudyStep {
+  kind: "search" | "read" | "check";
+  /** The words, or the address. */
+  what: string;
+  title?: string;
+  state: "doing" | "done" | "failed";
+  why?: string;
+  found?: { title: string; url: string }[];
+  /** The questions that are not answered yet. */
+  gaps?: string[];
+}
+/** What research set out to answer, and what it did for that. */
+export interface StudyLog {
+  questions: string[];
+  steps: StudyStep[];
+}
+
+/** What one model of a council said. */
+export interface CouncilAnswer {
+  model: string;
+  text: string;
+  state: "writing" | "done" | "failed";
 }
 
 export interface ChatMessage {
@@ -107,6 +137,10 @@ export interface ChatMessage {
   cutShort?: string;
   /** What does not hold up about the sources, e.g. that the answer cites none of them. */
   sourceNote?: string;
+  /** Of a reply that was written from what several models said. */
+  council?: CouncilAnswer[];
+  /** Of a message that was looked into before it was answered. */
+  research?: StudyLog;
   pinned?: boolean;
   /**
    * Folded by compaction: still in the transcript, no longer sent to the model.

@@ -25,6 +25,7 @@ import { useProjects } from "@/lib/projects/use-projects";
 import { projectNameFor } from "@/lib/code/project/name";
 import { PROJECT_TEMPLATES } from "@/lib/code/project/templates";
 import { useDraft } from "@/lib/hooks/use-draft";
+import { useUnsentList } from "@/lib/hooks/use-unsent";
 
 /** Filled into the box, so they can be changed before they are sent. */
 const IDEAS = [
@@ -48,14 +49,14 @@ export function CodeHome() {
   const add = useAddProject(setTarget);
 
   const [text, setText] = useDraft("code:home");
-  const [files, setFiles] = React.useState<File[]>([]);
+  const [files, setFiles] = useUnsentList<File>("code:home:files");
   const { brought, taken } = shell;
   React.useEffect(() => {
     if (!brought) return;
     if (brought.text) setText(brought.text);
     setFiles(brought.files);
     taken();
-  }, [brought, taken, setText]);
+  }, [brought, taken, setText, setFiles]);
 
   /** What was sent, on screen while the workspace it runs in is opening. */
   const [sent, setSent] = React.useState<string | null>(null);

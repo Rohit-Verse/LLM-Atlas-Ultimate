@@ -1020,6 +1020,11 @@ async function run(
       convo.push({ role: "tool", tool_call_id: call.id, content: result.note ? `${result.content}\n\n${result.note}` : result.content });
     });
 
+    const pictures = results.flatMap((r) => r.images ?? []);
+    if (pictures.length) {
+      convo.push({ role: "user", content: [{ type: "text", text: `[${pictures.map((p) => p.label).join(", ")}]` }, ...pictures.map((p) => ({ type: "image_url", image_url: { url: p.url } }))] });
+    }
+
     rounds++;
     if (deps.isFreeCall && roundCalls.every((c) => deps.isFreeCall!(c.name))) freeRounds++;
     else chargedRounds++;

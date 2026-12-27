@@ -93,9 +93,23 @@ export function passagesOf(file: ProjectText, size = SIZE): Omit<Passage, "score
   return out;
 }
 
+const MOST_NAMED_PAGES = 12;
+
+/** The pages a question names: "page 90", "p. 12", "pages 3 to 5", "the 2nd page". */
+export function pagesNamed(query: string): number[] {
+  const out: number[] = [];
+  for (const m of query.matchAll(/(?:\bpages?|\bpp?\.)\s*((?:\d+(?:\s*(?:-|–|,|&|to|and|through)\s*(?=\d))?)+)|\b(\d+)(?:st|nd|rd|th) page\b/gi)) {
+    if (m[2]) out.push(Number(m[2]));
+    for (const [, from, , to] of (m[1] ?? "").matchAll(/(\d+)(\s*(?:-|–|to|through)\s*(\d+))?/gi)) {
+      for (let n = Number(from); n <= Number(to ?? from) && out.length < MOST_NAMED_PAGES; n++) out.push(n);
+    }
+  }
+  return [...new Set(out)].filter((n) => n > 0);
+}
+
 export function searchFiles(files: readonly ProjectText[], query: string, k = 6): Passage[] {
   const asked = [...new Set(wordsOf(query))];
-  const pages = [...query.matchAll(/\bpage\s+(\d+)/gi)].map((m) => `page ${m[1]}`);
+  const pages = pagesNamed(query).map((n) => `page ${n}`);
   if (!asked.length) return [];
   const all = files.flatMap((f) => {
     const name = new Set(wordsOf(f.name.replace(/[._-]/g, " ")));

@@ -11,11 +11,15 @@ import { CopyButton } from "@/components/conversation/message";
 import { Empty } from "@/components/page/states";
 import { IconButton } from "@/components/ui/icon-button";
 import { toast } from "@/components/ui/toast";
-import { isTable } from "@/lib/chat/file-kinds";
+import { readBlob } from "@/lib/chat/files/blob-repo";
+import { isDocument, isTable } from "@/lib/chat/file-kinds";
 import { fileName, saveFile } from "@/lib/chat/files/save";
 import { sizeText } from "@/lib/chat/files/size";
 import { csvToXlsx, parseDelimited } from "@/lib/chat/files/xlsx";
 import type { Attachment } from "@/lib/chat/types";
+
+// What it takes to open a workbook is fetched when one is opened.
+const OfficeView = React.lazy(() => import("@/components/chat/office-view"));
 
 /** A text file of the chat. */
 export interface ChatFile {
@@ -40,7 +44,7 @@ export function ChatFilesPane({
   attached: Attachment[];
   /** Look at one in the Preview pane. */
   onPreview: (path: string) => void;
-  /** The table or picture that is open here. */
+  /** The table, document or picture that is open here. */
   open: string | null;
   onOpen: (path: string | null) => void;
 }) {
@@ -48,6 +52,9 @@ export function ChatFilesPane({
   if (text) return <TableFile path={text.path} text={text.text} onBack={() => onOpen(null)} />;
   const picture = conversationId ? produced.find((f) => f.path === open && isPicture(f)) : undefined;
   if (picture) return <PictureFile conversationId={conversationId!} file={picture} onBack={() => onOpen(null)} />;
+  const document = conversationId ? produced.find((f) => f.path === open && isDocument(f.path)) : undefined;
+  // Made again while it is open, it has another size, and is read again.
+  if (document) return <DocumentFile key={`${document.path}:${document.size}`} conversationId={conversationId!} file={document} onBack={() => onOpen(null)} />;
 
   if (!texts.length && !produced.length && !attached.length) {
     return (
@@ -77,7 +84,7 @@ export function ChatFilesPane({
       {conversationId &&
         produced.map((f) => (
           <li key={f.path}>
-            <ProducedRow conversationId={conversationId} file={f} onOpen={isPicture(f) ? () => onOpen(f.path) : undefined} />
+            <ProducedRow conversationId={conversationId} file={f} onOpen={isPicture(f) || isDocument(f.path) ? () => onOpen(f.path) : undefined} />
           </li>
         ))}
       {attached.length > 0 && <li className="px-2.5 pb-1 pt-4 text-xs text-muted-foreground first:pt-1">You attached</li>}
@@ -223,6 +230,25 @@ function TableText({ path, text }: { path: string; text: string }) {
       <SortTable columns={columns} rows={rows} label={path} />
       {more > 0 && <p className="py-3 text-sm text-muted-foreground">{more.toLocaleString("en-US")} more rows are in the file. Download it to see them all.</p>}
     </>
+  );
+}
+
+function DocumentFile({ conversationId, file, onBack }: { conversationId: string; file: ProducedFile; onBack: () => void }) {
+  const { save } = useSaveProduced(conversationId, file.path);
+  return (
+    <Open
+      path={file.path}
+      onBack={onBack}
+      actions={
+        <IconButton label="Download" onClick={save}>
+          <Download />
+        </IconButton>
+      }
+    >
+      <React.Suspense>
+        <OfficeView name={file.path} load={() => readBlob(conversationId, file.path).then((row) => row && new Blob([row.bytes]))} />
+      </React.Suspense>
+    </Open>
   );
 }
 

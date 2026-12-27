@@ -355,6 +355,18 @@ describe("parallel tools", () => {
   });
 });
 
+describe("pictures from a tool", () => {
+  it("follow all the results of the round, where a model can see them", async () => {
+    const s = scripted([[call("c1", "read"), call("c2", "read")], [{ type: "delta", text: "A cat." }]]);
+    await runAgentLoop(START, deps({ stream: s.stream, runTool: async (_, __, id) => ({ content: "see below", ...(id === "c1" && { images: [{ label: "Page 2", url: "data:image/jpeg;base64,AA" }] }) }) }));
+    expect(s.seen[1].slice(2).map((m) => m.role)).toEqual(["assistant", "tool", "tool", "user"]);
+    expect(s.seen[1].at(-1)?.content).toEqual([
+      { type: "text", text: "[Page 2]" },
+      { type: "image_url", image_url: { url: "data:image/jpeg;base64,AA" } },
+    ]);
+  });
+});
+
 describe("steering", () => {
   it("joins queued messages after the round's results, never between a call and its result", async () => {
     const s = scripted([[call("c1", "read"), call("c2", "read")], [{ type: "delta", text: "ok" }]]);

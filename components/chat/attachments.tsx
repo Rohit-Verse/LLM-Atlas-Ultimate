@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { toast } from "@/components/ui/toast";
+import { attachedFile } from "@/lib/chat/attachment-files";
+import { isDocument } from "@/lib/chat/file-kinds";
 import { saveAttached } from "@/lib/chat/files/save";
 import type { Attachment, AttachmentKind } from "@/lib/chat/types";
 import { cn } from "@/lib/utils";
@@ -77,6 +79,9 @@ function said(att: Attachment): string {
   return att.more ? `Atlas reads this part right away. The rest, ${att.more}, it opens when you ask about it.` : "";
 }
 
+// What it takes to open a workbook is fetched when one is opened.
+const OfficeView = React.lazy(() => import("@/components/chat/office-view"));
+
 export function AttachmentViewer({ att, open, onOpenChange }: { att: Attachment; open: boolean; onOpenChange: (open: boolean) => void }) {
   const note = said(att);
   return (
@@ -89,6 +94,12 @@ export function AttachmentViewer({ att, open, onOpenChange }: { att: Attachment;
         {att.dataUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={att.dataUrl} alt={att.name} className="mx-auto max-h-full max-w-full rounded-lg object-contain" />
+        ) : isDocument(att.name) && (att.file || att.fileRef) && !att.failed ? (
+          <div className="min-h-[50dvh] overflow-auto">
+            <React.Suspense>
+              <OfficeView name={att.name} load={() => attachedFile(att)} />
+            </React.Suspense>
+          </div>
         ) : (
           <div className="min-h-0 overflow-auto rounded-lg bg-code empty:hidden">{att.text && <pre className="whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed">{att.text}</pre>}</div>
         )}

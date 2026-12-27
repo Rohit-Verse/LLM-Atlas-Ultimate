@@ -48,6 +48,8 @@ export interface Asked {
   all: string;
   system: string;
   tools: string[];
+  /** How many pictures came with it. */
+  pictures: number;
   /** The page has gone, or somebody pressed Stop. */
   gone: AbortSignal;
 }
@@ -74,7 +76,7 @@ export async function scriptedModel(page: Page, answer: (asked: Asked) => Iterab
       const gone = new AbortController();
       res.on("close", () => gone.abort());
       const system = asText(messages[0]?.content);
-      const asked = { last: asText(messages.at(-1)?.content), all: messages.map((m) => asText(m.content)).join("\n\n"), system, tools: tools.map((t) => t.function.name), gone: gone.signal };
+      const asked = { last: asText(messages.at(-1)?.content), all: messages.map((m) => asText(m.content)).join("\n\n"), system, tools: tools.map((t) => t.function.name), pictures: raw.split('"type":"image_url"').length - 1, gone: gone.signal };
       res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
       res.write(frame({ type: "meta", provider: "e2e" }));
       const aside = Object.entries(ON_THE_SIDE).find(([begins]) => system.startsWith(begins));

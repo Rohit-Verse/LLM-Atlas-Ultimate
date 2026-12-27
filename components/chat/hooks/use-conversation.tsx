@@ -46,10 +46,9 @@ import { useProjects } from "@/lib/projects/use-projects";
 import { useProjectsStore } from "@/lib/store/projects-store";
 import { useToolSupportStore } from "@/lib/store/tool-support-store";
 import { useUIStore } from "@/lib/store/ui-store";
+import { updateUnsent, useUnsent } from "@/lib/hooks/use-unsent";
 import { notify } from "@/lib/workbench/activity";
 import { ONLY_COMMENTS } from "@/lib/workbench/context";
-
-const NO_FILES: Attachment[] = [];
 
 export type Conversation = ReturnType<typeof useConversation>;
 
@@ -156,11 +155,11 @@ export function useConversation({ page }: { /** What is on the screen beside it,
     setEditing(null);
   }, [activeId]);
 
-  const boxKey = activeId ?? "new";
-  const [held, setHeld] = React.useState<Record<string, Attachment[]>>({});
+  const boxKey = `chat:${activeId ?? "new"}`;
   const [beingRead, setBeingRead] = React.useState<string[]>([]);
-  const files = held[boxKey] ?? NO_FILES;
-  const hold = React.useCallback((key: string, update: (f: Attachment[]) => Attachment[]) => setHeld((h) => ({ ...h, [key]: update(h[key] ?? []) })), []);
+  const files = useUnsent<Attachment>(boxKey);
+  // A temporary chat leaves nothing behind.
+  const hold = React.useCallback((key: string, update: (f: Attachment[]) => Attachment[]) => updateUnsent(key, update, !useIncognitoStore.getState().active), []);
 
   const addFiles = async (list: File[]) => {
     // Decided before any is read: a hundred pictures would hang the tab first.

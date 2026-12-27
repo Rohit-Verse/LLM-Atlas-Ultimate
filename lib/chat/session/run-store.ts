@@ -10,7 +10,7 @@
  */
 import { create } from "zustand";
 import type { RepairState } from "@/lib/chat/artifact-repair";
-import type { RoundReport } from "@/lib/research/run";
+import type { StudyLog } from "@/lib/chat/types";
 
 export interface RunMeters {
   rounds: number;
@@ -38,8 +38,7 @@ export const EMPTY_RUN_METERS: RunMeters = {
 
 export const EMPTY_RUN_CLOCK: RunClock = { startedAt: 0, elapsedMs: 0 };
 
-export interface ResearchView {
-  rounds: RoundReport[];
+export interface ResearchView extends StudyLog {
   done: boolean;
 }
 

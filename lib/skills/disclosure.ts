@@ -1,4 +1,5 @@
 import { BUILTIN_WHEN } from "./builtin";
+import { FILE_SKILL_WHEN } from "./files";
 import type { Skill } from "./parse";
 
 /**
@@ -29,6 +30,13 @@ export function skillsFor(skills: readonly Skill[], text: string): Skill[] {
   const asked = text.toLowerCase();
   return skills.filter((s) => s.enabled && (s.source !== "builtin" || (BUILTIN_WHEN[s.id]?.test(text) ?? true) || asked.includes(s.name.toLowerCase())));
 }
+
+/**
+ * The ones that are read out at once, without being asked for: how to make the
+ * kind of file the message wants made. There is no choice to leave to the model
+ * there, and the small ones begin to write the script before they look.
+ */
+export const readOut = (skills: readonly Skill[]): Skill[] => skills.filter((s) => s.source === "builtin" && s.id in FILE_SKILL_WHEN).slice(0, 2);
 
 /** The index in the prompt: names and descriptions, never bodies. */
 export function skillsIndexBlock(skills: Skill[]): string {

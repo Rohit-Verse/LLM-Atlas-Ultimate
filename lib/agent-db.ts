@@ -10,14 +10,17 @@
  *  - `attachments`: the bytes of files attached to messages, keyed by a
  *    reference the message row keeps instead of the bytes themselves.
  *  - `project_files`: the files of projects, whole. See `lib/projects/files.ts`.
+ *  - `unsent`: what waits in a message box beside its text. See `lib/hooks/use-unsent.ts`.
  */
 
 export const AGENT_DB = "atlas-agent";
-export const AGENT_DB_VERSION = 2;
+export const AGENT_DB_VERSION = 3;
 export const ATTACHMENTS = "attachments";
 export const BY_CONVERSATION = "by_conversation";
 export const PROJECT_FILES = "project_files";
 export const BY_PROJECT = "by_project";
+export const UNSENT = "unsent";
+export const ABOUT = "about";
 
 let opening: Promise<IDBDatabase> | null = null;
 
@@ -33,6 +36,9 @@ export function openAgentDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(PROJECT_FILES)) {
         db.createObjectStore(PROJECT_FILES, { keyPath: "id" }).createIndex(BY_PROJECT, "projectId", { unique: false });
+      }
+      if (!db.objectStoreNames.contains(UNSENT)) {
+        db.createObjectStore(UNSENT, { keyPath: "key" }).createIndex(ABOUT, "about", { unique: false });
       }
     };
     req.onsuccess = () => {

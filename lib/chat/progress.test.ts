@@ -29,8 +29,8 @@ describe("classifyCall", () => {
     for (const name of [
       "web_search",
       "github",
-      "read_project_file",
-      "search_project_files",
+      "read_document",
+      "search_documents",
       "search_past_chats",
       "skill",
       "mcp__notion__search",

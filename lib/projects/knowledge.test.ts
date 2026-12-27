@@ -12,7 +12,7 @@ describe("what a model is told about a project", () => {
     const d = describeProject(project({ instructions: "Answer in German.", notes: ["Closed on Mondays"], files: [{ name: "menu.md", text: "Rye bread, 4.20" }] }), "What does rye cost?");
     expect(d.rules).toContain("Answer in German.");
     expect(d.rules).toContain("- Closed on Mondays");
-    expect(d.files).toContain('<project_file name="menu.md">\nRye bread, 4.20');
+    expect(d.files).toContain('<document name="menu.md">\nRye bread, 4.20');
     expect(d.toSearch).toEqual([]);
   });
 
@@ -22,7 +22,7 @@ describe("what a model is told about a project", () => {
     expect(d.files.length).toBeLessThan(20_000);
     expect(d.files).toContain("- log.txt (");
     expect(d.files).toContain("every March");
-    expect(d.files).toContain("search_project_files");
+    expect(d.files).toContain("search_documents");
     expect(d.toSearch.map((f) => f.name)).toEqual(["log.txt"]);
   });
 

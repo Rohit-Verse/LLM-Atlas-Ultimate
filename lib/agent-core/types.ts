@@ -14,6 +14,8 @@ export interface AgentToolResult {
   content: string;
   isError?: boolean;
   sources?: { title: string; url: string; snippet: string }[];
+  /** What the model is to look at. A tool message holds only text, so they follow the round's results. */
+  images?: { label: string; url: string }[];
   /** Said to the model with the result, and to nobody else. */
   note?: string;
   /** A short human label for the UI ("3 files", "exit 0"). Never sent to the model. */

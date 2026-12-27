@@ -13,6 +13,8 @@
  */
 import { announce } from "@/lib/atlas-events";
 import type { WireEvent } from "@/lib/agent-core/loop";
+import { THINKING } from "@/lib/agent-core/thinking";
+import { todayLine } from "@/lib/agent-core/today";
 import type { MessagePart } from "@/lib/agent-core/types";
 import { getModelById } from "@/lib/catalog";
 import { fallbackModelsFor } from "@/lib/catalog/fallback";
@@ -39,7 +41,7 @@ import { activePath, leftBehind } from "@/lib/chat/tree";
 import { tasksFrom } from "@/lib/chat/workspace/tasks";
 import { todosOf } from "@/lib/plan/steps";
 import { startJob } from "@/lib/work/jobs";
-import { uuid, type Attachment, type ChatMessage, type WebSource } from "@/lib/chat/types";
+import { uuid, type Attachment, type ChatMessage, type StudyLog, type WebSource } from "@/lib/chat/types";
 import { toRelativePath } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
 import { refreshQuota } from "@/lib/hooks/use-quota";
@@ -47,21 +49,21 @@ import { getRouteEnv } from "@/lib/hooks/use-route-env";
 import { resolveTool } from "@/lib/mcp/bridge";
 import type { Connector } from "@/lib/mcp/registry";
 import { readPage } from "@/lib/research/client";
-import { localPlanner } from "@/lib/research/planner";
-import { runResearch } from "@/lib/research/run";
+import { study } from "@/lib/research/study";
 import type { WebAnswer } from "@/lib/research/search";
 import { postSSE } from "@/lib/sse-client";
 import { titleFrom, useChatStore } from "@/lib/store/chat-store";
-import { featureAllowed } from "@/lib/store/entitlements-store";
+import { currentEntitlements, featureAllowed } from "@/lib/store/entitlements-store";
 import { buildSystemPrompt, useSettingsStore } from "@/lib/store/settings-store";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
 import { followChats } from "./activity";
 import { afterTurn } from "./after-turn";
 import { ask } from "./asks";
+import { councilPrompt, hearCouncil, heard, pickCouncil, SEATS } from "./council";
 import { browserTurnPorts } from "./browser-ports";
 import { proposeMemories } from "./memory-proposals";
 import { createPlanGate } from "./plan-first";
-import { prepareTurn, type PreparedTurn, type ProjectSnapshot } from "./prepare-turn";
+import { prepareTurn, type PreparedTurn, type PrepareTurnInput, type ProjectSnapshot } from "./prepare-turn";
 import { runRepairTurn } from "./repair-turn";
 import { EMPTY_RUN_METERS, isRunning, NO_CONVERSATION, stopRun, useChatRunStore } from "./run-store";
 import { runChatTurn, type TurnSink } from "./run-turn";
@@ -301,54 +303,148 @@ export function send(chat: string | null, text: string, atts: Attachment[], opts
 
     const asstId = uuid();
     await store().addMessage({ id: asstId, role: "assistant", content: "", model: modelId, createdAt: Date.now() }, false, id);
-    await streamInto(id, run, asstId, modelId, { sources: found.sources, ...(opts?.voice ? { voice: true, verify: false } : {}) });
+    const followUp = opts?.voice ? null : await council(id, run, asstId, modelId, found.sources);
+    if (run.signal.aborted) return void (await store().persistMessage(asstId, id));
+    await streamInto(id, run, asstId, modelId, { sources: found.sources, ...(opts?.voice ? { voice: true, verify: false } : {}), ...(followUp ? { followUp, plain: true } : {}) });
   });
 }
 
-/** Research fan-out or a one-shot pre-search, for models that cannot search themselves. */
-async function maybeSearch(chat: string, modelId: string, text: string, signal: AbortSignal): Promise<WebSource[] | undefined> {
-  if (!text.trim()) return undefined;
+/**
+ * Hear what several models say to the last message, where that is wanted.
+ * Returns what the answer is to be written from, or null for an ordinary one:
+ * nobody asked for a council, or fewer than two of them had anything to say.
+ */
+async function council(chat: string, run: AbortController, asstId: string, modelId: string, sources?: WebSource[]): Promise<string | null> {
+  if (!live().council) return null;
+  // One question, not every one from now on: it takes four answers to give one.
+  live().set({ council: false });
+  const env = await getRouteEnv().catch(() => null);
+  if (!env) return null;
+  const { seats, reserves } = pickCouncil(modelId, env, Math.min(SEATS, currentEntitlements().compareLanes));
+  if (seats.length < 2) return null;
+  const c = contextOf(chat);
+  const answers = await hearCouncil({
+    seats,
+    reserves,
+    signal: run.signal,
+    onChange: (council) => store().patchMessage(asstId, { council }, chat),
+    ask: async (model, signal) => {
+      const turn = await prepareTurn({ ...(await inputFor(chat, asstId, model, { sources })), plain: true }, browserTurnPorts);
+      return postWith(c, signal)({ modelId: model, messages: turn.routerMessages, thinkingTokens: turn.thinkingTokens, maxTokens: 6_000, freeSwap: false });
+    },
+  });
+  store().patchMessage(asstId, { council: answers }, chat);
+  await store().persistMessage(asstId, chat);
+  return heard(answers).length > 1 ? councilPrompt(answers, (id) => getModelById(id)?.name ?? id) : null;
+}
+
+/** What a turn of this chat is made from, as it is now. */
+async function inputFor(chat: string, asstId: string, modelId: string, opts: StreamOptions): Promise<PrepareTurnInput> {
+  const c = contextOf(chat);
+  const path = pathOf(chat);
+  return {
+    asstId,
+    modelId,
+    path,
+    left: leftBehind(store().treeOf(chat)?.nodes ?? {}, path),
+    foldSummary: await summaryOf(chat),
+    searchSources: opts.sources,
+    carriedSources: opts.carryOn?.sources,
+    followUp: opts.followUp,
+    plain: opts.plain,
+    voice: opts.voice,
+    conversationId: chat,
+    settings: live(),
+    memItems: c.memItems,
+    memorySummary: c.memorySummary,
+    incognito: c.incognito,
+    project: c.project,
+    connectors: c.connectors,
+    openFile: c.openFile,
+    page: c.page?.(),
+    toolSupport: c.toolSupport,
+    now: Date.now(),
+  };
+}
+
+/** What was looked up before the answer. */
+interface Looked {
+  sources?: WebSource[];
+  research?: StudyLog;
+  /** The person did not want the plan, and has not said what instead. */
+  declined?: boolean;
+}
+
+/** Research, or one search for a model that cannot search by itself. */
+async function maybeSearch(chat: string, modelId: string, text: string, signal: AbortSignal): Promise<Looked> {
+  if (!text.trim()) return {};
   const c = contextOf(chat);
   if (live().research && featureAllowed("deepResearch")) {
-    runs().setSide(chat, { research: { rounds: [], done: false } });
-    const result = await runResearch(text, {
-      plan: localPlanner(),
-      search: async (q) => {
-        const found = await c.search(q, 5);
-        // Counted as a search that failed, not as one that found nothing.
-        if (found.error && !found.sources.length) throw new Error(found.error);
-        return found.sources;
+    runs().setSide(chat, { research: { questions: [], steps: [], done: false } });
+    // What was said before: "and in Europe?" is a question about that.
+    const talk = pathOf(chat)
+      .slice(-7, -1)
+      .map((m) => `${m.role === "user" ? "Person" : "Atlas"}: ${m.content.replace(/\s+/g, " ").slice(0, 600)}`)
+      .join("\n");
+    const result = await study(text, talk, todayLine(), {
+      ask: (system, prompt) => askAside(postWith(c, signal), modelId, system, prompt),
+      approve: (plan) => {
+        if (!seen(chat)) c.tell(chat, "asks");
+        return ask(chat, { kind: "plan", plan }, signal);
       },
+      search: (q) => c.search(q, 6),
+      read: readPage,
       signal,
-      onProgress: (report) => runs().setSide(chat, { research: { rounds: [...(runs().side[chat]?.research?.rounds ?? []), report], done: false } }),
+      onProgress: (log) => runs().setSide(chat, { research: { ...log, done: false } }),
     });
-    runs().setSide(chat, { research: { rounds: result.rounds, done: true } });
-    return result.sources.length ? result.sources : undefined;
+    if (!result) return { declined: true };
+    // As with "Plan first": the yes ends it, and the next message is an ordinary one.
+    live().set({ research: false });
+    runs().setSide(chat, { research: { ...result.log, done: true } });
+    return { sources: result.sources, research: result.log };
   }
   // A model that can call `web_search` itself decides when to search.
-  if (!live().webSearch || shouldOfferTools(toolSupportFor(getModelById(modelId), c.toolSupport.negatives)) || !needsWeb(text)) return undefined;
+  if (!live().webSearch || shouldOfferTools(toolSupportFor(getModelById(modelId), c.toolSupport.negatives)) || !needsWeb(text)) return {};
   const { sources } = await c.search(text, 5);
-  return sources.length ? sources : undefined;
+  return sources.length ? { sources } : {};
+}
+
+/** One short answer on the side, as text. Nothing when the model has none. */
+async function askAside(post: ChatPost, modelId: string, system: string, prompt: string): Promise<string> {
+  let said = "";
+  try {
+    const messages = [
+      { role: "system", content: system },
+      { role: "user", content: prompt },
+    ];
+    for await (const ev of post({ modelId, messages, thinkingTokens: THINKING.aside, maxTokens: 2_000 })) {
+      if (ev.type === "delta") said += ev.text;
+      else if (ev.type === "error") return "";
+    }
+  } catch {
+    return "";
+  }
+  return said;
 }
 
 /**
  * Search for a message that is already on screen, and attach what was found.
  * Null when Stop was pressed meanwhile: there is no reply to start then.
  */
-async function searchFor(chat: string, modelId: string, userId: string, text: string, { signal }: AbortController): Promise<{ sources?: WebSource[] } | null> {
+async function searchFor(chat: string, modelId: string, userId: string, text: string, { signal }: AbortController): Promise<Looked | null> {
   if (signal.aborted) return null;
   runs().setSide(chat, { searching: true });
   try {
-    const found = await unlessStopped(
-      signal,
-      maybeSearch(chat, modelId, text, signal).then((sources) => ({ sources })),
-    );
-    if (!found) {
+    const found = await unlessStopped(signal, maybeSearch(chat, modelId, text, signal));
+    if (!found || found.declined) {
       runs().setSide(chat, { research: null });
+      if (found && !signal.aborted) {
+        await store().addMessage({ id: uuid(), role: "assistant", content: "All right, nothing has been looked up. What should I find out instead?", parentId: userId, createdAt: Date.now() }, false, chat);
+      }
       return null;
     }
     if (found.sources) {
-      store().patchMessage(userId, { sources: found.sources }, chat);
+      store().patchMessage(userId, { sources: found.sources, ...(found.research && { research: found.research }) }, chat);
       await store().persistMessage(userId, chat);
     }
     return found;
@@ -461,6 +557,8 @@ interface StreamOptions {
   followUp?: string;
   /** The model that must not stand in for this one. */
   except?: string;
+  /** Without tools. */
+  plain?: boolean;
   /** The answer will be read aloud. */
   voice?: boolean;
 }
@@ -485,34 +583,9 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
   // The same work goes on, but the answer before this one had ended.
   if (!isRunning(chat)) runs().begin(chat, asstId, run, EMPTY_RUN_METERS);
   runs().setSide(chat, { settling: false });
-  const path = pathOf(chat);
-  const left = leftBehind(store().treeOf(chat)?.nodes ?? {}, path);
-  const turn = await prepareTurn(
-    {
-      asstId,
-      modelId,
-      path,
-      left,
-      foldSummary: await summaryOf(chat),
-      searchSources: opts.sources,
-      planFirst,
-      carriedSources: opts.carryOn?.sources,
-      followUp: opts.followUp,
-      voice: opts.voice,
-      conversationId: chat,
-      settings: live(),
-      memItems: c.memItems,
-      memorySummary: c.memorySummary,
-      incognito: c.incognito,
-      project: c.project,
-      connectors: c.connectors,
-      openFile: c.openFile,
-      page: c.page?.(),
-      toolSupport: c.toolSupport,
-      now: Date.now(),
-    },
-    browserTurnPorts,
-  ).catch((e: Error) => {
+  const input = await inputFor(chat, asstId, modelId, opts);
+  const { left } = input;
+  const turn = await prepareTurn({ ...input, planFirst }, browserTurnPorts).catch((e: Error) => {
     store().patchMessage(asstId, { content: `This could not be started: ${e.message}`, error: true }, chat);
     return null;
   });
@@ -521,7 +594,7 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
   const { budget } = turn;
   runs().setSide(chat, { systemChars: turn.system.length });
   // The page of the reply this one replaces is gone from its files.
-  if (left.size) refreshFiles();
+  if (left?.size) refreshFiles();
 
   runs().write(chat, asstId, run, { ...EMPTY_RUN_METERS, maxRounds: budget.limits.maxRounds, maxUsd: budget.limits.maxUsd });
   const reply = createTurnSink(chat, asstId);
@@ -634,7 +707,7 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
         onToolsUnsupported: c.recordToolsUnsupported,
         onToolsViaText: c.recordToolsViaText,
         // Asked to research, an answer that cites nothing has to say so.
-        onWarning: (warning) => live().research && sink.patch({ sourceNote: warning }),
+        onWarning: (warning) => turn.lastUser?.research && sink.patch({ sourceNote: warning }),
         onComplete: (finalText) => {
           if (!seen(chat)) return;
           announce("Response complete");

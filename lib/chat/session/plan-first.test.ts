@@ -14,7 +14,7 @@ describe("plan first", () => {
     const gate = createPlanGate({ ask: async () => ({ approved: true }) });
     for (const [name, args] of [
       ["web_search", "{}"],
-      ["read_project_file", "{}"],
+      ["read_document", "{}"],
       ["atlas_catalog", '{"command":"rank"}'],
       ["workspace", '{"command":"view","path":"/workspace/a.ts"}'],
       ["artifact", '{"command":"read"}'],

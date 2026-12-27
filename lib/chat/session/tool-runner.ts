@@ -107,7 +107,7 @@ export interface ChatToolRunnerOptions {
   /** The reply being written, which is what a file made now belongs to. */
   asstId?: string;
   signal: AbortSignal;
-  turn: Pick<PreparedTurn, "buildMode" | "stores" | "budget" | "exec" | "foldedContext" | "cited" | "attached"> & Partial<Pick<PreparedTurn, "atHand" | "left" | "projectTexts" | "projectFiles">>;
+  turn: Pick<PreparedTurn, "buildMode" | "stores" | "budget" | "exec" | "foldedContext" | "cited" | "attached"> & Partial<Pick<PreparedTurn, "atHand" | "left" | "projectTexts" | "projectFiles" | "pageOf">>;
   settings: { webSearch: boolean; memory: boolean; github: boolean };
   githubToken?: string;
   connectors: Connector[];
@@ -318,6 +318,7 @@ export function makeChatToolRunner(opts: ChatToolRunnerOptions): ChatToolRunner 
         return { content: out.content };
       },
       projectFiles,
+      pageOf: turn.pageOf,
       conversationId: conversationId || undefined,
       embed: lexicalEmbedder,
       githubToken: opts.githubToken,

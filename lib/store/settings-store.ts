@@ -86,6 +86,8 @@ interface SettingsState {
   skills: boolean;
   /** Multi-step research: fan out several searches before answering (§4.6). */
   research: boolean;
+  /** The next question goes to several models, and one answer is written from theirs. */
+  council: boolean;
   /**
    * Offer the read-only `github` tool. Off by default: it sends repository names
    * the user typed to api.github.com, which is an outbound request they should
@@ -193,6 +195,7 @@ interface SettingsState {
       | "memory"
       | "skills"
       | "research"
+      | "council"
       | "github"
       | "planMode"
       | "codeExecution"
@@ -216,6 +219,7 @@ export const useSettingsStore = create<SettingsState>()(
       // Off by default: research spends several outbound requests per turn, so
       // it is opted into rather than opted out of.
       research: false,
+      council: false,
       github: false,
       planMode: false,
       agenticMode: "auto",

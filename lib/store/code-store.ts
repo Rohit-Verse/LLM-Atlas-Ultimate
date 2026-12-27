@@ -889,6 +889,8 @@ export const useCodeStore = create<CodeState>()(
             get().clearConversation();
           }
           set((s) => ({ sessions: s.sessions.filter((m) => m.id !== id) }));
+          const task = `code:${get().project?.id}:${id}`;
+          for (const what of ["points", "files"]) void import("@/lib/hooks/use-unsent").then((m) => m.forgetUnsent(`${task}:${what}`)).catch(() => {});
           await codeSessions.remove(id).catch(() => {});
         },
 

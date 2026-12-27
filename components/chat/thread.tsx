@@ -14,7 +14,7 @@ import { exchangesOf } from "@/lib/chat/reply-view";
 import { useAsksStore } from "@/lib/chat/session/asks";
 import { useChatRunStore, type ResearchView } from "@/lib/chat/session/run-store";
 import { childrenMap, ROOT } from "@/lib/chat/tree";
-import type { ChatMessage } from "@/lib/chat/types";
+import type { ChatMessage, StudyLog } from "@/lib/chat/types";
 import type { Step } from "@/lib/conversation/steps";
 import { useChatStore } from "@/lib/store/chat-store";
 import { cn } from "@/lib/utils";
@@ -42,7 +42,7 @@ export const ChatThread = React.memo(function ChatThread({ runKey, around }: { r
   const exchanges = React.useMemo(() => exchangesOf(messages), [messages]);
   /** Before here the model reads a summary instead. */
   const lastFolded = exchanges.findLastIndex((e) => (e.reply ?? e.user)?.folded);
-  const looked = React.useMemo(() => (around.research ? researchSteps(around.research) : []), [around.research]);
+  const looked = React.useMemo(() => (around.research?.steps.length ? researchSteps(around.research) : null), [around.research]);
   // An empty one is a run that has no reply to write to yet.
   const busy = writing !== undefined || around.searching || !!around.checking;
 
@@ -72,7 +72,7 @@ export const ChatThread = React.memo(function ChatThread({ runKey, around }: { r
               replyIndex={r.index}
               replyCount={r.count}
               output={live ? output : undefined}
-              looked={last ? looked : NO_STEPS}
+              looked={last ? looked : null}
               looking={last && around.searching}
             >
               {last && busy && <Status runKey={runKey} around={around} reply={live ? e.reply : undefined} />}
@@ -89,7 +89,6 @@ export const ChatThread = React.memo(function ChatThread({ runKey, around }: { r
   );
 });
 
-const NO_STEPS: Step[] = [];
 
 const Pair = React.memo(function Pair({
   user,
@@ -118,7 +117,8 @@ const Pair = React.memo(function Pair({
   replyIndex: number;
   replyCount: number;
   output?: Record<string, string>;
-  looked: Step[];
+  /** What research did so far, while it does it. After that its message has it. */
+  looked: Step[] | null;
   looking: boolean;
   /** What is happening now, under it. */
   children?: React.ReactNode;
@@ -145,6 +145,8 @@ const Pair = React.memo(function Pair({
   }, [user?.id, reply?.id]);
 
   const files = user?.attachments?.filter((a) => !a.generated) ?? [];
+  const kept = React.useMemo(() => (user?.research ? researchSteps(user.research) : NO_STEPS), [user?.research]);
+  const steps = looked ?? kept;
   return (
     <div
       ref={box}
@@ -161,27 +163,34 @@ const Pair = React.memo(function Pair({
         />
       )}
       <div>
-        {looked.length > 0 && <Steps steps={looked} live={looking} />}
+        {steps.length > 0 && <Steps steps={steps} live={looking} />}
         {reply && <Reply message={reply} conversationId={conversationId} live={live} newest={last} index={replyIndex} count={replyCount} output={output} />}
         {children}
-        {last && user && !reply && !children && looked.length === 0 && <NothingWritten onRetry={() => act.regenerate(user.id)} disabled={!act.canAct} />}
+        {last && user && !reply && !children && steps.length === 0 && <NothingWritten onRetry={() => act.regenerate(user.id)} disabled={!act.canAct} />}
       </div>
     </div>
   );
 });
 
-/** The searches of a research run, as the steps they were. */
-function researchSteps(r: ResearchView): Step[] {
-  return r.rounds.flatMap((round) =>
-    round.queries.map((q, i) => ({
-      kind: "tool" as const,
-      id: `research:${round.round}:${i}`,
-      name: "web_search",
-      args: JSON.stringify({ query: q }),
-      status: round.failures.includes(q) ? ("error" as const) : ("done" as const),
-      result: round.failures.includes(q) ? "This search did not work." : `${round.newSources} new sources in this round.`,
-    })),
-  );
+const NO_STEPS: Step[] = [];
+
+/** What research did, as the steps they were. */
+function researchSteps(r: StudyLog): Step[] {
+  return r.steps.map((s, i): Step => {
+    const id = `research:${i}`;
+    if (s.kind === "check") {
+      const left = s.gaps?.length ?? 0;
+      return { kind: "note", id, tone: "info", text: s.state === "doing" ? "Checking what is still missing" : left ? `${left === 1 ? "One question is" : `${left} questions are`} not answered yet, so it looks further` : "Every question has its answer", ...(left && { detail: s.gaps!.join("\n") }) };
+    }
+    return {
+      kind: "tool",
+      id,
+      name: s.kind === "search" ? "web_search" : "web_fetch",
+      args: JSON.stringify(s.kind === "search" ? { query: s.what } : { url: s.what }),
+      status: s.state === "doing" ? "running" : s.state === "failed" ? "error" : "done",
+      result: s.kind === "search" ? (s.found?.map((f, n) => `[${n + 1}] ${f.title}\n${f.url}`).join("\n\n") || s.why || "Nothing was found.") : (s.why ?? s.title),
+    };
+  });
 }
 
 /** With nothing new for this long, the last thing on screen no longer says what is happening. */
@@ -209,7 +218,7 @@ function Status({ runKey, around, reply }: { runKey: string; around: Around; rep
   const last = reply?.parts?.[reply.parts.length - 1];
   const said = !!reply?.content || (!!last && last.type !== "image");
   const silent = useSilent(reply) && !(last?.type === "tool" && last.status === "running");
-  const label = around.searching ? (around.research ? "Reading what the web has" : "Searching the web") : around.checking === "trying" ? "Trying it out" : around.checking === "fixing" ? "Fixing what went wrong" : silent && said ? "Writing" : said ? undefined : "Thinking";
+  const label = around.searching ? (around.research ? (around.research.questions.length ? "Reading what the web has" : "Thinking about what to find out") : "Searching the web") : around.checking === "trying" ? "Trying it out" : around.checking === "fixing" ? "Fixing what went wrong" : reply?.council?.length && !said ? "Hearing several models" : silent && said ? "Writing" : said ? undefined : "Thinking";
   return (
     <Working
       startedAt={reply ? startedAt : null}

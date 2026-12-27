@@ -9,6 +9,7 @@ import {
   parseAttachment,
   rejectionAttachment,
   withOwnName,
+  firstPages,
 } from "./attachments";
 import type { Attachment } from "./types";
 
@@ -105,6 +106,11 @@ describe("attachmentsToPromptText", () => {
     expect(attachmentsToPromptText([long], true)).toContain("[90 more lines not shown here. Python has the whole file.]");
   });
 
+  it("says where the rest of a searched file is", () => {
+    const searched = att({ name: "book.pdf", kind: "pdf", text: "first", searched: true });
+    expect(attachmentsToPromptText([searched])).toContain("search_documents");
+  });
+
   it("mentions a file that is not text", () => {
     const zip = att({ name: "photos.zip", kind: "file" });
     expect(attachmentsToPromptText([zip])).toContain("It cannot be read here.");
@@ -164,5 +170,19 @@ describe("withOwnName", () => {
     expect(withOwnName(named("image.png"), held).name).toBe("image-3.png");
     expect(withOwnName(named("Makefile"), [named("Makefile")]).name).toBe("Makefile-2");
     expect(withOwnName(named("other.png"), held).name).toBe("other.png");
+  });
+});
+
+describe("firstPages", () => {
+  const book = Array.from({ length: 9 }, (_, i) => `[Page ${i + 1}]\n${"word ".repeat(40)}`).join("\n\n");
+  it("ends with a whole page and counts the others", () => {
+    const { text, more } = firstPages(book, 9, 700);
+    expect(text).toMatch(/^\[Page 1\]/);
+    expect(text).toContain("[Page 3]");
+    expect(text).not.toContain("[Page 4]");
+    expect(more).toBe("6 more pages");
+  });
+  it("is all of it when that fits", () => {
+    expect(firstPages(book, 9, Infinity)).toEqual({ text: book });
   });
 });

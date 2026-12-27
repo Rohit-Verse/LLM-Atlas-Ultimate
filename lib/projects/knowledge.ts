@@ -30,7 +30,7 @@ const MOST_OF_WINDOW = 0.25;
 const MOST_NAMES = 60;
 
 export const formatPassages = (found: readonly Passage[]): string =>
-  found.map((p) => `<project_file name="${p.file}" part="${p.where}">\n${p.text}\n</project_file>`).join("\n\n");
+  found.map((p) => `<document name="${p.file}" part="${p.where}">\n${p.text}\n</document>`).join("\n\n");
 
 const names = (files: readonly ProjectText[]): string =>
   [
@@ -57,13 +57,13 @@ export function describeProject(k: Knowledge, question: string, window = 128_000
   const toSearch = [...(whole ? [] : files), ...code];
   const parts: string[] = [];
   if (whole && files.length) {
-    parts.push(`The files of the project “${k.name}”:\n\n${files.map((f) => `<project_file name="${f.name}">\n${f.text.trim()}\n</project_file>`).join("\n\n")}`);
+    parts.push(`The files of the project “${k.name}”:\n\n${files.map((f) => `<document name="${f.name}">\n${f.text.trim()}\n</document>`).join("\n\n")}`);
   }
   if (toSearch.length) {
     if (!whole) parts.push(`The files of the project “${k.name}” are too long to read out here:\n${names(files)}`);
     if (code.length) parts.push(`The project's code, which you can read here and Atlas Code can change:\n${names(code)}`);
     parts.push(
-      "Look things up in them with search_project_files, and read on with read_project_file. " +
+      "Look things up in them with search_documents, and read on with read_document. " +
         "Say which file, and which page or lines, an answer is from. If they do not say it, say so; never fill it in.",
     );
     const found = searchFiles(toSearch, question);

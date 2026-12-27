@@ -116,6 +116,17 @@ async def install(name):
             except Exception:
                 pass
 
+def lettering(folder):
+    # What a PDF is lettered in by itself knows no ₹, no arrows and no Greek.
+    from reportlab.lib.fonts import addMapping
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    names = ["Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique"]
+    for name, file in zip(names, ["Regular", "Bold", "Italic", "BoldItalic"]):
+        pdfmetrics.registerFont(TTFont(name, f"{folder}/Inter-{file}.ttf"))
+    for i, name in enumerate(names):
+        addMapping("Helvetica", i % 2, i // 2, name)
+
 def figures():
     # plt.show() has nowhere to show anything, so what it would have shown is kept.
     import matplotlib.pyplot as plt
@@ -139,6 +150,28 @@ function helpersOf(py: any): any {
     helpers.set(py, ns);
   }
   return ns;
+}
+
+const LETTERS = "/usr/share/fonts/atlas";
+const lettered = new WeakSet<object>();
+
+/** Our own fonts, where a PDF is made. Without them it is made all the same. */
+async function lettering(py: any): Promise<void> {
+  if (lettered.has(py)) return;
+  try {
+    py.FS.mkdirTree(LETTERS);
+    await Promise.all(
+      ["Regular", "Bold", "Italic", "BoldItalic"].map(async (f) => {
+        const res = await fetch(new URL(`/fonts/pdf/Inter-${f}.ttf`, globalThis.location.origin));
+        if (!res.ok) throw new Error(String(res.status));
+        py.FS.writeFile(`${LETTERS}/Inter-${f}.ttf`, new Uint8Array(await res.arrayBuffer()));
+      }),
+    );
+    helpersOf(py).get("lettering")(LETTERS);
+    lettered.add(py);
+  } catch {
+    /* Helvetica as it comes */
+  }
 }
 
 const packageFor = (name: string): string => PACKAGE[name] ?? name.replaceAll("_", "-");
@@ -242,6 +275,7 @@ export async function execute(
     const missing = helpersOf(py).get("missing")(all);
     await install(py, packagesFor(all, missing.toJs(), o.asked), tried);
     missing.destroy();
+    if (/\breportlab\b/.test(all)) await lettering(py);
     for (let late = 0; ; late++) {
       try {
         await once();

@@ -627,6 +627,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     void import("@/lib/chat/artifact-gc")
       .then((m) => m.deleteBuild(id))
       .catch(() => {});
+    void import("@/lib/hooks/use-unsent").then((m) => m.forgetUnsent(`chat:${id}`)).catch(() => {});
     set((s) => ({
       conversations: s.conversations.filter((c) => c.id !== id),
       elsewhere: without(s.elsewhere, id),

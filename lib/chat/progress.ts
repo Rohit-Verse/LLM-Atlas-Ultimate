@@ -4,7 +4,7 @@
  * The no-progress halt in `build-budget.ts` is a good idea implemented against
  * the wrong signal. It asked "did this round write a file or move a task", and
  * called everything else barren — which made `web_search`, `github`,
- * `read_project_file`, `memory`, `skill` and every MCP connector tool count as
+ * `read_document`, `memory`, `skill` and every MCP connector tool count as
  * getting nowhere. Two rounds of that and the build stopped with "no file
  * written and no step completed". Research-then-build is the natural shape of an
  * end-to-end task, so the guard fired on exactly the runs it was meant to

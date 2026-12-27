@@ -24,6 +24,7 @@ import { filesAtHand, type FileAtHand } from "@/lib/chat/files/at-hand";
 import { isExecutable } from "@/lib/chat/artifact-sandbox";
 import { fileKind } from "@/lib/chat/file-kinds";
 import { attachedTo, type Attached } from "@/lib/chat/files/chat-files";
+import { longFiles, pagesToShow, pdfsOf } from "@/lib/chat/files/long";
 import { asksAboutMemory, extractMemory, recallMemories, type MemoryItem } from "@/lib/chat/memory";
 import { memoryNotes, type MemoryFile } from "@/lib/chat/memory-fs";
 import { restsOnFacts } from "@/lib/chat/needs-web";
@@ -32,7 +33,7 @@ import type { ProjectText, StoredProjectFile } from "@/lib/projects/files";
 import { toRouterMessages, type RequestOptions, type RouterMsg } from "@/lib/chat/request";
 import { toolProtocolFor, toolSupportFor } from "@/lib/chat/tool-support";
 import { toolDefsFor, type ToolAvailability } from "@/lib/chat/tools";
-import type { ChatMessage, WebSource } from "@/lib/chat/types";
+import type { Attachment, ChatMessage, WebSource } from "@/lib/chat/types";
 import { buildWorkspaceContext, openFileContext, withoutOldCode } from "@/lib/chat/workspace/context";
 import type { BuildStores } from "@/lib/chat/workspace/fs";
 import { formatLedger, tasksFrom } from "@/lib/chat/workspace/tasks";
@@ -40,8 +41,9 @@ import type { WorkspaceSnapshot } from "@/lib/chat/workspace/types";
 import { connectorToolDefs, connectorsIndexBlock, type BridgeConnector } from "@/lib/mcp/bridge";
 import { isMcpToolName } from "@/lib/mcp/protocol";
 import type { Skill } from "@/lib/skills/parse";
-import { skillsFor, skillsIndexBlock } from "@/lib/skills/disclosure";
+import { readOut, renderSkill, skillsFor, skillsIndexBlock } from "@/lib/skills/disclosure";
 import { SourceBook } from "@/lib/agent-core/sources";
+import { writeUp } from "@/lib/research/study";
 import { recallSources } from "@/lib/chat/earlier-sources";
 import { buildSystemPrompt, type ReasoningEffort, type StyleId, type SystemContext } from "@/lib/store/settings-store";
 import { toolIndexBlock } from "@/lib/tools/spec";
@@ -96,6 +98,8 @@ export interface PrepareTurnInput {
    * some providers treat as text to continue rather than a turn to answer.
    */
   followUp?: string;
+  /** One answer in words, without tools. */
+  plain?: boolean;
   /** This turn will be read aloud: shape the answer for listening. */
   voice?: boolean;
   /** "" when there is no conversation yet. */
@@ -126,6 +130,10 @@ export interface PrepareTurnPorts {
   listEnabledSkills: () => Promise<Skill[]>;
   projectFiles: (projectId: string) => Promise<{ files: StoredProjectFile[]; code: ProjectText[] }>;
   pythonFor: (conversationId: string) => Promise<ExecRuntime>;
+  /** Everything an attached file says, also what its message does not have. */
+  wholeText?: (a: Attachment) => Promise<string | undefined>;
+  /** Pages of an attached PDF as pictures. */
+  pagePictures?: (a: Attachment, pages: readonly number[]) => Promise<{ page: number; dataUrl: string }[]>;
 }
 
 export interface PreparedTurn {
@@ -144,8 +152,10 @@ export interface PreparedTurn {
   attached: Attached[];
   /** The files that only Python can open. */
   atHand: FileAtHand[];
-  /** What the project's search looks through. Empty when all of it was read out, or there is nothing. */
+  /** What the search for documents looks through: long attached files, and the project's. Empty when all of it was read out. */
   projectTexts: ProjectText[];
+  /** A page of an attached PDF as a picture, for a model that sees. */
+  pageOf?: (file: string, page: number) => Promise<string | undefined>;
   /** The project's files as they were brought in, for Python. */
   projectFiles: { path: string; blob: Blob }[];
   /** The messages of lines that were left. */
@@ -171,7 +181,7 @@ export interface PreparedTurn {
 export function buildRequest(
   msgs: ChatMessage[],
   modelId: string,
-  opts: Pick<RequestOptions, "system" | "searchSources" | "cite" | "python">,
+  opts: Pick<RequestOptions, "system" | "searchSources" | "cite" | "python" | "pages">,
 ): RouterMsg[] {
   return toRouterMessages(msgs, { ...opts, vision: !!getModelById(modelId)?.modalities.includes("vision") });
 }
@@ -201,6 +211,7 @@ export async function prepareTurn(
   const foldedContext = hasFoldedContext(input.path);
   const lastUser = [...history].reverse().find((m) => m.role === "user");
   const searched = input.searchSources ?? lastUser?.sources;
+  const research = searched?.length ? lastUser?.research : undefined;
   // A reply that is carried on keeps the numbers it has given.
   const cited = new SourceBook([...(input.carriedSources ?? []), ...(searched ?? [])]);
   const recalled = recallSources(history, cited);
@@ -221,13 +232,27 @@ export async function prepareTurn(
   const about = [asked, query].join("\n");
   const described = project ? describeProject({ ...project, ...held }, about, getModelById(modelId)?.contextWindow) : null;
 
+  const model = getModelById(modelId);
+  // Of a long file its message has only the beginning. The rest is read or searched.
+  const long = (ports.wholeText && (await optional(() => longFiles(history, about, model?.contextWindow ?? 128_000, ports.wholeText!)))) || { history, toSearch: [], block: "" };
+  history = long.history;
+  const toSearch = [...long.toSearch, ...(described?.toSearch ?? [])];
+  // What no text says is looked at, by a model that can.
+  const pdfs = model?.modalities.includes("vision") && ports.pagePictures ? pdfsOf(history) : [];
+  const pages: { label: string; url: string }[] = [];
+  const newest = pdfs.find((p) => about.toLowerCase().includes(p.name.toLowerCase())) ?? pdfs.at(-1);
+  if (newest) {
+    const wanted = pagesToShow(newest, about, long.toSearch.find((f) => f.name === newest.name)?.text);
+    if (wanted.length) for (const p of (await optional(() => ports.pagePictures!(newest, wanted))) ?? []) pages.push({ label: `Page ${p.page} of ${newest.name}`, url: p.dataUrl });
+  }
+
   // Few notes are read out; of many, only the names, and the tool gets a file.
   const notes = settings.memory ? await optional(async () => memoryNotes(await ports.listMemoryFiles())) : undefined;
   // Otherwise nothing is there to look up, and what the person tells about
   // themselves along the way is offered to them for keeping after the answer.
   const memoryTool = settings.memory && (notes?.whole === false || (asksAboutMemory(query) && (!justSaved || /\bforget\b/i.test(query))));
   // Skills: names and descriptions only; the `skill` tool fetches a body.
-  const skills = (settings.skills && (await optional(async () => skillsFor(await ports.listEnabledSkills(), asked)))) || [];
+  const offered = (settings.skills && (await optional(async () => skillsFor(await ports.listEnabledSkills(), asked)))) || [];
 
   // What the chat has made, whatever this turn turns out to be: a question about
   // a page is answered from the page.
@@ -265,14 +290,17 @@ export async function prepareTurn(
       : null;
   history = withoutOldCode(history, files.files);
 
-  // Only Python can do anything with these.
-  const closed = !!lastUser?.attachments?.some((a) => !a.failed && (a.kind === "file" || a.more));
+  // Only Python can do anything with these. A long table is for counting in, not for reading.
+  const closed = !!lastUser?.attachments?.some((a) => !a.failed && (a.kind === "file" || (a.more && (a.kind === "csv" || a.kind === "xlsx"))));
   const ofProject = held.files.flatMap((f) => (f.file ? [{ path: f.name, blob: f.file }] : []));
   const inChat = filesAtHand(input.path);
   const atHand = [...ofProject.filter((f) => !inChat.some((x) => x.path === f.path)).map((f): FileAtHand => ({ path: f.path, size: f.blob.size, from: "project" })), ...inChat];
   const names = [...files.files.map((f) => f.path), ...(lastUser?.attachments?.filter((a) => !a.pointed).map((a) => a.name) ?? []), ...atHand.filter((f) => !f.from || (f.from === "project" && asked.toLowerCase().includes(f.path.toLowerCase()))).map((f) => f.path)];
   const forPython = closed || wantsPython(asked, names);
   const python = settings.codeExecution && !!conversationId && (!buildMode || forPython);
+  // How to make the file that is wanted needs no asking. Without Python it is of no use.
+  const recipes = readOut(offered);
+  const skills = offered.filter((s) => !recipes.includes(s));
 
   const context: SystemContext = {
     style: settings.style,
@@ -284,7 +312,7 @@ export async function prepareTurn(
     memorySummary: settings.memory ? input.memorySummary : undefined,
     justSaved: justSaved ?? undefined,
     memoryDirectory: notes?.text || undefined,
-    skillsIndex: skillsIndexBlock(skills) || undefined,
+    skillsIndex: [skillsIndexBlock(skills), ...(python ? recipes.map(renderSkill) : [])].filter(Boolean).join("\n\n") || undefined,
     connectorsIndex: connectorsIndexBlock(input.connectors) || undefined,
     incognito: input.incognito,
     buildMode,
@@ -295,13 +323,14 @@ export async function prepareTurn(
     hasFoldedContext: foldedContext,
   };
 
-  const model = getModelById(modelId);
   const aboutAi = aboutModels(...input.path.slice(-5).map((m) => m.content));
   // Whoever pays for a model gets one that can tell when there is something to look up.
   const looksUp = !buildMode || aboutAi || restsOnFacts(asked) || (!!model && intrinsicAccess(model) !== "free");
   const toolAvailability: ToolAvailability = {
-    webSearch: settings.webSearch && looksUp,
-    hasProject: !!described?.toSearch.length,
+    // What research has read is what it is written from.
+    webSearch: settings.webSearch && looksUp && !research,
+    hasProject: toSearch.length > 0,
+    pages: pdfs.length > 0,
     memory: memoryTool,
     hasSkills: skills.length > 0,
     github: settings.github,
@@ -327,14 +356,13 @@ export async function prepareTurn(
   // Asking the person and the checklist ride along with a turn that is already
   // using tools: one with every switch off stays tool-free, which is what a
   // model without tool support needs.
-  const usesTools =
-    toolDefsFor(toolAvailability).length > 0 || connectorToolDefs(input.connectors).length > 0;
+  const usesTools = !input.plain && (toolDefsFor(toolAvailability).length > 0 || connectorToolDefs(input.connectors).length > 0);
   if (usesTools) {
     // To make something it has to decide, not ask, unless nobody said what.
     toolAvailability.askUser = !buildMode || !!input.planFirst || leavesOpen(asked);
     toolAvailability.todos = steps;
   }
-  const offeredDefs = [...toolDefsFor(toolAvailability), ...connectorToolDefs(input.connectors)];
+  const offeredDefs = input.plain ? [] : [...toolDefsFor(toolAvailability), ...connectorToolDefs(input.connectors)];
   // The learned state only picks which protocol to try first; the router
   // carries tools through the prompt for a route that refuses them natively.
   const toolProtocol = toolProtocolFor(
@@ -351,8 +379,8 @@ export async function prepareTurn(
   // Riders go on the system prompt, not into the thread: they are machinery.
   const instructions = (...blocks: string[]) => blocks.filter(Boolean).join("\n\n");
   // Beside the prompt's own budget: it was dropped whole there when it did not fit.
-  const projectText = described?.files ?? "";
-  const system = instructions(buildSystemPrompt(context), projectText, indexOf((n) => n !== PLAN_TOOL), recalled.block, input.page ?? "", input.voice ? VOICE_PROMPT : "");
+  const projectText = [described?.files, long.block].filter(Boolean).join("\n\n");
+  const system = instructions(buildSystemPrompt(context), projectText, indexOf((n) => n !== PLAN_TOOL), recalled.block, input.page ?? "", research ? writeUp(research.questions) : "", input.voice ? VOICE_PROMPT : "");
   const planning = input.planFirst
     ? instructions(
         buildSystemPrompt({ ...context, planning: true, buildMode: false, steps: false, files: false }),
@@ -368,6 +396,7 @@ export async function prepareTurn(
     searchSources: searched,
     cite: (s) => cited.number(s),
     python: !!exec,
+    pages,
   });
   if (input.followUp) routerMessages.push({ role: "user", content: input.followUp });
 
@@ -387,7 +416,13 @@ export async function prepareTurn(
     hasFiles,
     attached: attachedTo(input.path),
     atHand,
-    projectTexts: described?.toSearch ?? [],
+    projectTexts: toSearch,
+    pageOf: pdfs.length
+      ? async (file, page) => {
+          const pdf = pdfs.find((p) => p.name.toLowerCase() === file.toLowerCase()) ?? (pdfs.length === 1 ? pdfs[0] : undefined);
+          return pdf && (await ports.pagePictures!(pdf, [page]).catch(() => []))[0]?.dataUrl;
+        }
+      : undefined,
     projectFiles: ofProject,
     left: input.left,
     stores,

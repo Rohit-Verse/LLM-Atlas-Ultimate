@@ -3,11 +3,12 @@
 /** The files a reply made, offered where the person is reading. */
 
 import * as React from "react";
-import { Download, FileSpreadsheet, FileText, FileType, Image as ImageIcon, Loader2, Package, type LucideIcon } from "lucide-react";
+import { Download, FileSpreadsheet, FileText, FileType, Image as ImageIcon, Loader2, Package, Presentation, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { readBlob } from "@/lib/chat/files/blob-repo";
 import { fileName, saveProduced } from "@/lib/chat/files/save";
 import { sizeText } from "@/lib/chat/files/size";
+import { isDocument } from "@/lib/chat/file-kinds";
 import { cn } from "@/lib/utils";
 
 export interface ProducedFile {
@@ -21,6 +22,7 @@ export const isPicture = (f: ProducedFile): boolean => f.mime.startsWith("image/
 export function fileIcon(path: string): LucideIcon {
   if (/\.(xlsx?|csv|tsv|parquet)$/i.test(path)) return FileSpreadsheet;
   if (/\.(docx?|pdf|txt|md)$/i.test(path)) return FileText;
+  if (/\.pptx?$/i.test(path)) return Presentation;
   if (/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) return ImageIcon;
   if (/\.(zip|tar|gz)$/i.test(path)) return Package;
   return FileType;
@@ -64,7 +66,7 @@ export function useProducedUrl(conversationId: string, path: string): string | n
 }
 
 /** A picture a tool drew, such as a chart from Python. It is part of the answer, so it is shown. */
-function ProducedPicture({ conversationId, file }: { conversationId: string; file: ProducedFile }) {
+function ProducedPicture({ conversationId, file }: { conversationId: string; file: ProducedFile; onOpen?: (path: string) => void }) {
   const url = useProducedUrl(conversationId, file.path);
   const { save } = useSaveProduced(conversationId, file.path);
   if (url === null) return <FileChip conversationId={conversationId} file={file} />;
@@ -89,10 +91,32 @@ function ProducedPicture({ conversationId, file }: { conversationId: string; fil
   );
 }
 
-function FileChip({ conversationId, file }: { conversationId: string; file: ProducedFile }) {
+function FileChip({ conversationId, file, onOpen }: { conversationId: string; file: ProducedFile; onOpen?: (path: string) => void }) {
   const { state, save } = useSaveProduced(conversationId, file.path);
   const Icon = fileIcon(file.path);
   const gone = state === "gone";
+  if (onOpen && isDocument(file.path) && !gone) {
+    return (
+      <div className="flex min-h-11 w-full max-w-md items-center gap-1 rounded-xl border border-border bg-surface pr-1.5 text-sm transition-colors focus-within:border-border-strong hover:border-border-strong">
+        <button
+          type="button"
+          onClick={() => onOpen(file.path)}
+          title={file.path}
+          className="group/open flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
+        >
+          <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-foreground">{fileName(file.path)}</span>
+            <span className="tnum block text-2xs text-muted-foreground">{sizeText(file.size)}</span>
+          </span>
+          <span className="shrink-0 text-muted-foreground transition-colors group-hover/open:text-foreground">Open</span>
+        </button>
+        <IconButton label={`Download ${fileName(file.path)}`} onClick={save} disabled={state === "busy"}>
+          {state === "busy" ? <Loader2 className="animate-spin" /> : <Download />}
+        </IconButton>
+      </div>
+    );
+  }
   return (
     <button
       type="button"
@@ -119,13 +143,13 @@ function FileChip({ conversationId, file }: { conversationId: string; file: Prod
   );
 }
 
-export function FileChips({ conversationId, files }: { conversationId: string; files: ProducedFile[] }) {
+export function FileChips({ conversationId, files, onOpen }: { conversationId: string; files: ProducedFile[]; /** Beside the conversation, for what there is a view of. */ onOpen?: (path: string) => void }) {
   if (!files.length) return null;
   return (
     <div className="my-3 flex flex-wrap gap-2">
       {files.map((f) => {
         const Shown = isPicture(f) ? ProducedPicture : FileChip;
-        return <Shown key={f.path} conversationId={conversationId} file={f} />;
+        return <Shown key={f.path} conversationId={conversationId} file={f} onOpen={onOpen} />;
       })}
     </div>
   );

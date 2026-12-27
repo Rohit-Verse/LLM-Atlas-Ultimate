@@ -3,15 +3,17 @@
 /**
  * What a person attaches to a message.
  *
- * The model reads the beginning of it in the message. The file itself is kept
- * whole beside it (`attachment-files.ts`), for Python and for taking it back.
+ * The message has the beginning of what it says. The file itself is kept whole
+ * beside it (`attachment-files.ts`): for what comes after (`files/long.ts`), for
+ * Python, and for taking it back.
  */
 
 import { parseOffThread } from "./files/parse-client";
 import { textOf } from "./files/parse-core";
+import { pageMark, pdfText } from "./files/pdf";
 import { uuid, type Attachment, type AttachmentKind } from "./types";
 
-/** As much of one file as goes into the message. */
+/** As much of one file as the message keeps. */
 export const MAX_CHARS = 24_000;
 
 const KINDS: Record<string, AttachmentKind> = {
@@ -50,25 +52,22 @@ export function beginning(text: string, most = MAX_CHARS): Pick<Attachment, "tex
   return { text: text.slice(0, line), more: count(text.slice(line + 1).trimEnd().split("\n").length, "line") };
 }
 
-async function readPdf(bytes: ArrayBuffer, most: number): Promise<Pick<Attachment, "text" | "more">> {
-  const pdfjs = await import("pdfjs-dist");
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
-  // It takes what it is given for itself, so it gets a copy.
-  const doc = await pdfjs.getDocument({ data: bytes.slice(0) }).promise;
-  let text = "";
-  let words = false;
-  for (let n = 1; n <= doc.numPages; n++) {
-    const { items } = await (await doc.getPage(n)).getTextContent();
-    const said = items
-      .map((it) => ("str" in it ? it.str + (it.hasEOL ? "\n" : "") : ""))
-      .join("")
-      .trim();
-    words ||= !!said;
-    const page = `[Page ${n}]\n${said}\n\n`;
-    if (text && text.length + page.length > most) return { text: text.trimEnd(), more: count(doc.numPages - n + 1, "page") };
-    text += page;
+/** The same for a PDF, up to the end of a page. */
+export function firstPages(text: string, pages: number, most: number): Pick<Attachment, "text" | "more"> {
+  if (text.length <= most) return { text };
+  for (let at = text.lastIndexOf("\n\n[Page ", most); at > 0; at = text.lastIndexOf("\n\n[Page ", at - 1)) {
+    const n = Number(/^\[Page (\d+)\]/.exec(text.slice(at + 2, at + 20))?.[1]);
+    // Such a line can stand in the words of a page as well.
+    if (n && text.startsWith(pageMark(n), at + 2)) return { text: text.slice(0, at), more: count(pages - n + 1, "page") };
   }
-  return words ? beginning(text.trimEnd(), most) : { text: "This PDF has no text in it: its pages are pictures." };
+  return beginning(text, most);
+}
+
+async function readPdf(bytes: ArrayBuffer, most: number): Promise<Pick<Attachment, "text" | "more" | "pages" | "scans">> {
+  const { text, pages, scans } = await pdfText(bytes);
+  const about = { pages, ...(scans.length ? { scans } : {}) };
+  if (scans.length === pages) return { ...about, text: "This PDF has no text in it: its pages are pictures." };
+  return { ...about, ...firstPages(text, pages, most) };
 }
 
 const dataUrlOf = (file: Blob): Promise<string> =>
@@ -209,6 +208,8 @@ export function attachmentsToPromptText(atts: readonly Attachment[], python = fa
       const note =
         a.kind === "file"
           ? `[This is not text.${python ? " Python can open it." : " It cannot be read here."}]`
+          : a.searched
+            ? "[This is only the beginning. Look for the rest with search_documents, or read on with read_document.]"
           : a.more
             ? `[${a.more} not shown here.${python ? ` Python has the whole file${a.kind === "pdf" ? ": read it with pypdf" : ""}.` : ""}]`
             : python && ONLY_TEXT_OF.has(a.kind) && "[This is only the text in it. To change it, open the file itself in Python by its name, so that its formats, formulas and pictures stay.]";

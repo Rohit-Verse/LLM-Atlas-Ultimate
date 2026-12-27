@@ -66,12 +66,12 @@ describe("toolDefsFor", () => {
   it("withholds project tools when no project is attached", () => {
     const n = names({ hasProject: false });
     expect(n).toContain("web_search");
-    expect(n).not.toContain("read_project_file");
-    expect(n).not.toContain("search_project_files");
+    expect(n).not.toContain("read_document");
+    expect(n).not.toContain("search_documents");
   });
 
   it("offers project tools when one is attached", () => {
-    expect(names({ plan: true, browser: true })).toEqual(expect.arrayContaining(TOOL_NAMES));
+    expect(names({ plan: true, browser: true, pages: true })).toEqual(expect.arrayContaining(TOOL_NAMES));
   });
 
   // The user's toggle is authoritative: with Web search off the model must not
@@ -340,7 +340,7 @@ describe("executeTool — argument handling", () => {
   });
 
   it("treats an empty argument string as {}", async () => {
-    const r = await executeTool("read_project_file", "", { projectFiles: PROJECT });
+    const r = await executeTool("read_document", "", { projectFiles: PROJECT });
     expect(r.content).toContain("file_name");
     expect(r.content).not.toMatch(/JSON/i);
   });
@@ -456,17 +456,17 @@ describe("project tools", () => {
   const LONG = [{ name: "log.txt", text: Array.from({ length: 1_000 }, (_, i) => (i === 700 ? "The oven was serviced in March." : `Entry ${i + 1}`)).join("\n") }];
 
   it("finds a passage, says where it is, and reads on from there", async () => {
-    const found = await executeTool("search_project_files", JSON.stringify({ search_query: "oven serviced" }), { projectFiles: [...PROJECT, ...LONG] });
+    const found = await executeTool("search_documents", JSON.stringify({ search_query: "oven serviced" }), { projectFiles: [...PROJECT, ...LONG] });
     expect(found.content).toContain('name="log.txt"');
     expect(found.content).toContain("serviced in March");
-    const part = await executeTool("read_project_file", JSON.stringify({ file_name: "log.txt", from_line: 701 }), { projectFiles: LONG });
+    const part = await executeTool("read_document", JSON.stringify({ file_name: "log.txt", from_line: 701 }), { projectFiles: LONG });
     expect(part.content).toMatch(/^Lines 701 to 1000 of 1000 in log\.txt:\nThe oven was serviced/);
   });
 
   it("gives a long file in parts that miss nothing", async () => {
     const got: string[] = [];
     for (let from: number | undefined = 1; from; ) {
-      const { content } = await executeTool("read_project_file", JSON.stringify({ file_name: "log.txt", from_line: from }), { projectFiles: LONG });
+      const { content } = await executeTool("read_document", JSON.stringify({ file_name: "log.txt", from_line: from }), { projectFiles: LONG });
       got.push(content.replace(/^Lines .*\n/, "").replace(/\n\(It goes on.*$/, ""));
       from = Number(/from_line (\d+)/.exec(content)?.[1]) || undefined;
     }
@@ -474,13 +474,20 @@ describe("project tools", () => {
   });
 
   it("says so when the words are nowhere, or the file is not there", async () => {
-    expect((await executeTool("search_project_files", JSON.stringify({ search_query: "zebra" }), { projectFiles: PROJECT })).content).toContain("Try others");
-    expect((await executeTool("search_project_files", JSON.stringify({ search_query: "x", file_name: "ghost.md" }), { projectFiles: PROJECT })).content).toContain("spec.md");
+    expect((await executeTool("search_documents", JSON.stringify({ search_query: "zebra" }), { projectFiles: PROJECT })).content).toContain("Try others");
+    expect((await executeTool("search_documents", JSON.stringify({ search_query: "x", file_name: "ghost.md" }), { projectFiles: PROJECT })).content).toContain("spec.md");
+  });
+
+  it("shows a page of a PDF, and says when there is none", async () => {
+    const pageOf = async (file: string, page: number) => (file === "a.pdf" && page === 2 ? "data:image/jpeg;base64,AA" : undefined);
+    const seen = await executeTool("look_at_page", JSON.stringify({ file_name: "a.pdf", page: 2 }), { pageOf });
+    expect(seen.images).toEqual([{ label: "Page 2 of a.pdf", url: "data:image/jpeg;base64,AA" }]);
+    expect((await executeTool("look_at_page", JSON.stringify({ file_name: "a.pdf", page: 9 }), { pageOf })).isError).toBe(true);
   });
 
   it("reads a file by exact name", async () => {
     const r = await executeTool(
-      "read_project_file",
+      "read_document",
       JSON.stringify({ file_name: "spec.md" }),
       { projectFiles: PROJECT },
     );
@@ -489,7 +496,7 @@ describe("project tools", () => {
 
   it("falls back to a case-insensitive match, since models retype names", async () => {
     const r = await executeTool(
-      "read_project_file",
+      "read_document",
       JSON.stringify({ file_name: "notes.txt" }),
       { projectFiles: PROJECT },
     );
@@ -499,7 +506,7 @@ describe("project tools", () => {
 
   it("lists the available names when the file is missing", async () => {
     const r = await executeTool(
-      "read_project_file",
+      "read_document",
       JSON.stringify({ file_name: "ghost.md" }),
       { projectFiles: PROJECT },
     );
@@ -508,9 +515,9 @@ describe("project tools", () => {
   });
 
   it("explains itself when no project is attached", async () => {
-    const r = await executeTool("read_project_file", JSON.stringify({ file_name: "x" }), {});
+    const r = await executeTool("read_document", JSON.stringify({ file_name: "x" }), {});
     expect(r.isError).toBe(true);
-    expect(r.content).toContain("No project");
+    expect(r.content).toContain("no such file");
   });
 });
 
@@ -778,7 +785,7 @@ describe("connector tool routing", () => {
 
   it("does not treat a built-in name as a connector call", async () => {
     const runMcpTool = vi.fn(async () => ({ content: "x" }));
-    await executeTool("read_project_file", "{}", { runMcpTool, projectFiles: PROJECT });
+    await executeTool("read_document", "{}", { runMcpTool, projectFiles: PROJECT });
     expect(runMcpTool).not.toHaveBeenCalled();
   });
 

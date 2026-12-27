@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { passagesOf, searchFiles, wordsOf } from "./search";
+import { pagesNamed, passagesOf, searchFiles, wordsOf } from "./search";
 
 const filler = (n: number) => Array.from({ length: n }, (_, i) => `The committee met again on day ${i} and discussed the usual matters at length.`).join("\n");
 
@@ -23,6 +23,14 @@ describe("finding a passage", () => {
     const files = [{ name: "a.md", text: "Our policies on invoices" }, { name: "b.md", text: "Der Kaffee von José" }];
     expect(searchFiles(files, "invoice policy")[0].file).toBe("a.md");
     expect(searchFiles(files, "jose")[0].file).toBe("b.md");
+  });
+
+  it("understands how people name pages", () => {
+    expect(pagesNamed("what is on page 90?")).toEqual([90]);
+    expect(pagesNamed("pages 3 to 5 and p. 12")).toEqual([3, 4, 5, 12]);
+    expect(pagesNamed("pages 3, 7 and 9")).toEqual([3, 7, 9]);
+    expect(pagesNamed("the 2nd page of 1931")).toEqual([2]);
+    expect(pagesNamed("a web page with 3 columns, a page 0")).toEqual([]);
   });
 
   it("prefers the file whose name says it", () => {

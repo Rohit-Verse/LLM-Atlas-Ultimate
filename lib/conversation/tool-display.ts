@@ -423,10 +423,15 @@ function describeRun(call: ToolCallLike): StepView {
       return { icon: "history", ...said("Searching past chats", "Searched past chats"), target: clip(str(args.search_query)), detail: textOr(result) };
     case "recall_context":
       return { icon: "history", ...said("Recalling earlier turns", "Recalled earlier turns"), target: clip(str(args.search_query)), detail: textOr(result) };
+    // The second name of each is from before they also read what is attached.
+    case "read_document":
     case "read_project_file":
       return codeFile(status, ["Reading", "Read"], str(args.file_name), textOr(result), "file");
+    case "search_documents":
     case "search_project_files":
-      return { icon: "file", ...said("Searching the project's files", "Searched the project's files"), target: clip(str(args.search_query)), detail: textOr(result) };
+      return { icon: "file", ...said("Searching the files", "Searched the files"), target: clip(str(args.search_query)), detail: textOr(result) };
+    case "look_at_page":
+      return { icon: "file", ...said("Looking at a page", "Looked at a page"), target: `${str(args.file_name) ?? ""}${args.page ? `, page ${args.page}` : ""}`, detail: textOr(result) };
     case "list_project_files":
       return { icon: "file", ...said("Listing project files", "Listed project files"), detail: textOr(result) };
     case "spawn_subagents": {

@@ -9,6 +9,7 @@ import * as React from "react";
 import { BookmarkMinus, BookmarkPlus, GitFork, MoreHorizontal, RefreshCw, Scale, Volume2, VolumeX } from "lucide-react";
 import { GeneratedImages } from "@/components/chat/attachments";
 import { AnswerCards, CardNextSteps } from "@/components/chat/blocks";
+import { Council } from "@/components/chat/council";
 import { FileChips } from "@/components/chat/file-chips";
 import { MadeCard } from "@/components/chat/made-card";
 import { HandoffCard } from "@/components/handoff/handoff-card";
@@ -101,6 +102,8 @@ export const Reply = React.memo(function Reply({
       {/* Who really answered, or without what. It is true of all of it, so it is said first. */}
       {[m.recoveryNote, m.capabilityNote].map((t) => t && <Steps key={t} steps={[{ kind: "note", id: t, tone: "info", text: t }]} />)}
 
+      {!!m.council?.length && <Council answers={m.council} live={live && !answering && !view.blocks.length} />}
+
       {view.blocks.map((b, i) =>
         b.kind === "cards" ? (
           <AnswerCards key={b.id} cards={b.cards} />
@@ -122,7 +125,7 @@ export const Reply = React.memo(function Reply({
       )}
 
       {view.made.length > 0 && <MadeCard message={m} paths={view.made} live={live} onOpen={(path) => act.openMade(path, m.id)} />}
-      {conversationId && !!m.producedFiles?.length && <FileChips conversationId={conversationId} files={m.producedFiles} />}
+      {conversationId && !!m.producedFiles?.length && <FileChips conversationId={conversationId} files={m.producedFiles} onOpen={(path) => act.openMade(path, m.id)} />}
       {!live && !!m.sources?.length && <Sources sources={m.sources} note={m.sourceNote} />}
 
       {!live && (

@@ -18,6 +18,7 @@ import {
   SquarePen,
   SquareTerminal,
   Telescope,
+  Users,
   VenetianMask,
 } from "lucide-react";
 import { PlanLock } from "@/components/billing/plan-lock";
@@ -116,9 +117,10 @@ export function ChatComposer(p: ChatComposerProps) {
 
   const flip = {
     web: () => settings.toggle("webSearch"),
-    // Two answers to the same question, what kind of turn this is.
-    research: () => settings.set({ research: !research, ...(research ? {} : { agenticMode: "auto" }) }),
-    build: () => settings.set({ agenticMode: build ? "auto" : "always", ...(build ? {} : { research: false }) }),
+    // Each an answer to the same question, what kind of turn this is.
+    research: () => settings.set({ research: !research, ...(research ? {} : { agenticMode: "auto", council: false }) }),
+    council: () => settings.set({ council: !settings.council, ...(settings.council ? {} : { agenticMode: "auto", research: false }) }),
+    build: () => settings.set({ agenticMode: build ? "auto" : "always", ...(build ? {} : { research: false, council: false }) }),
     plan: () => settings.toggle("planMode"),
     think: () => settings.set({ reasoningEffort: thinking ? "off" : "high" }),
   };
@@ -126,6 +128,7 @@ export function ChatComposer(p: ChatComposerProps) {
   const commands: Completion[] = [
     { id: "web", label: "/web", hint: settings.webSearch ? "Stop using the web" : "Look things up on the web when it helps", icon: <Globe />, run: flip.web },
     ...(canResearch ? [{ id: "research", label: "/research", hint: "Read many sources and write it up", icon: <Telescope />, run: flip.research }] : []),
+    { id: "council", label: "/council", hint: "Ask several models, and get one answer from theirs", icon: <Users />, run: flip.council },
     { id: "plan", label: "/plan", hint: "See a plan before anything is done", icon: <ListChecks />, run: flip.plan },
     { id: "think", label: "/think", hint: "Think longer, for hard questions", icon: <Brain />, run: flip.think },
     { id: "build", label: "/build", hint: "Build an app, with files and a preview", icon: <AppWindow />, run: flip.build },
@@ -175,6 +178,11 @@ export function ChatComposer(p: ChatComposerProps) {
     research && (
       <Chip key="research" icon={<Telescope />} onRemove={flip.research} removeLabel="Turn research off">
         Research
+      </Chip>
+    ),
+    settings.council && (
+      <Chip key="council" icon={<Users />} onRemove={flip.council} removeLabel="Ask one model only">
+        Council
       </Chip>
     ),
     build && (
@@ -281,6 +289,7 @@ export function ChatComposer(p: ChatComposerProps) {
                   <PlanLock plan={lowestPlanWith("deepResearch")} />
                 </div>
               )}
+              <Mode icon={<Users />} name="Council" note="several models" on={settings.council} onChange={flip.council} />
               <Mode icon={<ListChecks />} name="Plan first" note="you approve it" on={settings.planMode} onChange={flip.plan} />
               <Mode icon={<Brain />} name="Think longer" on={thinking} onChange={flip.think} />
               <Mode icon={<AppWindow />} name="Build an app" on={build} onChange={flip.build} />

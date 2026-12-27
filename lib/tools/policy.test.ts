@@ -23,7 +23,7 @@ describe("decideToolApproval", () => {
 
   it("lets a read run without a prompt", () => {
     expect(decideToolApproval({}, "atlas_graph")).toBe("allow");
-    expect(decideToolApproval({}, "read_project_file")).toBe("allow");
+    expect(decideToolApproval({}, "read_document")).toBe("allow");
   });
 
   it("does not re-ask about a network tool the user already enabled by toggle", () => {

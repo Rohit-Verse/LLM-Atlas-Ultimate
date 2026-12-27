@@ -5,10 +5,10 @@
 // validation, the test suite says so instead of the malformed skill quietly
 // working because it skipped the checks everything else runs.
 //
-// Three, not thirty. Each demonstrates a different part of the mechanism — a
-// tool restriction, an unrestricted skill, and a skill that produces an
-// artifact — so the feature is exercised without shipping a content library
-// nobody asked for.
+// A handful, not thirty: three for work that goes better with a method, and one
+// for each kind of file people take away (`files.ts`).
+
+import { FILE_SKILL_SOURCES, FILE_SKILL_WHEN } from "./files";
 
 /**
  * What a message is about when one of these is worth mentioning, by its id.
@@ -17,6 +17,7 @@
  * on every turn, "Code review" was loaded to put a button on a page.
  */
 export const BUILTIN_WHEN: Readonly<Record<string, RegExp>> = {
+  ...FILE_SKILL_WHEN,
   "web-research-brief": /\b(research|briefs?|brief me|market|competitors?|industry|trends?|state of the art|landscape)\b/i,
   "code-review": /\b(review|audit|critique|code smells?|pull requests?|diffs?|(find|spot|any|check for) (the )?(bugs?|errors?|mistakes?|defects?|flaws?|vulnerabilit(y|ies)))\b/i,
   "data-visualisation": /\b(charts?|graphs?|plot(s|ted|ting)?|dashboards?|visuali[sz]\w*|histograms?|heat ?maps?)\b/i,
@@ -94,4 +95,5 @@ Choices that matter more than the library:
 - Start a bar chart's value axis at zero. Do not truncate it to exaggerate a
   difference.
 - State the source and the time range in the chart itself.`,
+  ...FILE_SKILL_SOURCES,
 ];

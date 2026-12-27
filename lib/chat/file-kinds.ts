@@ -63,6 +63,9 @@ export function defaultPath(kind: ArtifactType, lang: string): string {
 export const isShown = (path: string): boolean => fileKind(path).kind !== "code";
 
 /** Rows and columns, which are read as a table and not as text. */
+/** An office file or a PDF: there is a view of it here (`components/chat/office-view.tsx`). */
+export const isDocument = (path: string): boolean => /\.(xlsx?|docx|pptx|pdf)$/i.test(path);
+
 export const isTable = (path: string): boolean => /\.(csv|tsv)$/i.test(path);
 
 /**

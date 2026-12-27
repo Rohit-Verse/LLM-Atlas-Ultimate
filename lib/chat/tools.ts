@@ -27,6 +27,7 @@ import type { WorkspaceTask } from "./workspace/types";
 import { formatPassages } from "@/lib/projects/knowledge";
 import { searchFiles } from "@/lib/projects/search";
 import type { ExecFile, ExecRuntime } from "./exec/runtime";
+import { checkedNote, checkMade, DOCUMENT } from "./files/check";
 import { atHandList, type FileAtHand } from "./files/at-hand";
 
 import type { AgentBrowser } from "@/lib/browser/agent";
@@ -71,6 +72,8 @@ export interface ToolResult {
   note?: string;
   /** What it found, as a live card in the reply. The model never sees it. */
   card?: AnswerCard;
+  /** What the model is to look at. It gets them after the results of the round. */
+  images?: { label: string; url: string }[];
   /** One or two words about the outcome, for the step in the reply. */
   display?: string;
 }
@@ -103,8 +106,10 @@ export interface ToolContext {
   cite?: (source: WebSource) => number;
   /** What is looked up goes into something that is being made, so nothing of it is put on screen. */
   noCards?: boolean;
-  /** What the project's search looks through. */
+  /** What the search for documents looks through: long attached files, and those of the project. */
   projectFiles?: { name: string; text: string }[];
+  /** A page of an attached PDF as a picture. Absent when the model cannot see one. */
+  pageOf?: (file: string, page: number) => Promise<string | undefined>;
   /** The conversation in progress, excluded from past-chat search results. */
   conversationId?: string;
   /** Embedder for past-chat search. Injected so the tool stays testable. */
@@ -321,9 +326,9 @@ const noSuchFile = (name: string, ctx: ToolContext): string =>
   `No file named "${name}". There is: ${(ctx.projectFiles ?? []).slice(0, 40).map((f) => f.name).join(", ")}`;
 
 const searchProjectFiles = defineTool({
-  name: "search_project_files",
+  name: "search_documents",
   description:
-    "Search everything in the current project's files for the passages about something. " +
+    "Search the long files the person attached, and those of the project, for the passages about something. " +
     "Returns them with the file and the page or lines they are from. Search for the words the file " +
     "would use; when one search does not find it, try others before you say it is not there.",
   schema: z.object({
@@ -332,7 +337,7 @@ const searchProjectFiles = defineTool({
   }),
   async execute({ search_query, file_name }, ctx) {
     const files = (ctx.projectFiles ?? []).filter((f) => !file_name || f.name.toLowerCase() === file_name.toLowerCase());
-    if (!files.length) return { content: file_name ? noSuchFile(file_name, ctx) : "This project has no files.", isError: true };
+    if (!files.length) return { content: file_name ? noSuchFile(file_name, ctx) : "There are no files to search.", isError: true };
     const found = searchFiles(files, search_query, 8);
     if (!found.length) return { content: "Nothing in the files has these words. Try others, or a shorter search.", display: "nothing" };
     return { content: formatPassages(found), display: `${found.length} ${found.length === 1 ? "passage" : "passages"}` };
@@ -340,10 +345,10 @@ const searchProjectFiles = defineTool({
 });
 
 const readProjectFile = defineTool({
-  name: "read_project_file",
+  name: "read_document",
   description:
-    `Read one of the current project's files, up to ${MOST_LINES} lines at a time. For a long one, find the place ` +
-    "with search_project_files and start there with from_line.",
+    `Read one of the files that search_documents searches, up to ${MOST_LINES} lines at a time. Find the place ` +
+    "with search_documents and start there with from_line.",
   schema: z.object({
     file_name: z.string().min(1).describe("Its name, as it is listed."),
     from_line: z.number().int().min(1).optional().describe("Start at this line. The first one when it is left out."),
@@ -351,7 +356,7 @@ const readProjectFile = defineTool({
   async execute({ file_name, from_line = 1 }, ctx) {
     const files = ctx.projectFiles ?? [];
     if (files.length === 0) {
-      return { content: "No project is attached to this conversation.", isError: true };
+      return { content: "There is no such file here.", isError: true };
     }
     const hit =
       files.find((f) => f.name === file_name) ??
@@ -365,10 +370,26 @@ const readProjectFile = defineTool({
     let size = 0;
     while (to < lines.length && to < from_line - 1 + MOST_LINES && (size += lines[to].length + 1) <= MOST_READ) to++;
     // One line longer than all that may be read at once.
-    if (to === from_line - 1) return { content: `${lines[to].slice(0, MOST_READ)}\n(Line ${from_line} goes on. Use search_project_files for the rest of it.)` };
+    if (to === from_line - 1) return { content: `${lines[to].slice(0, MOST_READ)}\n(Line ${from_line} goes on. Use search_documents for the rest of it.)` };
     const part = lines.slice(from_line - 1, to).join("\n");
     if (from_line === 1 && to === lines.length) return { content: part };
     return { content: `Lines ${from_line} to ${to} of ${lines.length} in ${hit.name}:\n${part}${to < lines.length ? `\n(It goes on: from_line ${to + 1}.)` : ""}` };
+  },
+});
+
+const lookAtPage = defineTool({
+  name: "look_at_page",
+  description:
+    "See a page of an attached PDF as it looks. For what its text does not say: a chart, a table that came out " +
+    "jumbled, a drawing, a scan, a signature. One page at a time.",
+  schema: z.object({
+    file_name: z.string().min(1).describe("Its name, as it is listed."),
+    page: z.number().int().min(1).describe("The number of the page, from 1."),
+  }),
+  async execute({ file_name, page }, ctx) {
+    const seen = await ctx.pageOf?.(file_name, page);
+    if (!seen) return { content: `There is no page ${page} to look at in "${file_name}".`, isError: true };
+    return { content: `Page ${page} of ${file_name} is in the picture that follows.`, display: `page ${page}`, images: [{ label: `Page ${page} of ${file_name}`, url: seen }] };
   },
 });
 
@@ -851,8 +872,13 @@ const runPython = defineTool({
     // purely a file still reports something the user can act on.
     const saved: string[] = [];
     const lost: string[] = [];
+    const checks: { path: string; says: string; faults: string[] }[] = [];
     if (ctx.onExecFile) {
-      for (const f of run.files) {
+      for (const made of run.files) {
+        // Opened again before anybody else does. With what that put right it is saved.
+        const checked = DOCUMENT.test(made.path) ? await checkMade(made) : null;
+        if (checked) checks.push({ path: made.path, says: checked.says, faults: checked.faults });
+        const f = checked?.file ?? made;
         await ctx.onExecFile(f).then(
           () => saved.push(f.path),
           (e: Error) => lost.push(`${f.path} was not saved: ${e.message}`),
@@ -865,6 +891,7 @@ const runPython = defineTool({
     if (run.output.trim()) parts.push(run.output.trimEnd());
     if (saved.length) parts.push(`Saved: ${saved.join(", ")}`);
     parts.push(...lost);
+    if (checks.length) parts.push(checkedNote(checks));
     if (run.files.length && !ctx.onExecFile) {
       parts.push(
         "Files were produced but there is nowhere to save them in this context; print what you need instead.",
@@ -896,6 +923,7 @@ const REGISTRY: ChatTool<any>[] = [
   todoWrite,
   searchProjectFiles,
   readProjectFile,
+  lookAtPage,
   workspace,
   memory,
   searchPastChatsTool,
@@ -948,8 +976,10 @@ export const TOOL_NAMES = REGISTRY.map((t) => t.name);
 export interface ToolAvailability {
   /** The composer's Web toggle. Gates `web_search`. */
   webSearch: boolean;
-  /** Whether the chat's project has files that were not read out. Gates the tools for them. */
+  /** Whether there are files, attached or of the project, that were not read out. Gates the tools for them. */
   hasProject: boolean;
+  /** There is a PDF, and the model sees. Gates `look_at_page`. */
+  pages?: boolean;
   /** The Memory toggle. Gates `memory` and `search_past_chats`. */
   memory: boolean;
   /** Whether any enabled skill exists. Gates the `skill` tool. */
@@ -1040,7 +1070,8 @@ export function toolDefsFor(opts: ToolAvailability): ToolDef[] {
     if (t.name === "ask_user") return opts.askUser === true;
     if (t.name === "exit_plan_mode") return opts.plan === true;
     if (t.name === "todo_write") return opts.todos === true;
-    if (t.name.includes("project")) return opts.hasProject;
+    if (t.name === "search_documents" || t.name === "read_document") return opts.hasProject;
+    if (t.name === "look_at_page") return opts.pages === true;
     if (t.name === "memory" || t.name === "search_past_chats") return opts.memory;
     // Offering `skill` with nothing installed only invites a call that can
     // answer "no skills are installed".

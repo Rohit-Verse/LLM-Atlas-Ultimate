@@ -154,7 +154,7 @@ describe("a project in Code", { timeout: 30_000 }, () => {
     expect(system).toContain("- prices are in euros");
     expect(system).toContain("I am colour-blind.");
     expect(system).toContain("- log.txt (");
-    expect(asked[0].tools?.map((t) => t.function.name)).toEqual(expect.arrayContaining(["search_project_files", "read_project_file"]));
+    expect(asked[0].tools?.map((t) => t.function.name)).toEqual(expect.arrayContaining(["search_documents", "read_document"]));
     expect(asked[0].tools?.map((t) => t.function.name)).not.toContain("atlas_catalog");
   });
 });

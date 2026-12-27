@@ -5,6 +5,7 @@
  * tests without dragging IndexedDB, Pyodide and the flags store along.
  */
 import { pythonFor } from "@/lib/chat/exec/runtime";
+import { pagePictures, wholeText } from "@/lib/chat/files/whole";
 import { listMemoryFiles } from "@/lib/chat/memory-repo";
 import { bindWorkspace } from "@/lib/chat/workspace/fs";
 import { workspaceSnapshot } from "@/lib/chat/workspace/repo";
@@ -27,4 +28,6 @@ export const browserTurnPorts: PrepareTurnPorts = {
     return { files, code };
   },
   pythonFor,
+  wholeText,
+  pagePictures,
 };

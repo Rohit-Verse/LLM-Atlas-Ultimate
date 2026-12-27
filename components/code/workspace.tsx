@@ -65,6 +65,7 @@ import { renameProject } from "@/lib/projects/actions";
 import { projectPageHref } from "@/lib/projects/links";
 import { howItRuns } from "@/lib/code/project/run";
 import { useDraft } from "@/lib/hooks/use-draft";
+import { useUnsentList } from "@/lib/hooks/use-unsent";
 import { useIsolation } from "@/lib/hooks/use-isolation";
 import { refreshQuota } from "@/lib/hooks/use-quota";
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
@@ -186,7 +187,8 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
 
   const show = React.useCallback((pane: PaneId) => useWorkbench.getState().openPane(layoutKey, pane), [layoutKey]);
 
-  const [points, setPoints] = React.useState<PointedAt[]>([]);
+  const boxKey = `code:${projectId}:${sessionId ?? "new"}`;
+  const [points, setPoints] = useUnsentList<PointedAt>(`${boxKey}:points`);
   const [asked, setAsked] = React.useState(0);
   const point = React.useCallback((what: PointedAt) => {
     // The same thing twice says no more than once.
@@ -196,7 +198,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
     setAsked((n) => n + 1);
     // A narrow window shows one thing at a time, and now that is the message.
     useWorkbench.getState().showPane(layoutKey, "thread");
-  }, [layoutKey]);
+  }, [layoutKey, setPoints]);
 
   const pointed = React.useRef(points);
   pointed.current = points;
@@ -204,7 +206,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
     const comments = pointed.current.filter((p) => p.comment);
     if (comments.length) setPoints((all) => all.filter((p) => !p.comment));
     return { text: pointedText(comments), labels: comments.map((c) => c.label) };
-  }, []);
+  }, [setPoints]);
 
   const [dialog, setDialog] = React.useState<DialogId>(null);
   const changeCount = useCodeStore((s) => Object.keys(s.changedMap).length);
@@ -304,8 +306,8 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
 
   // ── Message box ────────────────────────────────────────────────────────────
 
-  const [text, setText] = useDraft(`code:${projectId}:${sessionId ?? "new"}`);
-  const [files, setFiles] = React.useState<File[]>([]);
+  const [text, setText] = useDraft(boxKey);
+  const [files, setFiles] = useUnsentList<File>(`${boxKey}:files`);
   const [naming, setNaming] = React.useState<"task" | "project" | null>(null);
   const paths = useCodeStore((s) => s.paths);
   const approval = useCodeStore((s) => s.pendingApproval);
