@@ -242,9 +242,9 @@ function ModeMenu({ onComputer }: { onComputer?: boolean }) {
             mode === "plan" && "text-action hover:text-action",
           )}
         >
-          <Icon className="size-4 sm:hidden" aria-hidden />
-          <span className="max-sm:hidden">{now.label}</span>
-          <ChevronDown className="size-3.5 max-sm:hidden" aria-hidden />
+          <Icon className="hidden size-4 [@container(max-width:27rem)]:block" aria-hidden />
+          <span className="[@container(max-width:27rem)]:hidden">{now.label}</span>
+          <ChevronDown className="size-3.5 [@container(max-width:27rem)]:hidden" aria-hidden />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="w-72">

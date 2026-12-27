@@ -224,7 +224,7 @@ D:\claude\Llm Atlas Ultimate\
 │   ├── atlas-events.ts           # app-wide event bus + ARIA announce()
 │   └── utils.ts                  # cn(), formatters, clamp, hash01
 │
-├── runner/atlas-runner.mjs       # the local runner: a dependency-free Node CLI for Code on a real folder
+├── runner/atlas-runner.mjs       # the local runner: a Node CLI for work on a real folder (with programs.mjs, preview.mjs, chrome.mjs)
 ├── docs/                         # agent-core.md, auth-setup.md, repo-setup.md
 ├── supabase/migrations/          # 0001_init.sql (9 tables), 0002_depth_v2.sql (4 tables)
 ├── .claude/launch.json           # two dev-server configs
@@ -718,7 +718,7 @@ All three implement `Workspace` (files, `exec`, `spawn`, `openShell`, ports):
 |---|---|---|
 | WebContainer | the page is cross-origin isolated | Real Node 20 + `jsh`, a persistent shell, dev-server ports for the preview |
 | In-memory | fallback | Files only; commands explain why they cannot run |
-| Local runner | a folder connected through `node runner/atlas-runner.mjs --root <folder>` | Your real disk, your shell, server-side search (ripgrep when present), git. The terminal is line-based: no full-screen programs |
+| Local runner | a folder connected through `node runner/atlas-runner.mjs --root <folder>` | Your real disk, your shell, server-side search (ripgrep when present), git, your own servers in the Browser pane, and a Chrome window Atlas can use. The terminals are real ones where `@lydell/node-pty` is installed, and work line by line where it is not |
 
 The runner binds 127.0.0.1 only and requires a pairing token, an allowed origin and a matching Host header. It confines every path to the folder by real path, refuses writes inside `.git`, and runs git from a fixed list of commands without a shell. `--read-only` and `--no-exec` restrict it further. `SECURITY.md` has the threat model.
 
@@ -1323,7 +1323,7 @@ read-only Atlas tools to external MCP clients when `ATLAS_MCP_SERVER_ENABLED=1`.
 | **Parts** | The ordered pieces of an assistant turn — thinking, text, tool (call + result), image — as `MessagePart[]` |
 | **Hunk** | One contiguous diff region from `splitHunks()` (LCS with 2 lines of context), individually acceptable or rejectable |
 | **Checkpoint** | A snapshot of a Code project saved per user turn (the files that turn changed, for a local folder); rewind restores code, conversation or both |
-| **Local runner** | `runner/atlas-runner.mjs`: a dependency-free Node CLI that lets Atlas Code work on a folder on your computer |
+| **Local runner** | `runner/atlas-runner.mjs`: a small Node program that lets Atlas work in one folder on your computer, with your terminal, servers and a Chrome window. Atlas calls it the helper |
 | **`ATLAS.md`** | Per-project agent memory, appended to Code's system prompt |
 | **Steering** | A mid-run user message queued rather than blocking, injected at the next loop boundary |
 | **BYOK** | Bring Your Own Key. Closed/paid models run on the *user's* OpenRouter key, held in the browser and sent per-request as `x-openrouter-key` |

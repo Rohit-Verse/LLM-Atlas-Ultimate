@@ -4,7 +4,7 @@ import { create } from "zustand";
 import type { Attachment } from "@/lib/chat/types";
 
 /** The parts of the one Settings window. */
-export type SettingsSection = "general" | "keys" | "memory" | "skills" | "connectors" | "code" | "voice" | "shortcuts" | "plan";
+export type SettingsSection = "general" | "keys" | "memory" | "skills" | "connectors" | "code" | "computer" | "voice" | "shortcuts" | "plan";
 
 /** What can be opened over any page: Settings, and Ask Atlas beside it. */
 interface Panels {

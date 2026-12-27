@@ -13,6 +13,10 @@ export interface RunnerOptions {
   port?: number;
   host?: string;
   shell?: string | boolean;
+  terminalShell?: string;
+  noChrome?: boolean;
+  chromeHeadless?: boolean;
+  chromeProfile?: string;
 }
 
 export interface Runner {

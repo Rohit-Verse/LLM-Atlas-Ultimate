@@ -4,7 +4,7 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { Blocks, Brain, Command, Gauge, KeyRound, Mic, Settings, Sparkles, SquareTerminal, X, type LucideIcon } from "lucide-react";
+import { Blocks, Brain, Command, Gauge, KeyRound, Laptop, Mic, Settings, Sparkles, SquareTerminal, X, type LucideIcon } from "lucide-react";
 import { Skeletons } from "@/components/settings/parts";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
@@ -20,6 +20,7 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: LucideIcon; b
   { id: "skills", label: "Skills", icon: Sparkles, body: lazy(() => import("./sections/skills").then((m) => m.SkillsSection)) },
   { id: "connectors", label: "Connectors", icon: Blocks, body: lazy(() => import("./sections/connectors").then((m) => m.ConnectorsSection)) },
   { id: "code", label: "Code", icon: SquareTerminal, body: lazy(() => import("./sections/code").then((m) => m.CodeSection)) },
+  { id: "computer", label: "Your computer", icon: Laptop, body: lazy(() => import("./sections/computer").then((m) => m.ComputerSection)) },
   { id: "voice", label: "Voice", icon: Mic, body: lazy(() => import("./sections/voice").then((m) => m.VoiceSection)) },
   { id: "shortcuts", label: "Shortcuts", icon: Command, body: lazy(() => import("./sections/shortcuts").then((m) => m.ShortcutsSection)) },
   { id: "plan", label: "Plan and usage", icon: Gauge, body: lazy(() => import("./sections/plan").then((m) => m.PlanSection)) },

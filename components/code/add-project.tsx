@@ -8,7 +8,8 @@
 
 import * as React from "react";
 import { FileArchive, FolderOpen, FolderPlus, Github, HardDrive, Loader2 } from "lucide-react";
-import { ConnectForm, RunnerInstructions } from "@/components/code/connect-folder";
+import { ConnectComputer } from "@/components/computer/connect";
+import { connectFolder } from "@/lib/code/project/connect";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
@@ -130,15 +131,15 @@ export function useAddProject(onAdded: (projectId: string) => void): {
           <DialogHeader>
             <DialogTitle>Work in a folder on this computer</DialogTitle>
             <DialogDescription>
-              A small program gives this tab access to one folder, and to commands and git there. It answers to this computer
-              only, and only with its token.
+              A small helper lets Atlas work in one folder, with your own programs and git. It answers to this computer only, and ends when you close it.
             </DialogDescription>
           </DialogHeader>
-          <RunnerInstructions />
-          <ConnectForm
-            onConnected={(id) => {
+          <ConnectComputer
+            onCreds={async (creds) => {
+              const id = await connectFolder(creds);
               setWhich(null);
-              void useCodeIndex.getState().load().then(() => onAdded(id));
+              await useCodeIndex.getState().load();
+              onAdded(id);
             }}
           />
         </DialogContent>

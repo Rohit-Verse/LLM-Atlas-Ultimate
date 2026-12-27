@@ -28,6 +28,8 @@ export interface PageAction {
   target?: string;
   /** What to type, choose or press; "down" or "up" to scroll; milliseconds to wait. */
   text?: string;
+  /** The person allowed it, on a site where they have to. */
+  sure?: boolean;
 }
 
 /** A page as text. */
@@ -52,6 +54,8 @@ export interface ActReport {
   changed: string[];
   /** Everything else that came of it, in words. */
   also: string[];
+  /** It was not done, because on this site only the person can allow it. What it would be, in words. */
+  asks?: string;
 }
 
 export type LogKind = "log" | "info" | "warn" | "error" | "net" | "ask";
@@ -146,5 +150,5 @@ export function readLook(value: unknown): PageLook | null {
 export function readReport(value: unknown): ActReport | null {
   if (!value || typeof value !== "object") return null;
   const v = value as Record<string, unknown>;
-  return { ok: v.ok === true, said: clean(v.said, 600), changed: lines(v.changed, 60), also: lines(v.also, 12) };
+  return { ok: v.ok === true, said: clean(v.said, 600), changed: lines(v.changed, 60), also: lines(v.also, 12), ...(v.asks ? { asks: clean(v.asks, 160) } : {}) };
 }

@@ -5,6 +5,7 @@
  * made to sound like Atlas's own. Pure.
  */
 import type { ApprovalText } from "@/lib/code/approval-text";
+import { describeSiteAsk, type SiteAsk } from "@/lib/computer/words";
 import type { PendingApproval } from "@/lib/mcp/approval";
 import { MODULES } from "@/lib/modules";
 
@@ -38,6 +39,7 @@ function fields(args: string): string | undefined {
 
 function ofAtlas(p: PendingApproval): ApprovalText {
   const a = object(p.args) ?? {};
+  if (p.toolName === "chrome") return describeSiteAsk(a as unknown as SiteAsk);
   if (p.toolName === "atlas_open") {
     const page = MODULES.find((m) => m.id === a.module)?.label ?? sentence(String(a.module ?? "another"));
     return { title: `Open the ${page} page?`, note: typeof a.reason === "string" ? a.reason : undefined, always: "Always let Atlas open pages" };

@@ -9,15 +9,17 @@
  */
 
 import * as React from "react";
-import { ArrowLeft, ArrowRight, Expand, ExternalLink, FileCode2, Globe, MoreHorizontal, MousePointerClick, Plus, RotateCw, Search, Server, SquareTerminal, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Expand, ExternalLink, FileCode2, Globe, Laptop, MoreHorizontal, MousePointerClick, Plus, RotateCw, Search, Server, SquareTerminal, X } from "lucide-react";
 import { PageConsole, PickHint } from "@/components/browser/console";
 import { Pages, type PagesProps } from "@/components/browser/pages";
 import { SizeMenu } from "@/components/browser/size-menu";
 import { usePages } from "@/components/browser/use-pages";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
-import { atServer, displayAddress, NEW_TAB, parseAddress, type BrowserPage } from "@/lib/browser/address";
+import { atServer, displayAddress, isLocalUrl, NEW_TAB, parseAddress, type BrowserPage } from "@/lib/browser/address";
 import { uuid } from "@/lib/chat/types";
+import { useComputer } from "@/lib/computer/store";
+import { usePanels } from "@/lib/store/panels-store";
 import { ofLogs, ofThing, type PointedAt } from "@/lib/workbench/context";
 import { cn } from "@/lib/utils";
 
@@ -28,6 +30,8 @@ export interface AtlasBrowserProps extends Omit<PagesProps, "view"> {
   alone?: boolean;
   /** Something of a page was pointed at, for the message. Without it nothing can be. */
   onPoint?: (what: PointedAt) => void;
+  /** Makes a server on the person's computer ready to be shown. False when there is none. */
+  onPort?: (port: number) => Promise<boolean>;
   className?: string;
 }
 
@@ -107,7 +111,7 @@ export function AtlasBrowser({ start, className, ...rest }: AtlasBrowserProps) {
   );
 }
 
-function BrowserTab({ start, alone = false, onPoint, onNewTab, onTitle, ...pages }: Omit<AtlasBrowserProps, "className"> & { onNewTab: () => void; onTitle: (title: string) => void }) {
+function BrowserTab({ start, alone = false, onPoint, onPort, onNewTab, onTitle, ...pages }: Omit<AtlasBrowserProps, "className"> & { onNewTab: () => void; onTitle: (title: string) => void }) {
   const view = usePages(start, onPoint && ((thing, at) => onPoint(ofThing(uuid(), thing, at))));
   const { page } = view;
   const [log, setLog] = React.useState(false);
@@ -128,6 +132,8 @@ function BrowserTab({ start, alone = false, onPoint, onNewTab, onTitle, ...pages
     does();
   };
 
+  const canChrome = useComputer((s) => !!s.info?.chrome);
+  const inChrome = useComputer((s) => s.useChrome);
   const server = page.kind === "server" ? pages.servers?.find((s) => s.port === page.port) : undefined;
   const outside = page.kind === "web" ? page.url : server && page.kind === "server" ? new URL(page.path, server.url).toString() : page.kind === "search" && page.query ? `https://duckduckgo.com/?q=${encodeURIComponent(page.query)}` : null;
   /** Atlas can look into this page, so it can be pointed into and has a console. */
@@ -148,7 +154,10 @@ function BrowserTab({ start, alone = false, onPoint, onNewTab, onTitle, ...pages
         </IconButton>
         <AddressBar page={page} title={view.title} onGo={(text) => {
           const to = parseAddress(text, paths);
-          if (to) view.go(atServer(to, ports));
+          if (!to) return;
+          const port = to.kind === "web" && isLocalUrl(to.url) ? Number(new URL(to.url).port || 80) : 0;
+          if (!port || !onPort || ports.includes(port)) view.go(atServer(to, ports));
+          else void onPort(port).then((there) => view.go(there ? atServer(to, [port]) : to));
         }} />
         {ours && errors > 0 && !log && (
           <button
@@ -185,6 +194,9 @@ function BrowserTab({ start, alone = false, onPoint, onNewTab, onTitle, ...pages
                 <ExternalLink /> Open in your browser
               </DropdownMenuItem>
             )}
+            <DropdownMenuItem onSelect={() => (canChrome ? useComputer.getState().setUseChrome(!inChrome) : usePanels.getState().openSettings("computer"))}>
+              {inChrome ? <Check /> : <Laptop />} {inChrome ? "Atlas uses Chrome" : "Let Atlas use Chrome"}
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void screen.current?.requestFullscreen?.().catch(() => {})}>
               <Expand /> Fill the screen
             </DropdownMenuItem>

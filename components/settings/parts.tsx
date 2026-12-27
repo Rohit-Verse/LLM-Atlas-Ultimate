@@ -24,7 +24,7 @@ export function Row({ label, note, children, stacked }: { label: string; note?: 
     <div className={cn("py-3", stacked ? "space-y-2" : "flex items-center justify-between gap-6")}>
       <div className="min-w-0">
         <p className="text-sm text-foreground">{label}</p>
-        {note && <p className="mt-0.5 text-xs text-muted-foreground">{note}</p>}
+        {note && <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{note}</p>}
       </div>
       {children}
     </div>

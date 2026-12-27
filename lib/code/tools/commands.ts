@@ -332,6 +332,17 @@ export function needsAGlance(command: string, sealed = false): boolean {
   });
 }
 
+const PUBLISHES = [
+  /\bgit(\.exe)?\s+(-\S+\s+(?!push\b)(\S+\s+)??)*push\b/i,
+  /\b(npm|pnpm|yarn|bun|cargo|poetry|twine|gem|dotnet\s+nuget)\s+(run\s+)?(publish|unpublish|release|deploy|push|upload)\b/i,
+  /\bnpm\s+(dist-tag|deprecate|owner|access)\b/i,
+  /\bdocker\s+(\S+\s+)?push\b/i,
+  /\bgh\s+(pr|release|repo|gist|issue|workflow|secret)\s+(create|merge|delete|edit|close|comment|review|run|set|upload|rename|archive)\b/i,
+  /\b(vercel|netlify|fly|firebase|wrangler|surge)\b(?!\s+(--version|-v|help|dev|logs?|whoami|env\s+ls|ls|list|login)\b)/i,
+];
+/** It puts something where other people see it, however it is written: also inside quotes, or handed to another shell. */
+export const publishes = (command: string): boolean => PUBLISHES.some((re) => re.test(command));
+
 const NPM_LOOKS = /^(ls|list|view|info|show|outdated|why|explain|root|prefix|config|search|ping|whoami|-v|--version)$/;
 
 /** A word that points outside the project, or that the shell would replace with something else. */

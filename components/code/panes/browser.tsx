@@ -34,6 +34,7 @@ export function BrowserPane({ onPoint }: { onPoint: (what: PointedAt) => void })
 function TheirPage({ onPoint }: { onPoint: (what: PointedAt) => void }) {
   const servers = useCodeStore((s) => s.servers);
   const port = useCodeStore((s) => s.previewPort);
+  const local = useCodeStore((s) => !!s.local);
   const files = useProjectFiles();
   const how = React.useMemo(() => (files ? howItRuns(files) : null), [files]);
   const project = useProject(files);
@@ -52,6 +53,7 @@ function TheirPage({ onPoint }: { onPoint: (what: PointedAt) => void }) {
     <AtlasBrowser
       project={project}
       servers={servers}
+      onPort={local ? (n) => useCodeStore.getState().openPort(n) : undefined}
       onStart={how?.kind === "server" ? () => void useCodeStore.getState().startProcess(how.command) : undefined}
       start={start}
       origin={origin}

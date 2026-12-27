@@ -10,24 +10,10 @@
  * storage. The pairing token lives only in this tab's sessionStorage.
  */
 
+import { callRunner as call, lineOf, runnerInfo, type RunnerCreds, type RunnerInfo } from "@/lib/computer/runner";
+import { serverScript } from "@/lib/browser/bridge/script";
 import { isTextPath, type FileContent } from "../project/files";
-import type { ExecOptions, ExecResult, FileEntry, ProcessHandle, ShellSession, Workspace } from "../workspace";
-
-export interface RunnerInfo {
-  name: string;
-  root: string;
-  version: string;
-  readOnly: boolean;
-  noExec: boolean;
-  git: boolean;
-  ripgrep: boolean;
-  platform: string;
-}
-
-export interface RunnerCreds {
-  url: string;
-  token: string;
-}
+import type { ExecOptions, FileEntry, ProcessHandle, ShellSession, Workspace } from "../workspace";
 
 export interface GrepMatch {
   path: string;
@@ -45,100 +31,10 @@ export interface LocalWorkspace extends Workspace {
   readonly info: RunnerInfo;
   grep(q: { pattern: string; path?: string; glob?: string; ignoreCase?: boolean; maxResults?: number }): Promise<GrepMatch[]>;
   git(args: string[]): Promise<GitResult>;
-}
-
-export class RunnerError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-  }
-}
-
-/** Only this computer: anything else is not a runner Atlas should send a token to. */
-export function isLocalRunnerUrl(url: string): boolean {
-  try {
-    const u = new URL(url);
-    return u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && !!u.port;
-  } catch {
-    return false;
-  }
-}
-
-async function call<T>(creds: RunnerCreds, route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(`${creds.url}${route}`, {
-      method: body === undefined ? "GET" : "POST",
-      headers: {
-        Authorization: `Bearer ${creds.token}`,
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
-      cache: "no-store",
-    });
-  } catch (e) {
-    if ((e as Error).name === "AbortError") throw e;
-    throw new RunnerError("The runner is not reachable. Is it still running on this computer?", 0);
-  }
-  const j = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new RunnerError(j.error ?? `The runner answered ${res.status}.`, res.status);
-  return j;
-}
-
-export async function runnerInfo(creds: RunnerCreds): Promise<RunnerInfo> {
-  if (!isLocalRunnerUrl(creds.url)) throw new RunnerError("A runner address must be http://127.0.0.1:<port> or localhost.", 0);
-  return call<RunnerInfo>(creds, "/v1/info");
-}
-
-/** Read an NDJSON command stream: output chunks, then the exit line. */
-async function streamExec(
-  creds: RunnerCreds,
-  body: { command: string; cwd?: string; timeoutMs?: number; env?: Record<string, string> },
-  onChunk: ((s: string) => void) | undefined,
-  signal: AbortSignal,
-): Promise<ExecResult> {
-  const res = await fetch(`${creds.url}/v1/exec`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${creds.token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  }).catch((e) => {
-    if ((e as Error).name === "AbortError") throw e;
-    throw new RunnerError("The runner is not reachable.", 0);
-  });
-  if (!res.ok || !res.body) {
-    const j = (await res.json().catch(() => ({}))) as { error?: string };
-    return { code: 126, output: j.error ?? `The runner refused the command (${res.status}).` };
-  }
-  const reader = res.body.getReader();
-  const dec = new TextDecoder();
-  let buf = "";
-  let output = "";
-  let exit: { code: number; timedOut: boolean } | null = null;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let nl: number;
-    while ((nl = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, nl);
-      buf = buf.slice(nl + 1);
-      if (!line.trim()) continue;
-      try {
-        const m = JSON.parse(line) as { t: "o"; d: string } | { t: "x"; code: number; timedOut: boolean };
-        if (m.t === "o") {
-          output += m.d;
-          onChunk?.(m.d);
-        } else exit = { code: m.code, timedOut: m.timedOut };
-      } catch {
-        /* a partial line is completed by the next chunk */
-      }
-    }
-  }
-  return { code: exit?.code ?? 1, output, timedOut: exit?.timedOut };
+  /** Everything this page started there ends. */
+  leave(): void;
+  /** The address under which a server of this computer can be shown here. */
+  openPort(port: number): Promise<string>;
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -156,7 +52,29 @@ function fromBase64(b64: string): Uint8Array {
 
 export async function connectLocalWorkspace(creds: RunnerCreds): Promise<LocalWorkspace> {
   const info = await runnerInfo(creds);
-  let active: AbortController | null = null;
+  const line = lineOf(creds);
+  let active: { kill: () => void } | null = null;
+
+  // ── Servers ──
+  type OnPort = (port: number, type: "open" | "close", url: string) => void;
+  const ready = new Set<(port: number, url: string) => void>();
+  const ports = new Set<OnPort>();
+  const pages = new Map<number, string>();
+  line.onPort((port, open) => {
+    if (!open) {
+      pages.delete(port);
+      return ports.forEach((f) => f(port, "close", ""));
+    }
+    void call<{ url: string }>(creds, "/v1/preview", { port, script: serverScript(window.location.origin) }).then(
+      ({ url }) => {
+        const again = pages.has(port);
+        pages.set(port, url);
+        ports.forEach((f) => f(port, "open", url));
+        if (!again) ready.forEach((f) => f(port, url));
+      },
+      () => {},
+    );
+  });
 
   const readRaw = async (path: string): Promise<FileContent> => {
     const r = await call<{ content?: string; binary?: boolean; base64?: string }>(creds, "/v1/read", { path });
@@ -189,34 +107,44 @@ export async function connectLocalWorkspace(creds: RunnerCreds): Promise<LocalWo
       throw new Error("A folder on your computer is not replaced from Atlas.");
     },
     async exec(command, onChunk, timeoutMs = 120_000, opts: ExecOptions = {}) {
-      const ctrl = new AbortController();
-      active = ctrl;
-      try {
-        return await streamExec(creds, { command, cwd: opts.cwd, timeoutMs, env: opts.env }, onChunk, ctrl.signal);
-      } catch (e) {
-        if ((e as Error).name === "AbortError") return { code: 130, output: "[stopped]" };
-        throw e;
-      } finally {
-        if (active === ctrl) active = null;
-      }
+      let output = "";
+      let stopped = false;
+      const p = await line.start({ kind: "command", command, cwd: opts.cwd, timeoutMs, env: opts.env }, (d) => {
+        output += d;
+        onChunk?.(d);
+      });
+      const mine = {
+        kill: () => {
+          stopped = true;
+          p.kill();
+        },
+      };
+      active = mine;
+      const { code, timedOut } = await p.exit;
+      if (active === mine) active = null;
+      return stopped ? { code: 130, output: `${output}\n[stopped]`.trim() } : { code, output, timedOut };
     },
     async spawn(command, onChunk, opts: ExecOptions = {}): Promise<ProcessHandle> {
-      const ctrl = new AbortController();
-      // No timeout: it runs until it exits or is killed, which closes the stream.
-      const exit = streamExec(creds, { command, cwd: opts.cwd, timeoutMs: 0, env: opts.env }, onChunk, ctrl.signal).then(
-        (r) => r.code,
-        () => 143,
-      );
-      return { exit, kill: () => ctrl.abort() };
+      // No timeout: it runs until it ends or is killed.
+      const p = await line.start({ kind: "command", command, cwd: opts.cwd, timeoutMs: 0, env: opts.env }, onChunk);
+      return { exit: p.exit.then((r) => r.code), kill: p.kill };
     },
     killActive() {
-      active?.abort();
+      active?.kill();
       active = null;
     },
-    onServerReady() {},
-    onPort() {},
-    async openShell(onData) {
-      return lineShell(ws, info, onData);
+    onServerReady: (cb) => void ready.add(cb),
+    onPort: (cb) => void ports.add(cb),
+    async openShell(onData, size) {
+      if (info.noExec) return null;
+      if (!info.terminal) return lineShell(ws, info, onData);
+      const p = await line.start({ kind: "terminal", cols: size.cols, rows: size.rows }, onData);
+      return { write: p.write, resize: p.resize, kill: p.kill, exit: p.exit.then((r) => r.code) };
+    },
+    leave: () => line.close(),
+    async openPort(port) {
+      const { url } = await call<{ url: string }>(creds, "/v1/preview", { port, script: serverScript(window.location.origin) });
+      return url;
     },
     async grep(q) {
       return (await call<{ matches: GrepMatch[] }>(creds, "/v1/grep", q)).matches;
@@ -229,8 +157,8 @@ export async function connectLocalWorkspace(creds: RunnerCreds): Promise<LocalWo
 }
 
 /**
- * A terminal without a pseudo-terminal: the runner has no dependencies, so it
- * cannot open one. Lines are edited here (echo, backspace, Ctrl+C) and each
+ * A terminal without a pseudo-terminal, for a runner that has no package to
+ * open one with. Lines are edited here (echo, backspace, Ctrl+C) and each
  * one runs as a command; `cd` is tracked here so the next command starts in
  * the same folder. Full-screen programs (vim, top) do not work; everything
  * line-based does.

@@ -8,6 +8,8 @@
  */
 
 import { createAgentBrowser, type AgentBrowser, type PageSource, type RunningServer } from "@/lib/browser/agent";
+import { realChrome } from "@/lib/computer/chrome";
+import type { SiteAsk } from "@/lib/computer/words";
 import { verifyArtifactInBrowser } from "@/lib/chat/artifact-verify-browser";
 import { isExecutable } from "@/lib/chat/artifact-sandbox";
 import { sayArtifactError } from "@/lib/chat/artifact-bridge";
@@ -19,8 +21,16 @@ import type { ShellInfo } from "./tools/shells";
 export interface ProjectPorts {
   files: () => Promise<ReadonlyMap<string, string>>;
   servers: () => RunningServer[];
-  /** Commands run here. A folder on the person's own computer has servers of its own, which cannot be reached into. */
+  /** Commands run here. */
   commands: () => boolean;
+  /** Starting the server needs nobody's yes, so it may be done just to look whether it works. */
+  freely?: () => boolean;
+  /** A server on the person's computer that Atlas did not start. */
+  at?: (port: number) => Promise<RunningServer | null>;
+  /** The project is a folder on the person's computer. */
+  local?: boolean;
+  /** Ask the person about a website. */
+  permit?: (ask: SiteAsk) => Promise<boolean>;
   /** The dependencies are there already. */
   installed: (dir?: string) => Promise<boolean>;
   start: (command: string) => Promise<ShellInfo>;
@@ -52,6 +62,7 @@ export function sourceOf(p: ProjectPorts, signal?: AbortSignal): PageSource {
     read: p.read,
     server: {
       running: p.servers,
+      at: p.at,
       needed: (files) => p.commands() && howItRuns(files).kind === "server",
       async start() {
         const how = howItRuns(await p.files());
@@ -72,7 +83,7 @@ export function sourceOf(p: ProjectPorts, signal?: AbortSignal): PageSource {
   };
 }
 
-export const browserFor = (projectId: string, p: ProjectPorts, signal: AbortSignal): AgentBrowser => createAgentBrowser(`code:${projectId}`, sourceOf(p, signal), signal);
+export const browserFor = (projectId: string, p: ProjectPorts, signal: AbortSignal): AgentBrowser => createAgentBrowser(`code:${projectId}`, { ...sourceOf(p, signal), chrome: realChrome(`code:${projectId}`, p.permit, p.local) }, signal);
 
 export interface PageCheck {
   /** What was done, in words. */
@@ -104,6 +115,7 @@ export async function tryPage(changed: readonly string[], browser: AgentBrowser,
     return { command: `Opened and used ${entry}`, pass: !r.fatal.length, evidence: r.fatal.length ? list(r.fatal.map(sayArtifactError)) : "It opened, its fields and buttons were used, and nothing went wrong." };
   }
   if (how.kind !== "server" || !p.commands() || ![...files.keys()].some((f) => LOOKS.test(f))) return null;
+  if (!p.servers().length && p.freely && !p.freely()) return null;
   const opened = await browser.open("/");
   if (signal.aborted) return null;
   const { errors, faults } = await browser.troubles();

@@ -37,7 +37,7 @@ test("Ctrl+K finds a model, a page and a part of the settings, by the keyboard a
 test("every part of the settings opens", async ({ page, pageErrors }) => {
   await page.goto("/models?settings=general");
   const tabs = page.getByRole("dialog").getByRole("tab");
-  await expect(tabs).toHaveCount(9);
+  await expect(tabs).toHaveCount(10);
   for (const tab of await tabs.all()) {
     await tab.click();
     const name = (await tab.innerText()).trim();

@@ -41,7 +41,8 @@ import { RenameField } from "@/components/workbench/recents";
 import { Workbench, mayComeUp, roomBeside, type Pane } from "@/components/workbench/workbench";
 import { CommitDialog } from "@/components/code/commit-dialog";
 import { CodeComposer } from "@/components/code/composer";
-import { ConnectForm, RunnerInstructions } from "@/components/code/connect-folder";
+import { ConnectComputer } from "@/components/computer/connect";
+import { connectFolder } from "@/lib/code/project/connect";
 import { BrowserPane } from "@/components/code/panes/browser";
 import { CodeChangesPane } from "@/components/code/panes/changes";
 import { FilesPane } from "@/components/code/panes/files";
@@ -642,8 +643,9 @@ function TaskList() {
 function Approval() {
   const call = useCodeStore((s) => s.pendingApproval);
   const more = useCodeStore((s) => s.moreApprovals);
+  const local = useCodeStore((s) => !!s.project?.local);
   if (!call) return null;
-  return <ApprovalCard {...describeApproval(call)} more={more} onAnswer={(allow, always) => useCodeStore.getState().resolveApproval(allow, always)} />;
+  return <ApprovalCard {...describeApproval(call, local)} more={more} onAnswer={(allow, always) => useCodeStore.getState().resolveApproval(allow, always)} />;
 }
 
 function Notice({ title, children }: { title: string; children: React.ReactNode }) {
@@ -664,8 +666,13 @@ function Reconnect({ projectId }: { projectId: string }) {
         <p className="text-sm font-medium">Connect to {root ?? "the folder"} to carry on</p>
         <p className="mt-0.5 text-sm text-muted-foreground">{note}</p>
       </div>
-      <RunnerInstructions />
-      <ConnectForm onConnected={() => void useCodeStore.getState().boot(projectId)} />
+      <ConnectComputer
+        folder={root}
+        onCreds={async (creds) => {
+          await connectFolder(creds);
+          await useCodeStore.getState().boot(projectId);
+        }}
+      />
     </div>
   );
 }

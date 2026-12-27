@@ -144,7 +144,10 @@ real diff. The result is a `TurnReport`.
   Reading git never asks, and `git push` always asks.
 - Environments implement `Workspace` (`lib/code/workspace.ts`): WebContainer, an in-memory
   fallback, or a folder on disk through the local runner (`lib/code/env/local-runner.ts`).
-  `SECURITY.md` has the runner's threat model.
+  `SECURITY.md` has the runner's threat model. Everything its programs print comes down one
+  stream for the page (`lib/computer/runner.ts`), because a browser opens only six connections
+  to an address. `lib/computer/chrome.ts` is the door to the Chrome window: it gives the browser
+  tools a `PageLine` like that of a frame, and asks the person what only they may decide.
 
 ### Ask Atlas and voice — `lib/agent/ask-turn.ts`
 

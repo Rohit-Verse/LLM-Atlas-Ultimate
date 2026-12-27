@@ -14,7 +14,7 @@ const SearchWindow = dynamic(() => import("@/components/search/search-window").t
 const SettingsWindow = dynamic(() => import("@/components/settings/settings-window").then((m) => m.SettingsWindow), { ssr: false });
 const ConnectKeyDialog = dynamic(() => import("@/components/keys/connect-key-dialog").then((m) => m.ConnectKeyDialog), { ssr: false });
 
-const SECTIONS = new Set<string>(["general", "keys", "memory", "skills", "connectors", "code", "voice", "shortcuts", "plan"] satisfies SettingsSection[]);
+const SECTIONS = new Set<string>(["general", "keys", "memory", "skills", "connectors", "code", "computer", "voice", "shortcuts", "plan"] satisfies SettingsSection[]);
 
 /** True from the first time on: what was loaded stays, so that it can close as it opened. */
 function useMet(now: boolean): boolean {

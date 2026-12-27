@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRunner, type Runner } from "../../../runner/atlas-runner.mjs";
-import { connectLocalWorkspace, isLocalRunnerUrl, lineShell, resolveCd, type LocalWorkspace } from "./local-runner";
+import { isLocalRunnerUrl } from "@/lib/computer/runner";
+import { connectLocalWorkspace, lineShell, resolveCd, type LocalWorkspace } from "./local-runner";
 import { runCodeTool, SeenFiles, type CodeToolContext } from "../tools";
 import { ShellManager } from "../tools/shells";
 import { bashRuleMatches, commandRule, decide } from "../engine/permissions";
@@ -33,6 +34,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  ws?.leave();
   await runner?.close();
   await fs.rm(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });

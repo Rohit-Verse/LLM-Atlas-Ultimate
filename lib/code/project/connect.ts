@@ -1,32 +1,15 @@
 "use client";
 
 /**
- * Pairing Atlas with a runner: from the link it prints, or a pasted token, to
- * an open project for that folder.
+ * From the helper on the person's computer to an open project for its folder.
  *
  * A folder is one project however many times it is connected: it is found
  * again by its real path. The token goes to this tab's sessionStorage only,
  * never into the project database or the URL that stays in history.
  */
 
-import { runnerInfo, type RunnerCreds } from "../env/local-runner";
+import { runnerInfo, type RunnerCreds } from "@/lib/computer/runner";
 import { createProject, listProjects, updateProject } from "./repo";
-
-export const DEFAULT_RUNNER_URL = "http://127.0.0.1:4377";
-
-/**
- * The runner command for the instructions. `node` directly rather than
- * `npm run runner`, which PowerShell blocks when scripts are disabled.
- */
-export const RUNNER_COMMAND = "node runner/atlas-runner.mjs --root <folder>";
-
-/** `#runner=…&token=…` from the link the runner prints. */
-export function credsFromHash(hash: string): RunnerCreds | null {
-  const params = new URLSearchParams(hash.replace(/^#/, ""));
-  const url = params.get("runner");
-  const token = params.get("token");
-  return url && token ? { url, token } : null;
-}
 
 /** Connect to a runner and return the project for its folder, creating it the first time. */
 export async function connectFolder(creds: RunnerCreds): Promise<string> {

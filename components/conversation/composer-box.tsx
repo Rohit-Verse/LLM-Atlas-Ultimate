@@ -177,7 +177,7 @@ export function ComposerBox(p: ComposerBoxProps) {
           aria-autocomplete={p.complete ? "list" : undefined}
           aria-controls={menu ? listId : undefined}
           aria-activedescendant={menu ? `${listId}-${at}` : undefined}
-          className="block max-h-[220px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-body text-foreground outline-none placeholder:text-faint disabled:opacity-60"
+          className="block max-h-[220px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-body text-foreground outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-faint disabled:opacity-60"
           onChange={(e) => {
             onChange(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);

@@ -29,13 +29,16 @@ export function bridgeScript(opts: {
   return script(bridgeCode(opts));
 }
 
+/** For the Chrome window on the person's computer: Atlas is reached through the browser itself, and presses are real ones. */
+export const chromeScript = (): string => `if(window.top===window){${WATCH}\n${bridgeCode({ host: "", real: true })}}`;
+
 /** The same without tags, for the pages of a server that is told what to put into them. */
 export function serverScript(host: string): string {
   return `if(window.parent!==window){${WATCH}\n${bridgeCode({ host })}}`;
 }
 
-const bridgeCode = ({ host, alone = false }: { host: string; alone?: boolean }) =>
-  BRIDGE.replace("$PROTOCOL", () => JSON.stringify(PAGE_PROTOCOL)).replace("$HOST", () => JSON.stringify(host)).replace("$ALONE", () => String(alone));
+const bridgeCode = ({ host, alone = false, real = false }: { host: string; alone?: boolean; real?: boolean }) =>
+  BRIDGE.replace("$PROTOCOL", () => JSON.stringify(PAGE_PROTOCOL)).replace("$HOST", () => JSON.stringify(host)).replace("$ALONE", () => String(alone)).replace("$REAL", () => String(real));
 
 const WATCH = String.raw`(function(w){
 if(w.__atlasPage)return;
@@ -196,11 +199,36 @@ Object.defineProperty(w,'__atlasPage',{value:{own:own,shown:shown,off:off,flat:f
 })(window);`;
 
 const BRIDGE = String.raw`(function(w){
-var P=$PROTOCOL,HOST=$HOST,ALONE=$ALONE,D=document,K=w.__atlasPage,now=function(){return performance.now()};
+var P=$PROTOCOL,HOST=$HOST,ALONE=$ALONE,REAL=$REAL,D=document,K=w.__atlasPage,now=function(){return performance.now()};
 if(!K||w.__atlasBridge)return;
 Object.defineProperty(w,'__atlasBridge',{value:true});
 var told=0,marks=new WeakMap(),byMark={},last=0,drawn=0,logs=[],open=0;
-function post(m){m.protocol=P;try{parent.postMessage(m,HOST||'*')}catch(e){}}
+var tell=REAL&&w.__atlasTell,THEIRS=REAL&&!/^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/i.test(location.hostname);
+function post(m){m.protocol=P;try{REAL?tell(JSON.stringify(m)):parent.postMessage(m,HOST||'*')}catch(e){}}
+/** What only a hand on the mouse and the keys can do. Done when the browser says so. */
+var hands={},hand1=0;
+function handOnce(does){return new Promise(function(ok){var id=++hand1;hands[id]=ok;post({kind:'hand',id:id,does:does})})}
+/** Now and then a browser drops a press on a page that has just come. What never arrived did nothing, so it is done again. */
+async function hand(does){
+  await firstDrawn;
+  var kind=does.press?'mousedown':does.key?'keydown':'',came=false,hear=function(e){if(e.isTrusted)came=true};
+  if(!kind)return handOnce(does);
+  K.add.call(w,kind,hear,true);
+  for(var i=0;i<6&&!came;i++){
+    if(i)await new Promise(function(ok){w.setTimeout(ok,150)});
+    await handOnce(does);
+  }
+  EventTarget.prototype.removeEventListener.call(w,kind,hear,true);
+  // Chrome's own dialogs, such as its warning about a leaked password, lie over the page until they are answered.
+  if(!came)throw new Error('Chrome does not pass on what is pressed. It is probably showing a question or a warning of its own in its window. Ask the person to answer it there, and go on when they say it is done.');
+}
+/** A browser drops what is pressed before a page has been drawn for the first time. One that nobody looks at is never drawn. */
+var firstDrawn=REAL&&new Promise(function(ok){
+  var later=w.setTimeout.bind(w);
+  try{new PerformanceObserver(function(l){if(l.getEntriesByName('first-contentful-paint').length)later(ok,30)}).observe({type:'paint',buffered:true})}catch(e){}
+  function wait(){later(ok,1500)}
+  if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',wait);else wait();
+});
 function text(a){
   if(a===null||a===undefined)return String(a);
   if(typeof a==='string')return a;
@@ -276,7 +304,7 @@ function worth(e){
     var s=e.options[e.selectedIndex],all=Array.prototype.map.call(e.options,function(x){return K.cut(x.text,30)});
     o=' = '+K.quoted(s?s.text:'')+' (choices: '+all.slice(0,12).join(', ')+(all.length>12?', and '+(all.length-12)+' more':'')+')';
   }else if(k==='checkbox'||k==='radio')o=e.checked?' (ticked)':' (not ticked)';
-  else if(k==='password')o=e.value?' (filled in)':' (empty)';
+  else if(k==='password'||/^(cc-|one-time-code)/.test(e.autocomplete||''))o=e.value?' (filled in)':' (empty)';
   else if(t==='TEXTAREA'||(t==='INPUT'&&!/^(button|submit|reset|image|file)$/.test(k)))o=e.value?' = '+K.quoted(e.value,120):' (empty)';
   else if(t==='VIDEO'||t==='AUDIO')o=e.paused?' (not playing)':' (playing)';
   else if(t==='CANVAS')o=' '+Math.round(e.getBoundingClientRect().width)+' x '+Math.round(e.getBoundingClientRect().height);
@@ -374,7 +402,7 @@ function find(target,action){
 }
 function say(e){return (K.role(e)||(e.tagName==='LABEL'&&e.control&&K.role(e.control))||(pointed(e)?'the thing':'<'+e.tagName.toLowerCase()+'>'))+' '+K.quoted(K.named(e)||e.id||'',50)}
 function fire(e,type,Kind,more){return e.dispatchEvent(new (Kind||Event)(type,Object.assign({bubbles:true,cancelable:true,composed:true},more)))}
-function spot(e){var r=e.getBoundingClientRect();return {view:w,clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0,buttons:1,detail:1,pointerId:1,pointerType:'mouse',isPrimary:true}}
+function spot(e){var r=Array.prototype.reduce.call(e.getClientRects(),function(a,b){return !a||b.width*b.height>a.width*a.height?b:a},null)||e.getBoundingClientRect();return {view:w,clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0,buttons:1,detail:1,pointerId:1,pointerType:'mouse',isPrimary:true}}
 /** What a person would hit there instead, if anything. */
 function covered(e){
   var a=spot(e);
@@ -386,6 +414,7 @@ function covered(e){
   return P?t:null;
 }
 function press(e){
+  if(REAL){var at=spot(e);return hand({press:[at.clientX,at.clientY]})}
   var a=spot(e),P=w.PointerEvent||w.MouseEvent;
   fire(e,'pointerover',P,a);fire(e,'mouseover',MouseEvent,a);fire(e,'pointermove',P,a);fire(e,'mousemove',MouseEvent,a);
   fire(e,'pointerdown',P,a);if(fire(e,'mousedown',MouseEvent,a)&&e.matches('input,textarea,select,button,[tabindex],[contenteditable]'))fire(e,'focusin',w.FocusEvent);
@@ -406,6 +435,7 @@ function strike(e,combo){
   if(k.length>1){k=ALSO[k.toLowerCase()]||k;for(var c in CODES)if(c.toLowerCase()===k.toLowerCase())k=c}
   var code=CODES[k]||(/^[a-z]$/i.test(k)?['Key'+k.toUpperCase(),k.toUpperCase().charCodeAt(0)]:/^\d$/.test(k)?['Digit'+k,48+ +k]:[k,0]);
   Object.assign(o,{key:k,code:code[0],keyCode:code[1],which:code[1]});
+  if(REAL){if(e.focus&&e!==D.activeElement&&e!==D.body)e.focus();return hand({key:o})}
   var went=fire(e,'keydown',KeyboardEvent,o);
   if(went&&k.length===1)fire(e,'keypress',KeyboardEvent,o);
   if(went&&k==='Enter'){
@@ -415,6 +445,30 @@ function strike(e,combo){
   if(went&&k===' '&&e.matches&&e.matches('button,[type=checkbox]'))press(e);
   if(went&&k==='Escape'){var d=D.querySelector('dialog[open]');if(d&&d.close)d.close()}
   fire(e,'keyup',KeyboardEvent,o);
+}
+/** Writing as the keys do it. What is there is replaced. */
+async function write(e,v,enter){
+  await press(e);
+  if(D.activeElement!==e&&e.focus)e.focus();
+  if(e.select)e.select();else{var r=D.createRange();r.selectNodeContents(e);var s=getSelection();s.removeAllRanges();s.addRange(r)}
+  if(v)await hand({write:v});else await strike(e,'Backspace');
+  if(enter)await strike(e,'Enter');
+}
+var WEIGHS=/\b(send|submit|post|publish|share|tweet|reply|comment|buy|pay|purchase|order|check ?out|subscribe|donate|transfer|withdraw|bid|book|reserve|delete|remove|erase|discard|deactivate|close (my |your )?account|cancel|unsubscribe|unfollow|block|report|confirm|approve|accept|agree|authori[sz]e|allow|grant|invite|merge|deploy|release|install|sign out|log ?out)\b/i;
+function sends(b){return !!(b&&b.form&&/^(submit|image)$/.test(b.type||'')&&/^post$/i.test(b.form.method||''))}
+/** On a site that is not the person's own: what cannot be taken back is theirs to allow. In words, or nothing. */
+function weighs(kind,e,t){
+  if(!THEIRS)return '';
+  var enter=(kind==='press'&&/^(enter|return)$/i.test(t))||(kind==='type'&&/\n$/.test(t));
+  if(enter){
+    var on=e||D.activeElement;
+    if(on&&(on.tagName==='TEXTAREA'||on.isContentEditable))return 'Press Enter in '+say(on);
+    var b=on&&on.form&&on.form.querySelector('button:not([type]),[type=submit]');
+    if(b&&(sends(b)||WEIGHS.test(K.named(b))))return 'Press '+say(b);
+    if(on&&on.matches&&on.matches('button,a[href],[role=button]'))e=on;else return '';
+  }else if(!/^(click|select)$/.test(kind)||!e)return '';
+  if(e.tagName==='SELECT')return '';
+  return sends(e)||WEIGHS.test(K.named(e))?'Press '+say(e):'';
 }
 function wait(ms){
   return new Promise(function(done){
@@ -458,7 +512,7 @@ async function during(what){
 }
 /** For whoever is watching: where Atlas pressed. */
 function show(e){
-  if(!ALONE)return;
+  if(!ALONE&&!REAL)return;
   var r=e.getBoundingClientRect(),d=D.createElement('div');
   d.setAttribute('data-atlas','');
   d.style.cssText='all:initial;position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #f26a21;border-radius:8px;left:'+(r.left-4)+'px;top:'+(r.top-4)+'px;width:'+(r.width+4)+'px;height:'+(r.height+4)+'px';
@@ -479,17 +533,20 @@ async function act(a){
     if(e.scrollIntoView)e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
     var c=/^(click|type|select)$/.test(kind)&&!/^(file|color|date)$/.test(e.type||'')?covered(e):null;
     if(c&&!(e.type==='checkbox'||e.type==='radio'))return {ok:false,said:'A person could not press '+say(e)+': '+say(c)+' lies over it'+(c.className&&typeof c.className==='string'?' (class '+K.quoted(c.className,60)+')':'')+'.',changed:[],also:[]};
+    if(THEIRS&&kind==='type'&&(e.type==='password'||/^(cc-|one-time-code|current-password|new-password)/.test(e.autocomplete||'')))return {ok:false,said:say(e)+' is for a password, a code or a card. Only the person types those, in the Chrome window. Ask them to, and go on when they say it is done.',changed:[],also:[]};
     show(e);
   }
+  var heavy=a.sure?'':weighs(kind,e,t);
+  if(heavy)return {ok:false,said:'Only the person can allow this here.',changed:[],also:[],asks:heavy};
   var does;
-  if(kind==='click'){said='Pressed '+say(e)+'.';does=function(){press(e)}}
+  if(kind==='click'){said='Pressed '+say(e)+'.';does=function(){return press(e)}}
   else if(kind==='type'){
     if(!e.matches('input,textarea,[contenteditable],[contenteditable] *'))return {ok:false,said:say(e)+' is not a field that can be written in.',changed:[],also:[]};
     var enter=/\n$/.test(t)&&e.tagName==='INPUT',v=enter?t.replace(/\n+$/,''):t;
     said='Wrote '+K.quoted(v,120)+' into '+say(e)+(enter?' and pressed Enter':'')+'.';
-    does=function(){press(e);if(v)fire(e,'keydown',KeyboardEvent,{key:v.slice(-1)});set(e,v);if(v)fire(e,'keyup',KeyboardEvent,{key:v.slice(-1)});if(enter)strike(e,'Enter');else fire(e,'focusout',w.FocusEvent)};
+    does=REAL&&!/^(date|time|datetime-local|month|week|color|range)$/.test(e.type||'')?function(){return write(e,v,enter)}:function(){if(!REAL)press(e);if(v)fire(e,'keydown',KeyboardEvent,{key:v.slice(-1)});set(e,v);if(v)fire(e,'keyup',KeyboardEvent,{key:v.slice(-1)});if(enter)strike(e,'Enter');else fire(e,'focusout',w.FocusEvent)};
   }else if(kind==='select'){
-    if(e.tagName!=='SELECT'){said='Pressed '+say(e)+'.';does=function(){press(e)}}
+    if(e.tagName!=='SELECT'){said='Pressed '+say(e)+'.';does=function(){return press(e)}}
     else{
       var o=Array.prototype.find.call(e.options,function(x){return x.value===t||K.flat(x.text).toLowerCase()===K.flat(t).toLowerCase()})||Array.prototype.find.call(e.options,function(x){return K.flat(x.text).toLowerCase().indexOf(K.flat(t).toLowerCase())>=0});
       if(!o)return {ok:false,said:say(e)+' has no choice '+K.quoted(t)+'. It has: '+Array.prototype.map.call(e.options,function(x){return x.text}).join(', ')+'.',changed:[],also:[]};
@@ -497,9 +554,9 @@ async function act(a){
     }
   }else if(kind==='press'){
     if(!t)return {ok:false,said:'Say in text which key, such as Enter or ArrowLeft.',changed:[],also:[]};
-    said='Pressed the key '+t+(e?' in '+say(e):'')+'.';does=function(){strike(e||(D.activeElement&&D.activeElement!==D.documentElement?D.activeElement:D.body)||D,t)};
+    said='Pressed the key '+t+(e?' in '+say(e):'')+'.';does=function(){return strike(e||(D.activeElement&&D.activeElement!==D.documentElement?D.activeElement:D.body)||D,t)};
   }else if(kind==='hover'){
-    said='Moved the pointer over '+say(e)+'.';does=function(){var p=spot(e),X=w.PointerEvent||MouseEvent;p.buttons=0;fire(e,'pointerover',X,p);fire(e,'pointerenter',X,p);fire(e,'mouseover',MouseEvent,p);fire(e,'mouseenter',MouseEvent,p);fire(e,'mousemove',MouseEvent,p)};
+    said='Moved the pointer over '+say(e)+'.';does=function(){var p=spot(e),X=w.PointerEvent||MouseEvent;if(REAL)return hand({move:[p.clientX,p.clientY]});p.buttons=0;fire(e,'pointerover',X,p);fire(e,'pointerenter',X,p);fire(e,'mouseover',MouseEvent,p);fire(e,'mouseenter',MouseEvent,p);fire(e,'mousemove',MouseEvent,p)};
   }else if(kind==='scroll'){
     said=e?'Scrolled to '+say(e)+'.':'Scrolled '+(/up|top/i.test(t)?'up':'down')+'.';
     does=function(){if(e)e.scrollIntoView({block:'center',behavior:'instant'});else w.scrollTo({top:/top/i.test(t)?0:/bottom|end/i.test(t)?1e9:w.scrollY+(/up/i.test(t)?-1:1)*w.innerHeight*.8,behavior:'instant'})};
@@ -508,7 +565,8 @@ async function act(a){
     if(!to.e)return {ok:false,said:to.no,changed:[],also:[]};
     said='Dragged '+say(e)+' to '+say(to.e)+'.';
     does=async function(){
-      var a1=spot(e),b1=spot(to.e),X=w.PointerEvent||MouseEvent,data=w.DataTransfer?new DataTransfer():null,g=Object.assign({},a1,{dataTransfer:data}),h=Object.assign({},b1,{dataTransfer:data});
+      var a1=spot(e),b1=spot(to.e),X=w.PointerEvent||MouseEvent,data=w.DataTransfer?new DataTransfer():null;if(REAL&&!e.draggable)return hand({drag:[[a1.clientX,a1.clientY],[b1.clientX,b1.clientY]]});
+      var g=Object.assign({},a1,{dataTransfer:data}),h=Object.assign({},b1,{dataTransfer:data});
       fire(e,'pointerdown',X,a1);fire(e,'mousedown',MouseEvent,a1);
       if(e.draggable&&w.DragEvent){fire(e,'dragstart',DragEvent,g);await wait(20);fire(to.e,'dragenter',DragEvent,h);fire(to.e,'dragover',DragEvent,h);await wait(20);fire(to.e,'drop',DragEvent,h);fire(e,'dragend',DragEvent,h)}
       else for(var i=1;i<=6;i++){var p=Object.assign({},a1,{clientX:a1.clientX+(b1.clientX-a1.clientX)*i/6,clientY:a1.clientY+(b1.clientY-a1.clientY)*i/6}),u=(D.elementFromPoint&&D.elementFromPoint(p.clientX,p.clientY))||to.e;fire(u,'pointermove',X,p);fire(u,'mousemove',MouseEvent,p);await wait(16)}
@@ -586,11 +644,15 @@ function pick(on){
 }
 
 var DOES={look:look,faults:faults,act:function(a){return act(a||{})},eval:function(a){return run(String(a&&a.code||''))},pick:function(a){pick(!!(a&&a.on));return true}};
-K.add.call(w,'message',function(e){
+function does1(d){
+  Promise.resolve().then(function(){return DOES[d.op](d.args)}).then(function(v){post({kind:'answer',id:d.id,ok:true,value:v})},function(x){post({kind:'answer',id:d.id,ok:false,value:text(x)})});
+}
+if(REAL)Object.defineProperty(w,'__atlasAsk',{value:function(d){if(d.op==='handed'){var h=hands[d.args.id];delete hands[d.args.id];if(h)h()}else if(DOES[d.op])does1(d)}});
+else K.add.call(w,'message',function(e){
   var d=e.data;
   if(e.source!==parent||(HOST&&e.origin!==HOST)||!d||d.protocol!==P||!DOES[d.op])return;
   e.stopImmediatePropagation();
-  Promise.resolve().then(function(){return DOES[d.op](d.args)}).then(function(v){post({kind:'answer',id:d.id,ok:true,value:v})},function(x){post({kind:'answer',id:d.id,ok:false,value:text(x)})});
+  does1(d);
 });
 post({kind:'ready'});
 if(/^https?:$/.test(location.protocol)){

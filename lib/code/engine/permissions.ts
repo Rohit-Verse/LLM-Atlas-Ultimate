@@ -20,7 +20,7 @@
  * Pure.
  */
 
-import { needsAGlance, onlyLooks, splitCommands } from "../tools/commands";
+import { needsAGlance, onlyLooks, publishes, splitCommands } from "../tools/commands";
 
 export type PermissionMode = "ask" | "acceptEdits" | "plan" | "auto";
 
@@ -179,6 +179,38 @@ export function isProtectedPath(path: string): boolean {
   return PROTECTED.test(path.replace(/\\/g, "/"));
 }
 
+/** Files that hold keys and passwords. What is read of them goes to the model, so on a real computer that is asked for too. */
+const SECRET = /(^|\/)\.env(\.(?!example$|sample$|template$|dist$)[\w-]+)*$|(^|\/)\.(ssh|aws|gnupg)(\/|$)|(^|\/)\.(npmrc|netrc|pypirc)$|\.(pem|key|p12|pfx|keystore)$|(^|\/)id_(rsa|ed25519|ecdsa)$/i;
+
+export function isSecretPath(path: string): boolean {
+  return SECRET.test(path.replace(/\\/g, "/"));
+}
+
+/** One that stands for several files, that of keys among them: `.e*`. */
+const SECRET_GLOB = /(^|[\\/])\.(e(nv?)?)?[*?[]/;
+/** The words of a line that could name a file, wherever in it they stand. */
+const pathsIn = (command: string) => command.split(/[\s"'`()<>|&;=,@]+/).filter(Boolean);
+
+/**
+ * What always needs a yes, whatever the mode is and whatever was allowed
+ * before: putting something where others see it, and on the person's own
+ * computer touching the files that hold keys or decide what runs.
+ */
+export function alwaysAsks(name: string, rawArgs: string | undefined, local: boolean): boolean {
+  if (name === "chrome") return true;
+  if (name === "git") return gitSub(rawArgs) === "push";
+  const a = argsOf(rawArgs);
+  if (name === "bash") {
+    const command = String(a.command ?? "");
+    if (publishes(command)) return true;
+    return local && pathsIn(command).some((w) => isSecretPath(w) || SECRET_GLOB.test(w) || (isProtectedPath(w) && !onlyLooks(command)));
+  }
+  if (!local) return false;
+  const path = String(a.path ?? "");
+  if (EDIT.has(name)) return isProtectedPath(path) || isSecretPath(path);
+  return (name === "read_file" || name === "grep") && [path, String(a.glob ?? "")].some(isSecretPath);
+}
+
 /**
  * The decision for one call. `"plan"` is a refusal with its own message: the
  * call is not forbidden, only early.
@@ -197,9 +229,7 @@ export function decide(
   const override = (name === "bash" ? bashRule(policy, opts.args) : undefined) ?? policy[name];
   if (override === "deny") return "deny";
   if (mode === "plan" && kind !== "read") return "plan";
-  // Publishing is never automatic: a push always asks, in every mode.
-  if (name === "git" && sub === "push") return "ask";
-  if (opts.local && kind === "edit" && isProtectedPath(String(argsOf(opts.args).path ?? ""))) return "ask";
+  if (alwaysAsks(name, opts.args, !!opts.local)) return "ask";
   if (override) return override;
   if (opts.local && mode === "auto" && name === "bash" && needsAGlance(String(argsOf(opts.args).command ?? ""))) return "ask";
   if (kind === "read" || mode === "auto") return "allow";

@@ -634,7 +634,10 @@ async function streamInto(chat: string, run: AbortController, asstId: string, mo
         },
       })
     : undefined;
-  const browser = browserOfChat(chat, signal, () => c.openFile);
+  const browser = browserOfChat(chat, signal, () => c.openFile, async (ask) => {
+    const pending = { surface: "atlas" as const, toolName: "chrome", connectorId: "atlas", connectorName: "Atlas", tool: "chrome", description: "Chrome", args: JSON.stringify(ask) };
+    return (await turn.budget.outside(() => put(chat, { kind: "approval", pending }, signal))) === true;
+  });
   const scripts = new Set<string>();
   const runner = makeChatToolRunner({
     plan,

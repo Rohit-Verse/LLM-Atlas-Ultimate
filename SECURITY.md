@@ -97,8 +97,41 @@ started by the user, by hand, for one folder. The attackers considered are:
      `--no-exec` allows file edits but no commands.
 
    In Atlas itself, commands follow the permission mode (Ask asks before every
-   command), command rules cover one command family (`npm test`, any
-   arguments), and `git push` asks every time, in every mode.
+   command) and command rules cover one command family (`npm test`, any
+   arguments). Some things ask every time, in every mode and whatever was
+   allowed before (`alwaysAsks` in `lib/code/engine/permissions.ts`): a push, a
+   release or another command that publishes, also inside quotes; writing files
+   that decide what runs (`.git`, `.husky`, workflows, `.npmrc`, …); reading or
+   writing files that hold keys (`.env`, `.ssh`, `*.pem`, …). A search never
+   shows what is in a file of keys unless that very file is searched.
+
+**Programs, servers and pages.** What a page of Atlas starts is tied to one
+open connection of that page and ends with it (`runner/programs.mjs`). A server
+of the user's is shown inside Atlas through a pass-through on a port of its own
+(`runner/preview.mjs`): it listens on this computer only, answers no other host
+name, adds the script Atlas looks at pages with, and relaxes only the headers
+that would keep the page out of a frame. Pages Atlas sends to be opened in
+Chrome are served the same way, without any file whose name starts with a dot.
+
+**The Chrome window** (`runner/chrome.mjs`) is the installed Chrome with a
+profile of its own in `~/.atlas/chrome`: the user's usual tabs, passwords and
+history are not in it, and sign-ins made there stay there between runs. It is
+steered through a pipe that only the runner holds, never a debugging port. The
+runner offers a few operations (open an http or https address, look, act, run,
+close), not the browser's whole protocol. `--no-chrome`, `--no-exec` and
+`--read-only` turn it off, and it is off in Atlas until the user switches it on.
+On a site that is not on this computer, in every mode:
+
+- Atlas asks before the site is used, also when a link or a redirect leads
+  there, and shows the model nothing of it before the yes. A yes covers that
+  host and those under it, in that tab, until it is closed.
+- it asks again before pressing what sends, buys, publishes or deletes, and
+  before running code in the page;
+- it never types into fields for passwords, one-time codes and cards.
+
+Which button is weighty is told from its form and its words, so it is a safety
+net and not a guarantee: a site can call its button anything. Sign in there only
+to what you would let Atlas use.
 
 **What it does not protect against.**
 

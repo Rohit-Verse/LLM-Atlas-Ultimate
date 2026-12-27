@@ -8,10 +8,13 @@ import { withRuntime } from "@/lib/chat/artifact-runtime-load";
 import { isExecutable, TRIAL_SANDBOX } from "@/lib/chat/artifact-sandbox";
 import { fileKind } from "@/lib/chat/file-kinds";
 import { placed } from "@/lib/chat/page-place";
+import { pagesForChrome, pathOfPage } from "@/lib/computer/pages";
+import { siteOf } from "@/lib/computer/store";
 import { displayAddress, isLocalUrl, parseAddress, resolveProjectLink } from "./address";
 import { lineTo, PageGone, type PageLine } from "./bridge/host";
 import { SILENT_MS, type ActReport, type LogLine, type PageAction, type PageLook } from "./bridge/protocol";
 import { bridgeScript, watchScript } from "./bridge/script";
+import type { ChromeLine, RealChrome } from "@/lib/computer/chrome";
 import { openStage, SCREENS, type ScreenKind, type Stage } from "./stage";
 
 /**
@@ -27,7 +30,10 @@ import { openStage, SCREENS, type ScreenKind, type Stage } from "./stage";
 
 export interface RunningServer {
   port: number;
+  /** Where it can be shown inside Atlas. */
   url: string;
+  /** Its own address, for one that runs on the person's computer. */
+  own?: string;
 }
 
 /** What there is to open. Chat has its files; Code also has servers. */
@@ -41,7 +47,11 @@ export interface PageSource {
     needed: (files: ReadonlyMap<string, string>) => boolean;
     /** Start it, and wait until it answers. */
     start: () => Promise<RunningServer | { error: string }>;
+    /** One that Atlas did not start, on the person's computer. */
+    at?: (port: number) => Promise<RunningServer | null>;
   };
+  /** The Chrome window on the person's computer, while pages are to open there. */
+  chrome?: () => RealChrome | null;
   /** A page of the web as text. */
   read?: (url: string) => Promise<{ title?: string; content: string } | { error: string }>;
 }
@@ -81,9 +91,15 @@ interface Open {
   logs: LogLine[];
   /** A link that wants another page, which only Atlas can open. */
   leads: string | null;
+  /** It is in the Chrome window. `base` is where the pages of the project are there. */
+  chrome?: { door: RealChrome; line: ChromeLine; base?: string };
   off: () => void;
 }
 
+const splitAt = (s: string) => {
+  const i = s.indexOf("#");
+  return { path: (i < 0 ? s : s.slice(0, i)).replace(/\?.*$/, ""), hash: i < 0 ? "" : s.slice(i) };
+};
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const stampOf = (files: ReadonlyMap<string, string>) => [...files].map(([p, c]) => `${p}:${c.length}:${hashOf(c)}`).join("|");
 function hashOf(s: string): number {
@@ -99,6 +115,7 @@ export function createAgentBrowser(owner: string, source: PageSource, signal?: A
   const kept = new Map<string, unknown>();
 
   const end = () => {
+    now?.chrome?.door.leave();
     now?.off();
     now?.line.close();
     now = null;
@@ -171,6 +188,68 @@ export function createAgentBrowser(owner: string, source: PageSource, signal?: A
     await pause(250);
     return null;
   };
+  // ── In the Chrome window ──
+  /** What stands in its address bar, and which file that is. */
+  const whereIs = (o: Open) => {
+    if (!o.chrome) return;
+    const url = o.chrome.line.url();
+    const { base } = o.chrome;
+    if (base && url.startsWith(base)) {
+      const { path, hash } = splitAt(decodeURIComponent(url.slice(base.length)));
+      const file = path || "index.html";
+      o.file = o.file && pathOfPage(o.file) === file ? o.file : file;
+      o.hash = hash;
+      o.address = displayAddress({ kind: "project", path: o.file, hash });
+    } else {
+      o.file = undefined;
+      o.address = url.replace(/^http:\/\/(?=localhost[:/])/, "").replace(/\/$/, "");
+    }
+  };
+  /** Listen to the page Chrome is at. */
+  const attend = (door: RealChrome, screen: ScreenKind, base?: string, more: Partial<Open> = {}) => {
+    now?.off();
+    now?.line.close();
+    stage?.close();
+    stage = null;
+    let there = false;
+    const o = { address: "", screen, errors: [], told: 0, logs: [], leads: null, off: () => {}, ...more } as unknown as Open;
+    const line = door.line((n) => {
+      if (n.kind === "ready") there = false;
+      else if (n.kind === "loaded") there = true;
+      else if (n.kind === "log") {
+        o.logs.push(n.line);
+        // What goes wrong on somebody else's site is theirs to mend.
+        if (n.line.kind === "error" && !siteOf(line.url())) add(o, n.line.text);
+      }
+    });
+    o.line = line;
+    o.chrome = { door, line, base };
+    now = o;
+    return { o, stands: () => there };
+  };
+  const goInChrome = async (door: RealChrome, url: string, screen: ScreenKind, base?: string, more?: Partial<Open>): Promise<string | null> => {
+    stopped();
+    const no = await door.mayUse(url);
+    if (no) return no;
+    stopped();
+    const { o, stands } = attend(door, screen, base, more);
+    await door.go(url, screen);
+    for (const until = Date.now() + 40_000; !stands() && Date.now() < until; ) {
+      await pause(60);
+      stopped();
+    }
+    if (!stands()) return "The page never finished loading.";
+    await pause(250);
+    whereIs(o);
+    return null;
+  };
+  const fileInChrome = async (door: RealChrome, file: string, hash: string, screen: ScreenKind, files: ReadonlyMap<string, string>): Promise<string | null> => {
+    const page = await pagesForChrome(files, file, window.location.origin);
+    if (page.errors.length) return `${file} cannot be shown:\n${page.errors.map((e) => `- ${e}`).join("\n")}`;
+    const base = await door.serve(page.files);
+    return goInChrome(door, `${base}${encodeURI(pathOfPage(file))}${hash}`, screen, base, { file, hash, stamp: stampOf(files) });
+  };
+
   const add = (o: Open, text: string) => {
     if (!o.errors.includes(text) && o.errors.length < 30) o.errors.push(text);
   };
@@ -182,6 +261,8 @@ export function createAgentBrowser(owner: string, source: PageSource, signal?: A
       const pages = [...files.keys()].filter((p) => isExecutable(fileKind(p).kind));
       return `There is no page called ${file}.${pages.length ? ` There are: ${pages.slice(0, 12).join(", ")}.` : ""}`;
     }
+    const door = source.chrome?.();
+    if (door) return fileInChrome(door, file, hash, screen, files);
     const map = new Map(files);
     const origin = window.location.origin;
     const transform = needsTransform(file, type, map) ? ((await import("@babel/standalone")).transform as unknown as Transform) : undefined;
@@ -213,6 +294,8 @@ export function createAgentBrowser(owner: string, source: PageSource, signal?: A
   /** This browser did not show a page of a server at all. The next one is not waited for as long. */
   let unseen = false;
   const openServer = async (s: RunningServer, path: string, screen: ScreenKind): Promise<string | null> => {
+    const door = s.own && source.chrome?.();
+    if (door) return goInChrome(door, new URL(path || "/", s.own).toString(), screen);
     const url = new URL(path || "/", s.url).toString();
     const failed = await load(
       { address: `localhost:${s.port}${path && path !== "/" ? path : ""}`, screen },
@@ -269,13 +352,24 @@ export function createAgentBrowser(owner: string, source: PageSource, signal?: A
     return l;
   };
 
+  /** On a site of somebody else's, that asks first whether it may be used. */
+  const theirs = (o: Open) => (o.chrome ? siteOf(o.chrome.line.url()) : null);
+  const barred = async (o: Open): Promise<Said | null> => {
+    whereIs(o);
+    const no = o.chrome && (await o.chrome.door.mayUse(o.chrome.line.url()));
+    return no ? { content: `The page is at ${theirs(o)} now. ${no}`, isError: true, display: "not allowed" } : null;
+  };
+
   const report = async (o: Open, first: string): Promise<Said> => {
+    const no = await barred(o);
+    if (no) return no;
     const l = await lookNow(o);
     const { width, height } = SCREENS[o.screen];
     const bad = fresh(o);
+    if (theirs(o)) l.faults = [];
     return {
       content: [
-        `${first} ${o.address}${l.title ? `, "${l.title}"` : ""}, on a ${o.screen} screen of ${width} x ${height} px.`,
+        `${first} ${o.address}${l.title ? `, "${l.title}"` : ""}, ${o.chrome && o.screen === "computer" ? "in the Chrome window" : `on a ${o.screen} screen of ${width} x ${height} px`}.`,
         block("ERRORS:", bad),
         block("Not right yet:", l.faults),
         seen(l),
@@ -296,10 +390,19 @@ export function createAgentBrowser(owner: string, source: PageSource, signal?: A
   /** The page to work on. Opened when none is, and again when its files have changed since. */
   const ready = async (): Promise<{ o: Open; again: boolean } | Said> => {
     if (!now) {
+      // Chrome stays where it was between two messages, with whatever the person did there meanwhile.
+      const door = source.chrome?.();
+      if (door?.at() && siteOf(door.at())) {
+        const { o } = attend(door, "computer");
+        const no = await barred(o);
+        return no ?? { o, again: false };
+      }
       const r = await browser.open();
       if (r.isError || !now) return r;
       return { o: now, again: true };
     }
+    const no = await barred(now);
+    if (no) return no;
     if (now.file) {
       const files = await source.files();
       if (stampOf(files) !== now.stamp) {
@@ -321,6 +424,12 @@ export function createAgentBrowser(owner: string, source: PageSource, signal?: A
         const to = page?.trim() ? parseAddress(page.trim(), [...files.keys()]) : null;
         let failed: string | null;
 
+        const door = source.chrome?.();
+        const abroad = to?.kind === "web" && (!isLocalUrl(to.url) || (door && (!source.server || siteOf(to.url)))) ? to.url : null;
+        if (door && abroad) {
+          const no = await goInChrome(door, abroad, screen);
+          return no ? { content: no, isError: true, display: "failed" } : await report(now!, "Opened");
+        }
         if (to?.kind === "web" && !isLocalUrl(to.url)) {
           if (!source.read) return { content: "Pages of the web cannot be opened here, only what you are making.", isError: true };
           const got = await source.read(to.url);
@@ -330,7 +439,7 @@ export function createAgentBrowser(owner: string, source: PageSource, signal?: A
         const local = to?.kind === "web" ? new URL(to.url) : null;
         const path = local ? local.pathname + local.search + local.hash : page?.startsWith("/") ? page.trim() : "/";
         if (source.server && (local || (to?.kind !== "project" && (servers.length > 0 || source.server.needed(files))))) {
-          let s: RunningServer | undefined = local?.port ? servers.find((x) => String(x.port) === local.port) : servers.at(-1);
+          let s: RunningServer | undefined = local?.port ? (servers.find((x) => String(x.port) === local.port) ?? (await source.server.at?.(Number(local.port))) ?? undefined) : servers.at(-1);
           if (!s && servers.length && local) return { content: `Nothing runs on port ${local.port || 80}. Running: ${servers.map((x) => `localhost:${x.port}`).join(", ")}.`, isError: true, display: "failed" };
           if (!s) {
             const started = await source.server.start();
@@ -379,6 +488,13 @@ export function createAgentBrowser(owner: string, source: PageSource, signal?: A
         let done: ActReport;
         try {
           done = await o.line.act(a);
+          if (done.asks && o.chrome) {
+            const site = theirs(o) ?? o.address;
+            const yes = await o.chrome.door.mayDo({ kind: "act", site, what: done.asks });
+            stopped();
+            if (!yes) return { content: `The person did not allow this: ${done.asks} on ${site}. Do not try to get the same done in another way.`, isError: true, display: "not allowed" };
+            done = await o.line.act({ ...a, sure: true });
+          }
         } catch (e) {
           if (!(e instanceof PageGone)) throw e;
           // Its server sent another page.
@@ -387,6 +503,7 @@ export function createAgentBrowser(owner: string, source: PageSource, signal?: A
           return await report(o, `It led to another page. Now open:`);
         }
         await pause(20);
+        whereIs(o);
         if (o.leads && o.file) {
           const to = resolveProjectLink(o.file, o.leads);
           const href = o.leads;
@@ -415,6 +532,8 @@ export function createAgentBrowser(owner: string, source: PageSource, signal?: A
         const r = await ready();
         if ("content" in r) return r;
         stage?.say({ step: "Running code in it" });
+        const site = theirs(r.o);
+        if (site && !(await r.o.chrome!.door.mayDo({ kind: "run", site, what: code }))) return { content: `The person did not allow running code on ${site}. Go by what browser_look shows.`, isError: true, display: "not allowed" };
         const got = await r.o.line.run(code);
         return { content: [r.again ? AGAIN : "", `It came to: ${got}`, block("ERRORS:", fresh(r.o))].filter(Boolean).join("\n\n") };
       } catch (e) {

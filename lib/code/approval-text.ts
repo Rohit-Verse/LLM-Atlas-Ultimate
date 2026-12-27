@@ -2,7 +2,9 @@
  * A call waiting for a yes, in words: what it would do, and what "always"
  * would let through from then on. Pure.
  */
-import { commandRules } from "./engine/permissions";
+import { describeSiteAsk, type SiteAsk } from "@/lib/computer/words";
+import { alwaysAsks, commandRules, isSecretPath } from "./engine/permissions";
+import { publishes } from "./tools/commands";
 
 export interface ApprovalText {
   title: string;
@@ -31,7 +33,14 @@ export function commandFamilies(command: string): string[] {
   return commandRules(command).map((r) => r.slice("bash(".length, r.endsWith(":*)") ? -3 : -1));
 }
 
-export function describeApproval(call: { name: string; args: string }): ApprovalText {
+/** `local`: the project is a folder on the person's own computer. */
+export function describeApproval(call: { name: string; args: string }, local = false): ApprovalText {
+  const said = describe(call);
+  // A yes for all time is not on offer where the next one is asked for all the same.
+  return alwaysAsks(call.name, call.args, local) ? { ...said, always: undefined } : said;
+}
+
+function describe(call: { name: string; args: string }): ApprovalText {
   let a: Record<string, unknown> = {};
   try {
     const v = JSON.parse(call.args);
@@ -42,11 +51,19 @@ export function describeApproval(call: { name: string; args: string }): Approval
   const str = (k: string) => (typeof a[k] === "string" ? (a[k] as string) : "");
   const always = ALWAYS[call.name];
   switch (call.name) {
+    case "chrome":
+      return describeSiteAsk(a as unknown as SiteAsk);
+    case "read_file":
+    case "grep": {
+      const path = [str("path"), str("glob")].find(isSecretPath) ?? str("path");
+      return { title: `Let Atlas read ${path || "these files"}?`, note: isSecretPath(path) ? "It may hold passwords or keys. What is read goes to the model." : undefined, always: "Always allow this" };
+    }
     case "bash": {
       const families = commandFamilies(str("command"));
       return {
         title: str("description") ? `${str("description").replace(/[.\s]+$/, "")}?` : "Run this command?",
         detail: clip(str("command")),
+        note: publishes(str("command")) ? "This puts something where other people can see it." : undefined,
         always: families.length && families.length <= 3 ? `Always allow ${families.join(", ")}` : undefined,
       };
     }

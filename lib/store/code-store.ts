@@ -25,7 +25,11 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { getWorkspace, isTextPath, type Workspace } from "@/lib/code/workspace";
 import { directWorkspace, persistWorkspace, type PersistedWorkspace } from "@/lib/code/project/persist";
-import { connectLocalWorkspace, type RunnerCreds, type RunnerInfo } from "@/lib/code/env/local-runner";
+import { connectLocalWorkspace, type LocalWorkspace } from "@/lib/code/env/local-runner";
+import { chromeIsOn, useComputer, wantsTheWeb } from "@/lib/computer/store";
+import { webInChrome } from "@/lib/computer/chrome";
+import { CHROME_NOTE } from "@/lib/computer/words";
+import type { RunnerCreds, RunnerInfo } from "@/lib/computer/runner";
 import {
   applyFileChanges,
   getCheckpoint,
@@ -47,7 +51,7 @@ import {
 import { normalizeProjectPath } from "@/lib/code/project/files";
 import { needsInstall } from "@/lib/code/project/templates";
 import { browserFor, hasSomethingToSee, tryPage, type ProjectPorts } from "@/lib/code/browser";
-import type { AgentBrowser } from "@/lib/browser/agent";
+import type { AgentBrowser, RunningServer } from "@/lib/browser/agent";
 import { readPage } from "@/lib/research/client";
 import { runPython } from "@/lib/code/pyodide";
 import { pointedText, type PointedAt } from "@/lib/workbench/context";
@@ -142,10 +146,7 @@ export interface EditorTab {
   binary?: boolean;
 }
 
-export interface DevServer {
-  port: number;
-  url: string;
-}
+export type DevServer = RunningServer;
 
 export interface Approval {
   id: string;
@@ -182,6 +183,8 @@ interface CodeState {
   local: RunnerInfo | null;
   /** Pair this tab with the project's runner, then open it. */
   connectRunner: (creds: RunnerCreds) => Promise<void>;
+  /** A server on the person's computer that was started elsewhere, made ready to be shown. */
+  openPort: (port: number) => Promise<boolean>;
 
   trace: TraceEvent[];
   /** Projection of `trace` for the row components (kept in lockstep). */
@@ -697,6 +700,36 @@ export const useCodeStore = create<CodeState>()(
           void ws?.reconcile();
         }, SHELL_SETTLE_MS);
       };
+      const addServer = (port: number, url: string, local: boolean): DevServer => {
+        const server: DevServer = { port, url, ...(local && { own: `http://localhost:${port}` }) };
+        set((s) => ({ servers: [...s.servers.filter((x) => x.port !== port), server].sort((a, b) => a.port - b.port) }));
+        return server;
+      };
+      /** Servers that start and end in a workspace are known here, as long as it is the one that is open. */
+      const hearServers = (w: Workspace) => {
+        const local = w.kind === "local";
+        const current = () => (local ? raw === w : raw?.kind !== "local");
+        w.onServerReady((port, url) => {
+          if (!current()) return;
+          addServer(port, url, local);
+          set({ previewPort: port, previewUrl: url });
+          appendTerminal(`[server ready on port ${port}]\n`);
+        });
+        w.onPort((port, type, url) => {
+          if (!current()) return;
+          if (type === "open") {
+            shells?.portOpened(port);
+            addServer(port, url, local);
+            return;
+          }
+          shells?.portClosed(port);
+          set((s) => {
+            const servers = s.servers.filter((x) => x.port !== port);
+            const gone = s.previewPort === port;
+            return { servers, ...(gone ? { previewPort: servers[0]?.port ?? null, previewUrl: servers[0]?.url ?? null } : {}) };
+          });
+        });
+      };
       /** The person's terminals run in this workspace from now on, where it has a shell. */
       const connectTerminals = (w: Workspace) =>
         codeTerminals.connect(
@@ -727,6 +760,15 @@ export const useCodeStore = create<CodeState>()(
         fsTick: 0,
         project: null,
         local: null,
+        async openPort(port) {
+          if (get().servers.some((s) => s.port === port)) return true;
+          if (raw?.kind !== "local") return false;
+          const w = raw as LocalWorkspace;
+          const url = await w.openPort(port).catch(() => null);
+          if (!url || raw !== w) return false;
+          addServer(port, url, true);
+          return true;
+        },
         async connectRunner(creds) {
           const pid = get().project?.id ?? null;
           const target = pid ?? lastBootId;
@@ -915,6 +957,10 @@ export const useCodeStore = create<CodeState>()(
             if (left()) return;
             // No workspace until the new one is up, or a write could land in the old one.
             ws = null;
+            if (raw?.kind === "local") {
+              (raw as LocalWorkspace).leave();
+              raw = null;
+            }
             set({ status: "booting", bootNote: "", project: null, ...EMPTY_TASK, ...EMPTY_WORKSPACE });
             const meta = await getProject(pid);
             if (left()) return;
@@ -945,17 +991,19 @@ export const useCodeStore = create<CodeState>()(
               // A folder on this computer: its runner, paired in this tab.
               const creds = loadRunnerCreds(pid);
               if (!creds) {
-                set({ status: "disconnected", bootNote: "This tab is not connected to the folder yet." });
+                set({ status: "disconnected", bootNote: "This tab is not connected to your computer yet." });
                 return;
               }
               try {
                 const lw = await connectLocalWorkspace(creds);
                 if (lw.info.root !== meta.local.root) {
-                  set({ status: "disconnected", bootNote: `That runner serves ${lw.info.root}, not ${meta.local.root}.` });
+                  set({ status: "disconnected", bootNote: `The helper is running for ${lw.info.root}. Start it for ${meta.local.root}.` });
                   return;
                 }
                 raw = lw;
                 local = lw.info;
+                hearServers(lw);
+                void useComputer.getState().connect(creds).catch(() => {});
               } catch (e) {
                 set({ status: "disconnected", bootNote: (e as Error).message });
                 return;
@@ -990,30 +1038,7 @@ export const useCodeStore = create<CodeState>()(
                 if (state === "failed") codeTerminals.connect(null);
                 else if (raw && codeTerminals.get().place === "none") connectTerminals(raw);
               });
-              raw.onServerReady((port, url) => {
-                set((s) => ({
-                  servers: [...s.servers.filter((x) => x.port !== port), { port, url }].sort((a, b) => a.port - b.port),
-                  previewPort: port,
-                  previewUrl: url,
-                }));
-                appendTerminal(`[server ready on port ${port}]\n`);
-              });
-              raw.onPort((port, type, url) => {
-                if (type === "open") shells?.portOpened(port);
-                else shells?.portClosed(port);
-                if (type === "open") {
-                  set((s) => ({ servers: [...s.servers.filter((x) => x.port !== port), { port, url }].sort((a, b) => a.port - b.port) }));
-                } else {
-                  set((s) => {
-                    const servers = s.servers.filter((x) => x.port !== port);
-                    const gone = s.previewPort === port;
-                    return {
-                      servers,
-                      ...(gone ? { previewPort: servers[0]?.port ?? null, previewUrl: servers[0]?.url ?? null } : {}),
-                    };
-                  });
-                }
-              });
+              hearServers(raw);
             }
             void updateProject(pid, { openedAt: Date.now() });
             atlasBus.clear();
@@ -1376,19 +1401,32 @@ export const useCodeStore = create<CodeState>()(
 
             const known = await whatIsKnown({ projectId: pid, name: get().project?.name ?? "project", asked: goal, modelId }).catch(() => null);
             const { github, atlasTools } = useSettingsStore.getState();
+            const mayRun = (command: string) => decide(get().mode, "bash", get().toolPolicy, { args: JSON.stringify({ command }), local: isLocal });
             const project: ProjectPorts = {
               files: () => get().readProject(),
               servers: () => get().servers,
-              commands: () => !isLocal && get().commands !== "off",
-              installed: (dir) => w.exists(`${dir ? `${dir}/` : ""}node_modules/.package-lock.json`),
-              start: (command) => shells!.start(command),
+              commands: () => get().commands !== "off" && !get().local?.noExec && !get().local?.readOnly,
+              freely: () => !isLocal || mayRun("npm run dev") === "allow",
+              local: isLocal,
+              at: async (port) => ((await get().openPort(port)) ? (get().servers.find((s) => s.port === port) ?? null) : null),
+              permit: (ask) => askApproval("chrome", JSON.stringify(ask)),
+              // Whoever installed them: each leaves a note of its own.
+              installed: async (dir) => (await Promise.all(["package-lock.json", "modules.yaml", "yarn-integrity", "yarn-state.yml"].map((f) => w.exists(`${dir ? `${dir}/` : ""}node_modules/.${f}`)))).some(Boolean),
+              async start(command) {
+                // On the person's computer it is a command like any other.
+                const may = isLocal ? mayRun(command) : "allow";
+                if (may === "plan" || may === "deny") throw new Error("The project's server is not running, and commands may not be run now.");
+                if (may === "ask" && !(await askApproval("bash", JSON.stringify({ command, description: "Start the project's server" })))) throw new Error("The person did not allow starting the project's server.");
+                return shells!.start(command);
+              },
               shell: (id) => {
                 const s = shells!.list().find((x) => x.id === id);
                 return s ? { status: s.status, tail: shells!.tail(id) } : null;
               },
               read: readPage,
             };
-            if (hasSomethingToSee(paths, goal)) browser = browserFor(pid, project, signal);
+            const inChrome = chromeIsOn();
+            if (hasSomethingToSee(paths, goal) || (inChrome && (wantsTheWeb(goal) || webInChrome()))) browser = browserFor(pid, project, signal);
             const own = browser;
             const external = await loadExternalTools({
               about: goal,
@@ -1422,7 +1460,7 @@ export const useCodeStore = create<CodeState>()(
               shells: shells.describeRunning(),
               roles: Object.values(roles).map((r) => ({ id: r.id, name: r.name, readonly: r.readonly })),
               browser: !!browser && !!external,
-              extra: [...(known?.promptBlocks ?? []), ...(external?.promptBlocks ?? [])],
+              extra: [...(known?.promptBlocks ?? []), ...(external?.promptBlocks ?? []), ...(browser && inChrome ? [CHROME_NOTE] : [])],
             });
 
             // Everything a turn waits on can be stopped, but one that does not

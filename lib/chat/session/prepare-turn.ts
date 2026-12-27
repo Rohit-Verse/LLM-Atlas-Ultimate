@@ -45,6 +45,7 @@ import { readOut, renderSkill, skillsFor, skillsIndexBlock } from "@/lib/skills/
 import { SourceBook } from "@/lib/agent-core/sources";
 import { writeUp } from "@/lib/research/study";
 import { recallSources } from "@/lib/chat/earlier-sources";
+import { CHROME_NOTE } from "@/lib/computer/words";
 import { buildSystemPrompt, type ReasoningEffort, type StyleId, type SystemContext } from "@/lib/store/settings-store";
 import { toolIndexBlock } from "@/lib/tools/spec";
 import type { ToolDef } from "@/lib/router";
@@ -128,6 +129,8 @@ function usedOf(u: Used): Used | undefined {
 export interface PrepareTurnPorts {
   /** Whether the user's plan includes parallel sub-agents. Absent: it does. */
   subagentsAllowed?: () => boolean;
+  /** Pages open in the Chrome window on the person's computer, and this is about one. */
+  inChrome?: (asked: string) => boolean;
   /** Puts what is only in the history of the files among them; see `workspace/sync.ts`. */
   adoptFiles?: (conversationId: string, left?: ReadonlySet<string>) => Promise<void>;
   workspaceSnapshot: (conversationId: string) => Promise<WorkspaceSnapshot>;
@@ -334,6 +337,7 @@ export async function prepareTurn(
   const aboutAi = aboutModels(...input.path.slice(-5).map((m) => m.content));
   // Whoever pays for a model gets one that can tell when there is something to look up.
   const looksUp = !buildMode || aboutAi || restsOnFacts(asked) || (!!model && intrinsicAccess(model) !== "free");
+  const inChrome = !!ports.inChrome?.(asked);
   const toolAvailability: ToolAvailability = {
     // What research has read is what it is written from.
     webSearch: settings.webSearch && looksUp && !research,
@@ -352,7 +356,7 @@ export async function prepareTurn(
     atlasTools: settings.atlasTools && (!buildMode || aboutAi),
     plan: input.planFirst,
     // Whoever pays for a model gets one that can tell when to look.
-    browser: files.files.some((f) => isExecutable(fileKind(f.path).kind)) && (wantsLook(asked) || (!!model && intrinsicAccess(model) !== "free")),
+    browser: files.files.some((f) => isExecutable(fileKind(f.path).kind)) && (wantsLook(asked) || (!!model && intrinsicAccess(model) !== "free")) || inChrome,
   };
 
   // The interpreter's download happens on first use, not here.
@@ -388,7 +392,7 @@ export async function prepareTurn(
   const instructions = (...blocks: string[]) => blocks.filter(Boolean).join("\n\n");
   // Beside the prompt's own budget: it was dropped whole there when it did not fit.
   const projectText = [described?.files, long.block].filter(Boolean).join("\n\n");
-  const system = instructions(buildSystemPrompt(context), projectText, indexOf((n) => n !== PLAN_TOOL), recalled.block, input.page ?? "", research ? writeUp(research.questions) : "", input.voice ? VOICE_PROMPT : "");
+  const system = instructions(buildSystemPrompt(context), projectText, indexOf((n) => n !== PLAN_TOOL), recalled.block, input.page ?? "", research ? writeUp(research.questions) : "", inChrome ? CHROME_NOTE : "", input.voice ? VOICE_PROMPT : "");
   const planning = input.planFirst
     ? instructions(
         buildSystemPrompt({ ...context, planning: true, buildMode: false, steps: false, files: false }),
