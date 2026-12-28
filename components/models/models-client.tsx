@@ -243,7 +243,7 @@ export function ModelsClient({ access }: { access?: "free" | "byok" }) {
               <Heading about={about} tools={tools}>Models</Heading>
             </div>
             <div data-keep className="pointer-events-auto">{conditions}</div>
-            <ReliefMap models={snapshot.models} shown={shown} selected={chosen?.id ?? null} hot={hot} onHot={setHot} onPick={setPicked} className="h-[max(18rem,42svh)] split:h-auto">
+            <ReliefMap models={snapshot.models} shown={shown} selected={chosen?.id ?? null} hot={hot} onHot={setHot} onPick={setPicked} className="h-[clamp(17rem,88vw,max(20rem,48svh))] split:h-auto">
               {card}
               {tray && <div className="mt-2.5 hidden split:block">{tray}</div>}
             </ReliefMap>

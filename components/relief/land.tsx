@@ -69,7 +69,13 @@ export function Land({
       onPick: (id) => (now.current.onPick ? now.current.onPick(id) : navigateTo(modelHref(id), now.current.router.push)),
       onHot: (id) => now.current.onHot?.(id),
       keep: () => [...document.querySelectorAll("[data-keep]")].map((e) => e.getBoundingClientRect()),
-      room: () => document.querySelector("[data-room]")?.getBoundingClientRect(),
+      room: () => {
+        const room = document.querySelector("[data-room]");
+        const r = room?.getBoundingClientRect();
+        // Drawn inside its room, the land ends there: nothing newer may stand behind the line at the foot.
+        const foot = room?.contains(canvas) && room.querySelector("p[aria-live]")?.getBoundingClientRect().top;
+        return r && foot ? new DOMRect(r.left, r.top + 6, r.width, foot - r.top - 6) : r;
+      },
       // Once more; a browser that takes it away twice wants to be left alone.
       onLost: () => (again ? now.current.onWorks?.(false) : setAgain(1)),
     });
