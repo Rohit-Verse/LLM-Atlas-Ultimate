@@ -11,10 +11,21 @@ import { Picture } from "./picture";
 export const storyHref = (id: string) => `/news/${encodeURIComponent(id)}`;
 const LINK = "rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
+/** How long ago it came out. One that nobody dated says nothing. */
+function When({ story }: { story: NewsArticle }) {
+  if (story.undated) return null;
+  return (
+    <>
+      , <time suppressHydrationWarning dateTime={story.publishedAt}>{relativeTime(story.publishedAt)}</time>
+    </>
+  );
+}
+
 export function From({ story }: { story: NewsArticle }) {
   return (
     <span className="text-sm text-muted-foreground">
-      {story.sourceName}, <time suppressHydrationWarning dateTime={story.publishedAt}>{relativeTime(story.publishedAt)}</time>
+      {story.sourceName}
+      <When story={story} />
     </span>
   );
 }
@@ -64,7 +75,8 @@ export function Rows({ stories, read }: { stories: NewsArticle[]; read?: Readonl
             <span className="min-w-0 flex-1">
               <span className={cn("line-clamp-2 font-medium sm:line-clamp-1", read?.has(s.id) && "text-muted-foreground")}>{s.title}</span>
               <span className="block truncate text-sm text-muted-foreground">
-                {s.sourceName}, <time suppressHydrationWarning dateTime={s.publishedAt}>{relativeTime(s.publishedAt)}</time>
+                {s.sourceName}
+                <When story={s} />
                 {s.verification.distinctDomains > 1 && `, reported by ${s.verification.distinctDomains}`}
                 {s.summary && `. ${s.summary}`}
               </span>

@@ -105,9 +105,9 @@ export function PredictBlock({ block }: { block: PredictSpec }) {
         </RichText>
 
         {hasOptions ? (
-          <ul className="mt-3 space-y-1.5" role="radiogroup">
+          <ul className="mt-3 space-y-1.5" role="radiogroup" aria-label="Answers">
             {block.options!.map((opt, i) => (
-              <li key={opt}>
+              <li key={opt} role="presentation">
                 <button
                   role="radio"
                   aria-checked={choice === i}

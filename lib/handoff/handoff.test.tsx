@@ -7,8 +7,10 @@ const asked: { messages: { role: string; content: unknown }[]; tools?: { functio
 vi.mock("@/lib/sse-client", async (real) => ({
   ...(await real<object>()),
   postSSE: (_url: string, body: (typeof asked)[number]) => {
-    asked.push(structuredClone({ messages: body.messages, tools: body.tools }));
-    const events = rounds.shift() ?? [{ type: "delta", text: "Done." }, { type: "done", finishReason: "stop" }];
+    // The name of the task is asked for on the side.
+    const aside = String(body.messages[0].content).startsWith("You name conversations");
+    if (!aside) asked.push(structuredClone({ messages: body.messages, tools: body.tools }));
+    const events = (!aside && rounds.shift()) || [{ type: "delta", text: "Done." }, { type: "done", finishReason: "stop" }];
     return (async function* () {
       yield* events;
     })();

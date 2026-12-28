@@ -27,7 +27,6 @@ export function VoicePanel({
   onCaptions,
   wakeWord,
   onWakeWord,
-  wakeAvailable,
   models,
 }: {
   voices: VoiceLike[];
@@ -39,8 +38,6 @@ export function VoicePanel({
   onCaptions: (on: boolean) => void;
   wakeWord: boolean;
   onWakeWord: (on: boolean) => void;
-  /** False when the flag is off, so the control explains itself rather than lying. */
-  wakeAvailable: boolean;
   models?: { id: string; name: string }[];
 }) {
   const ranked = React.useMemo(
@@ -56,11 +53,10 @@ export function VoicePanel({
   return (
     <div className="flex w-full max-w-md flex-col gap-6 text-left">
       <section>
-        <h3 className="text-2xs uppercase tracking-widest text-muted-foreground">Voice</h3>
+        <h3 className="text-sm font-medium">Voice</h3>
         {ranked.length === 0 ? (
           <p className="mt-2 text-sm text-muted-foreground">
-            No voices are installed in this browser, so Atlas will use whatever the system
-            provides.
+            This browser lists no voices, so Atlas uses the one of your computer.
           </p>
         ) : (
           <ul className="mt-2 flex flex-col gap-1">
@@ -81,7 +77,7 @@ export function VoicePanel({
                     <span className="min-w-0 truncate">
                       {v.name}
                       {index === 0 && !voiceUri && (
-                        <span className="ml-2 text-2xs text-muted-foreground">best available</span>
+                        <span className="ml-2 text-xs text-muted-foreground">sounds best</span>
                       )}
                     </span>
                     {active && <Check className="size-4 shrink-0 text-action" aria-hidden />}
@@ -95,8 +91,8 @@ export function VoicePanel({
 
       <section>
         <div className="flex items-center justify-between">
-          <h3 className="text-2xs uppercase tracking-widest text-muted-foreground">Speed</h3>
-          <span className="text-2xs tabular-nums text-muted-foreground">{rate.toFixed(2)}×</span>
+          <h3 className="text-sm font-medium">Speed</h3>
+          <span className="text-xs tabular-nums text-muted-foreground">{rate.toFixed(2)}×</span>
         </div>
         <Slider
           className="mt-3"
@@ -107,7 +103,7 @@ export function VoicePanel({
           onValueChange={([v]) => onRate(v)}
           aria-label="Speaking rate"
         />
-        <p className="mt-2 text-2xs text-muted-foreground">
+        <p className="mt-2 text-xs text-muted-foreground">
           Or say &ldquo;speak faster&rdquo; and &ldquo;slow down&rdquo;.
         </p>
       </section>
@@ -119,40 +115,34 @@ export function VoicePanel({
         </label>
 
         <label
-          className={cn(
-            "flex min-h-11 items-start justify-between gap-4 sm:min-h-10",
-            !wakeAvailable && "opacity-60",
-          )}
+          className="flex min-h-11 items-start justify-between gap-4 sm:min-h-10"
         >
           <span className="min-w-0">
             <span className="block text-sm">Listen for &ldquo;Hey Atlas&rdquo;</span>
-            <span className="mt-0.5 block text-2xs text-muted-foreground">
-              {wakeAvailable
-                ? "The microphone stays live while Atlas is open. Recognition runs in your browser and nothing is recorded."
-                : "Turn on the Hey Atlas flag in Settings to use this."}
+            <span className="mt-0.5 block text-xs text-muted-foreground">
+              The microphone stays on while Atlas is open. The browser listens for the words, and nothing is recorded.
             </span>
           </span>
           <Switch
-            checked={wakeWord && wakeAvailable}
-            disabled={!wakeAvailable}
+            checked={wakeWord}
             onCheckedChange={onWakeWord}
           />
         </label>
       </section>
 
       <section>
-        <h3 className="text-2xs uppercase tracking-widest text-muted-foreground">
+        <h3 className="text-sm font-medium">
           Things you can say
         </h3>
         <dl className="mt-2 flex flex-col gap-3">
           {help.map((group) => (
             <div key={group.group}>
-              <dt className="text-2xs text-muted-foreground">{group.group}</dt>
+              <dt className="text-xs text-muted-foreground">{group.group}</dt>
               <dd className="mt-1 flex flex-wrap gap-1.5">
                 {group.examples.map((example) => (
                   <span
                     key={example}
-                    className="rounded-full border border-border bg-surface-2 px-2 py-1 text-2xs text-foreground"
+                    className="rounded-full border border-border bg-surface-2 px-2 py-1 text-xs text-foreground"
                   >
                     {example}
                   </span>
@@ -187,7 +177,7 @@ export function VoiceTranscript({ turns }: { turns: { role: string; content: str
     <ol className="flex w-full max-w-md flex-col gap-3 text-left">
       {turns.map((turn, i) => (
         <li key={i} className="flex flex-col gap-0.5">
-          <span className="text-2xs uppercase tracking-widest text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {turn.role === "user" ? "You" : "Atlas"}
           </span>
           <p className="text-pretty text-sm text-foreground">{turn.content || "…"}</p>

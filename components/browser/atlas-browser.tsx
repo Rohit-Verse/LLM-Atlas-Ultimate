@@ -176,11 +176,9 @@ function BrowserTab({ start, alone = false, onPoint, onPort, onNewTab, onTitle, 
         <SizeMenu size={view.size} onSize={view.setSize} />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <span>
-              <IconButton label="More">
-                <MoreHorizontal />
-              </IconButton>
-            </span>
+            <IconButton label="More">
+              <MoreHorizontal />
+            </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">
             <DropdownMenuItem onSelect={onNewTab}>

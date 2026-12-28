@@ -301,11 +301,9 @@ function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, o
         {runs && !asSource && <SizeMenu size={view.size} onSize={view.setSize} />}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <span>
-              <IconButton label="More">
-                <MoreHorizontal />
-              </IconButton>
-            </span>
+            <IconButton label="More">
+              <MoreHorizontal />
+            </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-60">
             {runs && (

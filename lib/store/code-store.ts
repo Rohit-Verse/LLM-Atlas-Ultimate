@@ -1363,6 +1363,14 @@ export const useCodeStore = create<CodeState>()(
           const autosave = setInterval(() => void persistSession(), AUTOSAVE_MS);
           abortCtrl = new AbortController();
           const signal = abortCtrl.signal;
+          // What it is called in the lists, until then the start of the request. A name the person gave stays.
+          const named = get().sessionId;
+          const first = () => get().sessions.find((s) => s.id === named)?.name === shortLabel(rawGoal, 48);
+          if (!turnSession && named && rawGoal.length > 24)
+            void import("@/lib/chat/session/title")
+              .then(({ generateTitle }) => generateTitle((body) => postSSE<WireEvent>("/api/v1/router/chat", { ...body, freeSwap: true }, AbortSignal.timeout(45_000), keyHeaders), modelId, rawGoal, ""))
+              .then((name) => (name && first() ? get().renameSession(named, name) : undefined))
+              .catch(() => undefined);
           let browser: AgentBrowser | undefined;
 
           try {
@@ -1423,6 +1431,7 @@ export const useCodeStore = create<CodeState>()(
                 const s = shells!.list().find((x) => x.id === id);
                 return s ? { status: s.status, tail: shells!.tail(id) } : null;
               },
+              shells: () => shells!.list(),
               read: readPage,
             };
             const inChrome = chromeIsOn();

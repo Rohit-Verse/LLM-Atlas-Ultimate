@@ -30,9 +30,11 @@ export function StoryPage({ story, siblings, related }: { story: NewsArticle; si
   const models = story.models.filter((id) => getModelById(id));
   const sure = verificationPresentation(story.verification.level, story.verification.distinctDomains);
 
+  const when = !story.undated && absoluteTime(story.publishedAt);
+
   const ask = () =>
     startNew("chat", undefined, {
-      files: [textFile(story.title, [`# ${story.title}`, `${story.sourceName}, ${absoluteTime(story.publishedAt)}`, story.url, story.summary, ...siblings.map((s) => `Also reported by ${s.sourceName}: ${s.title}\n${s.url}`)].filter(Boolean).join("\n\n"))],
+      files: [textFile(story.title, [`# ${story.title}`, [story.sourceName, when].filter(Boolean).join(", "), story.url, story.summary, ...siblings.map((s) => `Also reported by ${s.sourceName}: ${s.title}\n${s.url}`)].filter(Boolean).join("\n\n"))],
       draft: "What should I know about this story, and what does it change?",
     });
 
@@ -44,7 +46,7 @@ export function StoryPage({ story, siblings, related }: { story: NewsArticle; si
       <article>
         <h1 className="text-pretty font-display text-headline">{story.title}</h1>
         <p className="mb-5 mt-3 text-sm text-muted-foreground">
-          {[story.sourceName, absoluteTime(story.publishedAt), story.author && `by ${story.author}`, story.readMinutes && `${story.readMinutes} ${story.readMinutes === 1 ? "minute" : "minutes"} to read`].filter(Boolean).join(", ")}
+          {[story.sourceName, when, story.author && `by ${story.author}`, story.readMinutes && `${story.readMinutes} ${story.readMinutes === 1 ? "minute" : "minutes"} to read`].filter(Boolean).join(", ")}
         </p>
         <Picture story={story} first className="h-52 sm:h-[22.5rem]" />
         <p className="my-6 text-pretty text-lg leading-relaxed">{story.summary || "The publisher gave no summary. Open the source to read it."}</p>

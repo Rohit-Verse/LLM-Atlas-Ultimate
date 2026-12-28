@@ -33,7 +33,7 @@ export function VoiceConfirm({
       role="alertdialog"
       aria-live="assertive"
       aria-label="Confirm"
-      className="w-full max-w-md rounded-2xl border border-border bg-surface/90 p-4 shadow-lg backdrop-blur"
+      className="w-full max-w-md rounded-2xl border border-border bg-surface p-4 shadow-lg"
     >
       <div className="flex items-start gap-3">
         <ShieldQuestion className="mt-0.5 size-5 shrink-0 text-action" aria-hidden />
@@ -48,8 +48,8 @@ export function VoiceConfirm({
           Go ahead
         </Button>
       </div>
-      <p className="mt-2 text-2xs text-muted-foreground">
-        Or just say yes or no. Nothing happens if you say nothing.
+      <p className="mt-2 text-xs text-muted-foreground">
+        Or say yes or no. Nothing happens if you say nothing.
       </p>
     </div>
   );

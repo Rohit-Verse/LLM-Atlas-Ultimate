@@ -113,11 +113,9 @@ export function ChangesPane({ scopes, busy, onPoint, put, onLooked, onShowFile, 
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <span>
-              <IconButton label="More" disabled={!files?.length}>
-                <MoreHorizontal />
-              </IconButton>
-            </span>
+            <IconButton label="More" disabled={!files?.length}>
+              <MoreHorizontal />
+            </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-60">
             <DropdownMenuItem onSelect={() => setSideBySide((v) => !v)}>

@@ -25,6 +25,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { getModelById } from "@/lib/catalog";
+import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
 import { formatUsd } from "@/lib/chat/cost";
 import { paidUsd } from "@/lib/chat/paid";
 import { replyView } from "@/lib/chat/reply-view";
@@ -60,6 +61,7 @@ export function useReplyActions(): ReplyActions {
   return actions;
 }
 
+/** Use it where `useCatalogSnapshot()` is read, so that a list that arrives later gives the name. */
 export const modelLabel = (id: string | undefined) => (id ? (getModelById(id)?.name ?? id) : "Atlas");
 
 export const Reply = React.memo(function Reply({
@@ -173,6 +175,7 @@ export const Reply = React.memo(function Reply({
 const NONE: string[] = [];
 
 function Actions({ message: m, text, newest, index, count, failed }: { message: ChatMessage; text: string; newest: boolean; index: number; count: number; failed: boolean }) {
+  useCatalogSnapshot();
   const act = useReplyActions();
   /** A model is being picked, and this is what for. */
   const [picking, setPicking] = React.useState<"again" | "opinion" | null>(null);
@@ -212,11 +215,9 @@ function Actions({ message: m, text, newest, index, count, failed }: { message: 
           <PopoverAnchor asChild>
             <span>
               <DropdownMenuTrigger asChild>
-                <span>
-                  <IconButton label="More">
-                    <MoreHorizontal />
-                  </IconButton>
-                </span>
+                <IconButton label="More">
+                  <MoreHorizontal />
+                </IconButton>
               </DropdownMenuTrigger>
             </span>
           </PopoverAnchor>

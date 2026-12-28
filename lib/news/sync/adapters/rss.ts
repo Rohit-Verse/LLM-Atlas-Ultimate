@@ -208,6 +208,7 @@ export function toArticle(
     brand: feed.brand,
     author: item.author,
     publishedAt,
+    undated: item.publishedAt ? undefined : true,
     firstSeenAt,
     topics,
     models,

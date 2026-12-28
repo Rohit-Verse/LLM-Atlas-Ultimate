@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BARREN_YIELD_RATE,
   extractHeadImages,
+  extractPublished,
   MAX_IMAGE_ATTEMPTS,
   MIN_YIELD_SAMPLE,
   pickHeadImage,
@@ -19,6 +20,20 @@ const BASE = "https://example.com/posts/a-model-ships";
 function head(inner: string): string {
   return `<!doctype html><html><head>${inner}</head><body><img src="https://example.com/body-image.jpg"></body></html>`;
 }
+
+describe("extractPublished", () => {
+  const now = Date.parse("2026-12-28T10:00:00Z");
+  it("reads the date a page gives", () => {
+    expect(extractPublished('<script type="application/ld+json">{"datePublished": "2026-12-21"}</script>', now)).toBe("2026-12-21T00:00:00.000Z");
+    expect(extractPublished(head('<meta property="article:published_time" content="2026-12-20T08:00:00+01:00">'), now)).toBe("2026-12-20T07:00:00.000Z");
+    expect(extractPublished(head('<meta content="2026-12-20" name="datePublished">'), now)).toBe("2026-12-20T00:00:00.000Z");
+  });
+  it("believes neither the future nor nonsense", () => {
+    expect(extractPublished(head('<meta name="date" content="2031-01-01">'), now)).toBeUndefined();
+    expect(extractPublished(head('<meta name="date" content="last week">'), now)).toBeUndefined();
+    expect(extractPublished(head(""), now)).toBeUndefined();
+  });
+});
 
 describe("extractHeadImages", () => {
   it("reads og:image with its declared dimensions and alt", () => {

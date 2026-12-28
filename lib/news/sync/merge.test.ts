@@ -284,6 +284,19 @@ describe("mergeNews — retention and identity", () => {
     expect(record.articles[0].summary).toBe("Corrected summary text here.");
   });
 
+  it("does not call a story without a date new again at every sweep", () => {
+    const story = article(LAB, { title: "A story nobody dated", publishedAt: hoursAgo(30), firstSeenAt: hoursAgo(30) });
+    const again = { ...story, undated: true as const, publishedAt: hoursAgo(0), firstSeenAt: hoursAgo(0) };
+    const first = merge([outcome(LAB, [{ ...story, undated: true }])]).record;
+    const second = merge([outcome(LAB, [again])], first).record;
+    expect(second.articles[0]).toMatchObject({ publishedAt: hoursAgo(30), undated: true });
+    // Its page has told the date since.
+    const dated = { ...first, articles: [{ ...first.articles[0], publishedAt: hoursAgo(90), undated: undefined }] };
+    const third = merge([outcome(LAB, [again])], dated).record.articles[0];
+    expect(third.publishedAt).toBe(hoursAgo(90));
+    expect(third.undated).toBeUndefined();
+  });
+
   it("prunes firstSeen bookkeeping down to live articles", () => {
     const { record: first } = merge([
       outcome(LAB, [article(LAB, { id: "gone", title: "Old story", publishedAt: hoursAgo(24 * 40) })]),

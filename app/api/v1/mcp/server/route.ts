@@ -34,10 +34,9 @@ export const dynamic = "force-dynamic";
  *
  * ### What is deliberately not here
  *
- * Memory, projects, conversations, skills - anything belonging to a *user*. API
- * routes in this app do not authenticate and `middleware.ts` currently sets
- * `gatingEnabled = false`, so a user-scoped tool here would be readable by
- * anyone who found the URL. Everything served is derived from the public catalog
+ * Memory, projects, conversations, skills - anything belonging to a *user*. This
+ * route asks nobody who they are, so a user-scoped tool here would be readable
+ * by anyone who found the URL. Everything served is derived from the public catalog
  * and news snapshots, which is why `buildCatalogGraph` was written isomorphic:
  * the same builder runs in the browser and here.
  *

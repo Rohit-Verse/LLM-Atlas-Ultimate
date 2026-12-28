@@ -69,7 +69,7 @@ const TOOL_ALIASES: Record<string, readonly string[]> = {
   grep: ["search", "searchfiles", "ripgrep", "rg", "grepsearch", "codesearch", "searchcode", "searchtext", "searchfilecontent", "searchinfiles"],
   bash: [
     "shell", "runcommand", "executecommand", "runterminalcmd", "runterminalcommand", "terminal", "exec", "execute",
-    "runshellcommand", "runinterminal", "runbash", "executebash", "powershell", "sh", "cmd", "command", "run",
+    "runshellcommand", "runinterminal", "runbash", "executebash", "powershell", "sh", "cmd", "command", "run", "runinbackground",
   ],
   bash_output: ["bashoutput", "readshell", "getcommandoutput", "readterminal", "getterminaloutput", "taskoutput", "readoutput"],
   kill_shell: ["killbash", "killprocess", "stopcommand", "stopshell", "taskstop", "kill"],

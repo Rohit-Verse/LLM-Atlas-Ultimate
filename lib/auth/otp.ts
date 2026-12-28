@@ -1,8 +1,7 @@
 /**
  * Editing rules for the six-digit code input.
  *
- * Pure and framework-free, living in `lib/` for the same reason
- * `lib/canvas/field.ts` does: the component is a thin shell of inputs and
+ * Pure and framework-free, and so in `lib/`: the component is a thin shell of inputs and
  * refs, but the rules about where the cursor lands after a backspace at a
  * boundary are exactly the kind of thing that breaks quietly. This runs under
  * the node vitest config; the shell is exercised through the app.

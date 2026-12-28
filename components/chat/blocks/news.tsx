@@ -21,7 +21,8 @@ export function NewsCards({ stories }: { stories: StoryCard[] }) {
             <span className="flex flex-1 flex-col gap-1.5 px-3 pb-3 pt-2.5 text-sm">
               <span className="line-clamp-3 font-medium">{s.title}</span>
               <span className="mt-auto text-muted-foreground">
-                {s.from}, {relativeTime(s.at)}
+                {s.from}
+                {s.at && `, ${relativeTime(s.at)}`}
               </span>
             </span>
           </Link>

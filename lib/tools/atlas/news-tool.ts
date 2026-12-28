@@ -160,7 +160,7 @@ function story(input: NewsToolInput, corpus: NewsCorpus, now: number, cite?: Cit
 function line(a: NewsArticle, now: number, cite?: Cite): string {
   const models = a.models.length ? ` - about: ${a.models.join(", ")}` : "";
   const n = cite ? `[${cite(toSource(a))}] ` : "";
-  return `- ${n}${a.title} (${a.host}, ${relativeTime(a.publishedAt, now)}, ${a.verification.level}; id ${a.id})${models}\n  ${a.summary}`;
+  return `- ${n}${a.title} (${a.host}, ${a.undated ? "date unknown" : relativeTime(a.publishedAt, now)}, ${a.verification.level}; id ${a.id})${models}\n  ${a.summary}`;
 }
 
 function toSource(a: NewsArticle) {

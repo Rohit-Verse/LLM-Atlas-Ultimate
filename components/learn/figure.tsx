@@ -28,7 +28,7 @@ export function Figure({
 }) {
   return (
     <figure className="not-prose overflow-hidden rounded-xl border border-border bg-surface">
-      <div className="overflow-x-auto p-4 sm:p-5">
+      <div tabIndex={0} className="overflow-x-auto p-4 sm:p-5">
         {figure.kind === "flow" && <FlowFigure spec={figure} />}
         {figure.kind === "stack" && <StackFigure spec={figure} />}
         {figure.kind === "quadrant" && <QuadrantFigure spec={figure} />}

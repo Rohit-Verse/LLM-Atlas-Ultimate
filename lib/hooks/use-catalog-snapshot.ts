@@ -109,9 +109,13 @@ export function useCatalogRevalidation(): void {
     const check = () => {
       if (document.visibilityState === "visible") void revalidate();
     };
+    // A page can be older than the list: it is made when the app is built, and
+    // renewed after somebody has seen the old one.
+    const soon = setTimeout(check, 1_500);
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);
     return () => {
+      clearTimeout(soon);
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", check);
     };

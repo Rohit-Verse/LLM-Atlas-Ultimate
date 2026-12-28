@@ -22,11 +22,9 @@ export function SizeMenu({ size, onSize }: { size: ScreenSize; onSize: (size: Sc
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <span>
-          <IconButton label="Screen size" on={size !== "full" || undefined}>
-            <Icon />
-          </IconButton>
-        </span>
+        <IconButton label="Screen size" on={size !== "full" || undefined}>
+          <Icon />
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
         <DropdownMenuRadioGroup value={size} onValueChange={(v) => onSize(v as ScreenSize)}>

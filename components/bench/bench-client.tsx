@@ -109,7 +109,7 @@ export function BenchClient() {
 
           {top && <Verdict top={top} />}
 
-          <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+          <div className="relative -mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
             <table className="w-full border-collapse text-body">
               <thead>
                 <tr className="border-b border-border-strong text-sm">
@@ -146,8 +146,9 @@ export function BenchClient() {
                       return (
                         <td key={m} className="px-1 py-1 text-center">
                           {!c || c.status === "waiting" ? (
-                            <span className="text-faint" aria-label="Not asked">
+                            <span className="text-faint">
                               <Minus aria-hidden className="inline size-4" />
+                              <span className="sr-only">Not asked</span>
                             </span>
                           ) : c.status === "running" ? (
                             <span className="atlas-live-text text-sm">Asking</span>

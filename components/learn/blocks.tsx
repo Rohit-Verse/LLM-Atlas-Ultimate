@@ -117,7 +117,7 @@ function CodeBlock({ lang, code, caption }: { lang: string; code: string; captio
           {copied ? <Check /> : <Copy />}
         </IconButton>
       </figcaption>
-      <pre className="overflow-x-auto px-4 py-3 font-mono text-[0.8125rem] leading-relaxed">
+      <pre tabIndex={0} className="overflow-x-auto px-4 py-3 font-mono text-[0.8125rem] leading-relaxed">
         <code>{code}</code>
       </pre>
     </figure>
@@ -127,7 +127,7 @@ function CodeBlock({ lang, code, caption }: { lang: string; code: string; captio
 function DataTable({ head, rows, caption }: { head: string[]; rows: string[][]; caption?: string }) {
   return (
     <figure>
-      <div className="overflow-x-auto">
+      <div tabIndex={0} className="overflow-x-auto">
         <table className="w-full min-w-[30rem] text-left text-body leading-normal">
           <thead className="text-sm text-muted-foreground">
             <tr className="border-b border-border">

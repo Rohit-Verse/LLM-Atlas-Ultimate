@@ -36,6 +36,16 @@ describe("a browser in Code", () => {
     expect(vi.mocked(p.start).mock.calls[0][0]).toContain("npm install");
   });
 
+  it("does not start a second one beside one that is up, and does not wait forever for its port", async () => {
+    vi.useFakeTimers();
+    const p = ports(VITE, { shells: () => [{ id: "bg-1", command: "npm run dev -- --host", startedAt: 0, status: "running" }], shell: () => ({ status: "running", tail: "Local: http://localhost:5173/" }) });
+    const answer = sourceOf(p).server!.start();
+    await vi.advanceTimersByTimeAsync(31_000);
+    vi.useRealTimers();
+    expect(await answer).toEqual({ error: expect.stringContaining("Do not start it again") });
+    expect(p.start).not.toHaveBeenCalled();
+  });
+
   it("does not install again, and says what the server printed when it ends", async () => {
     const p = ports(VITE, { installed: async () => true, shell: () => ({ status: "exited", tail: "Error: no such port" }) });
     expect(await sourceOf(p).server!.start()).toEqual({ error: expect.stringContaining("no such port") });

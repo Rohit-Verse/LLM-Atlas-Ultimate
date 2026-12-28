@@ -133,7 +133,7 @@ test("a chat goes on in Code with its files and its page, and is told how it end
   // And the other way.
   await card.click();
   await expect(page).toHaveURL(/\/code\/.+task=/, { timeout: 20_000 });
-  await page.locator("main header").getByRole("button").filter({ hasText: /menu/i }).first().click();
+  await page.locator("main header").getByRole("button").filter({ hasText: "A chat with a name" }).first().click();
   await page.getByRole("menuitem", { name: "Discuss in Chat" }).click();
   await expect(page).toHaveURL(/\/chat/, { timeout: 20_000 });
   await box.fill("What did you do?");

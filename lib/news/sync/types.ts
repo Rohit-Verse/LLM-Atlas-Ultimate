@@ -33,6 +33,7 @@ export interface RawArticle {
   brand?: string;
   author?: string;
   publishedAt: string;
+  undated?: true;
   firstSeenAt: string;
   topics: NewsTopic[];
   models: string[];

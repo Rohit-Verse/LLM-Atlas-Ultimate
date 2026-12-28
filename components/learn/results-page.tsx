@@ -105,7 +105,7 @@ export function ResultsPage() {
       <p className="mt-3 max-w-[65ch] text-sm text-muted-foreground">Atlas gives this certificate itself. It is not accredited. Its number is worked out from what you did, so whoever has the proof can check it.</p>
 
       <h2 className="mb-1 mt-10 text-lg font-semibold">By part</h2>
-      <div className="overflow-x-auto">
+      <div tabIndex={0} className="overflow-x-auto">
         <table className="w-full min-w-[26rem] text-left">
           <thead className="text-sm text-muted-foreground">
             <tr className="border-b border-border">

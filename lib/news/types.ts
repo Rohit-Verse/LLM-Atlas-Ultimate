@@ -153,6 +153,8 @@ export interface NewsArticle {
 
   /** ISO instant. Falls back to `firstSeenAt` when the feed gave no usable date. */
   publishedAt: string;
+  /** The feed gave no date and the story's page has not told it either, so `publishedAt` only says when it was found. */
+  undated?: true;
   /** ISO instant this corpus first observed the article. Drives "new since last visit". */
   firstSeenAt: string;
 

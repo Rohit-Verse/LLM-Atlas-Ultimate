@@ -263,12 +263,12 @@ export function VoiceMode({
       role="dialog"
       aria-modal="true"
       aria-label="Voice conversation"
-      className="fixed inset-0 z-50 flex flex-col bg-background/95 backdrop-blur-xl"
+      className="fixed inset-0 z-50 flex flex-col bg-background"
     >
       <header className="flex h-14 shrink-0 items-center justify-between gap-2 px-4">
-        <span className="flex items-center gap-2 text-2xs uppercase tracking-widest text-muted-foreground">
+        <span className="flex items-center gap-2 text-sm font-medium">
           Voice
-          {voice.held && <span className="text-action">holding</span>}
+          {voice.held && <span className="font-normal text-action">Listening while you hold</span>}
         </span>
         <div className="flex items-center gap-1">
           <TabButton active={tab === "live"} onClick={() => setTab("live")} label="Live">
@@ -302,8 +302,7 @@ export function VoiceMode({
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 overflow-y-auto px-6 pb-6">
         {!voice.supported ? (
           <p className="max-w-sm text-center text-sm text-muted-foreground">
-            This browser has no speech recognition. Voice conversation needs Chrome, Edge or
-            Safari; everything else in Atlas works here as normal.
+            This browser cannot listen. Use Chrome, Edge or Safari to talk to Atlas. Everything else works here.
           </p>
         ) : tab === "transcript" ? (
           <>
@@ -321,7 +320,6 @@ export function VoiceMode({
             onCaptions={(captions) => prefs.set({ captions })}
             wakeWord={prefs.wakeWord}
             onWakeWord={(wakeWord) => prefs.set({ wakeWord })}
-            wakeAvailable
             models={models}
           />
         ) : (
@@ -339,7 +337,7 @@ export function VoiceMode({
 
             {/* The recognised command, named before it is carried out. */}
             {voice.chip && (
-              <p className="rounded-full border border-action/30 bg-action/10 px-3 py-1 text-2xs text-foreground">
+              <p className="rounded-full bg-surface-2 px-3 py-1 text-sm text-foreground">
                 {voice.chip}
               </p>
             )}
@@ -358,7 +356,7 @@ export function VoiceMode({
                   />
                 ) : (
                   lastAnswer && (
-                    <div className="prose-atlas max-h-[34vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-surface/60 p-4 text-body">
+                    <div className="prose-atlas max-h-[34vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-surface p-4 text-body">
                       <Markdown>{lastAnswer}</Markdown>
                     </div>
                   )
@@ -367,7 +365,7 @@ export function VoiceMode({
             )}
 
             {voice.note && (
-              <p role="alert" className="text-2xs text-muted-foreground">
+              <p role="alert" className="text-sm text-muted-foreground">
                 {voice.note}
               </p>
             )}

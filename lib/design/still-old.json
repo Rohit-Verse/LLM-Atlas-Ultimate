@@ -1,12 +1,5 @@
 {
-  "capitals": [
-    "components/auth/auth-form.tsx",
-    "components/auth/auth-plate.tsx",
-    "components/auth/auth-shell.tsx",
-    "components/catalog/catalog-updates.tsx",
-    "components/voice/voice-mode.tsx",
-    "components/voice/voice-settings.tsx"
-  ],
+  "capitals": [],
   "stray-colour": [
     "app/icons/badge-72.png/route.tsx",
     "app/layout.tsx",
@@ -14,16 +7,9 @@
   ],
   "small-serif": [],
   "dots": [
-    "app/layout.tsx",
-    "components/catalog/catalog-updates.tsx",
-    "components/catalog/model-browser.tsx",
-    "components/chat/connector-library.tsx"
+    "app/layout.tsx"
   ],
   "arrows": [],
-  "glass": [
-    "components/auth/auth-shell.tsx",
-    "components/voice/voice-confirm.tsx",
-    "components/voice/voice-mode.tsx"
-  ],
+  "glass": [],
   "waits-to-show": []
 }

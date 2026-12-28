@@ -351,7 +351,8 @@ export async function prepareTurn(
     hasFoldedContext: foldedContext,
     // Three parallel model runs is the most expensive thing one call can do, so
     // it is offered only where a dollar ceiling and its meter are already shown.
-    subagents: buildMode && (ports.subagentsAllowed?.() ?? true),
+    // For a page or two there is nothing to share out.
+    subagents: steps && looksUp && (ports.subagentsAllowed?.() ?? true),
     atlasTools: settings.atlasTools && (!buildMode || aboutAi),
     plan: input.planFirst,
     // Whoever pays for a model gets one that can tell when to look.

@@ -289,7 +289,10 @@ const HINTS: { match: RegExp; hint: string; /** Only true of the browser runtime
 /** What to do about a failure whose own message does not say. */
 export function failureHint(output: string, ctx: CommandContext, installed: boolean): string | null {
   const text = output.slice(-20_000);
-  if (!installed && ctx.pkg && /command not found|not found|Cannot find (module|package)|ERR_MODULE_NOT_FOUND/i.test(text)) {
+  // The sandbox's own shell is small. An install does not bring these.
+  const missing = /jsh: command not found: (\S+)/.exec(text)?.[1];
+  if (missing && ctx.kind === "webcontainer" && LOOKS.test(missing)) return `This shell has no ${missing}. Do it with node -e, or write a file with the file tools.`;
+  if (!installed && ctx.pkg && Object.keys(ctx.pkg.deps).length > 0 && /command not found|not found|Cannot find (module|package)|ERR_MODULE_NOT_FOUND/i.test(text)) {
     return "The dependencies are not installed. Run npm install first.";
   }
   return HINTS.find((h) => (!h.browser || ctx.kind === "webcontainer") && h.match.test(text))?.hint ?? null;

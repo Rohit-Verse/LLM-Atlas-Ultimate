@@ -241,7 +241,7 @@ function filled(body: string, fills: Record<string, string>): React.ReactNode {
     const name = /^\{\{\s*(\w+)\s*\}\}$/.exec(part)?.[1];
     if (!name) return part;
     return (
-      <mark key={i} className={cn("rounded bg-chart-1/20 px-1 py-px text-inherit", !fills[name] && "text-muted-foreground")}>
+      <mark key={i} className={cn("rounded bg-chart-1/20 px-1 py-px text-inherit", !fills[name] && "text-soft")}>
         {fills[name] || name}
       </mark>
     );

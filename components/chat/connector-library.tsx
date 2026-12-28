@@ -63,7 +63,7 @@ export function ConnectorLibrary({
     resources.length ? `${resources.length} resource${resources.length === 1 ? "" : "s"}` : "",
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 
   return (
     <div className="mt-1 pl-6">

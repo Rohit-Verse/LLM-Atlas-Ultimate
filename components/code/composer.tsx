@@ -173,11 +173,9 @@ export function CodeComposer({
           <>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <span>
-                  <IconButton label="Add files and more" side="top" className="size-9 rounded-full">
-                    <Plus className="!size-[18px]" />
-                  </IconButton>
-                </span>
+                <IconButton label="Add files and more" side="top" className="size-9 rounded-full">
+                  <Plus className="!size-[18px]" />
+                </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="start" className="w-60">
                 <DropdownMenuItem onSelect={() => pick.current?.click()}>

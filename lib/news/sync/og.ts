@@ -287,6 +287,21 @@ export async function verifyImageUrl(
   }
 }
 
+const PUBLISHED = [
+  /<meta[^>]+(?:property|name|itemprop)=["'](?:article:published_time|datePublished|date|pubdate|publish-date|dc\.date(?:\.issued)?)["'][^>]*?content=["']([^"']+)["']/i,
+  /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name|itemprop)=["'](?:article:published_time|datePublished)["']/i,
+  /"datePublished"\s*:\s*"([^"]+)"/,
+];
+
+/** When a story came out, as its own page says it. Never in the future. */
+export function extractPublished(html: string, now = Date.now()): string | undefined {
+  for (const r of PUBLISHED) {
+    const at = Date.parse(r.exec(html)?.[1] ?? "");
+    if (Number.isFinite(at) && at > Date.UTC(2000, 0) && at <= now + 86_400_000) return new Date(Math.min(at, now)).toISOString();
+  }
+  return undefined;
+}
+
 export interface DiscoverImagesOptions {
   /** Wall-clock ceiling for the whole pass. */
   budgetMs?: number;
@@ -396,6 +411,14 @@ async function resolveOne(
   } catch {
     return undefined;
   }
+  if (article.undated) {
+    const when = extractPublished(html);
+    if (when) {
+      article.publishedAt = when;
+      article.undated = undefined;
+    }
+  }
+  if (article.image) return article.image;
 
   const picked = pickHeadImage(extractHeadImages(html, article.url));
   if (!picked) return undefined;
@@ -458,13 +481,15 @@ export async function discoverImages(
 
   const pending = articles
     .filter((article) => {
-      if (article.image || seen.has(article.id)) return false;
+      if ((article.image && !article.undated) || seen.has(article.id)) return false;
       if (attempts(article.id) >= MAX_IMAGE_ATTEMPTS) return false;
       seen.add(article.id);
       return true;
     })
     .sort(
       (a, b) =>
+        // A story without a date stands in the wrong place until its page is read.
+        Number(!!b.undated) - Number(!!a.undated) ||
         // SOURCE HIT RATE OUTRANKS EVERYTHING, including "never tried".
         //
         // This is the only ordering key that looks past the individual article,
@@ -519,7 +544,13 @@ export async function discoverImages(
 
       const article = pending[index];
       attempted += 1;
+      const had = Boolean(article.image);
       const image = await resolveOne(article, { verify, signal: passSignal });
+      if (had) {
+        // Read for its date alone: it says nothing about the pictures of this source.
+        if (article.undated) missed.push(article.id);
+        continue;
+      }
       record(article.sourceId, Boolean(image));
       if (image) {
         article.image = image;

@@ -35,6 +35,8 @@ export interface ProjectPorts {
   installed: (dir?: string) => Promise<boolean>;
   start: (command: string) => Promise<ShellInfo>;
   shell: (id: string) => { status: ShellInfo["status"]; tail: string } | null;
+  /** What was started here and goes on running. */
+  shells?: () => readonly ShellInfo[];
   read?: PageSource["read"];
 }
 
@@ -51,6 +53,9 @@ export function hasSomethingToSee(paths: readonly string[], asked: string): bool
 
 /** How long a server may take, with everything it has to install first. */
 const START_MS = 180_000;
+/** From saying that it is up until it can be reached. After that it will not be. */
+const REACH_MS = 30_000;
+const SAYS_UP = /(localhost|127\.0\.0\.1|0\.0\.0\.0):\d+|\blistening\b|\bready in\b/i;
 
 export function sourceOf(p: ProjectPorts, signal?: AbortSignal): PageSource {
   return {
@@ -68,13 +73,20 @@ export function sourceOf(p: ProjectPorts, signal?: AbortSignal): PageSource {
         const how = howItRuns(await p.files());
         if (how.kind !== "server") return { error: "Nothing in this project starts a server. Its package.json needs a script called dev or start." };
         const had = new Set(p.servers().map((s) => s.port));
-        const shell = await p.start((await p.installed(how.dir)) ? how.command.replace("npm install && ", "") : how.command);
+        // One that is up is not started twice: the second takes another port, and both work on the same files.
+        const own = how.command.split("&& ").at(-1)!;
+        const up = p.shells?.().find((x) => x.status === "running" && x.command.includes(own) && SAYS_UP.test(p.shell(x.id)?.tail ?? ""));
+        let since: number | null = null;
+        const shell = up ?? await p.start((await p.installed(how.dir)) ? how.command.replace("npm install && ", "") : how.command);
         for (const until = Date.now() + START_MS; Date.now() < until; ) {
           if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
           const s = p.servers().find((x) => !had.has(x.port));
           if (s) return s;
           const now = p.shell(shell.id);
           if (now && now.status !== "running") return { error: `The server did not start: \`${shell.command}\` ended.\n${now.tail.trim().slice(-1_500)}` };
+          if (since === null && now && SAYS_UP.test(now.tail)) since = Date.now();
+          if (since !== null && Date.now() - since > REACH_MS)
+            return { error: `The server runs (${shell.id}, \`${shell.command}\`), but this browser cannot open it: the address it is shown at does not answer. Do not start it again. Check the rest without the browser, and tell the person that the page could not be opened here.` };
           await new Promise((r) => setTimeout(r, 250));
         }
         return { error: `The server did not answer within ${START_MS / 60_000} minutes.\n${(p.shell(shell.id)?.tail ?? "").trim().slice(-1_000)}` };

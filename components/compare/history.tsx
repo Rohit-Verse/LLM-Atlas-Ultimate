@@ -45,11 +45,9 @@ export function Earlier({ current, onOpen }: { current: CompareSession | null; o
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <span>
-          <IconButton label="Earlier comparisons" className="size-9">
-            <History />
-          </IconButton>
-        </span>
+        <IconButton label="Earlier comparisons" className="size-9">
+          <History />
+        </IconButton>
       </PopoverTrigger>
       <PopoverContent align="end" className="flex max-h-[min(32rem,var(--radix-popover-content-available-height))] w-[min(22rem,calc(100vw-1rem))] flex-col p-2">
         {all.length > 6 && <Input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a comparison" placeholder="Find a comparison" className="mb-1 h-9" />}

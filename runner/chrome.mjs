@@ -297,6 +297,9 @@ export async function openChrome(opts) {
       const id = `${++t.n}`;
       const answer = new Promise((ok, no) => t.asks.set(id, { ok, no }));
       answer.catch(() => {});
+      // On a slow line or a busy computer its first words may still be on the way.
+      const there = () => send("Runtime.evaluate", { expression: "!!document.body", returnByValue: true }, t.session).then((r) => !!r.result?.value, () => true);
+      for (let i = 0; i < 60 && at() === t && !(await there()); i++) await pause(100);
       const was = t.docs;
       await send("Runtime.evaluate", { expression: `window.__atlasAsk?(__atlasAsk(${JSON.stringify({ id, op, args })}),1):0`, returnByValue: true }, t.session).then((r) => {
         if (!r.result?.value) t.asks.get(id)?.no(new Error("This page cannot be looked into."));

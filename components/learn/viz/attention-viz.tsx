@@ -129,7 +129,7 @@ export function AttentionViz() {
         ))}
       </div>
 
-      <div className="overflow-x-auto">
+      <div tabIndex={0} className="overflow-x-auto">
         <table className="border-separate border-spacing-0.5">
           <caption className="sr-only">
             Attention weights for {head.label}

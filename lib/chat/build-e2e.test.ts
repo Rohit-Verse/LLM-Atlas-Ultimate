@@ -167,7 +167,7 @@ describe("a model that gets nowhere", () => {
       [text("I'll build a page about the best open models."), rank(5)],
       [text("I have everything I need. Building the page now."), rank(3)],
       [block("index.html", PAGE), text("The page is there.")],
-    ]);
+    ], { settings: { atlasTools: true } });
     expect(bodies.map((b) => !!b.tools)).toEqual([true, true, false]);
     expect(changed).toEqual(["index.html"]);
     expect(reply.toolCalls).toHaveLength(1);

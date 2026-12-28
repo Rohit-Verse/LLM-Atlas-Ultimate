@@ -267,7 +267,7 @@ export function ToolLoopViz() {
 
         {stage >= 2 && (
           <Panel title="model → tool call">
-            <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-soft">
+            <pre tabIndex={0} className="overflow-x-auto font-mono text-xs leading-relaxed text-soft">
               <code>{`get_order_status(${JSON.stringify(call, null, 2)})`}</code>
             </pre>
           </Panel>

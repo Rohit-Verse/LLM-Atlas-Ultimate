@@ -157,11 +157,9 @@ export function AskBox({
         left={
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <span>
-                <IconButton label="Add files and more" side="top" className="size-9 rounded-full">
-                  <Plus className="!size-[18px]" />
-                </IconButton>
-              </span>
+              <IconButton label="Add files and more" side="top" className="size-9 rounded-full">
+                <Plus className="!size-[18px]" />
+              </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-80 max-w-[calc(100vw-2rem)]">
               {following ? (

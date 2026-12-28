@@ -73,7 +73,11 @@ describe("waitingPrompt", () => {
 
 describe("failureHint", () => {
   it("puts missing dependencies first", () => {
-    expect(failureHint("sh: vite: command not found", browser(pkg({})), false)).toContain("npm install");
+    const vite = parsePackage(JSON.stringify({ devDependencies: { vite: "^6" } }));
+    expect(failureHint("sh: vite: command not found", browser(vite), false)).toContain("npm install");
+    // Nothing to install, or nothing an install would bring.
+    expect(failureHint("sh: vite: command not found", browser(pkg({})), false)).toBeNull();
+    expect(failureHint("jsh: command not found: printf", browser(vite), false)).toMatch(/no printf/);
     expect(failureHint("Error: ERR_DLOPEN_DISABLED", browser(pkg({})), true)).toContain("native binary");
     // On a real computer native addons are fine: no browser-only advice.
     expect(failureHint("node-gyp rebuild failed", { kind: "local", pkg: pkg({}) }, true)).toBeNull();

@@ -103,8 +103,8 @@ export function recencyFactor(publishedAt: string, now = Date.now()): number {
  * floor is what stops the feed from becoming a pure reverse-chronological list
  * the moment everything is a few days old.
  */
-export function liveScore(article: Pick<NewsArticle, "baseScore" | "publishedAt">, now = Date.now()): number {
-  const recency = recencyFactor(article.publishedAt, now);
+export function liveScore(article: Pick<NewsArticle, "baseScore" | "publishedAt" | "undated">, now = Date.now()): number {
+  const recency = article.undated ? 0.2 : recencyFactor(article.publishedAt, now);
   return clamp(article.baseScore * (0.35 + 0.65 * recency));
 }
 

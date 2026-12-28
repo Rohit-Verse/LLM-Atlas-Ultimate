@@ -125,7 +125,6 @@ export function ModelBrowser({
     const seen = new Set<ProviderId>();
     for (const m of snapshot.models) for (const r of m.routes) seen.add(r.provider);
     return [...seen];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshot]);
 
   return (
@@ -143,7 +142,8 @@ export function ModelBrowser({
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Search ${snapshot.models.length} models by name, brand, or capability…`}
+            aria-label="Find a model"
+            placeholder={`Find one of ${snapshot.models.length} models`}
             className="h-8 border-0 bg-transparent px-0 focus-visible:ring-0"
           />
           {/* Freshness belongs beside the catalogue itself: this dialog is where
@@ -178,20 +178,21 @@ export function ModelBrowser({
 
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <FilterChip active={tools} onClick={() => setTools((v) => !v)} icon={Wrench}>
-              Tools
+              Uses tools
             </FilterChip>
             <FilterChip active={vision} onClick={() => setVision((v) => !v)} icon={Eye}>
-              Vision
+              Sees images
             </FilterChip>
             <FilterChip
               active={reasoning}
               onClick={() => setReasoning((v) => !v)}
               icon={Brain}
             >
-              Reasoning
+              Thinks first
             </FilterChip>
 
             <select
+              aria-label="Reads at least"
               value={minContext}
               onChange={(e) => setMinContext(Number(e.target.value))}
               className="h-7 rounded-full border border-border bg-surface-2 px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:border-border-strong"
@@ -204,6 +205,7 @@ export function ModelBrowser({
             </select>
 
             <select
+              aria-label="Offered by"
               value={provider}
               onChange={(e) => setProvider(e.target.value as ProviderId | "all")}
               className="h-7 rounded-full border border-border bg-surface-2 px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:border-border-strong"
@@ -225,7 +227,7 @@ export function ModelBrowser({
                   setReasoning(false);
                   setMinContext(0);
                 }}
-                className="h-7 rounded-full px-2.5 text-xs text-action transition-colors hover:bg-action/10"
+                className="h-7 rounded-full px-2.5 text-xs text-foreground underline underline-offset-4"
               >
                 Clear {activeFilters}
               </button>
@@ -237,7 +239,7 @@ export function ModelBrowser({
         <div className="min-h-0 flex-1 overflow-y-auto">
           {!env ? (
             <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-              Checking which providers are connected…
+              Checking which models run here
             </p>
           ) : result.rows.length === 0 ? (
             <EmptyState tab={tab} query={deferredQuery} />
@@ -258,9 +260,9 @@ export function ModelBrowser({
                 <div className="px-4 py-4 text-center">
                   <button
                     onClick={reveal.revealMore}
-                    className="rounded-xl border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
+                    className="rounded-xl border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
                   >
-                    Show more ({result.rows.length - reveal.limit} remaining)
+                    Show more
                   </button>
                 </div>
               )}
@@ -269,15 +271,10 @@ export function ModelBrowser({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-border px-4 py-2 text-2xs text-muted-foreground">
+        <div className="flex items-center justify-between border-t border-border px-4 py-2 text-xs text-muted-foreground">
           <span>
-            {result.rows.length} shown ·{" "}
-            {tab === "free"
-              ? "every Free model is verified to run on the connected providers"
-              : "needs your own OpenRouter key"}
-          </span>
-          <span className="hidden sm:inline">
-            Synced {new Date(snapshot.syncedAt).toLocaleDateString()}
+            {result.rows.length} models.{" "}
+            {tab === "free" ? "All of them run here without a key." : "They run on a key of your own."}
           </span>
         </div>
       </DialogContent>
@@ -303,8 +300,8 @@ function FilterChip({
       className={cn(
         "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors",
         active
-          ? "border-action/40 bg-action/10 text-action"
-          : "border-border bg-surface-2 text-muted-foreground hover:border-border-strong hover:text-foreground",
+          ? "border-foreground bg-foreground text-background"
+          : "border-border text-muted-foreground hover:bg-surface-2 hover:text-foreground",
       )}
     >
       <Icon className="size-3.5" />
@@ -321,8 +318,8 @@ function EmptyState({ tab, query }: { tab: AccessTab; query: string }) {
       </p>
       <p className="mx-auto mt-2 max-w-sm text-xs text-muted-foreground">
         {tab === "free"
-          ? "Free means Atlas has verified the model runs on the operator's keys. Try the Your key tab, or relax a filter."
-          : "Try the Free tab, or relax a filter."}
+          ? "Look under Your key, or take a filter away."
+          : "Look under Free, or take a filter away."}
       </p>
     </div>
   );
@@ -363,36 +360,23 @@ const ModelRow = React.memo(function ModelRow({
             <ModelLifecycleBadge model={model} compact className="shrink-0" />
             {active && <Check className="size-3.5 shrink-0 text-action" />}
           </span>
-          <span className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
+          <span className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
             <span>{model.provider}</span>
-            <span aria-hidden>·</span>
-            <span>{formatContext(model.contextWindow)} ctx</span>
+            <span>Reads {formatContext(model.contextWindow)}</span>
             {model.capabilities.toolUse && (
-              <>
-                <span aria-hidden>·</span>
-                <Wrench className="size-3" aria-label="Tools" />
-              </>
+              <Wrench className="size-3" aria-label="Uses tools" />
             )}
             {model.modalities.includes("vision") && (
-              <>
-                <span aria-hidden>·</span>
-                <Eye className="size-3" aria-label="Vision" />
-              </>
+              <Eye className="size-3" aria-label="Sees images" />
             )}
             {/* Beside the eye on purpose: the two are opposite ends of the same
                 axis — one reads pictures, the other draws them — and a user
                 scanning for "can this make an image" looks where vision is. */}
             {producesImages(model) && (
-              <>
-                <span aria-hidden>·</span>
-                <ImageIcon className="size-3" aria-label="Image output" />
-              </>
+              <ImageIcon className="size-3" aria-label="Makes images" />
             )}
             {model.capabilities.reasoning && (
-              <>
-                <span aria-hidden>·</span>
-                <Brain className="size-3" aria-label="Reasoning" />
-              </>
+              <Brain className="size-3" aria-label="Thinks first" />
             )}
           </span>
         </span>
@@ -404,16 +388,15 @@ const ModelRow = React.memo(function ModelRow({
 });
 
 /**
- * The remaining free allowance, shown ONLY when it is running out — see the
- * twin of this component in `components/shell/model-switcher-body.tsx`. The two
- * badge implementations are separate by history, so both need the change.
+ * The remaining free allowance, shown ONLY when it is running out — the
+ * picker beside the message box does the same.
  */
 function FreeHeadroom({ provider }: { provider: ProviderId }) {
   const { lanes } = useQuota();
   const head = laneHeadroom(lanes, provider);
   if (!head || !head.low) return null;
   return (
-    <span className="tabular-nums opacity-80"> · {head.remaining.toLocaleString("en-US")} left</span>
+    <span className="tabular-nums">, {head.remaining.toLocaleString("en-US")} left</span>
   );
 }
 
@@ -423,7 +406,7 @@ function AccessBadge({ availability }: { availability: Availability }) {
     const via = PROVIDERS[availability.route.provider]?.short ?? availability.route.provider;
     return (
       <Badge variant="accent" className="shrink-0">
-        Free · {via}
+        Free, by {via}
         <FreeHeadroom provider={availability.route.provider} />
       </Badge>
     );

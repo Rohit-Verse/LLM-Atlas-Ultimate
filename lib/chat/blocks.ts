@@ -54,7 +54,7 @@ export const storyOf = (a: NewsArticle): StoryCard => ({
   title: a.title,
   from: a.sourceName || a.host,
   url: a.url,
-  at: a.publishedAt,
+  at: a.undated ? "" : a.publishedAt,
   ...(a.image?.url ? { image: a.image.url } : {}),
 });
 

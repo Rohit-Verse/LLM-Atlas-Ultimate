@@ -266,11 +266,9 @@ function Rewind({ turnId }: { turnId: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <span>
-          <IconButton label="Go back to before this" disabled={running}>
-            <History />
-          </IconButton>
-        </span>
+        <IconButton label="Go back to before this" disabled={running}>
+          <History />
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuItem onSelect={() => go("both")}>Undo files and conversation</DropdownMenuItem>

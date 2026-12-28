@@ -79,11 +79,9 @@ export function DailyNews() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <span>
-          <IconButton label="Daily news" on={on} className="size-9">
-            {on ? <BellRing /> : <Bell />}
-          </IconButton>
-        </span>
+        <IconButton label="Daily news" on={on} className="size-9">
+          {on ? <BellRing /> : <Bell />}
+        </IconButton>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[min(21rem,calc(100vw-1rem))] space-y-3 text-sm" aria-label="Daily news">
         <h2 className="text-body font-semibold">{on ? "Daily news is on" : "The day’s news, once a day"}</h2>

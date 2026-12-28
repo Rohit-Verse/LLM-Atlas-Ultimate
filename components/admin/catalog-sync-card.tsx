@@ -135,8 +135,7 @@ function SyncResult({ result }: { result: SyncActionResult }) {
         </ul>
       ) : (
         <p className="text-muted-foreground">
-          Nothing changed — every provider answered and the catalog already
-          matched. This is the steady state, not a failure.
+          Nothing changed: every provider answered, and the list was up to date.
         </p>
       )}
     </div>

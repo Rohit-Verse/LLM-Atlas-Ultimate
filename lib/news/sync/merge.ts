@@ -154,6 +154,9 @@ export function mergeNews(options: MergeOptions): MergeResult {
     byId.set(article.id, {
       ...article,
       firstSeenAt: existing.firstSeenAt,
+      // Without a date of its own the fresh copy says "now", at every sweep. What
+      // was kept before this was noticed is dated no earlier than it was found.
+      ...(article.undated && { publishedAt: existing.publishedAt, undated: existing.undated || existing.publishedAt >= existing.firstSeenAt || undefined }),
       // Carried enrichment survives a fresh copy that lacks it. A fresh copy
       // that HAS an image still wins — the publisher changed their artwork.
       image: article.image ?? existing.image,
@@ -237,6 +240,7 @@ export function mergeNews(options: MergeOptions): MergeResult {
       brand: raw.brand,
       author: raw.author,
       publishedAt: raw.publishedAt,
+      ...(raw.undated && { undated: true as const }),
       firstSeenAt: raw.firstSeenAt,
       topics: raw.topics,
       models: raw.models,
@@ -472,6 +476,7 @@ function rehydrate(record: NewsSnapshotRecord): RawArticle[] {
       brand: article.brand,
       author: article.author,
       publishedAt: article.publishedAt,
+      undated: article.undated,
       firstSeenAt: article.firstSeenAt,
       topics: article.topics,
       models: article.models,

@@ -16,11 +16,9 @@ export function ReadingPrefsMenu() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <span>
-          <IconButton label="Text size" className="size-9">
-            <ALargeSmall />
-          </IconButton>
-        </span>
+        <IconButton label="Text size" className="size-9">
+          <ALargeSmall />
+        </IconButton>
       </PopoverTrigger>
       <PopoverContent align="end" className="grid w-64 gap-3 text-sm">
         <Segmented
