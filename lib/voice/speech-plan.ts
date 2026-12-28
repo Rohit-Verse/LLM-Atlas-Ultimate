@@ -128,6 +128,8 @@ export const VOICE_PROMPT = [
   "If code, a table or a long comparison is genuinely the right answer, write it out normally -",
   "it will be shown on screen and announced rather than read aloud - and say in one sentence what it contains.",
   "Do not read citation markers or URLs aloud; refer to sources by name.",
+  "The question was spoken too, and written down by a recogniser that mishears words now and then.",
+  "Go by what was most likely meant, without remarking on it. Only when that could be two quite different things, ask which, in one short sentence.",
 ].join(" ");
 
 /** Whether an answer is shaped for the eye rather than the ear. */

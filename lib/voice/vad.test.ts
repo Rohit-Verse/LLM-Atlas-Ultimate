@@ -6,6 +6,7 @@ import {
   levelOf,
   processBuffer,
   processFrame,
+  vadFor,
   zeroCrossingRate,
 } from "./vad";
 
@@ -150,5 +151,21 @@ describe("levelOf", () => {
     const level = levelOf(clipped);
     expect(level).toBeGreaterThanOrEqual(0);
     expect(level).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("a deep voice at the rate of a real microphone", () => {
+  /** A man of 110 Hz saying "oh", at 48,000 samples a second. */
+  const voice = Array.from({ length: 48_000 }, (_, i) => 0.12 * Math.sin((2 * Math.PI * 110 * i) / 48_000) + 0.2 * Math.sin((2 * Math.PI * 440 * i) / 48_000));
+  const hiss = Array.from({ length: 48_000 }, (_, i) => 0.1 * (((i * 7919) % 101) / 50 - 1));
+
+  it("is heard", () => {
+    expect(processBuffer(voice, vadFor(48_000), 48_000).events[0]?.event).toBe("speech_start");
+    // As it was before the rate counted.
+    expect(processBuffer(voice, DEFAULT_VAD, 48_000).events).toEqual([]);
+  });
+
+  it("and a hiss is still not", () => {
+    expect(processBuffer(hiss, vadFor(48_000), 48_000).events).toEqual([]);
   });
 });

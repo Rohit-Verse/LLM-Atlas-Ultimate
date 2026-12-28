@@ -65,6 +65,19 @@ export const DEFAULT_VAD: VadConfig = {
   maxZcr: 0.45,
 };
 
+/** The rate the crossings above are meant for. */
+const TUNED_AT = 16_000;
+
+/**
+ * The same for another sample rate. A voice crosses zero so many times a second,
+ * and a microphone gives three times as many samples in it: judged by samples,
+ * every deep voice was taken for a rumble and nobody was heard to speak.
+ */
+export function vadFor(sampleRate: number): VadConfig {
+  const by = TUNED_AT / (sampleRate || TUNED_AT);
+  return { ...DEFAULT_VAD, minZcr: DEFAULT_VAD.minZcr * by, maxZcr: DEFAULT_VAD.maxZcr * by };
+}
+
 export interface VadState {
   speaking: boolean;
   /** Running estimate of the background level. */

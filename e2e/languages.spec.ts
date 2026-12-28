@@ -1,5 +1,8 @@
 import type { WireEvent } from "../lib/agent-core/loop";
 import { type Asked, expect, expectNoErrors, scriptedModel, test } from "./fixtures";
+import heard from "../lib/voice/ears.fixture.json";
+
+const RECORDINGS = heard as unknown as Record<string, Record<string, { text: string; sure: number }>>;
 
 /**
  * Other languages than English, written and spoken. The browser's recogniser and
@@ -101,3 +104,96 @@ for (const [has, voice, said] of [
     expectNoErrors(pageErrors);
   });
 }
+
+test("with no language chosen, Atlas finds out which one is spoken, and changes with it", async ({ page, pageErrors }) => {
+  const asked: string[] = [];
+  await scriptedModel(page, function* (a) {
+    asked.push(a.last);
+    yield text(/[\u0980-\u09ff]/.test(a.last) ? "হ্যাঁ, ঠিক।" : "Yes, that is right.");
+  });
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    const log: string[] = (w.__log = []) as string[];
+    const listeners = new Set<Recognition>();
+    class Recognition {
+      static available() {}
+      lang = "";
+      onresult?: (e: unknown) => void;
+      onend?: () => void;
+      pieces: unknown[] = [];
+      start(track?: MediaStreamTrack) {
+        if (!track) log.push("opened the microphone for itself");
+        this.pieces = [];
+        listeners.add(this);
+      }
+      stop() {
+        listeners.delete(this);
+        setTimeout(() => this.onend?.(), 5);
+      }
+      abort() {
+        listeners.delete(this);
+      }
+    }
+    w.SpeechRecognition = w.webkitSpeechRecognition = Recognition;
+    w.__listeners = () => [...listeners].map((l) => l.lang);
+    w.__hear = (all: Record<string, [string, number]>) => {
+      for (const l of listeners) {
+        const h = all[l.lang.slice(0, 2)];
+        if (!h) continue;
+        l.pieces.push(Object.assign([{ transcript: h[0], confidence: h[1] }], { isFinal: true }));
+        l.onresult?.({ resultIndex: l.pieces.length - 1, results: l.pieces });
+      }
+    };
+    const voices = ["en-US", "bn-IN"].map((l) => ({ name: `Voice ${l}`, voiceURI: l, lang: l, localService: true, default: false }));
+    w.SpeechSynthesisUtterance = class {
+      constructor(public text: string) {}
+    };
+    const synth = {
+      getVoices: () => voices,
+      speak(u: { text: string; voice?: { lang: string }; onend?: () => void }) {
+        log.push(`${u.voice?.lang}: ${u.text}`);
+        setTimeout(() => u.onend?.(), 50);
+      },
+      cancel() {},
+      pause() {},
+      resume() {},
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    Object.defineProperty(window, "speechSynthesis", { value: synth });
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: async () => new AudioContext().createMediaStreamDestination().stream } });
+    AnalyserNode.prototype.getFloatTimeDomainData = (samples: Float32Array) => samples.forEach((_, i) => (samples[i] = w.__loud ? 0.3 * Math.sin(i / 6) : 0.0001));
+  });
+  type Page = { __log: string[]; __loud: boolean; __listeners: () => string[]; __hear: (all: unknown) => void };
+  const log = () => page.evaluate(() => (window as unknown as Page).__log);
+  /** What Chrome's listeners really wrote for one recording. */
+  const say = async (recording: "bn-1" | "en-0") => {
+    const all = Object.fromEntries(Object.entries(RECORDINGS[recording]).map(([l, h]) => [l, [h.text, h.sure]]));
+    await page.evaluate(() => void ((window as unknown as Page).__loud = true));
+    await page.waitForTimeout(600);
+    await page.evaluate((h) => {
+      const w = window as unknown as Page;
+      w.__hear(h);
+      w.__loud = false;
+    }, all);
+  };
+
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "Talk with Atlas" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as Page).__listeners().length), { timeout: 15_000 }).toBe(10);
+
+  await say("bn-1");
+  await expect(page.getByText("Heard in Bengali")).toBeVisible({ timeout: 15_000 });
+  await expect.poll(log).toContain("bn-IN: হ্যাঁ, ঠিক।");
+  expect(asked.some((a) => a.includes(RECORDINGS["bn-1"].bn.text))).toBe(true);
+
+  await say("en-0");
+  await expect(page.getByText("Heard in English")).toBeVisible({ timeout: 15_000 });
+  await expect.poll(log).toContain("en-US: Yes, that is right.");
+  expect(await log()).not.toContain("opened the microphone for itself");
+
+  // The microphone does not outlive the screen.
+  await page.getByRole("button", { name: "End voice conversation" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as Page).__listeners().length)).toBe(0);
+  expectNoErrors(pageErrors);
+});

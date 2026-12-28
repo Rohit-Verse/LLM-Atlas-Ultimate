@@ -282,3 +282,17 @@ describe("push to talk", () => {
     });
   });
 });
+
+describe("a yes that is spoken", () => {
+  const asked = () => reduce(reduce(initVoice(), { kind: "start", now: 0 }, DEFAULT_VOICE).state, { kind: "confirm_needed", name: "atlas_prompt", question: "q", now: 0 }, DEFAULT_VOICE).state;
+
+  it("answers the question, though the turn was closed to be written down", () => {
+    const closed = { ...asked(), phase: "transcribing" as const };
+    expect(reduce(closed, { kind: "transcribed", text: "yes" }, DEFAULT_VOICE).action).toEqual({ kind: "confirm_reply", text: "yes" });
+  });
+
+  it("is still waited for after the question was asked again", () => {
+    const again = reduce(asked(), { kind: "speaking" }, DEFAULT_VOICE).state;
+    expect(reduce(again, { kind: "spoken" }, DEFAULT_VOICE).state.phase).toBe("confirming");
+  });
+});

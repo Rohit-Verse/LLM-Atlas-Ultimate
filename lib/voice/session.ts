@@ -202,7 +202,8 @@ export function reduce(
       const text = event.text.trim();
       // While confirming, the next utterance is an answer rather than a
       // question. The driver parses it; the machine only routes it.
-      if (state.phase === "confirming") {
+      // Its phase is over by now: the turn was closed to be written down.
+      if (state.pending) {
         if (!text) {
           return {
             state: { ...state, phase: "confirming", endpoint: open(Date.now()), partial: "" },
@@ -235,7 +236,8 @@ export function reduce(
       // The turn is over: hand the floor straight back rather than making the
       // user press anything. This is what makes it a conversation.
       return {
-        state: { ...state, phase: "listening", endpoint: open(Date.now()), bargeFrames: 0 },
+        // A question that was asked twice is still waiting for its answer.
+        state: { ...state, phase: state.pending ? "confirming" : "listening", endpoint: open(Date.now()), bargeFrames: 0 },
         action: { kind: "none" },
       };
 

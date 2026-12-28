@@ -15,6 +15,7 @@ import { atlasGraph } from "@/lib/graph/atlas-graph";
 import { loadNews } from "@/lib/news/client-corpus";
 import { latest as latestPromptVersion, usePromptStore } from "@/lib/store/prompt-store";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
+import { languageBy } from "@/lib/language";
 import { useVoiceSession, type VoiceTurnRunner } from "@/lib/hooks/use-voice-session";
 import { usePrefersReducedMotion } from "@/lib/hooks/use-media-query";
 import { useFlag } from "@/lib/store/flags-store";
@@ -26,6 +27,7 @@ import { resolveCommand, useSurfaceCommandStore } from "@/lib/agent/surface-comm
 import { describeIntent, type VoiceIntent } from "@/lib/voice/intent";
 import { PHASE_LABELS } from "@/lib/voice/session";
 import { spokenLanguage, voiceNote } from "@/lib/voice/speech-voice";
+import type { Ear } from "@/lib/voice/ears";
 import type { VoiceLike } from "@/lib/voice/voices";
 import { announce } from "@/lib/atlas-events";
 import { cn } from "@/lib/utils";
@@ -264,7 +266,8 @@ export function VoiceMode({
 
   if (!open) return null;
 
-  const spoken = spokenLanguage(prefs.language, near, navigator.language);
+  const spoken = languageBy(prefs.language)?.code ?? voice.heardIn?.code ?? spokenLanguage("", near, navigator.language);
+  const other = languageBy(voice.heardIn?.other);
   const missing = voiceNote(voices, spoken);
 
   const lastAnswer = [...voice.turns].reverse().find((t) => t.role === "assistant")?.content ?? "";
@@ -348,6 +351,17 @@ export function VoiceMode({
             <p aria-live="polite" className="text-sm font-medium">
               {label}
             </p>
+
+            {voice.heardIn && (
+              <p className="flex min-h-11 flex-wrap items-center justify-center gap-x-3 text-sm text-muted-foreground sm:min-h-9">
+                Heard in {languageBy(voice.heardIn.code)?.name}
+                {other && (
+                  <Button variant="outline" size="sm" className="max-sm:h-11" onClick={() => voice.hearAs(other.code as Ear)}>
+                    It was {other.name}
+                  </Button>
+                )}
+              </p>
+            )}
 
             {missing && <p className="max-w-md text-center text-sm text-muted-foreground">{missing}</p>}
 

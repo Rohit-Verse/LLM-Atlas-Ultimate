@@ -4,7 +4,7 @@ import * as React from "react";
 import { runAskTurn, type AskTurn } from "@/lib/agent/ask-turn";
 import { fallbackModelsFor } from "@/lib/catalog/fallback";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
-import { DEFAULT_VAD, initVad, levelOf, processFrame, type VadState } from "@/lib/voice/vad";
+import { DEFAULT_VAD, initVad, levelOf, processFrame, vadFor, type VadState } from "@/lib/voice/vad";
 import {
   DEFAULT_VOICE,
   initVoice,
@@ -18,7 +18,9 @@ import { finishNarration, initNarration, narrate, type NarrationState } from "@/
 import { languageAsked } from "@/lib/voice/language-asked";
 import { phrasesIn, steers } from "@/lib/voice/phrases";
 import { howToSay, listenTag, spokenLanguage } from "@/lib/voice/speech-voice";
-import type { LanguageCode } from "@/lib/language";
+import { indianLanguageOf, languageBy, languageOfTag, type LanguageCode } from "@/lib/language";
+import { EARS, SURE, openEars, whichLanguage, type Ear, type Ears, type EarsData } from "@/lib/voice/ears";
+import { openPanel, trackListener, type Panel } from "@/lib/voice/panel";
 import { VOICE_PROMPT } from "@/lib/voice/speech-plan";
 import { lexiconFor, refineTranscript } from "@/lib/voice/transcript";
 import { describeIntent, parseIntent, type VoiceIntent } from "@/lib/voice/intent";
@@ -53,7 +55,9 @@ import type { AtlasGraph } from "@/lib/graph/types";
  * whether they are talking over the answer. Using recognition for turn-taking
  * is what makes most browser voice assistants feel like a walkie-talkie.
  *
- * There is exactly **one** recogniser instance, with a `mode`. Waking on "Hey
+ * Where the browser can, and no language was chosen, one recogniser listens for
+ * each language at once and `ears.ts` tells whose it was (`panel.ts`). Everywhere
+ * else there is exactly **one** recogniser instance, with a `mode`. Waking on "Hey
  * Atlas" and holding a conversation are the same object listening for different
  * things, which is the only way the two can never contend for the device or
  * hear the same utterance twice. A second instance would be a second permission
@@ -168,6 +172,10 @@ export interface VoiceSessionApi {
   level: number;
   /** What is being heard right now, before it is committed. */
   partial: string;
+  /** The language it was heard in, when Atlas found out by itself. */
+  heardIn: HeardIn | null;
+  /** It was the other one: take the last turn again as what was heard in that. */
+  hearAs: (code: Ear) => void;
   /** The conversation so far. */
   turns: AskTurn[];
   /** Set when the session stopped for a reason worth showing. */
@@ -205,6 +213,34 @@ type Recognition = {
   onerror: (() => void) | null;
   onend: (() => void) | null;
 };
+
+/** What is known beside the sound, in the measure of `whichLanguage`: most people go on in the language they began in. */
+const SAME_AGAIN = 1.5;
+const WRITTEN_NEAR = 1;
+const OF_THE_BROWSER = 0.5;
+/** A turn too short to tell is taken in the language of the last one, when that is this likely. */
+const STILL_POSSIBLE = 0.15;
+/** So long after they changed, words still show that somebody speaks. */
+const WORDS_ARE_NEW_MS = 400;
+/** While somebody talks, how often the best guess so far is worked out. */
+const GUESS_EVERY_MS = 250;
+
+let earsOnce: Promise<Ears> | null = null;
+const loadEars = (): Promise<Ears> =>
+  (earsOnce ??= fetch("/voice/ears.json")
+    .then((r) => (r.ok ? (r.json() as Promise<EarsData>) : Promise.reject(new Error("No data for telling languages apart"))))
+    .then(openEars)
+    .catch((e) => {
+      earsOnce = null;
+      throw e;
+    }));
+
+/** In which language the last turn was heard, when that was worked out and not chosen. */
+export interface HeardIn {
+  code: Ear;
+  /** What else it may have been, when that is not certain. */
+  other?: Ear;
+}
 
 interface SpeechEventLike {
   resultIndex: number;
@@ -283,7 +319,37 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
   turnsRef.current = turns;
 
   /** What is spoken right now. Asked for each time: it can be changed while talking. */
-  const talking = React.useCallback((): LanguageCode => spokenLanguage(optsRef.current.language ?? "", optsRef.current.near, navigator.language), []);
+  const talking = React.useCallback(
+    (): LanguageCode => languageBy(optsRef.current.language)?.code ?? heardInRef.current?.code ?? spokenLanguage("", optsRef.current.near, navigator.language),
+    [],
+  );
+
+  // --- telling the language ------------------------------------------------
+
+  const panelRef = React.useRef<Panel | null>(null);
+  const earsRef = React.useRef<Ears | null>(null);
+  const heardInRef = React.useRef<HeardIn | null>(null);
+  const [heardIn, setHeardIn] = React.useState<HeardIn | null>(null);
+  /** What every listener made of the last turn, for when the wrong one was believed. */
+  const madeOfItRef = React.useRef<Partial<Record<Ear, string>>>({});
+  const guessedAtRef = React.useRef(0);
+  /** Turns of which nobody wrote a word. */
+  const blankRef = React.useRef(0);
+
+  const guess = React.useCallback((panel: Panel) => {
+    const heard = panel.heard();
+    const near = indianLanguageOf(optsRef.current.near ?? "");
+    const browser = languageOfTag(navigator.language);
+    const likely: Partial<Record<string, number>> = {};
+    const add = (code: string | undefined, points: number) => void (code && (likely[code] = (likely[code] ?? 0) + points));
+    add(heardInRef.current?.code, SAME_AGAIN);
+    add(near, WRITTEN_NEAR);
+    add(browser, OF_THE_BROWSER);
+    const all = earsRef.current ? whichLanguage(earsRef.current, heard, likely) : [];
+    const last = all.find((g) => g.code === heardInRef.current?.code);
+    const best = all[0] && all[0].chance < SURE && last && last.chance > STILL_POSSIBLE ? last : all[0];
+    return { heard, best, other: best && best.chance < SURE ? all.find((g) => g !== best) : undefined };
+  }, []);
 
   // --- speaking ------------------------------------------------------------
 
@@ -604,6 +670,31 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
         case "transcribe": {
           // The words are already here — recognition has been running the whole
           // time. What the endpoint decided is that the person has *stopped*.
+          const panel = panelRef.current;
+          if (panel) {
+            const epoch = epochRef.current;
+            void panel.settle().then(() => {
+              if (epoch !== epochRef.current || panel !== panelRef.current) return;
+              const { heard, best, other } = guess(panel);
+              panel.clear();
+              heardRef.current = interimRef.current = "";
+              finalizedRef.current = false;
+              if (!best) {
+                // Somebody made a sound, and none of them wrote a word. When that goes on from
+                // the start, listening this way does not work here, and one alone may do better.
+                blankRef.current++;
+                if (!heardInRef.current && blankRef.current >= (/\bEdg/.test(navigator.userAgent) ? 1 : 2)) openOneRef.current();
+                return dispatch({ kind: "transcribed", text: "" });
+              }
+              madeOfItRef.current = Object.fromEntries(EARS.map((c) => [c, heard[c]?.text ?? ""]));
+              heardInRef.current = { code: best.code, other: other?.code };
+              setHeardIn(heardInRef.current);
+              const words = heard[best.code]?.text ?? "";
+              const { correctTranscript, graph } = optsRef.current;
+              dispatch({ kind: "transcribed", text: correctTranscript && best.code === "en" ? refineTranscript(words, lexiconFor(graph ?? null)).text : words });
+            });
+            break;
+          }
           const raw = (heardRef.current || interimRef.current).trim();
           heardRef.current = "";
           interimRef.current = "";
@@ -674,11 +765,13 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
           heardRef.current = "";
           interimRef.current = "";
           finalizedRef.current = false;
+          panelRef.current?.clear();
           break;
         case "reopen":
           heardRef.current = "";
           interimRef.current = "";
           finalizedRef.current = false;
+          panelRef.current?.clear();
           break;
         case "close":
           epochRef.current++;
@@ -691,7 +784,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
           break;
       }
     },
-    [ask, runCommand, say, settleConfirm, silence, talking],
+    [ask, guess, runCommand, say, settleConfirm, silence, talking],
   );
   dispatchRef.current = dispatch;
 
@@ -705,6 +798,10 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
     modeRef.current = "off";
     recRef.current?.abort();
     recRef.current = null;
+    panelRef.current?.close();
+    panelRef.current = null;
+    heardInRef.current = null;
+    setHeardIn(null);
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     void ctxRef.current?.close().catch(() => {});
@@ -733,6 +830,39 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
     read();
     window.speechSynthesis.onvoiceschanged = read;
   }, []);
+
+  /** One recogniser, for one language. Set below, where the microphone is. */
+  const openOneRef = React.useRef<() => void>(() => {});
+
+  /** One for each language, where none was chosen and the browser can. */
+  const openAll = React.useCallback(async (): Promise<boolean> => {
+    const Ctor = trackListener();
+    const track = streamRef.current?.getAudioTracks()[0];
+    if (!Ctor || !track || languageBy(optsRef.current.language)) return false;
+    try {
+      earsRef.current = await loadEars();
+    } catch {
+      return false;
+    }
+    // Closed, or a language chosen, while that came.
+    if (track.readyState !== "live" || languageBy(optsRef.current.language)) return false;
+    const line = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    const slow = line?.saveData || /2g|3g/.test(line?.effectiveType ?? "");
+    const near = indianLanguageOf(optsRef.current.near ?? "");
+    // Each of them sends the sound on. On a slow line only the likeliest do.
+    const codes = slow ? EARS.filter((c) => c === "en" || c === "hi" || c === near) : EARS;
+    panelRef.current?.close();
+    blankRef.current = 0;
+    const panel: Panel = openPanel(Ctor, track, codes.map((c) => [c, listenTag(c, "", navigator)] as const), () => {
+      if (Date.now() - guessedAtRef.current < GUESS_EVERY_MS) return;
+      guessedAtRef.current = Date.now();
+      const { heard, best } = guess(panel);
+      interimRef.current = best ? (heard[best.code]?.text ?? "") : "";
+      finalizedRef.current = false;
+    });
+    panelRef.current = panel;
+    return true;
+  }, [guess]);
 
   const start = React.useCallback(() => {
     if (!supported || stateRef.current.phase !== "idle") return;
@@ -766,8 +896,11 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
       analyserRef.current = analyser;
       bufRef.current = new Float32Array(analyser.fftSize);
 
-      const Ctor = recognitionCtor();
-      if (Ctor) {
+      const openOne = () => {
+        panelRef.current?.close();
+        panelRef.current = null;
+        const Ctor = recognitionCtor();
+        if (!Ctor || recRef.current) return;
         const rec = new Ctor();
         const hearIn = () => listenTag(optsRef.current.language ?? "", optsRef.current.near ?? "", navigator);
         rec.lang = hearIn();
@@ -824,28 +957,44 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
         } catch {
           /* already started */
         }
-      }
+      };
+      openOneRef.current = openOne;
+      modeRef.current = "session";
+      if (!(await openAll()) && streamRef.current === stream) openOne();
+      if (streamRef.current !== stream) return;
 
       dispatch({ kind: "start", now: Date.now() });
 
+      const vad = vadFor(ctx.sampleRate);
+      let words = "";
+      let wordsAt = 0;
       timerRef.current = setInterval(() => {
         const a = analyserRef.current;
         const buf = bufRef.current;
         if (!a || !buf) return;
         a.getFloatTimeDomainData(buf);
-        const step = processFrame(vadRef.current, buf);
+        const step = processFrame(vadRef.current, buf, vad);
         vadRef.current = step.state;
         setLevel(levelOf(step.state));
+        const now = heardRef.current + interimRef.current;
+        if (now !== words) {
+          words = now;
+          wordsAt = now ? Date.now() : 0;
+        }
+        // Where words come in somebody speaks, however soft or deep. Only to begin a
+        // turn: its end is the detector's, and the words come a little late.
+        const { phase, endpoint } = stateRef.current;
+        const read = (phase === "listening" || phase === "confirming") && !endpoint.speechStartedAt && Date.now() - wordsAt < WORDS_ARE_NEW_MS;
         dispatch({
           kind: "frame",
-          speaking: step.state.speaking,
+          speaking: step.state.speaking || read,
           now: Date.now(),
           partial: interimRef.current || heardRef.current,
           finalized: finalizedRef.current,
         });
       }, FRAME_MS);
     })();
-  }, [supported, dispatch, loadVoices]);
+  }, [supported, dispatch, loadVoices, openAll]);
 
   const stop = React.useCallback(() => {
     dispatch({ kind: "stop" });
@@ -854,10 +1003,24 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
 
   // A recogniser keeps the language it was started with. Stopped, it starts
   // again by itself, in the new one.
-  const heardIn = `${opts.language ?? ""}`;
+  const chosen = opts.language ?? "";
   React.useEffect(() => {
-    if (modeRef.current === "session") recRef.current?.abort();
-  }, [heardIn]);
+    if (modeRef.current !== "session") return;
+    if (languageBy(chosen)) {
+      heardInRef.current = null;
+      setHeardIn(null);
+      if (panelRef.current) return openOneRef.current();
+    } else if (recRef.current && !panelRef.current) {
+      // Back to finding out by itself.
+      void openAll().then((all) => {
+        const one = recRef.current;
+        if (!all || !one) return;
+        recRef.current = null;
+        one.abort();
+      });
+    }
+    recRef.current?.abort();
+  }, [chosen, openAll]);
 
   // The manual half of barge-in, for a room too loud to be heard over or a
   // person who would rather press something than talk over an answer.
@@ -869,6 +1032,21 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
     silence();
     dispatch({ kind: "spoken" });
   }, [dispatch, silence]);
+
+  const hearAs = React.useCallback(
+    (code: Ear) => {
+      const text = madeOfItRef.current[code]?.trim();
+      if (!text) return;
+      epochRef.current++;
+      abortRef.current?.abort();
+      silence();
+      heardInRef.current = { code };
+      setHeardIn(heardInRef.current);
+      setTurns((t) => (t.at(-1)?.role === "assistant" ? t.slice(0, -2) : t));
+      dispatch({ kind: "transcribed", text });
+    },
+    [dispatch, silence],
+  );
 
   const holdStart = React.useCallback(() => {
     if (stateRef.current.phase === "idle") return;
@@ -906,6 +1084,8 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
     phase: state.phase,
     level,
     partial: state.partial,
+    heardIn,
+    hearAs,
     turns,
     note: state.note,
     listening: micOpen(state),

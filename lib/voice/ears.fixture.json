@@ -1,0 +1,539 @@
+{
+ "en-0": {
+  "en": {
+   "text": "however to do so communication channels star",
+   "sure": 0.85,
+   "final": true
+  },
+  "hi": {
+   "text": "हॉवेवर ड्यू टू द स्लो कम्युनिकेशन चैनल स्टाइल",
+   "sure": 0.86,
+   "final": true
+  },
+  "mr": {
+   "text": "स्टार",
+   "sure": 0.01,
+   "final": false
+  },
+  "te": {
+   "text": "పవర్ టి",
+   "sure": 0.01,
+   "final": false
+  },
+  "ta": {
+   "text": "அவர்",
+   "sure": 0.39,
+   "final": true
+  },
+  "kn": {
+   "text": "ಅವರು",
+   "sure": 0.55,
+   "final": true
+  },
+  "ml": {
+   "text": "അവർ",
+   "sure": 0.9,
+   "final": false
+  },
+  "pa": {
+   "text": "ਹਵਰ",
+   "sure": 0.01,
+   "final": false
+  }
+ },
+ "hi-1": {
+  "en": {
+   "text": "Greenland ko bahut kam Jagah basaya gaya tha notes Saga Samay vah Kahate Hain",
+   "sure": 0.86,
+   "final": true
+  },
+  "hi": {
+   "text": "ग्रीनलैंड को बहुत कम जगह बसाया गया था नोटिस अगस्त में वह कहते हैं",
+   "sure": 0.85,
+   "final": true
+  },
+  "bn": {
+   "text": "গ্রিনল্যান্ড কো বহুৎ কম জায়গা বাসায়",
+   "sure": 0.82,
+   "final": true
+  },
+  "mr": {
+   "text": "ग्रीनलंड को बहुत कम जगा बसाया गया था नॉर्थ सकाळ मे कहते है",
+   "sure": 0.79,
+   "final": true
+  },
+  "te": {
+   "text": "గ్రీన్లాండ్ బహుత్కం జగా బసాయ గత నోట్స్ సగాసమే వీకైతే",
+   "sure": 0.65,
+   "final": true
+  },
+  "ta": {
+   "text": "க்ரீன்லேண்ட்",
+   "sure": 0.4,
+   "final": true
+  },
+  "gu": {
+   "text": "ગ્રીન લેન્ડ કો બહુત કમ જગાયા ગયા થા નોર્થ સગા સમય મેં કહેતે હૈ",
+   "sure": 0.79,
+   "final": true
+  },
+  "kn": {
+   "text": "ಗ್ರೀನ್ ಲ್ಯಾಂಡ್ ಗೆ ಬದುಕಂ ಜಗ ಬಸಾಯದ ನೋಟ್ಸ್ ಸದಾ ಸಮಯ ಬೇಕೇ",
+   "sure": 0.76,
+   "final": true
+  },
+  "ml": {
+   "text": "ഗ്രീൻലാൻഡ് ജഗ ബസാർ നോർത്ത് സഖാവ്",
+   "sure": 0.66,
+   "final": true
+  },
+  "pa": {
+   "text": "ਗ੍ਰੀਨ ਲੈਂਡ ਕੋ ਬਹੁਤ ਕਮ",
+   "sure": 0.86,
+   "final": true
+  }
+ },
+ "bn-0": {
+  "en": {
+   "text": "Badam",
+   "sure": 0.8,
+   "final": true
+  },
+  "hi": {
+   "text": "जर्मनी बादाम",
+   "sure": 0.85,
+   "final": true
+  },
+  "bn": {
+   "text": "জার্মানির অনেক বেদ করা খাবার গুলিতে বাদাম",
+   "sure": 0.82,
+   "final": true
+  },
+  "mr": {
+   "text": "चाल",
+   "sure": 0.01,
+   "final": false
+  },
+  "te": {
+   "text": "బాదం",
+   "sure": 0.4,
+   "final": true
+  },
+  "ta": {
+   "text": "சால்னா",
+   "sure": 0.01,
+   "final": false
+  },
+  "gu": {
+   "text": "ચાલવાની અને બેક તોરા ખાવાની છે બદામ",
+   "sure": 0.79,
+   "final": true
+  },
+  "kn": {
+   "text": "ಜಾನ್ಮನ್ ಆನೆ",
+   "sure": 0.01,
+   "final": false
+  },
+  "ml": {
+   "text": "ചാ",
+   "sure": 0.01,
+   "final": false
+  },
+  "pa": {
+   "text": "ਜਾਨਵਰ ਆਉਣੇ ਤੇ ਬਾਦਾਮ",
+   "sure": 0.6,
+   "final": true
+  }
+ },
+ "mr-1": {
+  "en": {
+   "text": "Jeevan Kailash Madagascar Asha parent",
+   "sure": 0.86,
+   "final": true
+  },
+  "hi": {
+   "text": "जीवन का विचार कैलाश मेडागास्कर आता परिन",
+   "sure": 0.89,
+   "final": true
+  },
+  "bn": {
+   "text": "জীবনচার পিকচার পেলেস মাদাগাস্কের আত্মা পর্যন্ত",
+   "sure": 0.8,
+   "final": true
+  },
+  "mr": {
+   "text": "जीवांचा विचार केल्यास मादागास्कर आतापर्यंत",
+   "sure": 0.79,
+   "final": true
+  },
+  "te": {
+   "text": "జీవన్ సావిత్రి",
+   "sure": 0.9,
+   "final": false
+  },
+  "gu": {
+   "text": "જીવનસા વિચાર",
+   "sure": 0.8,
+   "final": true
+  },
+  "kn": {
+   "text": "ಜೀವನ ವಿಚಾರ",
+   "sure": 0.79,
+   "final": true
+  },
+  "ml": {
+   "text": "ജീവാം മാതാപിതാ",
+   "sure": 0.69,
+   "final": true
+  },
+  "pa": {
+   "text": "ਜੀਵੰਤ ਸਾਹਿਬ ਚੜ੍ਹ ਕੇਲੇ ਮਾਂ ਦਾ ਗਸਕਰ ਆਤਾਪੁਰੀਆ ਤੋਂ",
+   "sure": 0.82,
+   "final": true
+  }
+ },
+ "te-1": {
+  "en": {
+   "text": "kunriyalu object",
+   "sure": 0.89,
+   "final": true
+  },
+  "hi": {
+   "text": "कोनी क्रियालु ऑब्जेक्ट ल मध्य तेरा",
+   "sure": 0.91,
+   "final": true
+  },
+  "bn": {
+   "text": "কোন  দিকে এল",
+   "sure": 0.9,
+   "final": false
+  },
+  "mr": {
+   "text": "ऑब्जेक्ट मध्ये कृतींचे",
+   "sure": 0.75,
+   "final": true
+  },
+  "te": {
+   "text": "కొన్ని క్రియలు ఆబ్జెక్టులు మధ్య తేడాను గుర్తించడానికి",
+   "sure": 0.74,
+   "final": true
+  },
+  "ta": {
+   "text": "கொஞ்சம் ரியால் அப்ஜெக்ளு மத்திய தேடா",
+   "sure": 0.67,
+   "final": true
+  },
+  "gu": {
+   "text": "કૃત્રિમ",
+   "sure": 0.01,
+   "final": false
+  },
+  "kn": {
+   "text": "ಕೊಂಡಿ ಕ್ರಿಯೆಯಲ್ಲಿ ಆಬ್ಜೆಕ್ಟ್ ಮಧ್ಯ ತೇಡನ ಗುರುತಿನ ಚ",
+   "sure": 0.72,
+   "final": true
+  },
+  "ml": {
+   "text": "ഉണ്ണി ക്രിയേറ്റ് ഒബ്ജക്റ്റ് മധ്യ തേടാണു",
+   "sure": 0.69,
+   "final": true
+  },
+  "pa": {
+   "text": "ਕੁੰਡਲੀ",
+   "sure": 0.01,
+   "final": false
+  }
+ },
+ "ta-0": {
+  "en": {
+   "text": "Idhu vediyil pigechana alakapuri",
+   "sure": 0.88,
+   "final": true
+  },
+  "hi": {
+   "text": "आईडीएचयू वेदियिल पीर चैनल",
+   "sure": 0.91,
+   "final": true
+  },
+  "bn": {
+   "text": "ই",
+   "sure": 0.01,
+   "final": false
+  },
+  "mr": {
+   "text": "मोठे",
+   "sure": 0.61,
+   "final": true
+  },
+  "te": {
+   "text": "ఇది వేదియల్ పీహెచ్ ఐనా అలకే పడిగే నిన్ను చూపుము",
+   "sure": 0.66,
+   "final": true
+  },
+  "ta": {
+   "text": "இது வேதியல் பிஹெச் என அழைக்கப்படுகிறது நீங்கள் சிவப்பு முட்டை",
+   "sure": 0.65,
+   "final": true
+  },
+  "gu": {
+   "text": "વેરી વેરી",
+   "sure": 0.01,
+   "final": false
+  },
+  "kn": {
+   "text": "ಇದು ವೇದಿಯ ಪಿಯೋಜನೆ ಆಳಕ್ಕೆ ಪಡೆಯಲಿ ನೀನು ಸೋಪು ಮುಟ್ಟಿ",
+   "sure": 0.73,
+   "final": true
+  },
+  "ml": {
+   "text": "ഇത് വേദിയിൽ പികച്ചന അളക്കരുതേ നിങ്ങൾ മുട്ടക്കോ",
+   "sure": 0.64,
+   "final": true
+  },
+  "pa": {
+   "text": "ਇਹਦੇ ਵੇਅ ਦੀ ਜਿਹੜੀ ਪੀ ਐਚ ਐਨ",
+   "sure": 0.72,
+   "final": true
+  }
+ },
+ "gu-1": {
+  "hi": {
+   "text": "गरीब व्यक्ति समझना ही तो बने परिवहन प्रणालियों उपयोग करें",
+   "sure": 0.88,
+   "final": true
+  },
+  "mr": {
+   "text": "गरीब व्यक्ती समाज नव्हे तो बनायची आणि परिवहन प्रणाली उपयोग करायचे",
+   "sure": 0.8,
+   "final": true
+  },
+  "te": {
+   "text": "ఉపయోగపడే",
+   "sure": 0.01,
+   "final": false
+  },
+  "gu": {
+   "text": "દરેક વ્યક્તિ સમાજનો હિસ્સો બને છે અને પરિવહન પ્રણાલીઓનો ઉપયોગ કરે છે",
+   "sure": 0.79,
+   "final": true
+  },
+  "ml": {
+   "text": "വ്യത്യസ്ത",
+   "sure": 0.01,
+   "final": false
+  },
+  "pa": {
+   "text": "ਵੀਰੇ ਵਿਅਕਤੀ ਸਮਾਜ ਨੂੰ ਹਿੱਸਾ ਨੇ ਪਰੀਬਨ ਪ੍ਰਣਾਲੀ ਨੂੰ ਉਪਯੋਗ ਕਰੇ ਜੇ",
+   "sure": 0.85,
+   "final": true
+  }
+ },
+ "kn-1": {
+  "en": {
+   "text": "pyramid Dhwani Madhubani Pradarshan",
+   "sure": 0.83,
+   "final": true
+  },
+  "hi": {
+   "text": "पिरामिड ध्वनि मट्टू बेलकीना प्रदर्शनी भाग",
+   "sure": 0.86,
+   "final": true
+  },
+  "bn": {
+   "text": "পিরামিড বাণী",
+   "sure": 0.83,
+   "final": true
+  },
+  "mr": {
+   "text": "पिरमीट ध्वनी मतभेला किंवा प्रदर्शन",
+   "sure": 0.81,
+   "final": true
+  },
+  "te": {
+   "text": "పిరమిడ్ ధ్వని మత్తు వెలక్కిన ప్రదర్శనము ఈ బాధ",
+   "sure": 0.67,
+   "final": true
+  },
+  "ta": {
+   "text": "பிரமிட் மணி மற்றும் விளக்கின பிரதோஷணவோ ஈ பாக",
+   "sure": 0.66,
+   "final": true
+  },
+  "gu": {
+   "text": "પિરામિડ ધ્વનિ મધુબાલા પ્રદર્શન એ બાબત",
+   "sure": 0.79,
+   "final": true
+  },
+  "kn": {
+   "text": "ಪಿರಮಿಡ್ ಧ್ವನಿ ಮತ್ತು ಬೆಳಕಿನ ಪ್ರದರ್ಶನವು ಈ ಭಾಗದ",
+   "sure": 0.78,
+   "final": true
+  },
+  "ml": {
+   "text": "പിരമിഡ് ധ്വനി പ്രദർശനവും ഈ ഭാഗത്ത്",
+   "sure": 0.64,
+   "final": true
+  },
+  "pa": {
+   "text": "ਪਿਰੰਮਮਿਡਆਨੀ ਮਤਲਬ ਕਿਨਾ ਪ੍ਰਦਰਸ਼ਨ ਆ ਉਹ ਈ ਬਾਗ ਦਾ",
+   "sure": 0.76,
+   "final": true
+  }
+ },
+ "ml-0": {
+  "en": {
+   "text": "Rajat mutton",
+   "sure": 0.85,
+   "final": true
+  },
+  "hi": {
+   "text": "ए नगरम राजते मट्टू नगर पूर्ण",
+   "sure": 0.91,
+   "final": true
+  },
+  "bn": {
+   "text": "রাজিতে",
+   "sure": 0.01,
+   "final": false
+  },
+  "mr": {
+   "text": "इनग्रम राजते मटन बिर्याणी पूर्ण मा",
+   "sure": 0.7,
+   "final": true
+  },
+  "te": {
+   "text": "ఈ నగరం రాజకీయ మట్ట నగరగల నిన్న పూర్ణ మాయం",
+   "sure": 0.71,
+   "final": true
+  },
+  "ta": {
+   "text": "டி நகரம் ராஜ்யத்தை மற்றும் நகரங்களில் நின்ன பூரணமா",
+   "sure": 0.67,
+   "final": true
+  },
+  "gu": {
+   "text": "એ નગર એમ રાજ તે મતનગર",
+   "sure": 0.8,
+   "final": true
+  },
+  "kn": {
+   "text": "ಈ ನಗರಂ ರಾಜತೆ ಮತ್ತು ನಗರಗಳಲ್ಲಿ ನಿನ್ನ ಪೂರ್ಣ ಮಾಯ",
+   "sure": 0.71,
+   "final": true
+  },
+  "ml": {
+   "text": "ഈ നഗരം രാജ്യത്തെ മറ്റു നഗരങ്ങളിൽ നിന്ന് പൂർണ്ണമായും",
+   "sure": 0.67,
+   "final": true
+  },
+  "pa": {
+   "text": "ਇਹ ਨਗਰ ਰਾਜ ਤੇ ਮਟ ਨਗਰਾਂ ਵਾਲੇ ਨੇ ਨਾ ਪੂਰਨਮਾਸੀ",
+   "sure": 0.9,
+   "final": true
+  }
+ },
+ "pa-0": {
+  "en": {
+   "text": "pyramid the sound of a light says khetar andar bacche Nahin",
+   "sure": 0.88,
+   "final": true
+  },
+  "hi": {
+   "text": "पिरामिड द साउंड एट ए लाइट शो इस खेतर अंदर बच्चे",
+   "sure": 0.88,
+   "final": true
+  },
+  "bn": {
+   "text": "পিরামির দা সংঘাতে লাইট পেজ ক্ষেতের আন্দার বাচ্চা নাহ",
+   "sure": 0.79,
+   "final": true
+  },
+  "mr": {
+   "text": "पिरामिड सांगते लाईटचे तर अंदर बच्चे नही",
+   "sure": 0.76,
+   "final": true
+  },
+  "te": {
+   "text": "పిరమిడ్ దా సాంగ్ అయితే లైట్ సైజు కేతర అందరూ వచ్చే లే",
+   "sure": 0.62,
+   "final": true
+  },
+  "ta": {
+   "text": "பிராமின்",
+   "sure": 0.01,
+   "final": false
+  },
+  "gu": {
+   "text": "ખેતર અંદર વચ્ચે લઈ",
+   "sure": 0.78,
+   "final": true
+  },
+  "kn": {
+   "text": "ಪಿರಾಮಿಡ್ ಸಂಗತಿ ಲೈವ್ ಸ್ಕೇತರ್ ಅಂದ್ರೆ ಬಚ್ಚಲ",
+   "sure": 0.64,
+   "final": true
+  },
+  "ml": {
+   "text": "പിരാ സൗണ്ട് ലൈഫ് എത്ര ലൈക്",
+   "sure": 0.63,
+   "final": true
+  },
+  "pa": {
+   "text": "ਪਿਰਾਮਿਡ ਦਾ ਸਾਊਂਡ ਅਤੇ ਲਾਈਟ ਸ਼ਾਇਦ ਇਸ ਖੇਤਰ ਅੰਦਰ ਬੱਚਿਆਂ ਲਈ",
+   "sure": 0.8,
+   "final": true
+  }
+ },
+ "bn-1": {
+  "en": {
+   "text": "exam",
+   "sure": 0.83,
+   "final": true
+  },
+  "hi": {
+   "text": "एग्जाम सुधु मंत्र",
+   "sure": 0.91,
+   "final": true
+  },
+  "bn": {
+   "text": "একজন শুধুমাত্র আশ্চর্য হতে পারে",
+   "sure": 0.83,
+   "final": true
+  },
+  "mr": {
+   "text": "होते  पाढे",
+   "sure": 0.9,
+   "final": false
+  },
+  "te": {
+   "text": "ఎగ్జామ్స్ ఫుడ్ మాత్రం",
+   "sure": 0.79,
+   "final": true
+  },
+  "ta": {
+   "text": "அட்ஜான்ஸ்",
+   "sure": 0.01,
+   "final": false
+  },
+  "gu": {
+   "text": "પોતે  પાડે",
+   "sure": 0.9,
+   "final": false
+  },
+  "kn": {
+   "text": "ಎಕ್ಸಾಮ್  ಶುರುಮಾ",
+   "sure": 0.9,
+   "final": false
+  },
+  "ml": {
+   "text": "പുതു ആസ്ട്രോ",
+   "sure": 0.55,
+   "final": true
+  },
+  "pa": {
+   "text": "ਐਗ",
+   "sure": 0.01,
+   "final": false
+  }
+ }
+}

@@ -55,7 +55,7 @@ export function VoiceSection() {
   return (
     <>
       <Group title="Voice">
-        <Row label="Language" note="What Atlas listens for and talks in. Written chat needs no setting: write in any language and Atlas answers in it.">
+        <Row label="Language" note="What Atlas listens for and talks in. In Chrome on a computer, Automatic hears which one you speak. Elsewhere, choose it here. Written chat needs no setting.">
           <LanguageSelect />
         </Row>
         {missing && <p className="py-2 text-sm text-muted-foreground">{missing}</p>}
