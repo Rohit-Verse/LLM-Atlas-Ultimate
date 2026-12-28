@@ -54,6 +54,7 @@ const claude = makeModel({
 });
 
 let seen: { url: string; init: RequestInit } | null = null;
+let frames = ANTHROPIC_FRAMES;
 
 beforeEach(() => {
   // The ledger is process-global (see lib/quota/ledger.ts). Without this,
@@ -63,11 +64,12 @@ beforeEach(() => {
   resetSnapshot();
   installSnapshot(makeSnapshot([claude]));
   seen = null;
+  frames = ANTHROPIC_FRAMES;
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.OPERATOR_SERVE_PAID;
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     seen = { url: String(url), init };
-    return new Response(sseBody(ANTHROPIC_FRAMES), { status: 200 });
+    return new Response(sseBody(frames), { status: 200 });
   }) as unknown as typeof fetch;
 });
 
@@ -151,6 +153,27 @@ describe("streaming a real Anthropic body through the router", () => {
     const events = await run();
     const done = events.filter((e) => e.type === "done");
     expect(done).toHaveLength(1);
-    expect((done[0] as { finishReason?: string }).finishReason).toBe("tool_use");
+    expect((done[0] as { finishReason?: string }).finishReason).toBe("tool_calls");
+  });
+
+  it("hands on what was thought with its signature, so it can go back", async () => {
+    frames = [...ANTHROPIC_FRAMES.slice(0, 3), 'data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}\n\n', ...ANTHROPIC_FRAMES.slice(3)];
+    expect((await run()).find((e) => e.type === "reasoning_details")).toEqual({
+      type: "reasoning_details",
+      details: [{ type: "thinking", index: 0, text: "weighing", signature: "sig" }],
+    });
+  });
+
+  it("reports an answer that ran into the limit as cut off", async () => {
+    frames = [...ANTHROPIC_FRAMES.slice(0, 8), 'data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":7}}\n\n', ANTHROPIC_FRAMES[12]];
+    expect((await run()).find((e) => e.type === "done")).toMatchObject({ finishReason: "length" });
+  });
+
+  it("says so when Claude declines, before or after the first words", async () => {
+    const no = ['data: {"type":"message_delta","delta":{"stop_reason":"refusal"}}\n\n', ANTHROPIC_FRAMES[12]];
+    frames = [ANTHROPIC_FRAMES[0], ...no];
+    await expect(run()).rejects.toThrow(/declined/);
+    frames = [...ANTHROPIC_FRAMES.slice(0, 7), ...no];
+    await expect(run()).rejects.toThrow(/declined/);
   });
 });

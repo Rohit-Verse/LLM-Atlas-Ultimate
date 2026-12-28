@@ -37,17 +37,27 @@ const OPTIONAL = [
   "reasoning_budget",
   "reasoning",
   "tool_choice",
+  "cache_control",
+  "output_config",
+  "thinking",
 ];
 
 /** Below this there is no room for an answer: the conversation is too long, not the limit. */
 const MIN_OUTPUT = 512;
 
-const REASONING_NAMED = /\breasoning_(?:content|details)\b|\bthought_signature\b|\b(?:thinking|thought)[ _](?:block|signature)/i;
+const REASONING_NAMED = /\breasoning_(?:content|details)\b|\bthought_signature\b|\b(?:thinking|thought)\W{0,2}[ _](?:block|signature)/i;
 
 function carriesReasoning(sent: Record<string, unknown>): boolean {
   return (
     Array.isArray(sent.messages) &&
-    sent.messages.some((m) => m && (m.reasoning_content || m.reasoning_details || m.reasoning))
+    sent.messages.some(
+      (m) =>
+        m &&
+        (m.reasoning_content ||
+          m.reasoning_details ||
+          m.reasoning ||
+          (Array.isArray(m.content) && m.content.some((b: { type?: string } | null) => /thinking$/.test(b?.type ?? "")))),
+    )
   );
 }
 
@@ -73,6 +83,7 @@ export function fittingMaxTokens(text: string, asked: number): number | null {
     return room >= MIN_OUTPUT && room < asked ? room : null;
   }
   const limit = read(
+    /max_tokens: [\d,]+ > ([\d,]+),? which is the maximum/i,
     /max_(?:completion_|output_)?tokens\D{0,80}?(?:less than or equal to|at most|no more than|<=|≤|maximum(?: allowed)?(?: value)?(?: is| of|:)?|cannot exceed|must not exceed|up to)\s*([\d,]+)/i,
   );
   return limit >= MIN_OUTPUT && limit < asked ? limit : null;
@@ -103,6 +114,11 @@ export function adaptRequest(
     }
     const fit = quirks.maxTokens === undefined ? fittingMaxTokens(text, cap) : null;
     if (fit !== null) return { ...quirks, maxTokens: fit };
+  }
+
+  // Stands on each tool, not at the top. A gateway in between may not know it.
+  if (/eager_input_streaming/.test(text) && !quirks.omit.includes("eager_input_streaming")) {
+    return { ...quirks, omit: [...quirks.omit, "eager_input_streaming"] };
   }
 
   const named = OPTIONAL.filter((f) => f in sent && new RegExp(`\\b${f}\\b`, "i").test(text));

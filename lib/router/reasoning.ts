@@ -40,7 +40,9 @@ export function replayReasoning(
       bare.tool_calls = bare.tool_calls.map(({ extra_content: _signature, ...c }) => c);
     }
     if (how === "openrouter") {
-      if (details?.length) return { ...bare, reasoning_details: details };
+      // What came straight from Claude is written differently, and is not read here.
+      const own = details?.filter((d) => !/thinking$/.test(String((d as { type?: unknown } | null)?.type)));
+      if (own?.length) return { ...bare, reasoning_details: own };
       return text ? { ...bare, reasoning: text } : bare;
     }
     // A space rather than nothing: an empty value counts as missing.

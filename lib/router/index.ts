@@ -10,6 +10,7 @@ import { MAX_IMAGES_PER_TURN, readImages, type GeneratedImage } from "./images";
 import { userKeyProviders, type UserKeys } from "./user-keys";
 import {
   buildAnthropicBody,
+  DECLINED,
   endpointFor,
   newFrameState,
   normalizeFrame,
@@ -915,6 +916,7 @@ async function readUntilAnswer(
     if (SAYS_SOMETHING.test(text)) return { chunks };
     const refused = errorIn(text);
     if (refused) return { refused };
+    if (/"stop_reason"\s*:\s*"refusal"/.test(text)) return { refused: { message: DECLINED } };
   }
 }
 
@@ -1197,9 +1199,8 @@ export async function* streamChatEvents(
 
     const body =
       cand.runtime.protocol === "anthropic"
-        ? buildAnthropicBody(cand.route, { ...attemptParams, maxTokens: quirks.maxTokens ?? params.maxTokens }, omitTools)
+        ? buildAnthropicBody(cand.route, attemptParams, omitTools, quirks)
         : buildBody(cand.route, attemptParams, quirks, omitTools);
-    if (cand.runtime.protocol === "anthropic") for (const key of quirks.omit) delete body[key];
 
     /** Settles with `p`, or rejects as soon as this request is aborted. */
     const orAborted = <T,>(p: Promise<T>): Promise<T> =>
