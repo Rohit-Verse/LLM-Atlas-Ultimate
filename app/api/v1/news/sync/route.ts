@@ -20,7 +20,7 @@ export const maxDuration = 60;
 //
 // One of four layered triggers. The other three need no configuration here:
 // `lib/news/store.ts` refreshes in the background when a served corpus is older
-// than the interval, `vercel.json` declares an hourly cron, and
+// than the interval, `vercel.json` declares a daily cron, and
 // `.github/workflows/news-sync.yml` covers deployments that are not on Vercel.
 
 function secrets(): string[] {

@@ -14,7 +14,8 @@ export const maxDuration = 60;
 //
 // Subscribers pick a local hour. Sending every brief at one global time would
 // put the news in front of Europe at breakfast and in front of California at
-// midnight, so the cron fires every hour and `isDueForDigest` decides which
+// midnight, so `.github/workflows/news-sync.yml` asks every hour (Vercel's Hobby
+// plan refuses to deploy an hourly cron) and `isDueForDigest` decides which
 // subscribers this particular hour belongs to. Most runs send nothing, which is
 // the correct and expected outcome.
 //
@@ -22,7 +23,7 @@ export const maxDuration = 60;
 // mean a second invocation in the same hour — a retried cron, a redeploy, an
 // operator running it by hand — cannot double-send.
 //
-// GET exists because Vercel Cron issues GET. Both verbs require the shared
+// GET exists for schedulers that can only GET. Both verbs require the shared
 // secret: unauthenticated, this endpoint would let anyone make the server
 // dispatch a notification to every subscriber it has.
 

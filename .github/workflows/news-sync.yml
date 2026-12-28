@@ -50,3 +50,19 @@ jobs:
           # The endpoint returns ok:false when a sanity gate rejected the run,
           # which is how a silently-stalled corpus becomes a red build.
           echo "$response" | grep -q '"ok":true'
+
+      # People choose the hour of their daily brief, so somebody has to ask every
+      # hour whose turn it is. Vercel's Hobby plan refuses to deploy an hourly
+      # cron, so this asks. 404 means the site sends no briefs.
+      - name: Send the briefs that are due
+        if: always()
+        env:
+          BASE_URL: ${{ secrets.ATLAS_BASE_URL }}
+          SYNC_SECRET: ${{ secrets.NEWS_SYNC_SECRET }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$SYNC_SECRET" ]; then exit 0; fi
+          status=$(curl -sS --max-time 90 -o /tmp/digest.json -w '%{http_code}' \
+            -X POST "$BASE_URL/api/v1/news/digest" \
+            -H "Authorization: Bearer $SYNC_SECRET")
+          echo "HTTP $status"
+          [ "$status" = 200 ] || [ "$status" = 404 ]
