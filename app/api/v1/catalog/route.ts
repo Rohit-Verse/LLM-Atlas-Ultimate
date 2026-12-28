@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { getCatalogSnapshot } from "@/lib/catalog/store";
+import type { CatalogSnapshot } from "@/lib/catalog/snapshot";
 
 export const runtime = "nodejs";
 // Reads a runtime snapshot that changes daily; never prerender it.
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
         origin: snapshot.origin,
         stats: snapshot.stats,
       },
-      { headers: cacheHeaders(snapshot.version, "stats") },
+      { headers: cacheHeaders(snapshot, "stats") },
     );
   }
 
@@ -36,18 +37,19 @@ export async function GET(req: NextRequest) {
   // comparison instead of ~40 KB on the wire.
   const etag = `"${snapshot.version}"`;
   if (req.headers.get("if-none-match") === etag) {
-    return new Response(null, { status: 304, headers: cacheHeaders(snapshot.version) });
+    return new Response(null, { status: 304, headers: cacheHeaders(snapshot) });
   }
 
-  return Response.json(snapshot, { headers: cacheHeaders(snapshot.version) });
+  return Response.json(snapshot, { headers: cacheHeaders(snapshot) });
 }
 
-function cacheHeaders(version: string, suffix = ""): Record<string, string> {
+function cacheHeaders({ version, origin }: Pick<CatalogSnapshot, "version" | "origin">, suffix = ""): Record<string, string> {
   return {
     ETag: `"${version}${suffix ? `-${suffix}` : ""}"`,
     // Revalidate with the origin every time, but let a CDN keep serving the last
-    // copy for a day and refresh behind the request. Mirrors the server-side
-    // stale-while-revalidate in `lib/catalog/store.ts`.
-    "Cache-Control": "public, max-age=0, s-maxage=86400, stale-while-revalidate=604800",
+    // copy for an hour and refresh behind the request. Never the list in the
+    // bundle: it is what a new server says in its first seconds, and kept it would
+    // stand in for today's.
+    "Cache-Control": origin === "baseline" ? "no-store" : "public, max-age=0, s-maxage=3600, stale-while-revalidate=604800",
   };
 }

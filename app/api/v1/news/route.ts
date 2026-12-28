@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { getNewsSnapshot, isStale } from "@/lib/news/store";
 import { liveScore } from "@/lib/news/rank";
-import type { NewsArticle } from "@/lib/news/types";
+import type { NewsArticle, NewsSnapshot } from "@/lib/news/types";
 
 export const runtime = "nodejs";
 // Reads a runtime snapshot that changes hourly; never prerender it.
@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
 
     return Response.json(
       { version: snapshot.version, syncedAt: snapshot.syncedAt, headlines },
-      { headers: cacheHeaders(snapshot.version, "headlines") },
+      { headers: cacheHeaders(snapshot, "headlines") },
     );
   }
 
@@ -79,7 +79,7 @@ export async function GET(req: NextRequest) {
     const byId = new Map(snapshot.articles.map((a) => [a.id, a]));
     return Response.json(
       { cluster, articles: cluster.memberIds.map((id) => byId.get(id)).filter(Boolean) },
-      { headers: cacheHeaders(snapshot.version, `c${clusterId}`) },
+      { headers: cacheHeaders(snapshot, `c${clusterId}`) },
     );
   }
 
@@ -102,7 +102,7 @@ export async function GET(req: NextRequest) {
   // parameters too — the same version at a different offset is a different body.
   const etag = `"${snapshot.version}-${offset}-${limit}-${since ?? ""}"`;
   if (req.headers.get("if-none-match") === etag) {
-    return new Response(null, { status: 304, headers: { ETag: etag, ...baseCache() } });
+    return new Response(null, { status: 304, headers: { ETag: etag, ...baseCache(snapshot.origin) } });
   }
 
   return Response.json(
@@ -121,7 +121,7 @@ export async function GET(req: NextRequest) {
       warnings: offset === 0 ? snapshot.warnings : undefined,
       enrichment: offset === 0 ? snapshot.enrichment : undefined,
     },
-    { headers: { ETag: etag, ...baseCache() } },
+    { headers: { ETag: etag, ...baseCache(snapshot.origin) } },
   );
 }
 
@@ -143,7 +143,9 @@ function clampInt(raw: string | null, fallback: number, min: number, max: number
   return Math.max(min, Math.min(max, Math.floor(value)));
 }
 
-function baseCache(): Record<string, string> {
+function baseCache(origin: NewsSnapshot["origin"]): Record<string, string> {
+  // "No news yet" is true for a minute, and must not be kept for an hour.
+  if (origin === "baseline") return { "Cache-Control": "no-store" };
   return {
     // Revalidate with the origin every time, but let a CDN keep serving the last
     // copy for an hour and refresh behind the request. Mirrors the server-side
@@ -152,6 +154,6 @@ function baseCache(): Record<string, string> {
   };
 }
 
-function cacheHeaders(version: string, suffix = ""): Record<string, string> {
-  return { ETag: `"${version}${suffix ? `-${suffix}` : ""}"`, ...baseCache() };
+function cacheHeaders({ version, origin }: Pick<NewsSnapshot, "version" | "origin">, suffix = ""): Record<string, string> {
+  return { ETag: `"${version}${suffix ? `-${suffix}` : ""}"`, ...baseCache(origin) };
 }
