@@ -490,6 +490,9 @@ export function useReplyActions(c: Conversation, { openMade }: Pick<ReplyActions
   );
 }
 
+/** The last question of the open chat. */
+export const lastAsked = (): string => useChatStore.getState().messages.findLast((m) => m.role === "user")?.content ?? "";
+
 /** What is said in voice mode is an ordinary message of this chat. */
 export function useVoiceRunner({ latest }: Conversation) {
   return React.useMemo(

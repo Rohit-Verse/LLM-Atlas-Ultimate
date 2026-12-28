@@ -8,11 +8,14 @@ import { Group, Row, SwitchRow } from "@/components/settings/parts";
 import { IconButton } from "@/components/ui/icon-button";
 import { Slider } from "@/components/ui/slider";
 import { allModels } from "@/lib/catalog";
+import { LanguageSelect } from "@/components/voice/language-select";
 import { useFlag, useFlagsStore } from "@/lib/store/flags-store";
 import { useVoiceStore } from "@/lib/store/voice-store";
 import { cn } from "@/lib/utils";
 import { intentHelp } from "@/lib/voice/intent";
-import { MAX_RATE, MIN_RATE, RATE_STEP, rankVoices } from "@/lib/voice/voices";
+import { phrasesIn } from "@/lib/voice/phrases";
+import { howToSay, spokenLanguage, voiceNote, voicesToPick } from "@/lib/voice/speech-voice";
+import { MAX_RATE, MIN_RATE, RATE_STEP } from "@/lib/voice/voices";
 
 /** They come a moment after the page, so the first answer is often empty. */
 function useVoices(): SpeechSynthesisVoice[] {
@@ -33,13 +36,18 @@ export function VoiceSection() {
   const lexicon = useFlag("voiceLexicon");
   const setFlag = useFlagsStore((s) => s.setFlag);
   const voices = useVoices();
-  const best = React.useMemo(() => rankVoices(voices, navigator.language).slice(0, 8), [voices]);
+  const language = spokenLanguage(v.language, "", navigator.language);
+  const best = React.useMemo(() => voicesToPick(voices, language, navigator.language).slice(0, 8), [voices, language]);
+  const missing = voiceNote(voices, language);
   const help = React.useMemo(() => intentHelp({ models: allModels().map((m) => ({ id: m.id, name: m.name })) }), []);
 
   const hear = (id: string) => {
     window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance("This is how I sound.");
-    u.voice = voices.find((x) => x.voiceURI === id) ?? null;
+    const how = howToSay(phrasesIn(language)?.sample ?? "This is how I sound.", voices, language, id, navigator.language);
+    if (!how) return;
+    const u = new SpeechSynthesisUtterance(how.text);
+    u.voice = voices.find((x) => (x.voiceURI ?? x.name) === id) ?? null;
+    u.lang = how.lang;
     u.rate = v.rate;
     window.speechSynthesis.speak(u);
   };
@@ -47,9 +55,13 @@ export function VoiceSection() {
   return (
     <>
       <Group title="Voice">
-        {best.length === 0 ? (
+        <Row label="Language" note="What Atlas listens for and talks in. Written chat needs no setting: write in any language and Atlas answers in it.">
+          <LanguageSelect />
+        </Row>
+        {missing && <p className="py-2 text-sm text-muted-foreground">{missing}</p>}
+        {best.length === 0 ? (missing ? null : (
           <p className="py-2 text-sm text-muted-foreground">This browser brings no voices of its own. Atlas uses the one of your computer.</p>
-        ) : (
+        )) : (
           <ul className="mt-1">
             {best.map((x, i) => {
               const id = x.voiceURI ?? x.name;

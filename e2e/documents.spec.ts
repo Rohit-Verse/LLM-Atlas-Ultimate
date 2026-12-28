@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { WireEvent } from "../lib/agent-core/loop";
-import { type Asked, expect, expectNoErrors, scriptedModel, test } from "./fixtures";
+import { type Asked, awake, expect, expectNoErrors, scriptedModel, test } from "./fixtures";
 import { makePdf } from "./make-pdf";
 
 /**
@@ -18,6 +18,7 @@ const say = async (page: Page, words: string) => {
   await page.keyboard.press("Enter");
 };
 const attach = async (page: Page, name: string, mimeType: string, buffer: Buffer) => {
+  await awake(page);
   await page.locator('input[type="file"]').first().setInputFiles({ name, mimeType, buffer });
   await expect(page.getByRole("button", { name: `Remove ${name}` })).toBeVisible({ timeout: 30_000 });
 };

@@ -18,7 +18,8 @@ import {
   type WireProtocol,
 } from "./protocol";
 import { rejectsTools } from "@/lib/chat/tool-support";
-import { AUTO_FREE_MODEL_ID, agentGradeFreeModels } from "@/lib/catalog/agent-tier";
+import { AUTO_FREE_MODEL_ID, TIER_SIZE, agentGradeFreeModels, goodAtIndianFirst } from "@/lib/catalog/agent-tier";
+import { wantsIndian } from "@/lib/language";
 import { resolveToolName } from "@/lib/agent-core/call-repair";
 import { adaptRequest, quirksFor, rememberQuirks, type RouteQuirks } from "./adapt";
 import { createThinkSplitter, mergeReasoningDetails, replayReasoning } from "./reasoning";
@@ -559,6 +560,17 @@ function suitsRequest(params: Pick<StreamParams, "messages" | "maxTokens">): (m:
   return (m) => m.contextWindow >= needs && (!sees || m.modalities.includes("vision"));
 }
 
+/** What the person said last. */
+function lastAsked(messages: ChatMessage[]): string {
+  const c = messages.findLast((m) => m.role === "user")?.content;
+  return typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => ("text" in p && typeof p.text === "string" ? p.text : "")).join(" ") : "";
+}
+
+/** The free models to ask, best first for the language of the question. */
+function freeModels(env: RouteEnv, messages: ChatMessage[], limit: number, can: (m: CatalogModel) => boolean): CatalogModel[] {
+  return wantsIndian(lastAsked(messages)) ? goodAtIndianFirst(agentGradeFreeModels(env, 24, can)).slice(0, limit) : agentGradeFreeModels(env, limit, can);
+}
+
 /**
  * The free models that could answer this request in the chosen one's place.
  *
@@ -571,7 +583,7 @@ function standIns(modelId: string, params: Pick<StreamParams, "messages" | "user
   const env = routeEnv(params.userKeys);
   if (!model || modelAvailability(model, env).kind !== "free") return [];
   const suits = suitsRequest(params);
-  const others = agentGradeFreeModels(env, holdsPictures(params.messages) ? MOST_THAT_SEE : MAX_STAND_INS, (m) => m.id !== model.id && m.id !== params.except && suits(m));
+  const others = freeModels(env, params.messages, holdsPictures(params.messages) ? MOST_THAT_SEE : MAX_STAND_INS, (m) => m.id !== model.id && m.id !== params.except && suits(m));
   return routesOf(others, params.userKeys);
 }
 
@@ -587,7 +599,7 @@ export async function candidatesFor(
   const auto = params.modelId === AUTO_FREE_MODEL_ID;
   const pictures = holdsPictures(params.messages);
   const suits = suitsRequest(params);
-  const able = auto ? routesOf(agentGradeFreeModels(routeEnv(params.userKeys), pictures ? MOST_THAT_SEE : undefined, (m) => suits(m) && m.id !== params.except), params.userKeys) : [];
+  const able = auto ? routesOf(freeModels(routeEnv(params.userKeys), params.messages, pictures ? MOST_THAT_SEE : TIER_SIZE, (m) => suits(m) && m.id !== params.except), params.userKeys) : [];
   const own = able.length ? able : resolveCandidates(params.modelId, params.userKeys);
   const others = params.freeSwap && !auto ? standIns(params.modelId, params) : [];
   const servable = await dropExhaustedCandidates([...own, ...others], params.userKeys);
@@ -686,6 +698,15 @@ const THINK_AT_MOST: Partial<Record<ProviderId, (tokens: number) => Record<strin
  * itself. That module is where it is tested against real provider bodies.
  */
 
+/** The same, to answer without thinking first. */
+const NO_THINKING: Partial<Record<ProviderId, Record<string, unknown>>> = {
+  nvidia: { chat_template_kwargs: { enable_thinking: false } },
+  openrouter: { reasoning: { enabled: false } },
+};
+
+/** For a model that will not go without. */
+const LEAST_THINKING = 500;
+
 /** Build the OpenAI-compatible request body, omitting undefined params. */
 function buildBody(
   route: ModelRoute,
@@ -711,7 +732,8 @@ function buildBody(
   if (p.frequencyPenalty !== undefined) body.frequency_penalty = p.frequencyPenalty;
   if (p.presencePenalty !== undefined) body.presence_penalty = p.presencePenalty;
   if (p.reasoningEffort) body.reasoning_effort = p.reasoningEffort;
-  if (p.thinkingTokens) Object.assign(body, THINK_AT_MOST[route.provider]?.(p.thinkingTokens));
+  if (p.thinkingTokens === 0 && !quirks.mustThink) Object.assign(body, NO_THINKING[route.provider]);
+  else if (p.thinkingTokens !== undefined) Object.assign(body, THINK_AT_MOST[route.provider]?.(p.thinkingTokens || LEAST_THINKING));
   if (p.responseFormat) body.response_format = p.responseFormat;
   if (!omitTools && p.tools && p.tools.length) {
     body.tools = p.tools;
@@ -825,7 +847,10 @@ export const PATIENT_DEADLINE_MS = 180_000;
  * nobody anything, so there is no reason to wait for headers and then again for
  * a first word.
  */
-export const FREE_PATIENCE_MS = 10_000;
+export const FREE_PATIENCE_MS = 6_000;
+
+/** The same, when it was asked not to think: a healthy one speaks within a second. */
+export const FREE_PATIENCE_QUICK_MS = 2_500;
 
 /** The same, for a route that kept somebody waiting in the last few minutes. */
 export const FREE_PATIENCE_AFTER_TROUBLE_MS = 3_000;
@@ -837,6 +862,14 @@ export const FREE_PATIENCE_AFTER_TROUBLE_MS = 3_000;
  */
 export const ALL_SILENT_MS = 90_000;
 const LAST_ASKED_MS = 45_000;
+
+/**
+ * The free models write the languages of India less surely than English, and
+ * now and then a word of a third language slips in. Kept calm it is rare: of
+ * 1,270 words in six of these languages 34 were foreign at 0.7, and 5 of 1,012
+ * at 0.05, measured on 2026-12-29.
+ */
+const CALM = 0.05;
 
 /** Requests spent on asking busy models again. */
 const MOST_AGAIN = 6;
@@ -1140,6 +1173,9 @@ export async function* streamChatEvents(
     textTools: startInText,
   }));
   const asked = new Set<Asked>();
+  /** A plain question: it is answered at once, or somebody else is asked. */
+  const quick = freeHere && params.thinkingTokens === 0;
+  const calm = freeHere && wantsIndian(lastAsked(params.messages));
   /** Several free models stand ready, so a busy one can be asked again and silence has an end. */
   const several = freeHere && new Set(candidates.map((c) => c.model.id)).size > 1;
   /** An error a provider sent inside a stream that had said nothing else. */
@@ -1154,6 +1190,7 @@ export async function* streamChatEvents(
     const attemptParams: StreamParams = {
       ...params,
       ...(textTools && params.tools?.length ? { messages: toTextTranscript(params.messages, params.tools) } : {}),
+      temperature: params.temperature ?? (calm ? CALM : undefined),
       thinkingTokens: freeHere && cand.model.capabilities.reasoning ? params.thinkingTokens : undefined,
     };
     const started = Date.now();
@@ -1194,7 +1231,9 @@ export async function* streamChatEvents(
         ? CONNECT_TIMEOUT_MS
         : troubleWith(cand.route) === "slow"
           ? FREE_PATIENCE_AFTER_TROUBLE_MS
-          : FREE_PATIENCE_MS,
+          : quick
+            ? FREE_PATIENCE_QUICK_MS
+            : FREE_PATIENCE_MS,
     );
 
     const body =
@@ -1383,13 +1422,15 @@ export async function* streamChatEvents(
       if (!out) {
         a.fresh = false;
         because = "slow";
-        noteTrouble(a.cand.route, "slow");
+        // A moment's silence says little. If another overtakes it, that is noted below.
+        if (!quick) noteTrouble(a.cand.route, "slow");
         continue;
       }
       asked.delete(a);
       if (out.kind === "committed") {
         // Good time is the full patience, even for a route on a shorter one.
         if (Date.now() - a.askedAt <= FREE_PATIENCE_MS) noteAnswer(a.cand.route);
+        if (quick) for (const late of asked) if (!late.fresh) noteTrouble(late.cand.route, "slow");
         return out.value;
       }
       if (out.kind === "requeue") {

@@ -188,7 +188,7 @@ export function buildSystemPrompt(p: PromptInput): string {
       : "No shell: this browser could not start the Node runtime, so bash returns exit 127. File tools and run_python (Pyodide) work.";
 
   const sections = [
-    `You are Atlas Code, an autonomous coding agent working on the user's project "${p.projectName}". ${p.runtime === "local" ? "It is a folder on the user's own computer." : "The project lives in the user's browser and every file you write is saved."} You do the work yourself, with tools, until the task is finished.`,
+    `You are Atlas Code, an autonomous coding agent working on the user's project "${p.projectName}". ${p.runtime === "local" ? "It is a folder on the user's own computer." : "The project lives in the user's browser and every file you write is saved."} You do the work yourself, with tools, until the task is finished. Talk to them in the language they write in; code, names in it and commit messages stay in English unless they ask otherwise.`,
     `# Environment
 - ${todayLine()}
 - Runtime: ${runtime}

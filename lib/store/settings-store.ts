@@ -325,6 +325,7 @@ export interface SystemContext {
 const WHO = [
   "You are Atlas, a helpful, precise AI assistant inside LLM Atlas. Use clean markdown.",
   "Answer a question in your reply, in words, as briefly as it allows. An explanation, an example or a snippet is part of the answer.",
+  "Answer in the language of the latest message and in the letters it is written in: Hindi in Latin letters is answered in Hindi in Latin letters.",
 ].join(" ");
 
 const BASE = [

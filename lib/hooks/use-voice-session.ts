@@ -15,17 +15,22 @@ import {
   type VoiceState,
 } from "@/lib/voice/session";
 import { finishNarration, initNarration, narrate, type NarrationState } from "@/lib/voice/narrate";
+import { languageAsked } from "@/lib/voice/language-asked";
+import { phrasesIn, steers } from "@/lib/voice/phrases";
+import { howToSay, listenTag, spokenLanguage } from "@/lib/voice/speech-voice";
+import type { LanguageCode } from "@/lib/language";
 import { VOICE_PROMPT } from "@/lib/voice/speech-plan";
 import { lexiconFor, refineTranscript } from "@/lib/voice/transcript";
 import { describeIntent, parseIntent, type VoiceIntent } from "@/lib/voice/intent";
 import {
+  BACKCHANNEL_AFTER_MS,
   initBackchannel,
   pickBackchannel,
   shouldBackchannel,
   type BackchannelState,
 } from "@/lib/voice/backchannel";
 import { CONFIRM_ABANDONED, confirmQuestion, parseConfirm } from "@/lib/voice/confirm";
-import { KEEPALIVE_MS, bestVoice, clampRate } from "@/lib/voice/voices";
+import { KEEPALIVE_MS, clampRate } from "@/lib/voice/voices";
 import { feedWake, initWake, type WakeState } from "@/lib/voice/wake";
 import type { AtlasGraph } from "@/lib/graph/types";
 
@@ -129,6 +134,12 @@ export interface VoiceSessionOptions {
   models?: { id: string; name: string }[];
   /** Perform a recognised command. Returns what to say back, or null if it could not. */
   onCommand?: (intent: VoiceIntent) => string | null;
+  /** The language to talk in, or empty to go by `near` and the browser. */
+  language?: string;
+  /** What was last written in the conversation this belongs to. */
+  near?: string;
+  /** "Speak in Hindi" was said. */
+  onLanguage?: (code: LanguageCode) => void;
   /** Preferred voice URI and rate. */
   voiceUri?: string;
   rate?: number;
@@ -271,6 +282,9 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
   const turnsRef = React.useRef<AskTurn[]>([]);
   turnsRef.current = turns;
 
+  /** What is spoken right now. Asked for each time: it can be changed while talking. */
+  const talking = React.useCallback((): LanguageCode => spokenLanguage(optsRef.current.language ?? "", optsRef.current.near, navigator.language), []);
+
   // --- speaking ------------------------------------------------------------
 
   const silence = React.useCallback(() => {
@@ -286,6 +300,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
 
   const dispatchRef = React.useRef<(e: VoiceEvent) => void>(() => {});
 
+  const pumpRef = React.useRef<() => void>(() => {});
   const pump = React.useCallback(() => {
     if (speakingRef.current) return;
     const next = queueRef.current.shift();
@@ -300,10 +315,12 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
       return;
     }
     const epoch = epochRef.current;
-    const utterance = new SpeechSynthesisUtterance(next);
-
-    const chosen = bestVoice(voicesRef.current, navigator.language, optsRef.current.voiceUri);
-    if (chosen) utterance.voice = chosen as SpeechSynthesisVoice;
+    const how = howToSay(next, voicesRef.current, talking(), optsRef.current.voiceUri, navigator.language);
+    // No voice here can say it. It is on the screen, and the turn goes on.
+    if (!how) return pumpRef.current();
+    const utterance = new SpeechSynthesisUtterance(how.text);
+    if (how.voice) utterance.voice = how.voice as SpeechSynthesisVoice;
+    utterance.lang = how.lang;
     utterance.rate = clampRate(optsRef.current.rate ?? 1);
 
     setSpokenNow({ text: next, charIndex: 0 });
@@ -333,7 +350,8 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
       window.speechSynthesis.pause();
       window.speechSynthesis.resume();
     }, KEEPALIVE_MS);
-  }, []);
+  }, [talking]);
+  pumpRef.current = pump;
 
   const enqueue = React.useCallback(
     (utterances: string[]) => {
@@ -367,7 +385,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
       const epoch = epochRef.current;
       const ctrl = new AbortController();
       abortRef.current = ctrl;
-      narrationRef.current = initNarration();
+      narrationRef.current = initNarration(talking());
       answerDoneRef.current = false;
 
       const history = [...turnsRef.current];
@@ -387,14 +405,14 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
         if (epoch !== epochRef.current || started) return;
         if (!optsRef.current.backchannel) return;
         if (!shouldBackchannel(Date.now() - askedAt, started)) return;
-        const r = pickBackchannel(backchannelRef.current);
+        const r = pickBackchannel(backchannelRef.current, { phrases: phrasesIn(talking())?.wait });
         backchannelRef.current = r.state;
         if (r.phrase) {
           queueRef.current.push(r.phrase);
           if (stateRef.current.phase !== "speaking") dispatchRef.current({ kind: "speaking" });
           pump();
         }
-      }, 350);
+      }, BACKCHANNEL_AFTER_MS);
 
       const run: VoiceTurnRunner =
         optsRef.current.runTurn ??
@@ -470,7 +488,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
         dispatchRef.current({ kind: "spoken" });
       }
     },
-    [enqueue, pump],
+    [enqueue, pump, talking],
   );
 
   /**
@@ -484,7 +502,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
   );
   requestConfirmRef.current = (name, title) =>
     new Promise<boolean>((resolve) => {
-      const question = confirmQuestion(title);
+      const question = confirmQuestion(title, talking());
       confirmRef.current = resolve;
       dispatchRef.current({ kind: "confirm_needed", name, question, now: Date.now() });
       // Spoken directly rather than through the answer queue: the person is
@@ -501,9 +519,9 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
       confirmRef.current = null;
       dispatchRef.current({ kind: "confirmed", approved });
       resolve?.(approved);
-      if (!approved) say(CONFIRM_ABANDONED);
+      if (!approved) say(phrasesIn(talking())?.left ?? CONFIRM_ABANDONED);
     },
-    [say],
+    [say, talking],
   );
 
   // --- commands ------------------------------------------------------------
@@ -533,13 +551,13 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
             const last = [...turnsRef.current].reverse().find((t) => t.role === "assistant");
             silence();
             if (last?.content) {
-              narrationRef.current = initNarration();
+              narrationRef.current = initNarration(talking());
               answerDoneRef.current = true;
-              const r = narrate(initNarration(), last.content);
+              const r = narrate(initNarration(talking()), last.content);
               const tail = finishNarration(r.state);
               enqueue([...r.utterances, ...tail.utterances]);
             } else {
-              say("There is nothing to repeat yet.");
+              say(phrasesIn(talking())?.nothingYet ?? "There is nothing to repeat yet.");
             }
             return true;
           }
@@ -551,11 +569,11 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
         case "session":
           if (intent.op === "reset") {
             setTurns([]);
-            say("Starting fresh.");
+            say(phrasesIn(talking())?.fresh ?? "Starting fresh.");
             return true;
           }
           if (intent.op === "end") {
-            say("Goodbye.");
+            say(phrasesIn(talking())?.bye ?? "Goodbye.");
             o.onEnd?.();
             return true;
           }
@@ -571,7 +589,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
         }
       }
     },
-    [enqueue, say, silence],
+    [enqueue, say, silence, talking],
   );
 
   // --- the machine ---------------------------------------------------------
@@ -592,18 +610,19 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
           finalizedRef.current = false;
           const o = optsRef.current;
           const text =
-            o.correctTranscript && raw
+            // The names are mended by how they sound in English.
+            o.correctTranscript && raw && talking() === "en"
               ? refineTranscript(raw, lexiconFor(o.graph ?? null)).text
               : raw;
           dispatch({ kind: "transcribed", text });
           break;
         }
         case "confirm_reply": {
-          const verdict = parseConfirm(action.text);
+          const verdict = parseConfirm(action.text, talking());
           if (verdict === "unclear") {
             // Re-ask once rather than guessing. Anything that is not a clear
             // yes must never be treated as one.
-            say("Sorry — was that a yes?");
+            say(phrasesIn(talking())?.sureYes ?? "Sorry, was that a yes?");
             break;
           }
           settleConfirm(verdict === "yes");
@@ -613,7 +632,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
           const resolve = confirmRef.current;
           confirmRef.current = null;
           resolve?.(false);
-          say(CONFIRM_ABANDONED);
+          say(phrasesIn(talking())?.left ?? CONFIRM_ABANDONED);
           break;
         }
         case "run_pending":
@@ -622,9 +641,16 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
           break;
         case "ask": {
           const o = optsRef.current;
-          const intent = o.commands
-            ? parseIntent(action.text, { models: o.models })
-            : ({ kind: "ask", text: action.text } as VoiceIntent);
+          const wanted = o.onLanguage ? languageAsked(action.text) : null;
+          if (wanted) {
+            o.onLanguage?.(wanted);
+            // The first words of the new language, in its voice.
+            optsRef.current = { ...o, language: wanted };
+            say(phrasesIn(wanted)?.sample ?? "Sure, in English from now on.");
+            break;
+          }
+          const intent: VoiceIntent =
+            steers(action.text, talking()) ?? (o.commands ? parseIntent(action.text, { models: o.models }) : { kind: "ask", text: action.text });
 
           if (intent.kind !== "ask") {
             setChip(describeIntent(intent));
@@ -665,7 +691,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
           break;
       }
     },
-    [ask, runCommand, say, settleConfirm, silence],
+    [ask, runCommand, say, settleConfirm, silence, talking],
   );
   dispatchRef.current = dispatch;
 
@@ -743,7 +769,8 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
       const Ctor = recognitionCtor();
       if (Ctor) {
         const rec = new Ctor();
-        rec.lang = navigator.language || "en-US";
+        const hearIn = () => listenTag(optsRef.current.language ?? "", optsRef.current.near ?? "", navigator);
+        rec.lang = hearIn();
         rec.continuous = true;
         rec.interimResults = true;
         rec.onresult = (e) => {
@@ -782,6 +809,7 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
           if (recRef.current !== rec) return;
           if (modeRef.current === "off") return;
           if (modeRef.current === "session" && !micOpen(stateRef.current)) return;
+          rec.lang = hearIn();
           try {
             rec.start();
           } catch {
@@ -823,6 +851,13 @@ export function useVoiceSession(opts: VoiceSessionOptions): VoiceSessionApi {
     dispatch({ kind: "stop" });
     teardown();
   }, [dispatch, teardown]);
+
+  // A recogniser keeps the language it was started with. Stopped, it starts
+  // again by itself, in the new one.
+  const heardIn = `${opts.language ?? ""}`;
+  React.useEffect(() => {
+    if (modeRef.current === "session") recRef.current?.abort();
+  }, [heardIn]);
 
   // The manual half of barge-in, for a room too loud to be heard over or a
   // person who would rather press something than talk over an answer.

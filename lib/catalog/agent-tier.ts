@@ -40,8 +40,22 @@ export const AGENT_GRADE_FREE: readonly string[] = [
   "qwen4-35b-a3b",
 ];
 
+/**
+ * How well they write the languages of India, tried on 2026-12-29 in Hindi,
+ * Bengali, Tamil, Telugu and Marathi. The first are good at it. The last mix in
+ * words and letters of other languages, and only answer when nobody else does.
+ */
+const GOOD_AT_INDIAN: readonly string[] = ["nemotron-3-5-super-vl", "inkling-2-mini", "flint-v1-1"];
+const POOR_AT_INDIAN: readonly string[] = ["nemotron-3-5-lightning", "nemotron-3-nano-omni-30b-a3b-reasoning"];
+
+/** The same models, in the order to ask them a question in one of those languages. */
+export function goodAtIndianFirst<T extends { id: string }>(models: readonly T[]): T[] {
+  const rank = (id: string) => (GOOD_AT_INDIAN.includes(id) ? GOOD_AT_INDIAN.indexOf(id) : POOR_AT_INDIAN.includes(id) ? 99 : 50);
+  return models.map((m, i) => ({ m, i })).sort((a, b) => rank(a.m.id) - rank(b.m.id) || a.i - b.i).map((x) => x.m);
+}
+
 /** How many models stand behind the alias, and may stand in for a silent one. */
-const TIER_SIZE = 6;
+export const TIER_SIZE = 6;
 
 /** Below this an agent's own tool transcript crowds out the task. */
 const MIN_AGENT_CONTEXT = 32_000;

@@ -12,6 +12,8 @@ import { executeTool, toolDefsFor, type ToolAvailability } from "@/lib/chat/tool
 import type { SubagentTask, SubagentTurnState } from "@/lib/chat/subagent";
 import { followSwaps } from "@/lib/agent-core/swap";
 import { THINKING } from "@/lib/agent-core/thinking";
+import { isQuick } from "@/lib/chat/quick";
+import { answerIn } from "@/lib/language";
 import { paidUsd } from "@/lib/chat/paid";
 import { classify, isConcurrencySafeTool, needsApproval } from "@/lib/tools/spec";
 import type { ToolDef } from "@/lib/router";
@@ -179,10 +181,11 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
       fallbacks: () => req.fallbackModels ?? [],
     });
   const model = recovery(req.signal);
+  const thinkingTokens = isQuick(req.question, (req.history ?? []).slice(-3).map((t) => t.content)) ? THINKING.none : THINKING.step;
   const post = (modelId: string, msgs: LoopMessage[], toolDefs: ToolDef[] | undefined, signal?: AbortSignal) =>
     postSSE<WireEvent>(
       "/api/v1/router/chat",
-      { modelId, messages: msgs, tools: toolDefs, freeSwap: true, thinkingTokens: THINKING.step },
+      { modelId, messages: msgs, tools: toolDefs, freeSwap: true, thinkingTokens },
       signal,
       req.openRouterKey ? { "x-openrouter-key": req.openRouterKey } : undefined,
     );
@@ -263,6 +266,7 @@ export async function runAskTurn(req: AskRequest, cb: AskCallbacks = {}): Promis
     req.surface ? `The person is looking at: ${req.surface}` : "",
     req.systemExtra ?? "",
     context?.text ?? "",
+    answerIn(req.question),
   ]
     .filter(Boolean)
     .join("\n\n");

@@ -580,3 +580,11 @@
     background-position: 0% 0;
   }
 }
+
+/* Each paragraph runs in the direction of its own first letter: Urdu from the
+   right, and the English line after it from the left. */
+.prose-atlas :is(p, li, h1, h2, h3, h4, blockquote),
+.runs-its-way {
+  unicode-bidi: plaintext;
+  text-align: start;
+}

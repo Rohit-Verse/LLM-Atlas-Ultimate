@@ -21,6 +21,9 @@
  * Pure, so the grammar is testable without a microphone.
  */
 
+import type { LanguageCode } from "@/lib/language";
+import { beginsWith, holds, phrasesIn, plain } from "./phrases";
+
 export type ConfirmVerdict = "yes" | "no" | "unclear";
 
 /**
@@ -81,9 +84,16 @@ function normalize(text: string): string {
  * here and *stop talking* everywhere else — see `parseIntent`, which never sees
  * this utterance.
  */
-export function parseConfirm(raw: string): ConfirmVerdict {
+export function parseConfirm(raw: string, language?: LanguageCode): ConfirmVerdict {
   const t = normalize(raw);
   if (!t) return "unclear";
+
+  const own = phrasesIn(language);
+  if (own) {
+    const said = plain(raw);
+    if (holds(own.no, said)) return "no";
+    if (beginsWith(own.yes, said)) return "yes";
+  }
 
   // Exact first: a bare "no" must not match "no thanks I meant yes".
   if (YES.includes(t)) return "yes";
@@ -116,10 +126,11 @@ export interface PendingConfirm {
  * Ends in a question mark and names the action in the same words the chip uses,
  * because the listener has to hold it in their head with no way to scroll back.
  */
-export function confirmQuestion(description: string): string {
+export function confirmQuestion(description: string, language?: LanguageCode): string {
   const clean = description.trim().replace(/[.?!]+$/, "");
-  if (!clean) return "Should I go ahead?";
-  return `${clean.charAt(0).toUpperCase()}${clean.slice(1)}. Should I go ahead?`;
+  const ask = phrasesIn(language)?.goAhead ?? "Should I go ahead?";
+  if (!clean) return ask;
+  return `${clean.charAt(0).toUpperCase()}${clean.slice(1)}. ${ask}`;
 }
 
 /** What to say when nothing usable came back and the action is dropped. */

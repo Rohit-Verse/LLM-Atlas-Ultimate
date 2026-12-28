@@ -5,7 +5,7 @@ import { parseRetryAfter } from "@/lib/quota/headers";
  * Which routes have lately let somebody down, and how.
  *
  * An agent makes one request per step. Without a memory, a route that needs a
- * minute to start costs its ten seconds of patience again on every step, and a
+ * minute to start costs its seconds of patience again on every step, and a
  * route that answers 404 is dialled again every time.
  *
  * In memory and per server on purpose: forgetting is harmless, it costs one

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { List, Mic, MicOff, Settings2, SkipForward, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
+import { LanguageSelect } from "./language-select";
 import { VoiceOrb } from "./voice-orb";
 import { HeardLine, VoiceCaption } from "./voice-captions";
 import { VoiceConfirm } from "./voice-confirm";
@@ -24,6 +25,7 @@ import { describeSurface, useSurfaceStore } from "@/lib/agent/surface-context";
 import { resolveCommand, useSurfaceCommandStore } from "@/lib/agent/surface-commands";
 import { describeIntent, type VoiceIntent } from "@/lib/voice/intent";
 import { PHASE_LABELS } from "@/lib/voice/session";
+import { spokenLanguage, voiceNote } from "@/lib/voice/speech-voice";
 import type { VoiceLike } from "@/lib/voice/voices";
 import { announce } from "@/lib/atlas-events";
 import { cn } from "@/lib/utils";
@@ -57,11 +59,14 @@ export function VoiceMode({
   open,
   onClose,
   runTurn,
+  near = "",
 }: {
   open: boolean;
   onClose: () => void;
   /** Run turns somewhere other than the dock, e.g. in the chat on screen. */
   runTurn?: VoiceTurnRunner;
+  /** What was last asked in the conversation this belongs to. Its language is a good guess for what will be spoken. */
+  near?: string;
 }) {
   const router = useRouter();
   const modelId = useUIStore((s) => s.activeModelId);
@@ -175,6 +180,9 @@ export function VoiceMode({
     commands: commandsEnabled,
     models,
     onCommand,
+    language: prefs.language,
+    near,
+    onLanguage: (language) => prefs.set({ language, voiceUri: "" }),
     voiceUri: prefs.voiceUri,
     rate: prefs.rate,
     backchannel: prefs.backchannel,
@@ -229,7 +237,7 @@ export function VoiceMode({
     const isTyping = (t: EventTarget | null) =>
       t instanceof HTMLElement &&
       (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable ||
-        t.tagName === "BUTTON");
+        t.tagName === "BUTTON" || t.tagName === "SELECT");
     const down = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onClose();
@@ -256,6 +264,9 @@ export function VoiceMode({
 
   if (!open) return null;
 
+  const spoken = spokenLanguage(prefs.language, near, navigator.language);
+  const missing = voiceNote(voices, spoken);
+
   const lastAnswer = [...voice.turns].reverse().find((t) => t.role === "assistant")?.content ?? "";
 
   return (
@@ -267,8 +278,9 @@ export function VoiceMode({
     >
       <header className="flex h-14 shrink-0 items-center justify-between gap-2 px-4">
         <span className="flex items-center gap-2 text-sm font-medium">
-          Voice
-          {voice.held && <span className="font-normal text-action">Listening while you hold</span>}
+          <span className="max-sm:sr-only">Voice</span>
+          <LanguageSelect className="max-sm:h-11 max-sm:max-w-36" />
+          {voice.held && <span className="font-normal text-action max-sm:sr-only">Listening while you hold</span>}
         </span>
         <div className="flex items-center gap-1">
           <TabButton active={tab === "live"} onClick={() => setTab("live")} label="Live">
@@ -312,6 +324,8 @@ export function VoiceMode({
         ) : tab === "settings" ? (
           <VoicePanel
             voices={voices}
+            language={spoken}
+            missing={missing}
             voiceUri={prefs.voiceUri}
             onVoice={(voiceUri) => prefs.set({ voiceUri })}
             rate={prefs.rate}
@@ -334,6 +348,8 @@ export function VoiceMode({
             <p aria-live="polite" className="text-sm font-medium">
               {label}
             </p>
+
+            {missing && <p className="max-w-md text-center text-sm text-muted-foreground">{missing}</p>}
 
             {/* The recognised command, named before it is carried out. */}
             {voice.chip && (

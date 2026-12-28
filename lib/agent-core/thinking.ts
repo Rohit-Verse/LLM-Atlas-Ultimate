@@ -17,6 +17,8 @@ export const THINKING = {
   answering: 1_500,
   /** A word in passing: a title, a summary, a question beside a page. */
   aside: 500,
+  /** None at all: a plain question, or a title. See `lib/chat/quick.ts`. */
+  none: 0,
 } as const;
 
 export type Effort = "low" | "medium" | "high";

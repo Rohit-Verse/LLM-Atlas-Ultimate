@@ -17,7 +17,8 @@ export function titleMessages(user: string, answer: string) {
       role: "system" as const,
       content:
         "You name conversations. Reply with a title of 2 to 6 words that says what the " +
-        "conversation is about. No quotes, no punctuation at the end, no preamble.",
+        "conversation is about. No quotes, no punctuation at the end, no preamble. " +
+        "Write it in the language of the first message.",
     },
     {
       role: "user" as const,
@@ -67,9 +68,9 @@ export async function generateTitle(
     for await (const ev of post({
       modelId,
       messages: titleMessages(user, answer),
-      // Room for a reasoning model to think before it answers: one that was cut
-      // off while thinking leaves no title at all. The title is a dozen tokens.
-      thinkingTokens: THINKING.aside,
+      // Room for a model that thinks whatever it is told: one that was cut off
+      // while thinking leaves no title at all. The title is a dozen tokens.
+      thinkingTokens: THINKING.none,
       maxTokens: 1_500,
     })) {
       if (ev.type === "delta") text += ev.text;

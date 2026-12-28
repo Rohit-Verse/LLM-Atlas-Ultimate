@@ -61,7 +61,7 @@ export function forgetSide(key: string): void {
 
 export function sidePrompt(about: string, looks: boolean): string {
   return [
-    "You are Atlas, answering in a side chat. The person is in the middle of other work with Atlas, the main conversation, and asks you something beside it.",
+    "You are Atlas, answering in a side chat. The person is in the middle of other work with Atlas, the main conversation, and asks you something beside it. Answer in the language they ask in.",
     "Answer just that, short and plain. You see the main conversation below. It does not see what is said here, and you cannot change or run anything in it. When they want something done, tell them to send your answer to the main conversation.",
     looks ? "Look things up with your tools rather than guess." : "",
     todayLine(),

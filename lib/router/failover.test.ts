@@ -9,6 +9,7 @@ import {
   CONNECT_TIMEOUT_MS,
   FREE_PATIENCE_AFTER_TROUBLE_MS,
   FREE_PATIENCE_MS,
+  FREE_PATIENCE_QUICK_MS,
   FIRST_CHUNK_TIMEOUT_MS,
   IDLE_TIMEOUT_MS,
   idleTimeoutFor,
@@ -875,7 +876,7 @@ describe("freeSwap", () => {
     expect(await asked({ modelId: "helper", except: "helper" })).toContain("helper");
   });
 
-  it("asks the next free model after ten seconds and names the one that answered", async () => {
+  it("asks the next free model when its patience runs out and names the one that answered", async () => {
     vi.useFakeTimers();
     const { seen } = scriptFetch([{ slowHeaders: 60_000 }, ok("quick")]);
     const p = drain(stream("lone", { freeSwap: true }));
@@ -885,6 +886,15 @@ describe("freeSwap", () => {
     expect(events[0]).toEqual({ type: "asking", model: "helper", because: "slow" });
     expect(events).toContainEqual({ type: "provider", provider: "openrouter", model: "helper" });
     expect(events).toContainEqual({ type: "token", text: "quick" });
+  });
+
+  it("asks the next one sooner when nobody has to think", async () => {
+    vi.useFakeTimers();
+    const { seen } = scriptFetch([{ slowHeaders: 60_000 }, ok("quick")]);
+    const p = drain(stream("lone", { freeSwap: true, thinkingTokens: 0 }));
+    await vi.advanceTimersByTimeAsync(FREE_PATIENCE_QUICK_MS + 10);
+    expect(await p).toContainEqual({ type: "token", text: "quick" });
+    expect(seen).toHaveLength(2);
   });
 
   it("lets the chosen model win when it speaks first after all", async () => {
@@ -1056,6 +1066,29 @@ describe("a limit on thinking", () => {
     expect(openrouter.reasoning).toEqual({ max_tokens: 900 });
     expect(openrouter).not.toHaveProperty("reasoning_effort");
     expect(openrouter).not.toHaveProperty("reasoning_budget");
+  });
+
+  it("of nothing at all switches it off, and a model that has to think is asked to be brief", async () => {
+    resetSnapshot();
+    installSnapshot(makeSnapshot([{ ...twoRoute, capabilities: thinks }]));
+    const { fn } = scriptFetch([fail(404), fail(400, '{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled."}}'), ok("yes")]);
+    expect(await drain(stream("two-route", { thinkingTokens: 0 }))).toContainEqual({ type: "token", text: "yes" });
+    const [nvidia, first, second] = bodies(fn);
+    expect(nvidia.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(nvidia).not.toHaveProperty("reasoning_budget");
+    expect(first.reasoning).toEqual({ enabled: false });
+    expect(second.reasoning).toEqual({ max_tokens: 500 });
+  });
+
+  it("goes with a calm hand in the languages of India, unless somebody set it", async () => {
+    resetSnapshot();
+    installSnapshot(makeSnapshot([{ ...twoRoute, capabilities: thinks }]));
+    const { fn } = scriptFetch([ok(), ok(), ok()]);
+    const messages = [{ role: "user" as const, content: "আকাশ নীল কেন?" }];
+    await drain(stream("two-route", { messages }));
+    await drain(stream("two-route", { messages, temperature: 1 }));
+    await drain(stream("two-route"));
+    expect(bodies(fn).map((b) => b.temperature)).toEqual([0.05, 1, 0.7]);
   });
 
   it("is left out where the model does not know it, and the answer still comes from there", async () => {

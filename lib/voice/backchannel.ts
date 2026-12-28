@@ -25,9 +25,10 @@ export interface BackchannelState {
  * How long an answer may take before it is worth acknowledging.
  *
  * Under this, an acknowledgement makes the exchange *longer*: the phrase itself
- * takes a second to say, and it would land on top of the answer.
+ * takes a second to say, and it would land on top of the answer. A plain
+ * question is answered within a second, so this is for the ones that are not.
  */
-export const BACKCHANNEL_AFTER_MS = 350;
+export const BACKCHANNEL_AFTER_MS = 1_200;
 
 /** How many previous phrases to avoid repeating. */
 export const RECENT_MEMORY = 2;
@@ -84,9 +85,9 @@ export interface BackchannelResult {
  */
 export function pickBackchannel(
   state: BackchannelState,
-  opts: { lookup?: boolean; random?: () => number } = {},
+  opts: { lookup?: boolean; random?: () => number; /** In the language that is spoken. */ phrases?: readonly string[] } = {},
 ): BackchannelResult {
-  const pool = opts.lookup ? LOOKUP_PHRASES : THINKING_PHRASES;
+  const pool = opts.phrases ?? (opts.lookup ? LOOKUP_PHRASES : THINKING_PHRASES);
   const fresh = pool.filter((p) => !state.recent.includes(p));
   // Every phrase used recently: rather than repeat, say nothing. Silence for
   // one turn is better than a tic.

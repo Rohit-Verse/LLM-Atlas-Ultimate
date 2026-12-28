@@ -20,6 +20,8 @@ import { followOtherWindows } from "@/lib/store/other-windows";
  * than failing.
  */
 export interface VoiceState {
+  /** The language to listen for and talk in, or empty to go by the chat and the browser. */
+  language: string;
   /** Chosen voice, or empty to let the ranking decide. */
   voiceUri: string;
   rate: number;
@@ -37,6 +39,7 @@ export interface VoiceState {
 export const useVoiceStore = create<VoiceState>()(
   persist(
     (set) => ({
+      language: "",
       voiceUri: "",
       rate: DEFAULT_RATE,
       captions: true,

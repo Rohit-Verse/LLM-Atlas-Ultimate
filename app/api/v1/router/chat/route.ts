@@ -200,7 +200,7 @@ export async function POST(req: NextRequest) {
           frequencyPenalty: body.frequencyPenalty,
           presencePenalty: body.presencePenalty,
           reasoningEffort: body.reasoningEffort,
-          thinkingTokens: typeof body.thinkingTokens === "number" && body.thinkingTokens > 0 ? Math.round(body.thinkingTokens) : undefined,
+          thinkingTokens: typeof body.thinkingTokens === "number" && body.thinkingTokens >= 0 ? Math.round(body.thinkingTokens) : undefined,
           responseFormat: body.responseFormat,
           tools: body.tools,
           toolChoice: body.toolChoice,

@@ -20,6 +20,8 @@ export interface RouteQuirks {
   maxTokens?: number;
   /** Whether to send the model's earlier reasoning back. Unset: the provider's usual answer. */
   reasoning?: "send" | "omit";
+  /** Thinks whatever it is told, and refuses to be told not to. */
+  mustThink?: boolean;
 }
 
 export const NO_QUIRKS: RouteQuirks = { omit: [] };
@@ -35,6 +37,7 @@ const OPTIONAL = [
   "presence_penalty",
   "reasoning_effort",
   "reasoning_budget",
+  "chat_template_kwargs",
   "reasoning",
   "tool_choice",
   "cache_control",
@@ -98,6 +101,8 @@ export function adaptRequest(
 ): RouteQuirks | null {
   if (status !== 400 && status !== 422) return null;
 
+  if (!quirks.mustThink && /\breasoning is (mandatory|required)|(reasoning|thinking) cannot be disabled/i.test(text)) return { ...quirks, mustThink: true };
+
   if (quirks.reasoning === undefined && REASONING_NAMED.test(text)) {
     return { ...quirks, reasoning: carriesReasoning(sent) ? "omit" : "send" };
   }
@@ -136,7 +141,7 @@ export function quirksFor(route: { provider: string; model: string }): RouteQuir
 /** Keep what a route turned out to need, once a request made that way has worked. */
 export function rememberQuirks(route: { provider: string; model: string }, quirks: RouteQuirks): void {
   const { maxTokens: _perRequest, ...lasting } = quirks;
-  if (!lasting.omit.length && !lasting.completionTokens && !lasting.reasoning) return;
+  if (!lasting.omit.length && !lasting.completionTokens && !lasting.reasoning && !lasting.mustThink) return;
   remembered.set(`${route.provider}:${route.model}`, lasting);
 }
 

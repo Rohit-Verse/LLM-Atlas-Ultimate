@@ -9,6 +9,7 @@ import {
   agentGradeFreeModels,
   autoFreeModel,
   bestAgentFreeModel,
+  goodAtIndianFirst,
 } from "./agent-tier";
 
 const TOOLS = { toolUse: true, structuredOutput: false, reasoning: false, caching: false };
@@ -142,5 +143,12 @@ describe("autoFreeModel", () => {
     resetSnapshot();
     installSnapshot(makeSnapshot([paid]));
     expect(getModelById(AUTO_FREE_MODEL_ID)).toBeUndefined();
+  });
+});
+
+describe("who is asked in a language of India", () => {
+  it("puts those first who write it well, and last who mix it with others", () => {
+    const ids = ["nemotron-3-5-lightning", "qwen4-35b-a3b", "inkling-2-mini", "nemotron-3-5-super-vl"].map((id) => ({ id }));
+    expect(goodAtIndianFirst(ids).map((m) => m.id)).toEqual(["nemotron-3-5-super-vl", "inkling-2-mini", "qwen4-35b-a3b", "nemotron-3-5-lightning"]);
   });
 });

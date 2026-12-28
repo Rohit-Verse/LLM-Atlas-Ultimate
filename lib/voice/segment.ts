@@ -81,6 +81,9 @@ export function initSegmenter(): SegmentState {
  */
 export function isBoundary(text: string, index: number): boolean {
   const ch = text[index];
+  // The full stops of Hindi, Bengali and Urdu stand for nothing else, so there
+  // is nothing to wait for.
+  if (ch === "।" || ch === "॥" || ch === "۔" || ch === "؟") return true;
   if (ch !== "." && ch !== "!" && ch !== "?") return false;
 
   // A decimal point: "$1.25", "3.5 tok/s". Speaking "one dollar" then "twenty
@@ -172,7 +175,7 @@ export function earliestClause(text: string, from: number): number {
   for (let i = Math.max(0, from); i < line.length - 1; i++) {
     const ch = line[i];
     if (!/\s/.test(line[i + 1])) continue;
-    if (ch === "," || ch === ";" || ch === ":") return i + 1;
+    if (ch === "," || ch === ";" || ch === ":" || ch === "،" || ch === "؛") return i + 1;
     // An em or en dash used as a clause break. The ASCII hyphen is excluded on
     // purpose: it is also a bullet marker and a table rule.
     if ((ch === "—" || ch === "–") && /\s/.test(line[i - 1] ?? "")) return i + 1;
@@ -251,6 +254,7 @@ export function feed(
         window.lastIndexOf(", "),
         window.lastIndexOf("; "),
         window.lastIndexOf(": "),
+        window.lastIndexOf("، "),
         window.lastIndexOf(" - "),
       );
       cut = clause > minChars ? clause + 1 : window.lastIndexOf(" ");

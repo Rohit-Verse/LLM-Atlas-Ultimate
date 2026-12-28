@@ -14,6 +14,9 @@
  * Pure, so what gets spoken is testable without an audio device.
  */
 
+import type { LanguageCode } from "@/lib/language";
+import { phrasesIn } from "./phrases";
+
 export type SkippedKind = "code" | "table" | "link" | "image" | "math";
 
 export interface SpeechPlan {
@@ -33,7 +36,8 @@ function bump(counts: Map<SkippedKind, number>, kind: SkippedKind): void {
  * Order matters: fenced code first (it can contain anything), then tables (they
  * span lines), then inline constructs.
  */
-export function planSpeech(markdown: string): SpeechPlan {
+export function planSpeech(markdown: string, language?: LanguageCode): SpeechPlan {
+  const own = phrasesIn(language)?.onScreen;
   const counts = new Map<SkippedKind, number>();
   let text = markdown;
 
@@ -41,23 +45,25 @@ export function planSpeech(markdown: string): SpeechPlan {
   // Python is on screen" tells a listener more than "there is code".
   text = text.replace(/```([a-zA-Z0-9+#-]*)\n?[\s\S]*?```/g, (_m, lang: string) => {
     bump(counts, "code");
+    if (own) return ` ${own.code} `;
     const named = lang?.trim();
     return named ? ` The ${named} is on screen. ` : " The code is on screen. ";
   });
   // An unterminated fence, which is what streaming produces mid-block.
   text = text.replace(/```[a-zA-Z0-9+#-]*\n[\s\S]*$/g, () => {
     bump(counts, "code");
-    return " Code is being written on screen. ";
+    return own ? ` ${own.code} ` : " Code is being written on screen. ";
   });
 
   // Markdown tables: two or more consecutive lines starting with a pipe.
   text = text.replace(/(?:^\|.*\|\s*$\n?){2,}/gm, () => {
     bump(counts, "table");
-    return " There is a table on screen. ";
+    return own ? ` ${own.table} ` : " There is a table on screen. ";
   });
 
   text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) => {
     bump(counts, "image");
+    if (own) return ` ${own.image} `;
     return alt ? ` An image: ${alt}. ` : " There is an image on screen. ";
   });
 
@@ -69,13 +75,13 @@ export function planSpeech(markdown: string): SpeechPlan {
   });
   text = text.replace(/https?:\/\/\S+/g, () => {
     bump(counts, "link");
-    return "a link on screen";
+    return own ? own.link : "a link on screen";
   });
 
   // Display maths.
   text = text.replace(/\$\$[\s\S]*?\$\$/g, () => {
     bump(counts, "math");
-    return " There is an equation on screen. ";
+    return own ? ` ${own.math} ` : " There is an equation on screen. ";
   });
 
   // Citation markers. They are for the eye; spoken, "one" mid-sentence is a
@@ -84,7 +90,7 @@ export function planSpeech(markdown: string): SpeechPlan {
 
   text = text
     // Headings become sentences, so the structure survives as intonation.
-    .replace(/^#{1,6}\s+(.+)$/gm, "$1.")
+    .replace(/^#{1,6}\s+(.+)$/gm, own ? "$1।" : "$1.")
     // Bullets become clauses rather than being read as punctuation.
     .replace(/^\s*[-*+]\s+/gm, "")
     .replace(/^\s*\d+\.\s+/gm, "")

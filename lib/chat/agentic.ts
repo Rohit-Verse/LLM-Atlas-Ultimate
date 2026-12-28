@@ -18,6 +18,7 @@
  * can be argued with.
  */
 
+import { makesIndian, MODELS_INDIAN } from "@/lib/language/topics";
 import { commentIn } from "@/lib/workbench/context";
 import { isUnfinished } from "./told";
 import type { ChatMessage } from "./types";
@@ -160,8 +161,9 @@ export function detectBuildIntent(input: BuildIntentInput): BuildSignal {
   const hasBuild = (input.workspaceFileCount ?? 0) > 0;
   if (hasBuild) add(WEIGHTS.hasBuild, "conversation already has a build");
 
-  const instruction = BUILD_INSTRUCTION.test(trimmed);
-  const deliverable = DELIVERABLE.test(trimmed);
+  const inIndian = makesIndian(trimmed);
+  const instruction = inIndian || BUILD_INSTRUCTION.test(trimmed);
+  const deliverable = inIndian || DELIVERABLE.test(trimmed);
   if (instruction) add(WEIGHTS.buildInstruction, "build instruction");
   if (deliverable) add(WEIGHTS.deliverable, "deliverable noun");
   if (MULTIPLICITY.test(trimmed)) add(WEIGHTS.multiplicity, "multi-step or complete");
@@ -243,7 +245,7 @@ const MODEL_TALK =
  * else is being made, Atlas's own data is of no use, and a tool that is of no
  * use is one more to get lost in.
  */
-export const aboutModels = (...texts: readonly string[]): boolean => texts.some((t) => MODEL_TALK.test(t));
+export const aboutModels = (...texts: readonly string[]): boolean => texts.some((t) => MODEL_TALK.test(t) || MODELS_INDIAN.test(t));
 
 /** What the person set decides; left to Atlas, the message does. */
 export const isBuild = (mode: AgenticMode, signal: BuildSignal): boolean => mode === "always" || (mode === "auto" && signal.verdict === "build");

@@ -1,4 +1,5 @@
 import { feed, flush, initSegmenter, type SegmentState } from "./segment";
+import type { LanguageCode } from "@/lib/language";
 import { planSpeech } from "./speech-plan";
 
 /**
@@ -25,10 +26,12 @@ import { planSpeech } from "./speech-plan";
 
 export interface NarrationState {
   segmenter: SegmentState;
+  /** What is announced instead of read out is announced in this language. */
+  language?: LanguageCode;
 }
 
-export function initNarration(): NarrationState {
-  return { segmenter: initSegmenter() };
+export function initNarration(language?: LanguageCode): NarrationState {
+  return { segmenter: initSegmenter(), language };
 }
 
 export interface NarrationResult {
@@ -46,15 +49,15 @@ export interface NarrationResult {
  * that never fires `onend` - which would strand the turn in `speaking` forever.
  */
 export function isSpeakable(text: string): boolean {
-  return /[a-zA-Z0-9]/.test(text);
+  return /[\p{L}\p{N}]/u.test(text);
 }
 
 /** Advance with the next chunk of the answer. */
 export function narrate(state: NarrationState, chunk: string): NarrationResult {
   const r = feed(state.segmenter, chunk);
   return {
-    state: { segmenter: r.state },
-    utterances: r.segments.map((s) => planSpeech(s).speak).filter(isSpeakable),
+    state: { ...state, segmenter: r.state },
+    utterances: r.segments.map((s) => planSpeech(s, state.language).speak).filter(isSpeakable),
   };
 }
 
@@ -62,8 +65,8 @@ export function narrate(state: NarrationState, chunk: string): NarrationResult {
 export function finishNarration(state: NarrationState): NarrationResult {
   const r = flush(state.segmenter);
   return {
-    state: { segmenter: r.state },
-    utterances: r.segments.map((s) => planSpeech(s).speak).filter(isSpeakable),
+    state: { ...state, segmenter: r.state },
+    utterances: r.segments.map((s) => planSpeech(s, state.language).speak).filter(isSpeakable),
   };
 }
 
@@ -72,8 +75,8 @@ export function finishNarration(state: NarrationState): NarrationResult {
  *
  * For a turn that was not streamed — a cached answer, an error, or a test.
  */
-export function narrateAll(markdown: string): string[] {
-  const fed = narrate(initNarration(), markdown);
+export function narrateAll(markdown: string, language?: LanguageCode): string[] {
+  const fed = narrate(initNarration(language), markdown);
   const rest = finishNarration(fed.state);
   return [...fed.utterances, ...rest.utterances];
 }

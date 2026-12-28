@@ -24,7 +24,7 @@ import { AskCard, listed, START, startPlan, useOpenAsk } from "@/components/chat
 import { ChatComposer } from "@/components/chat/composer";
 import { newestOf, useAttached } from "@/components/chat/hooks/use-chat-files";
 import { useChatPanes } from "@/components/chat/hooks/use-chat-panes";
-import { useConversation, useReplyActions, useVoiceRunner } from "@/components/chat/hooks/use-conversation";
+import { lastAsked, useConversation, useReplyActions, useVoiceRunner } from "@/components/chat/hooks/use-conversation";
 import { MadeFilesProvider } from "@/components/chat/made-card";
 import { deleteChat, DELETE_NOTE } from "@/components/chat/recents";
 import { ChatChangesPane } from "@/components/chat/panes/changes";
@@ -557,7 +557,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
       {voice &&
         createPortal(
           <>
-            <VoiceMode open onClose={() => setVoice(false)} runTurn={voiceRunner} />
+            <VoiceMode open onClose={() => setVoice(false)} runTurn={voiceRunner} near={lastAsked()} />
             {/* Its screen covers the chat, and what needs a yes must not wait unseen under it. */}
             {openAsk && (
               <div className="fixed inset-x-4 bottom-40 z-[60] mx-auto max-w-xl">

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { ArrowUp, AudioLines, Loader2, Mic, Square, X } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
+import { LanguageSelect } from "@/components/voice/language-select";
 import { useDictation } from "@/lib/hooks/use-speech";
 import { useTypedEarly } from "@/lib/hooks/use-typed-early";
 import { cn } from "@/lib/utils";
@@ -76,7 +77,7 @@ export function ComposerBox(p: ComposerBoxProps) {
   const dictation = useDictation((said) => {
     const v = valueRef.current;
     onChange(v ? `${v.replace(/\s$/, "")} ${said.trim()}` : said.trim());
-  });
+  }, () => valueRef.current);
   const shown = value + (dictation.listening && dictation.interim ? ` ${dictation.interim}` : "");
 
   React.useLayoutEffect(() => {
@@ -174,6 +175,7 @@ export function ComposerBox(p: ComposerBoxProps) {
         <textarea
           ref={ref}
           rows={1}
+          dir="auto"
           value={shown}
           disabled={p.disabled}
           placeholder={p.placeholder}
@@ -227,6 +229,12 @@ export function ComposerBox(p: ComposerBoxProps) {
             p.onFiles(files);
           }}
         />
+        {dictation.listening && (
+          <div className="flex items-center gap-2 px-[1.125rem] pb-2 text-sm text-muted-foreground">
+            Listening in
+            <LanguageSelect onPicked={dictation.restart} />
+          </div>
+        )}
         {/* What stands in it can go by its width: beside a pane it is as narrow as on a phone. */}
         <div className="flex items-center gap-1 px-2 pb-2 pt-1 [container-type:inline-size]">
           <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">{p.left}</div>

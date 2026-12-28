@@ -88,7 +88,7 @@ export function UserMessage({
       {attachments && <div className="mb-1.5 flex max-w-[85%] flex-wrap justify-end gap-1.5">{attachments}</div>}
       {text && (
         <div className="max-w-[86%] rounded-[1.125rem] rounded-br-md bg-surface-2 px-4 py-2.5 text-body text-foreground">
-          <p className={cn("whitespace-pre-wrap break-words", long && !open && "line-clamp-[12]")}>{text}</p>
+          <p className={cn("runs-its-way whitespace-pre-wrap break-words", long && !open && "line-clamp-[12]")}>{text}</p>
           {long && (
             <button type="button" onClick={() => setOpen((v) => !v)} className="mt-1 text-sm font-medium text-muted-foreground hover:text-foreground">
               {open ? "Show less" : "Show more"}

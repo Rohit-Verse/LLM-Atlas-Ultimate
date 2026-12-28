@@ -1,3 +1,6 @@
+import { INDIAN_CODES } from "@/lib/language";
+import { phrasesIn, plain } from "./phrases";
+
 /**
  * Turn-taking: deciding when the microphone should close.
  *
@@ -75,6 +78,9 @@ export const TRAILING_WORDS = [
   "that",
 ];
 
+/** The same in the languages of India, whose words are told apart by their script. */
+const TRAILING_INDIAN = new Set(INDIAN_CODES.flatMap((c) => phrasesIn(c)?.more ?? []).map(plain));
+
 export type EndpointStatus = "closed" | "waiting" | "listening" | "trailing";
 
 export interface EndpointState {
@@ -129,9 +135,10 @@ export interface EndpointInput {
 export function promisesMore(partial: string): boolean {
   const trimmed = partial.trimEnd();
   if (!trimmed) return false;
-  if (/[.!?]$/.test(trimmed)) return false;
+  if (/[.!?।॥۔؟]$/.test(trimmed)) return false;
   const last = trimmed.toLowerCase().match(/[a-z']+$/)?.[0];
-  return last ? TRAILING_WORDS.includes(last) : false;
+  if (last) return TRAILING_WORDS.includes(last);
+  return TRAILING_INDIAN.has(plain(trimmed.split(/\s+/).at(-1) ?? ""));
 }
 
 export function step(

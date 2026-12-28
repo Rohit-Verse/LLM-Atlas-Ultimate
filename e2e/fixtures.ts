@@ -38,6 +38,13 @@ export function expectNoErrors(errors: string[]) {
   expect(errors, errors.join("\n")).toEqual([]);
 }
 
+/**
+ * The page reacts to what is done to it. It is there to be seen before that, and
+ * a person cannot reach the picker for files until the button for it works. A
+ * test can. The microphone is offered only once the page is awake.
+ */
+export const awake = (page: Page) => expect(page.getByRole("button", { name: "Dictate" }).first()).toBeVisible({ timeout: 20_000 });
+
 /** One SSE frame in the router's wire format. */
 const frame = (e: unknown) => `data: ${JSON.stringify(e)}\n\n`;
 

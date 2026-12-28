@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { WireEvent } from "../lib/agent-core/loop";
-import { expect, expectNoErrors, gate, scriptedModel, test } from "./fixtures";
+import { awake, expect, expectNoErrors, gate, scriptedModel, test } from "./fixtures";
 
 /**
  * Chat, from the message to what it leads to, in the built app.
@@ -76,6 +76,7 @@ test("an attached file can be seen, and is read", async ({ page, pageErrors }) =
     return [text("It is about seven otters.")];
   });
   await page.goto("/chat");
+  await awake(page);
   await page.locator('input[type="file"]').first().setInputFiles({ name: "otters.txt", mimeType: "text/plain", buffer: Buffer.from("Seven otters live in the harbour.") });
   await expect(button(page, "Remove otters.txt")).toBeVisible();
   await say(page, "What is this about?");

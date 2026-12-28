@@ -330,7 +330,11 @@ describe("prepareTurn", () => {
 
   it("lets a free model think for as long as the work or the person asks for", async () => {
     const tokens = async (settings: Partial<ReturnType<typeof input>["settings"]>) => (await prepareTurn(input({ settings: { ...input().settings, ...settings } }), ports())).thinkingTokens;
-    expect(await tokens({ agenticMode: "always" })).toBeLessThan((await tokens({}))!);
+    // A plain question gets its answer at once.
+    expect(await tokens({})).toBe(0);
+    expect(await tokens({ codeExecution: true, webSearch: true, atlasTools: true })).toBe(0);
+    expect(await tokens({ agenticMode: "always" })).toBeGreaterThan(0);
+    expect(await tokens({ reasoningEffort: "low" })).toBeGreaterThan(0);
     expect(await tokens({ reasoningEffort: "high" })).toBeUndefined();
   });
 

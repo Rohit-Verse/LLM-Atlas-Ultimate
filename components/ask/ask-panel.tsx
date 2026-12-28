@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { Maximize2, SquarePen, X } from "lucide-react";
 import { ChatComposer } from "@/components/chat/composer";
-import { useConversation, useReplyActions, useVoiceRunner } from "@/components/chat/hooks/use-conversation";
+import { useConversation, useReplyActions, useVoiceRunner, lastAsked } from "@/components/chat/hooks/use-conversation";
 import { ReplyActionsProvider } from "@/components/chat/reply";
 import { ChatThread } from "@/components/chat/thread";
 import { conversationPath } from "@/components/chat/use-conversation-url";
@@ -136,7 +136,7 @@ export function AskPanel() {
           </div>
         </ReplyActionsProvider>
       </ThreadActionsProvider>
-      {voice && <VoiceMode open onClose={() => setVoice(false)} runTurn={runner} />}
+      {voice && <VoiceMode open onClose={() => setVoice(false)} runTurn={runner} near={lastAsked()} />}
     </aside>
   );
 }

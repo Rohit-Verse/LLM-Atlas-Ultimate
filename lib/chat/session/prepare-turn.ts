@@ -12,7 +12,9 @@
  * It does no UI work. The caller decides what to show from what comes back.
  */
 import { VOICE_PROMPT } from "@/lib/voice/speech-plan";
-import { thinkingTokens } from "@/lib/agent-core/thinking";
+import { THINKING, thinkingTokens } from "@/lib/agent-core/thinking";
+import { isQuick } from "@/lib/chat/quick";
+import { answerIn } from "@/lib/language";
 import { getModelById } from "@/lib/catalog";
 import { intrinsicAccess } from "@/lib/catalog/availability";
 import { applyFold, hasFoldedContext, type FoldSummary } from "@/lib/chat/compact";
@@ -392,7 +394,7 @@ export async function prepareTurn(
   const instructions = (...blocks: string[]) => blocks.filter(Boolean).join("\n\n");
   // Beside the prompt's own budget: it was dropped whole there when it did not fit.
   const projectText = [described?.files, long.block].filter(Boolean).join("\n\n");
-  const system = instructions(buildSystemPrompt(context), projectText, indexOf((n) => n !== PLAN_TOOL), recalled.block, input.page ?? "", research ? writeUp(research.questions) : "", inChrome ? CHROME_NOTE : "", input.voice ? VOICE_PROMPT : "");
+  const system = instructions(buildSystemPrompt(context), projectText, indexOf((n) => n !== PLAN_TOOL), recalled.block, input.page ?? "", research ? writeUp(research.questions) : "", inChrome ? CHROME_NOTE : "", input.voice ? VOICE_PROMPT : "", answerIn(query));
   const planning = input.planFirst
     ? instructions(
         buildSystemPrompt({ ...context, planning: true, buildMode: false, steps: false, files: false }),
@@ -401,6 +403,7 @@ export async function prepareTurn(
         recalled.block,
         input.page ?? "",
         PLAN_FIRST_NOTE,
+        answerIn(query),
       )
     : undefined;
   const routerMessages = buildRequest(history, modelId, {
@@ -419,6 +422,10 @@ export async function prepareTurn(
   );
 
   const effort = settings.reasoningEffort === "off" ? undefined : settings.reasoningEffort;
+  // Nothing to make, to read or to look up: it is answered at once.
+  const quick =
+    !effort && !buildMode && !hasFiles && !input.planFirst && !input.followUp && !input.page && !research && !searched?.length && !forPython && !memoryTool && !inChrome &&
+    !lastUser?.attachments?.length && !toSearch.length && !pages.length && !input.connectors.length && isQuick(asked, input.path.slice(-4, -1).map((m) => m.content));
   return {
     history,
     lastUser,
@@ -451,7 +458,7 @@ export async function prepareTurn(
     offeredDefs,
     toolProtocol,
     reasoningEffort: effort,
-    thinkingTokens: thinkingTokens(buildMode ? "building" : "answering", effort),
+    thinkingTokens: quick ? THINKING.none : thinkingTokens(buildMode ? "building" : "answering", effort),
     budget,
     exec,
   };

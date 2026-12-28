@@ -58,7 +58,10 @@ export const ChatThread = React.memo(function ChatThread({ runKey, around }: { r
       {exchanges.slice(from).map((e, k) => {
         const i = from + k;
         const last = i === exchanges.length - 1;
-        const live = !!e.reply && e.reply.id === writing;
+        // Between the reply's place in the chat and its first request the run does
+        // not name it yet. Without this it said for a moment that it had stopped.
+        const starting = writing === "" && last && !e.reply?.content && !e.reply?.parts?.length;
+        const live = !!e.reply && (e.reply.id === writing || starting);
         const u = place(e.user);
         const r = place(e.reply);
         return (

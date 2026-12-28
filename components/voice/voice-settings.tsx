@@ -5,8 +5,10 @@ import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import { languageBy, type LanguageCode } from "@/lib/language";
 import { intentHelp } from "@/lib/voice/intent";
-import { MAX_RATE, MIN_RATE, RATE_STEP, rankVoices, type VoiceLike } from "@/lib/voice/voices";
+import { voicesToPick } from "@/lib/voice/speech-voice";
+import { MAX_RATE, MIN_RATE, RATE_STEP, type VoiceLike } from "@/lib/voice/voices";
 import { cn } from "@/lib/utils";
 
 /**
@@ -19,6 +21,8 @@ import { cn } from "@/lib/utils";
  */
 export function VoicePanel({
   voices,
+  language,
+  missing,
   voiceUri,
   onVoice,
   rate,
@@ -30,6 +34,9 @@ export function VoicePanel({
   models,
 }: {
   voices: VoiceLike[];
+  language: LanguageCode;
+  /** What to say when this browser has no voice for the language. */
+  missing?: string;
   voiceUri: string;
   onVoice: (uri: string) => void;
   rate: number;
@@ -41,12 +48,8 @@ export function VoicePanel({
   models?: { id: string; name: string }[];
 }) {
   const ranked = React.useMemo(
-    () =>
-      rankVoices(
-        voices,
-        typeof navigator === "undefined" ? "en-US" : navigator.language,
-      ).slice(0, 8),
-    [voices],
+    () => voicesToPick(voices, language, typeof navigator === "undefined" ? "en-US" : navigator.language).slice(0, 8),
+    [voices, language],
   );
   const help = React.useMemo(() => intentHelp({ models }), [models]);
 
@@ -54,10 +57,13 @@ export function VoicePanel({
     <div className="flex w-full max-w-md flex-col gap-6 text-left">
       <section>
         <h3 className="text-sm font-medium">Voice</h3>
+        {missing && <p className="mt-2 text-sm text-muted-foreground">{missing}</p>}
         {ranked.length === 0 ? (
+          missing ? null : (
           <p className="mt-2 text-sm text-muted-foreground">
             This browser lists no voices, so Atlas uses the one of your computer.
           </p>
+          )
         ) : (
           <ul className="mt-2 flex flex-col gap-1">
             {ranked.map((v, index) => {
@@ -134,6 +140,9 @@ export function VoicePanel({
         <h3 className="text-sm font-medium">
           Things you can say
         </h3>
+        {language !== "en" && (
+          <p className="mt-1 text-xs text-muted-foreground">Ask anything in {languageBy(language)?.name}. These commands are in English, and “stop” and “repeat” also work in {languageBy(language)?.name}.</p>
+        )}
         <dl className="mt-2 flex flex-col gap-3">
           {help.map((group) => (
             <div key={group.group}>
