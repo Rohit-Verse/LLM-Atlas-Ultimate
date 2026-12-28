@@ -16,6 +16,7 @@ import { useChatRunStore, type ResearchView } from "@/lib/chat/session/run-store
 import { childrenMap, ROOT } from "@/lib/chat/tree";
 import type { ChatMessage, StudyLog } from "@/lib/chat/types";
 import type { Step } from "@/lib/conversation/steps";
+import { useFromEnd } from "@/lib/hooks/use-from-end";
 import { useChatStore } from "@/lib/store/chat-store";
 import { cn } from "@/lib/utils";
 
@@ -40,6 +41,7 @@ export const ChatThread = React.memo(function ChatThread({ runKey, around }: { r
   const output = useChatRunStore((s) => s.progress[runKey]);
   const siblings = React.useMemo(() => childrenMap(nodes), [nodes]);
   const exchanges = React.useMemo(() => exchangesOf(messages), [messages]);
+  const from = useFromEnd(exchanges.length, conversationId);
   /** Before here the model reads a summary instead. */
   const lastFolded = exchanges.findLastIndex((e) => (e.reply ?? e.user)?.folded);
   const looked = React.useMemo(() => (around.research?.steps.length ? researchSteps(around.research) : null), [around.research]);
@@ -53,7 +55,8 @@ export const ChatThread = React.memo(function ChatThread({ runKey, around }: { r
 
   return (
     <div>
-      {exchanges.map((e, i) => {
+      {exchanges.slice(from).map((e, k) => {
+        const i = from + k;
         const last = i === exchanges.length - 1;
         const live = !!e.reply && e.reply.id === writing;
         const u = place(e.user);
@@ -66,6 +69,7 @@ export const ChatThread = React.memo(function ChatThread({ runKey, around }: { r
               conversationId={conversationId}
               live={live}
               last={last}
+              more={from > 0}
               far={exchanges.length - i > ALWAYS_DRAWN}
               userIndex={u.index}
               userCount={u.count}
@@ -96,6 +100,7 @@ const Pair = React.memo(function Pair({
   conversationId,
   live,
   last,
+  more,
   far,
   userIndex,
   userCount,
@@ -111,6 +116,8 @@ const Pair = React.memo(function Pair({
   conversationId: string | null;
   live: boolean;
   last: boolean;
+  /** Older ones are still to come above it. */
+  more: boolean;
   far: boolean;
   userIndex: number;
   userCount: number;
@@ -133,6 +140,8 @@ const Pair = React.memo(function Pair({
     const newest = reply ?? user;
     const before = placed.current;
     placed.current = newest?.id;
+    // A conversation that is being opened is shown at its end: what is yet to come above would push this away.
+    if (!before && more) return;
     // The answer to a message that is already up there does not move it again.
     if (!last || !newest || (before && before === user?.id)) return;
     const just = before ? newest : (user ?? newest);

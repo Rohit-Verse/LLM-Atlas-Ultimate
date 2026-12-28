@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { NoStory } from "@/components/news/no-story";
 import { StoryPage } from "@/components/news/story-page";
 import { Root } from "@/components/page/root";
+import { notForLong } from "@/lib/built-ahead";
 import { newsImageSrc } from "@/lib/news/image";
 import { clusterSiblings, relatedArticles } from "@/lib/news/select";
 import { getNewsSnapshot } from "@/lib/news/store";
 
-export const dynamic = "force-dynamic";
+/** Built when somebody first asks for one, and kept. */
+export const generateStaticParams = () => [];
 
 async function findArticle(id: string) {
   const snapshot = await getNewsSnapshot();
@@ -21,7 +23,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params;
   const { article } = await findArticle(id);
-  if (!article) return { title: "Story not found" };
+  if (!article) return { title: "Story not found", robots: { index: false } };
 
   return {
     title: article.title,
@@ -45,8 +47,16 @@ export default async function NewsArticlePage({ params }: { params: Promise<{ id
   const { snapshot, article } = await findArticle(id);
 
   // A story that has aged out of the two-week retention window is genuinely
-  // gone, so a 404 is honest. The original link in the metadata still works.
-  if (!article) notFound();
+  // gone. Shown and not thrown, as in the page of a model.
+  // Another server may have it already, so that is not kept for long.
+  if (!article) {
+    await notForLong();
+    return (
+      <Root>
+        <NoStory />
+      </Root>
+    );
+  }
 
   const siblings = clusterSiblings(article, snapshot.clusters, snapshot.articles);
   const related = relatedArticles(article, snapshot.articles);

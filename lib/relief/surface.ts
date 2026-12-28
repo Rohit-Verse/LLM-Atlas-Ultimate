@@ -41,12 +41,16 @@ export interface Look {
 }
 
 export interface Surface {
-  size: (w: number, h: number) => void;
+  /** `detail` is 1 for all there is, and less on a machine that cannot keep up. See `./pace`. */
+  size: (w: number, h: number, detail?: number) => void;
   draw: (look: Look) => void;
   /** The ground has changed. */
   reshape: () => void;
   stop: () => void;
 }
+
+/** A large screen has more points than a landscape behind words needs, and every one is paid for with each picture. */
+const MOST_POINTS = 3_000_000;
 
 /** The colour of the far distance: the page's own background. */
 const SKY = { night: [0.027, 0.071, 0.086], day: [0.949, 0.969, 0.969] };
@@ -183,10 +187,12 @@ export function createSurface(canvas: HTMLCanvasElement, ground: Ground): Surfac
   gl.enable(gl.DEPTH_TEST);
 
   return {
-    size(w, h) {
-      const fine = Math.min(window.devicePixelRatio || 1, 1.75);
-      canvas.width = Math.max(1, Math.round(w * fine));
-      canvas.height = Math.max(1, Math.round(h * fine));
+    size(w, h, detail = 1) {
+      const fine = Math.min(window.devicePixelRatio || 1, 1.75, Math.sqrt(MOST_POINTS / Math.max(1, w * h))) * detail;
+      const [x, y] = [Math.max(1, Math.round(w * fine)), Math.max(1, Math.round(h * fine))];
+      // Setting it empties the picture, even to what it was.
+      if (canvas.width !== x) canvas.width = x;
+      if (canvas.height !== y) canvas.height = y;
     },
     draw({ vp, eye, sun, day, rise, time, flat = 0, lift = [0, 0, 0], haze = 1 }) {
       const sky = day ? SKY.day : SKY.night;

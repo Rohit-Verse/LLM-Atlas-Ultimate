@@ -2,35 +2,32 @@
 
 import * as React from "react";
 import { announce } from "@/lib/atlas-events";
-import { installSnapshot, type CatalogSnapshot } from "@/lib/catalog/snapshot";
+import { waitForCatalog } from "@/lib/catalog/fetch";
+import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
 
-// Hands a server-rendered snapshot to the client catalog.
-//
-// The install happens in the render body, *before* `children` render. React runs
-// a component's body before the tree it returns, so every catalog consumer below
-// this point — during SSR and during hydration — reads the same object the server
-// serialized. That is what makes the swap free of hydration mismatches and free
-// of the content flash a post-mount fetch would cause.
-//
-// `installSnapshot` is idempotent and monotonic, so StrictMode's double render is
-// a no-op and a client that already fetched something newer keeps it.
-
-export function CatalogScope({
-  snapshot,
-  children,
-}: {
-  snapshot: CatalogSnapshot;
-  children: React.ReactNode;
-}) {
-  installSnapshot(snapshot);
-
-  useAnnounceCatalogUpdate(snapshot);
-
+/**
+ * Nothing below this is drawn before the model list is there.
+ *
+ * On the server the layout has put it there already. The browser fetches it once
+ * by its version, and keeps it. It used to be written into every page: 340 kB to
+ * read again with each step from one page to the next.
+ *
+ * Waiting costs nobody anything to look at: the page the server wrote stays in
+ * sight, and React takes it over once the list has come, which is when both see
+ * the same models. The menu does not wait: `app/(workspace)/loading.tsx` stands
+ * between them. Between pages there is nothing to wait for.
+ */
+export function CatalogScope({ version, children }: { version: string; children: React.ReactNode }) {
+  const wait = typeof window === "undefined" ? null : waitForCatalog(version);
+  // React waits for what is thrown at it, in version 18 (the tests) as in 19 (Next).
+  if (wait) throw wait;
+  useAnnounceCatalogUpdate();
   return <>{children}</>;
 }
 
 /** Tell assistive tech when the catalog changes under the user. */
-function useAnnounceCatalogUpdate(snapshot: CatalogSnapshot): void {
+function useAnnounceCatalogUpdate(): void {
+  const snapshot = useCatalogSnapshot();
   const announced = React.useRef(snapshot.version);
 
   React.useEffect(() => {
@@ -40,8 +37,8 @@ function useAnnounceCatalogUpdate(snapshot: CatalogSnapshot): void {
     const added = snapshot.diff.filter((d) => d.kind === "new_model").length;
     announce(
       added > 0
-        ? `Model catalog updated — ${snapshot.stats.models} models, ${added} new.`
-        : `Model catalog updated — ${snapshot.stats.models} models.`,
+        ? `Model catalog updated: ${snapshot.stats.models} models, ${added} new.`
+        : `Model catalog updated: ${snapshot.stats.models} models.`,
     );
   }, [snapshot]);
 }

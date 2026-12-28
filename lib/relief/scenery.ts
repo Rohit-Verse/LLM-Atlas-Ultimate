@@ -5,6 +5,7 @@
  */
 
 import type { Ground } from "./ground";
+import { createPace } from "./pace";
 import { createSurface, project, seenFrom, type Eye, type V3 } from "./surface";
 
 export interface Shot extends Omit<Eye, "fov"> {
@@ -51,7 +52,7 @@ const FOV = 0.72;
 /** The camera and the light are two thirds of the way there after so many milliseconds. */
 const LAG = 290;
 /** Without anybody doing anything, the water comes to rest after this. */
-const REST = 40_000;
+const REST = 12_000;
 const KEYS = ["a", "e", "d", "x", "y", "z", "sx", "sy", "haze"] as const;
 
 export function createScenery(canvas: HTMLCanvasElement, options: SceneryOptions): Scenery | null {
@@ -77,9 +78,9 @@ export function createScenery(canvas: HTMLCanvasElement, options: SceneryOptions
   let last = 0;
   let clock = 0;
   let touched = performance.now();
-  let count = 0;
-  let spent = 0;
-  let slow = false;
+  const kept = createPace();
+  /** Whether the last picture was followed at once by this one. */
+  let running = false;
   const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
 
   const land: Scenery = {
@@ -139,11 +140,11 @@ export function createScenery(canvas: HTMLCanvasElement, options: SceneryOptions
     if (!seen || !w) return;
     const step = Math.min(60, last ? time - last : 16);
     last = time;
-    // A machine that cannot keep up gets a picture that comes to rest.
-    if (count++ > 8 && count < 60) {
-      spent += step;
-      if (count === 59 && spent / 50 > 42) slow = true;
-    }
+    // A machine that cannot keep up gets less detail, and in the end a picture that comes to rest.
+    if (!running) kept.pause();
+    else if (kept.after(step)) surface.size(w, h, kept.detail);
+    running = false;
+    const slow = kept.tired;
     const k = calm ? 1 : 1 - Math.exp(-step / LAG);
     let off = 0;
     for (const n of KEYS) {
@@ -166,7 +167,10 @@ export function createScenery(canvas: HTMLCanvasElement, options: SceneryOptions
     surface.draw({ vp, eye, sun: light, day, rise, time: clock / 1000, haze: cam.haze });
 
     const busy = options.onFrame(land, step);
-    if (busy || rise < 1 || off > 0.004 || Math.abs(pointer.x - pointer.sx) + Math.abs(pointer.y - pointer.sy) > 0.004) next();
+    if (busy || rise < 1 || off > 0.004 || Math.abs(pointer.x - pointer.sx) + Math.abs(pointer.y - pointer.sy) > 0.004) {
+      next();
+      running = true;
+    }
     // Now only the water moves, and half as many pictures do for that.
     else if (!calm && !slow && time - touched < REST && !timer) timer = window.setTimeout(() => ((timer = 0), next()), 22);
     else last = 0;
@@ -186,7 +190,7 @@ export function createScenery(canvas: HTMLCanvasElement, options: SceneryOptions
 
   const size = () => {
     [w, h] = [canvas.clientWidth, canvas.clientHeight];
-    surface.size(w, h);
+    surface.size(w, h, kept.detail);
     wake();
   };
   const sized = new ResizeObserver(size);

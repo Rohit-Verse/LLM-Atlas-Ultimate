@@ -22,6 +22,7 @@ import { compareHref, modelHref } from "@/lib/catalog/links";
 import { resolveModelId } from "@/lib/catalog/resolve";
 import { breakEvenRequestsPerDay, DEFAULT_SELFHOST, selfHostEstimate, type SelfHostAssumptions, type Workload } from "@/lib/cost/engine";
 import { asCsv, cheaperThan, monthly, rounded, startWith } from "@/lib/cost/view";
+import { useAddress } from "@/lib/hooks/use-address";
 import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
 import { freeHere } from "@/lib/models/view";
@@ -35,6 +36,12 @@ const USES: { name: string; perDay: number; input: number; output: number }[] = 
 
 const dollars = (n: number) => (n > 0 && n < 0.01 ? "under 1 cent" : formatUSD(n >= 100 ? Math.round(n) : n).replace(/(?<=^\$\d{3})\.00$/, ""));
 const count = (n: number) => n.toLocaleString("en-US");
+
+/** `/cost?model=…` begins with that one. */
+export function CostClientFromAddress() {
+  const model = useAddress().get("model") ?? undefined;
+  return <CostClient key={model} initialModelId={model} />;
+}
 
 /** What a month would cost with each model, for the use one describes. */
 export function CostClient({ initialModelId }: { initialModelId?: string }) {

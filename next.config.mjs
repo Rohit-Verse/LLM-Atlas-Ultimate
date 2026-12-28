@@ -26,11 +26,10 @@ const nextConfig = {
   },
   experimental: {
     optimizePackageImports: ["lucide-react", "recharts", "framer-motion"],
-    // Next 15 defaults dynamic entries to 0s, which expires a sidebar
-    // prefetch before the user can click it — the payload is fetched and
-    // then thrown away. Workspace routes render from the static catalog and
-    // client state, so there is nothing that goes stale in 30s.
-    staleTimes: { dynamic: 30, static: 180 },
+    // How long a page that was visited or fetched ahead opens without asking
+    // again. Pages are built ahead and look for newer models and stories by
+    // themselves once they are open.
+    staleTimes: { dynamic: 60, static: 900 },
   },
   webpack(config, { isServer, webpack }) {
     // The shell of Chat's terminal is made for browsers and still asks for this one part of Node.
@@ -46,6 +45,7 @@ const nextConfig = {
       { source: "/datasets", destination: "/projects", permanent: true },
       { source: "/notebooks", destination: "/projects", permanent: true },
       { source: "/code/projects", destination: "/projects", permanent: true },
+      { source: "/news", has: [{ type: "query", key: "a", value: "(?<story>.+)" }], destination: "/news/:story", permanent: false },
       { source: "/docs", destination: "/models?ask=help", permanent: true },
     ];
   },

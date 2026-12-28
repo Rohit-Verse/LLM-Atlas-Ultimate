@@ -5,7 +5,7 @@ import { useTheme } from "next-themes";
 import { useRouter } from "next/navigation";
 import { modelHref } from "@/lib/catalog/links";
 import { navigateTo } from "@/lib/nav/document-routes";
-import type { ReliefModel } from "@/lib/relief/ground";
+import { groundSoon, peaksOf, type ReliefModel } from "@/lib/relief/ground";
 import { createScene, type Scene } from "@/lib/relief/scene";
 import type { ReliefView } from "@/lib/relief/stage";
 import { cn } from "@/lib/utils";
@@ -50,41 +50,50 @@ export function Land({
   const scene = React.useRef<Scene | null>(null);
   const [ready, setReady] = React.useState(false);
   const [again, setAgain] = React.useState(0);
-  const now = React.useRef({ view, about, day, shown, hot, onHot, onPick, onWorks, router });
-  now.current = { view, about, day, shown, hot, onHot, onPick, onWorks, router };
+  const now = React.useRef({ view, about, day, shown, hot, resting, onHot, onPick, onWorks, router });
+  now.current = { view, about, day, shown, hot, resting, onHot, onPick, onWorks, router };
 
   React.useEffect(() => {
+    let gone = false;
     // Made here and not by React: once let go, a canvas can never draw again.
     const canvas = document.createElement("canvas");
     canvas.className = "absolute inset-0 size-full";
-    box.current!.append(canvas);
-    const at = now.current;
-    const made = createScene(canvas, {
-      models,
-      names: names.current!,
-      view: at.view,
-      about: at.about,
-      day: at.day,
-      href: modelHref,
-      onPick: (id) => (now.current.onPick ? now.current.onPick(id) : navigateTo(modelHref(id), now.current.router.push)),
-      onHot: (id) => now.current.onHot?.(id),
-      keep: () => [...document.querySelectorAll("[data-keep]")].map((e) => e.getBoundingClientRect()),
-      room: () => {
-        const room = document.querySelector("[data-room]");
-        const r = room?.getBoundingClientRect();
-        // Drawn inside its room, the land ends there: nothing newer may stand behind the line at the foot.
-        const foot = room?.contains(canvas) && room.querySelector("p[aria-live]")?.getBoundingClientRect().top;
-        return r && foot ? new DOMRect(r.left, r.top + 6, r.width, foot - r.top - 6) : r;
-      },
-      // Once more; a browser that takes it away twice wants to be left alone.
-      onLost: () => (again ? now.current.onWorks?.(false) : setAgain(1)),
+    const peaks = peaksOf(models);
+    void groundSoon(peaks).then((ground) => {
+      if (gone) return;
+      box.current!.append(canvas);
+      const at = now.current;
+      const made = createScene(canvas, {
+        peaks,
+        ground,
+        names: names.current!,
+        view: at.view,
+        about: at.about,
+        day: at.day,
+        href: modelHref,
+        onPick: (id) => (now.current.onPick ? now.current.onPick(id) : navigateTo(modelHref(id), now.current.router.push)),
+        onHot: (id) => now.current.onHot?.(id),
+        keep: () => [...document.querySelectorAll("[data-keep]")].map((e) => e.getBoundingClientRect()),
+        room: () => {
+          const room = document.querySelector("[data-room]");
+          const r = room?.getBoundingClientRect();
+          // Drawn inside its room, the land ends there: nothing newer may stand behind the line at the foot.
+          const foot = room?.contains(canvas) && room.querySelector("p[aria-live]")?.getBoundingClientRect().top;
+          return r && foot ? new DOMRect(r.left, r.top + 6, r.width, foot - r.top - 6) : r;
+        },
+        // Once more; a browser that takes it away twice wants to be left alone.
+        onLost: () => (again ? now.current.onWorks?.(false) : setAgain(1)),
+      });
+      at.onWorks?.(!!made);
+      scene.current = made;
+      made?.show(at.shown);
+      made?.hot(at.hot);
+      made?.rest(!!at.resting);
+      setReady(!!made);
     });
-    at.onWorks?.(!!made);
-    scene.current = made;
-    made?.show(at.shown);
-    setReady(!!made);
     return () => {
-      made?.stop();
+      gone = true;
+      scene.current?.stop();
       scene.current = null;
       canvas.remove();
     };

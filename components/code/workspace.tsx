@@ -3,6 +3,7 @@
 /** One project, open: the conversation about it, and the panes around it. */
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import {
   CornerUpLeft,
@@ -39,25 +40,18 @@ import { conversationPath } from "@/components/chat/use-conversation-url";
 import { useGo } from "@/components/workbench/use-go";
 import { RenameField } from "@/components/workbench/recents";
 import { Workbench, mayComeUp, roomBeside, type Pane } from "@/components/workbench/workbench";
-import { CommitDialog } from "@/components/code/commit-dialog";
 import { CodeComposer } from "@/components/code/composer";
 import { ConnectComputer } from "@/components/computer/connect";
 import { connectFolder } from "@/lib/code/project/connect";
-import { BrowserPane } from "@/components/code/panes/browser";
-import { CodeChangesPane } from "@/components/code/panes/changes";
-import { FilesPane } from "@/components/code/panes/files";
 import { BackgroundPane } from "@/components/background/background-pane";
-import { TerminalPane } from "@/components/terminal/terminal-pane";
-import { SidePane } from "@/components/side/side-pane";
 import { sideOfTask } from "@/lib/code/side";
 import { jobsOf, stopJob, useJobsStore, type Job } from "@/lib/work/jobs";
-import { PlanPane } from "@/components/plan/plan-pane";
-import { PublishDialog } from "@/components/code/publish-dialog";
 import { clearStart, peekStart, useCodeShell } from "@/components/code/shell";
 import { Starting } from "@/components/code/starting";
 import { CodeThread } from "@/components/code/thread";
 import { discuss } from "@/lib/handoff/to-chat";
 import type { Handover } from "@/lib/handoff/to-code";
+import { useLoadedSoon } from "@/lib/hooks/use-loaded-soon";
 import { describeApproval } from "@/lib/code/approval-text";
 import { taskHref } from "@/lib/code/links";
 import { atlasBus, codeTerminals } from "@/lib/code/terminals";
@@ -77,6 +71,25 @@ import { keyFor, layoutOf, useWorkbench } from "@/lib/workbench/store";
 import { isShown, type PaneId } from "@/lib/workbench/layout";
 import { ONLY_COMMENTS, pointedText, type PointedAt } from "@/lib/workbench/context";
 import { useAtWork } from "@/lib/browser/stage";
+
+/** What is not in sight at first. It comes once the conversation is there. */
+const load = {
+  browser: () => import("@/components/code/panes/browser"),
+  changes: () => import("@/components/code/panes/changes"),
+  files: () => import("@/components/code/panes/files"),
+  terminal: () => import("@/components/terminal/terminal-pane"),
+  side: () => import("@/components/side/side-pane"),
+  plan: () => import("@/components/plan/plan-pane"),
+};
+const SOON = Object.values(load);
+const BrowserPane = dynamic(() => load.browser().then((m) => m.BrowserPane), { ssr: false });
+const CodeChangesPane = dynamic(() => load.changes().then((m) => m.CodeChangesPane), { ssr: false });
+const FilesPane = dynamic(() => load.files().then((m) => m.FilesPane), { ssr: false });
+const TerminalPane = dynamic(() => load.terminal().then((m) => m.TerminalPane), { ssr: false });
+const SidePane = dynamic(() => load.side().then((m) => m.SidePane), { ssr: false });
+const PlanPane = dynamic(() => load.plan().then((m) => m.PlanPane), { ssr: false });
+const PublishDialog = dynamic(() => import("@/components/code/publish-dialog").then((m) => m.PublishDialog), { ssr: false });
+const CommitDialog = dynamic(() => import("@/components/code/commit-dialog").then((m) => m.CommitDialog), { ssr: false });
 
 /** The panes with a button of their own; the others are in the menu beside them. */
 const ON_BAR: readonly PaneId[] = ["browser", "changes", "terminal"];
@@ -213,6 +226,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
   const changeCount = useCodeStore((s) => Object.keys(s.changedMap).length);
   const helpers = useJobsStore((s) => jobsOf(`code:${sessionId}`)(s).filter((j) => j.state === "running").length);
   const live = useCodeStore((s) => s.shells.filter((x) => x.status === "running").length) + helpers;
+  useLoadedSoon(SOON);
   const panes = React.useMemo<Pane[]>(
     () => [
       { id: "browser", title: "Browser", icon: Globe, keep: true, keys: "Ctrl+Shift+B", body: () => <BrowserPane onPoint={point} /> },

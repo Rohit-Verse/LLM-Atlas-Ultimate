@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Markdown, StreamingMarkdown } from "./markdown";
+import { Markdown } from "./markdown";
 
 const sources = [
   { title: "Node.js releases", url: "https://nodejs.org/en/about/previous-releases", snippet: "LTS schedule" },
@@ -9,11 +9,11 @@ const sources = [
 ];
 
 describe("citation chips", () => {
-  it("turns [n] into a chip linking its source, in both renderers", () => {
-    for (const R of [Markdown, StreamingMarkdown]) {
+  it("turns [n] into a chip linking its source, while it arrives and after", () => {
+    for (const streaming of [false, true]) {
       const { unmount } = render(
         <TooltipProvider>
-          <R citations={sources}>{"Node 22 is the active LTS [1][2]. Not a source: [3]."}</R>
+          <Markdown streaming={streaming} citations={sources}>{"Node 22 is the active LTS [1][2]. Not a source: [3]."}</Markdown>
         </TooltipProvider>,
       );
       const chip = screen.getByRole("link", { name: /Source 1: Node.js releases/ });

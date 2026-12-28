@@ -20,6 +20,7 @@ import { getModelById } from "@/lib/catalog";
 import { defaultPlaygroundModels } from "@/lib/catalog/defaults";
 import { textFile } from "@/lib/chat/carry";
 import { formatUsd } from "@/lib/chat/cost";
+import { useAddress } from "@/lib/hooks/use-address";
 import { useMounted } from "@/lib/hooks/use-media-query";
 import { useHealedModels } from "@/lib/hooks/use-healed-models";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
@@ -36,6 +37,12 @@ import { HistoryDialog } from "./history-dialog";
 import { SavePrompt, Setups } from "./saved";
 
 export const FIELD = "w-full resize-y rounded-xl border border-border-strong bg-surface px-3.5 py-2.5 text-body placeholder:text-faint focus-visible:border-action focus-visible:outline-none";
+
+/** `?prompt=…` is the question it begins with. */
+export function PlaygroundClientFromAddress() {
+  const prompt = useAddress().get("prompt") ?? undefined;
+  return <PlaygroundClient key={prompt} initialPrompt={prompt} />;
+}
 
 /** Instructions and settings on one side, what real models make of them on the other. */
 export function PlaygroundClient({ initialPrompt }: { initialPrompt?: string }) {

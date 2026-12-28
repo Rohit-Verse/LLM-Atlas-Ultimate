@@ -55,9 +55,10 @@ export function Scenery({
     let gone = false;
     let canvas: HTMLCanvasElement | null = null;
     void (async () => {
-      const [{ groundOf }, { createScenery }] = await Promise.all([import("@/lib/relief/ground"), import("@/lib/relief/scenery")]);
+      const [{ groundSoon }, { createScenery }] = await Promise.all([import("@/lib/relief/ground"), import("@/lib/relief/scenery")]);
       if (gone) return;
-      if (ground.current?.of !== peaks) ground.current = { of: peaks, is: groundOf(peaks) };
+      if (ground.current?.of !== peaks) ground.current = { of: peaks, is: await groundSoon(peaks) };
+      if (gone) return;
       // Made here and not by React: once let go, a canvas can never draw again.
       canvas = document.createElement("canvas");
       canvas.className = "absolute inset-0 size-full";

@@ -143,6 +143,13 @@ export const config = {
     // and it is never gated: no route prefix in `lib/auth/routes.ts` can match
     // an `/api/...` path, so `classifyPath` reports it public and the guards
     // above fall through. API routes authorize themselves.
-    "/((?!_next/static|_next/image|favicon.ico|artifact-runtime|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff2?)$).*)",
+    {
+      source: "/((?!_next/static|_next/image|favicon.ico|artifact-runtime|admin|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff2?)$).*)",
+      // A page that is only fetched ahead is the same for everyone and needs no
+      // session looked up. The step to it, when it is taken, comes through here.
+      missing: [{ type: "header", key: "next-router-prefetch" }],
+    },
+    // These always do: what is on them is not for everyone.
+    "/admin/:path*",
   ],
 };

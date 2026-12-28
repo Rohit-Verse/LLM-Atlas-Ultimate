@@ -110,39 +110,69 @@ const rowOf = (z: number) => (z / DEEP + 0.5) * (ROWS - 1);
 
 /** What does not change with the peaks, and is the same for every land: worked out once. */
 let rock: { rough: Float32Array; edge: Float32Array } | null = null;
-function rockOf(): { rough: Float32Array; edge: Float32Array } {
+function* rockOf(): Generator<void, { rough: Float32Array; edge: Float32Array }> {
   if (rock) return rock;
   const rough = new Float32Array(COLS * ROWS);
   const edge = new Float32Array(COLS * ROWS);
-  for (let j = 0; j < ROWS; j++)
+  for (let j = 0; j < ROWS; j++) {
+    const z = knot(0, j)[1];
     for (let i = 0; i < COLS; i++) {
-      const [x, z] = knot(i, j);
+      const x = (i / (COLS - 1) - 0.5) * WIDE;
       rough[j * COLS + i] = ridged(x * 3.1 + 4, z * 3.1 + 2);
       edge[j * COLS + i] = Math.max(0, 1 - Math.max(Math.abs(x) / (WIDE / 2), Math.abs(z) / (DEEP / 2)) ** 5);
     }
+    if (j % 8 === 7) yield;
+  }
   return (rock = { rough, edge });
 }
 
+/** The land, all in one go. */
 export function groundOf(peaks: readonly Peak[]): Ground {
+  const work = build(peaks);
+  for (;;) {
+    const { done, value } = work.next();
+    if (done) return value;
+  }
+}
+
+/** At most so long at a time, in milliseconds. A page that is being scrolled has 16 for everything. */
+const SLICE = 5;
+
+/** The land, in small pieces with room for the page in between: it takes as long as several pictures. */
+export async function groundSoon(peaks: readonly Peak[]): Promise<Ground> {
+  const work = build(peaks);
+  for (let since = performance.now(); ; ) {
+    const { done, value } = work.next();
+    if (done) return value;
+    if (performance.now() - since < SLICE) continue;
+    await new Promise((go) => setTimeout(go));
+    since = performance.now();
+  }
+}
+
+function* build(peaks: readonly Peak[]): Generator<void, Ground> {
   const n = COLS * ROWS;
   const heights = new Float32Array(n);
   const slopes = new Float32Array(n * 2);
   const sum = new Float32Array(n);
-  const { rough, edge } = rockOf();
+  const { rough, edge } = yield* rockOf();
   // Each peak's own part of the net, cubed: adding cubes joins neighbours without one hiding the other.
-  const parts = peaks.map((p) => {
+  const parts: { from: { i: number; j: number }; cols: number; cubes: Float32Array }[] = [];
+  for (const p of peaks) {
     const from = { i: Math.max(0, Math.floor(colOf(p.x - p.w * REACH))), j: Math.max(0, Math.floor(rowOf(p.z - p.w * REACH))) };
     const to = { i: Math.min(COLS - 1, Math.ceil(colOf(p.x + p.w * REACH))), j: Math.min(ROWS - 1, Math.ceil(rowOf(p.z + p.w * REACH))) };
     const cols = to.i - from.i + 1;
     const cubes = new Float32Array(cols * (to.j - from.j + 1));
-    for (let j = from.j; j <= to.j; j++)
+    for (let j = from.j; j <= to.j; j++) {
+      const deep = ((knot(0, j)[1] - p.z) / (p.w * 0.92)) ** 2;
       for (let i = from.i; i <= to.i; i++) {
-        const [x, z] = knot(i, j);
-        const q = ((x - p.x) / p.w) ** 2 + ((z - p.z) / (p.w * 0.92)) ** 2;
+        const q = (((i / (COLS - 1) - 0.5) * WIDE - p.x) / p.w) ** 2 + deep;
         cubes[(j - from.j) * cols + i - from.i] = (p.h * Math.exp(-(q ** 0.72) * 0.85)) ** 3;
       }
-    return { from, cols, cubes };
-  });
+    }
+    parts.push({ from, cols, cubes });
+    yield;
+  }
 
   const raise = (shares: ArrayLike<number>) => {
     sum.fill(0);

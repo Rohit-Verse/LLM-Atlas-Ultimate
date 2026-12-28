@@ -4,6 +4,7 @@ import * as React from "react";
 import { ArrowUp, AudioLines, Loader2, Mic, Square, X } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { useDictation } from "@/lib/hooks/use-speech";
+import { useTypedEarly } from "@/lib/hooks/use-typed-early";
 import { cn } from "@/lib/utils";
 
 /** One thing the box can finish for the person: a command, a file name. */
@@ -66,6 +67,9 @@ export function ComposerBox(p: ComposerBoxProps) {
   const [active, setActive] = React.useState(0);
   const [dismissed, setDismissed] = React.useState<string | null>(null);
   const { value, onChange } = p;
+
+  const label = p.label ?? "Message";
+  useTypedEarly(() => document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${CSS.escape(label)}"]`), value, onChange);
 
   const valueRef = React.useRef(value);
   valueRef.current = value;
@@ -173,7 +177,7 @@ export function ComposerBox(p: ComposerBoxProps) {
           value={shown}
           disabled={p.disabled}
           placeholder={p.placeholder}
-          aria-label={p.label ?? "Message"}
+          aria-label={label}
           aria-autocomplete={p.complete ? "list" : undefined}
           aria-controls={menu ? listId : undefined}
           aria-activedescendant={menu ? `${listId}-${at}` : undefined}

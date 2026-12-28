@@ -3,7 +3,8 @@ import { Page } from "@/components/page/page";
 import { Empty } from "@/components/page/states";
 import { Button } from "@/components/ui/button";
 
-export default function NoStory() {
+/** For a story that is gone, or that this server does not have yet. */
+export function NoStory() {
   return (
     <Page title="News">
       <Empty

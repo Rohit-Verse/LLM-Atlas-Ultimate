@@ -52,6 +52,25 @@ function shotAt(t: number): Shot {
     : { a: 0.3 - t * 0.5, e: 0.25, d: 2.15 + t * 0.35, x: -0.62 + t * 0.72, y: 0.2, z: 0.1, sx: 0, sy: -0.06, haze: 1.35 };
 }
 
+/** On its own, as the day above it changes many times a second and these do not. */
+const Names = React.memo(function Names({ range, names, months }: { range: Range; names: React.MutableRefObject<(HTMLAnchorElement | null)[]>; months: React.MutableRefObject<(HTMLSpanElement | null)[]> }) {
+  return (
+    <>
+      {range.months.map((m, i) => (
+        <span key={m.at} ref={(e) => void (months.current[i] = e)} className="pointer-events-none absolute left-0 top-0 size-0 opacity-0 transition-opacity duration-500 data-[on]:opacity-100">
+          <span className="absolute -translate-x-1/2 text-sm text-soft">{m.text}</span>
+        </span>
+      ))}
+      {range.models.map((m, i) => (
+        <MenuLink key={m.id} ref={(e) => void (names.current[i] = e)} href={modelHref(m.id)} tabIndex={-1} draggable={false} className={PLACE}>
+          <i className={DOT} />
+          <span className={SMALL_NAME}>{m.name}</span>
+        </MenuLink>
+      ))}
+    </>
+  );
+});
+
 function Story({ range, onWorks }: { range: Range; onWorks: (works: boolean) => void }) {
   const root = React.useRef<HTMLDivElement>(null);
   const land = React.useRef<Land | null>(null);
@@ -151,17 +170,7 @@ function Story({ range, onWorks }: { range: Range; onWorks: (works: boolean) => 
     <div ref={root} className="relative h-[min(80svh,46rem)] min-h-[32rem] overflow-hidden">
       <Scenery peaks={range.peaks} shot={() => shotAt(now.current)} land={land} onFrame={onFrame} onWorks={onWorks} />
       <div aria-hidden>
-        {range.months.map((m, i) => (
-          <span key={m.at} ref={(e) => void (months.current[i] = e)} className="pointer-events-none absolute left-0 top-0 size-0 opacity-0 transition-opacity duration-500 data-[on]:opacity-100">
-            <span className="absolute -translate-x-1/2 text-sm text-soft">{m.text}</span>
-          </span>
-        ))}
-        {range.models.map((m, i) => (
-          <MenuLink key={m.id} ref={(e) => void (names.current[i] = e)} href={modelHref(m.id)} tabIndex={-1} draggable={false} className={PLACE}>
-            <i className={DOT} />
-            <span className={SMALL_NAME}>{m.name}</span>
-          </MenuLink>
-        ))}
+        <Names range={range} names={names} months={months} />
       </div>
       <div className="pointer-events-none absolute inset-0 mx-auto flex max-w-[96rem] flex-col justify-between px-4 pb-5 sm:px-8 lg:px-16">
         <div>

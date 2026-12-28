@@ -15,12 +15,13 @@ import { announce } from "@/lib/atlas-events";
 import { getModelById } from "@/lib/catalog";
 import { modelHref } from "@/lib/catalog/links";
 import type { CatalogDiffEntry } from "@/lib/catalog/snapshot";
+import { useFirstAddress } from "@/lib/hooks/use-address";
 import { pageScroller } from "@/lib/hooks/use-page-scroll";
-import { relativeTime } from "@/lib/news/format";
-import { DEFAULT_FILTERS, selectArticles, toNewsSearchParams } from "@/lib/news/select";
+import { DEFAULT_FILTERS, parseNewsSearchParams, selectArticles, toNewsSearchParams } from "@/lib/news/select";
 import { TOPIC_IDS, topicLabel } from "@/lib/news/topics";
 import type { NewsFilterState, NewsSnapshot } from "@/lib/news/types";
 import { useNewsStore } from "@/lib/store/news-store";
+import { Ago } from "./ago";
 import { DailyNews } from "./daily";
 import { MoreFilters } from "./more-filters";
 import { Cards, Lead, Rows } from "./story-list";
@@ -46,7 +47,20 @@ async function readAll(was: NewsSnapshot): Promise<NewsSnapshot | null> {
   }
 }
 
-export function NewsClient({ snapshot, totalArticles, catalogDiff, initial }: { snapshot: NewsSnapshot; totalArticles: number; catalogDiff: readonly CatalogDiffEntry[]; initial: NewsFilterState }) {
+interface Given {
+  snapshot: NewsSnapshot;
+  totalArticles: number;
+  catalogDiff: readonly CatalogDiffEntry[];
+}
+
+/** The conditions are in the address, so that they can be sent to someone. */
+export function NewsClientFromAddress(given: Given) {
+  const address = useFirstAddress();
+  const initial = React.useMemo(() => parseNewsSearchParams(address), [address]);
+  return <NewsClient key={toNewsSearchParams(initial)} {...given} initial={initial} />;
+}
+
+export function NewsClient({ snapshot, totalArticles, catalogDiff, initial }: Given & { initial: NewsFilterState }) {
   const back = kept && kept.news.articles.length >= snapshot.articles.length ? kept : null;
   const [news, setNews] = React.useState(back?.news ?? snapshot);
   const [rows, setRows] = React.useState(back?.rows ?? FEW);
@@ -73,12 +87,15 @@ export function NewsClient({ snapshot, totalArticles, catalogDiff, initial }: { 
   React.useEffect(() => {
     if (!empty) return;
     let looks = 0;
+    const look = () => void readAll(now.current).then((n) => n?.articles.length && setNews(n));
+    // At once: this page may be older than what the server has by now. Asking also starts its first round.
+    look();
     const t = setInterval(() => {
       if (++looks >= LOOKS) {
         clearInterval(t);
         setGaveUp(true);
       }
-      void readAll(now.current).then((n) => n?.articles.length && setNews(n));
+      look();
     }, LOOK_MS);
     return () => clearInterval(t);
   }, [empty]);
@@ -176,7 +193,8 @@ export function NewsClient({ snapshot, totalArticles, catalogDiff, initial }: { 
         ) : (
           <>
             What changed in AI, checked against {news.stats.sourcesOk || news.sources.length} sources.{" "}
-            <span suppressHydrationWarning>{offline ? "You are offline, so this is how it was " : "Updated "}{relativeTime(news.syncedAt)}.</span>
+            {offline ? "You are offline, so this is how it was " : "Updated "}
+            <Ago iso={news.syncedAt} />.
           </>
         )
       }

@@ -6,12 +6,15 @@
  * puts it on a page.
  */
 
-import { groundOf, peaksOf, type Peak, type ReliefModel } from "./ground";
+import type { Ground, Peak } from "./ground";
+import { createPace } from "./pace";
 import type { ReliefView } from "./stage";
 import { createSurface, project, seenFrom, type Eye, type Surface, type V3 } from "./surface";
 
 export interface SceneOptions {
-  models: readonly ReliefModel[];
+  /** Every model's peak, and the land they make. */
+  peaks: readonly Peak[];
+  ground: Ground;
   /** Where the names go: a box exactly over the picture. */
   names: HTMLElement;
   /** Rises out of the sea when it first shows. */
@@ -71,7 +74,10 @@ const NARROW = 900;
 /** Half of the land that has peaks on it, seen from above, with room for a name. */
 const REACH = { x: 1.6, z: 0.98 };
 /** Without a pointer moving, the water comes to rest after this. */
-const REST = 40_000;
+const REST = 12_000;
+/** Where somebody works or reads a map the land lies still, and does not follow the pointer. */
+const QUIET: ReadonlySet<ReliefView> = new Set(["chat", "code", "compare", "projects", "models"]);
+const QUIET_REST = 4_000;
 
 type Box = [left: number, top: number, right: number, bottom: number];
 const cross2 = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
@@ -83,8 +89,7 @@ const PEAK = "group absolute left-0 top-0 size-0 opacity-0 transition-opacity du
 /** Null where the machine cannot draw it fast enough to be worth it. */
 export function createScene(canvas: HTMLCanvasElement, options: SceneOptions): Scene | null {
   const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const peaks = peaksOf(options.models);
-  const ground = groundOf(peaks);
+  const { peaks, ground } = options;
   const made = createSurface(canvas, ground);
   if (!made) return null;
   const surface: Surface = made;
@@ -115,9 +120,9 @@ export function createScene(canvas: HTMLCanvasElement, options: SceneOptions): S
   let clock = 0;
   let pace = 1;
   let touched = performance.now();
-  let slow = false;
-  let spent = 0;
-  let count = 0;
+  const kept = createPace();
+  /** Whether the last picture was followed at once by this one. */
+  let running = false;
   const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
   const lift = { by: 0, x: 0, z: 0 };
 
@@ -157,10 +162,13 @@ export function createScene(canvas: HTMLCanvasElement, options: SceneOptions): S
     a.onpointerenter = a.onfocus = over(true);
     a.onpointerleave = a.onblur = over(false);
     options.names.append(a);
-    return { a, text, wide: name.length * 7.4 + 16 };
+    return { a, text, wide: name.length * 7.4 + 16, at: "", left: "", on: false, named: false, hot: false, tab: 0 };
   });
+  /** None are looked at: then nothing is done for them at all. */
+  let nameless = false;
   /** How wide the names really are, once their letters are there. */
   const widths = () => {
+    if (nameless) return;
     for (const l of labels) if (l) l.wide = l.text.offsetWidth || l.wide;
     wake();
   };
@@ -202,6 +210,12 @@ export function createScene(canvas: HTMLCanvasElement, options: SceneOptions): S
   }
 
   function name(vp: Float32Array, most: number, arrived: boolean, eye: V3) {
+    if (nameless !== !most) {
+      nameless = !most;
+      options.names.style.display = nameless ? "none" : "";
+      if (!nameless) widths();
+    }
+    if (nameless) return;
     const taken: Box[] = [];
     let n = 0;
     const all = most > 20;
@@ -210,26 +224,34 @@ export function createScene(canvas: HTMLCanvasElement, options: SceneOptions): S
       const p = peaks[i];
       const l = labels[i];
       if (!l) continue;
+      const may = arrived && stands(p);
+      // Gone already, and not to come back with this picture.
+      if (!may && !l.on) continue;
       const y = ground.at(p.x, p.z) * (1 + (p === hot ? lift.by : 0)) + 0.012;
       const at = project(vp, p.x, y, p.z, w, h);
       const free = (b: Box) => !keep.some((k) => cross2(k, b));
-      const inside = at.x > 14 && at.x < w - 14 && at.y > 40 && at.y < h - 14 && free([at.x - 8, at.y - 8, at.x + 8, at.y + 8]) && (all || !hidden(p, y, eye));
+      const inside = may && at.x > 14 && at.x < w - 14 && at.y > 40 && at.y < h - 14 && free([at.x - 8, at.y - 8, at.x + 8, at.y + 8]) && (all || !hidden(p, y, eye));
       const left = Math.max(8, Math.min(w - l.wide - 8, at.x - l.wide / 2));
       const box: Box = [left, at.y - 32, left + l.wide, at.y - 8];
-      const can = !!most && arrived && inside && stands(p);
+      const can = inside;
       const text = can && (p === hot || ((all || n < most) && free(box) && !taken.some((t) => cross2(t, box))));
       if (text) {
         taken.push(box);
         n++;
       }
       const on = text || (can && all && !taken.some((t) => cross2(t, [at.x - 5, at.y - 5, at.x + 5, at.y + 5])));
-      l.a.style.transform = `translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px)`;
-      l.text.style.transform = `translate(${(left - at.x).toFixed(1)}px,-32px)`;
-      l.a.toggleAttribute("data-on", on);
-      l.a.toggleAttribute("data-named", text);
-      l.a.toggleAttribute("data-hot", p === hot);
+      // Only what has changed is written: each word of it has the browser work out the look of the page again.
+      if (on || l.on) {
+        const [to, side] = [`translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px)`, `translate(${(left - at.x).toFixed(1)}px,-32px)`];
+        if (to !== l.at) l.a.style.transform = l.at = to;
+        if (side !== l.left) l.text.style.transform = l.left = side;
+      }
+      if (on !== l.on) l.a.toggleAttribute("data-on", (l.on = on));
+      if (text !== l.named) l.a.toggleAttribute("data-named", (l.named = text));
+      if ((p === hot) !== l.hot) l.a.toggleAttribute("data-hot", (l.hot = p === hot));
       // From above there are too many to go through one by one: there the arrow keys do it.
-      l.a.tabIndex = on && view === "home" ? 0 : -1;
+      const tab = on && view === "home" ? 0 : -1;
+      if (tab !== l.tab) l.a.tabIndex = l.tab = tab;
     }
   }
 
@@ -239,11 +261,11 @@ export function createScene(canvas: HTMLCanvasElement, options: SceneOptions): S
     const step = Math.min(60, now - last || 16);
     last = now;
     if (!born) born = now;
-    // A machine that cannot keep up gets a picture that stands still once the land is there.
-    if (count++ > 8 && count < 60) {
-      spent += step;
-      if (count === 59 && spent / 50 > 42) slow = true;
-    }
+    // A machine that cannot keep up gets less detail, and in the end a picture that stands still.
+    if (!running) kept.pause();
+    else if (kept.after(step)) surface.size(w, h, kept.detail);
+    running = false;
+    const slow = kept.tired;
 
     if (view !== "models" && view !== "peak") spotTo = null;
     else if (!spotTo || now - found > 200) {
@@ -280,7 +302,8 @@ export function createScene(canvas: HTMLCanvasElement, options: SceneOptions): S
       surface.reshape();
     }
 
-    pace += ((now - touched > REST ? 0 : 1) - pace) * 0.03;
+    const quiet = QUIET.has(view);
+    pace += ((now - touched > (quiet ? QUIET_REST : REST) ? 0 : 1) - pace) * 0.03;
     clock += step * pace;
     pointer.sx += (pointer.x - pointer.sx) * 0.06;
     pointer.sy += (pointer.y - pointer.sy) * 0.06;
@@ -300,7 +323,10 @@ export function createScene(canvas: HTMLCanvasElement, options: SceneOptions): S
     name(vp, g.names, rise > 0.72 && k > 0.75, eye);
 
     const moving = k < 1 || shifting || rise < 1 || sinking || Math.abs(pointer.x - pointer.sx) + Math.abs(pointer.y - pointer.sy) > 0.004 || Math.abs(lift.by - (hot ? 0.22 : 0)) > 0.002;
-    if (moving) wake();
+    if (moving) {
+      wake();
+      running = true;
+    }
     else if (!calm && !slow && pace > 0.02) wake(true);
   }
 
@@ -323,7 +349,7 @@ export function createScene(canvas: HTMLCanvasElement, options: SceneOptions): S
   const size = () => {
     const r = canvas.getBoundingClientRect();
     [w, h] = [r.width, r.height];
-    surface.size(w, h);
+    surface.size(w, h, kept.detail);
     measured = -1e9;
     wake();
   };
@@ -335,6 +361,7 @@ export function createScene(canvas: HTMLCanvasElement, options: SceneOptions): S
   });
   seen.observe(canvas);
   const move = (e: PointerEvent) => {
+    if (QUIET.has(view)) return;
     touched = performance.now();
     if (e.pointerType !== "touch") {
       pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
@@ -357,6 +384,7 @@ export function createScene(canvas: HTMLCanvasElement, options: SceneOptions): S
       from = cam;
       view = next;
       went = touched = performance.now();
+      if (QUIET.has(view)) pointer.x = pointer.y = 0;
       measured = -1e9;
       wake();
     },

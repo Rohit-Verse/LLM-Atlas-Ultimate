@@ -29,6 +29,7 @@ import { buildLedger } from "@/lib/compare/session-ledger";
 import { withNames } from "@/lib/compare/synthesis";
 import { MAX_LANES, type CompareRun } from "@/lib/compare/types";
 import { answered, awards, doing, isBusy } from "@/lib/compare/view";
+import { useAddress } from "@/lib/hooks/use-address";
 import { useHealedModels } from "@/lib/hooks/use-healed-models";
 import { useProviders } from "@/lib/hooks/use-providers";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
@@ -46,6 +47,14 @@ import { useCompareDriving, useCompareElsewhere, useCompareView } from "./use-co
 /** As many as it starts with. */
 const FEW = 3;
 const nameOf = (id: string) => getModelById(id)?.name ?? id;
+
+/** `?models=a,b` chooses them, `?session=…` goes on with an earlier one. */
+export function CompareClientFromAddress() {
+  const address = useAddress();
+  const models = address.get("models") ?? "";
+  const session = address.get("session") ?? undefined;
+  return <CompareClient key={`${models} ${session}`} initialIds={models.split(",").map((s) => s.trim()).filter(Boolean)} sessionId={session} />;
+}
 
 /**
  * One question to several models, and what their answers come to.

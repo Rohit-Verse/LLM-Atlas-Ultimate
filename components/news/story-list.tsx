@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import { AppLink } from "@/components/nav/app-link";
-import { relativeTime } from "@/lib/news/format";
 import { topicLabel } from "@/lib/news/topics";
 import type { NewsArticle } from "@/lib/news/types";
 import { cn } from "@/lib/utils";
+import { Ago } from "./ago";
 import { Picture } from "./picture";
 
 export const storyHref = (id: string) => `/news/${encodeURIComponent(id)}`;
@@ -16,7 +16,7 @@ function When({ story }: { story: NewsArticle }) {
   if (story.undated) return null;
   return (
     <>
-      , <time suppressHydrationWarning dateTime={story.publishedAt}>{relativeTime(story.publishedAt)}</time>
+      , <Ago iso={story.publishedAt} />
     </>
   );
 }

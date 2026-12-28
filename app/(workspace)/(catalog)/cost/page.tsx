@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { CostClient } from "@/components/cost/cost-client";
+import { CostClientFromAddress } from "@/components/cost/cost-client";
 import { Root } from "@/components/page/root";
 
 export const metadata: Metadata = {
@@ -7,11 +7,10 @@ export const metadata: Metadata = {
   description: "What a month of questions would cost with each model at today's prices, and which one does nearly the same for less.",
 };
 
-export default async function CostPage({ searchParams }: { searchParams: Promise<{ model?: string }> }) {
-  const { model } = await searchParams;
+export default function CostPage() {
   return (
     <Root>
-      <CostClient initialModelId={model} />
+      <CostClientFromAddress />
     </Root>
   );
 }

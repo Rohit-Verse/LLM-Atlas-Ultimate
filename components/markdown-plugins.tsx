@@ -99,5 +99,6 @@ export function useMarkdownPlugins(text: string, streaming: boolean): PluggableL
     if (wantsHighlight && highlightPlugin) plugins.push(highlightPlugin);
     if (wantsMath && katexPlugin) plugins.push(katexPlugin);
     return plugins;
-  }, [wantsHighlight, wantsMath]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsHighlight, wantsMath, highlightPlugin, katexPlugin]);
 }

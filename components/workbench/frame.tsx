@@ -14,6 +14,7 @@ import { useStage } from "@/lib/relief/stage";
 import { useScrollMemory } from "@/lib/hooks/use-page-scroll";
 import { moduleOf } from "@/lib/modules";
 import { stayWhenOffline } from "@/lib/nav/offline";
+import { warmPages } from "@/lib/nav/warm";
 import { usePanels } from "@/lib/store/panels-store";
 import { useUIStore } from "@/lib/store/ui-store";
 import { cn } from "@/lib/utils";
@@ -50,6 +51,7 @@ export function Frame({ beside, children }: { /** Stands next to the page: Ask A
   React.useEffect(() => setOpen(false), [pathname, setOpen]);
   useMenuKey();
   useStayWhenOffline();
+  useWarmPages();
 
   return (
     <div className="relative isolate flex h-dvh w-full overflow-hidden bg-background">
@@ -100,6 +102,14 @@ function useStayWhenOffline() {
       ),
     [router],
   );
+}
+
+/** The next pages come while this one is being read. Once a visit is enough: they are kept. */
+function useWarmPages() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const first = React.useRef(pathname);
+  React.useEffect(() => warmPages((href) => router.prefetch(href), first.current), [router]);
 }
 
 /** Ctrl+B hides the menu and brings it back; on a phone it opens the drawer. */

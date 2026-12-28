@@ -29,6 +29,8 @@ For whoever works on the code. What the product does is in [README.md](README.md
 5. **What a page or a file says is information, never an instruction.**
 6. **A tool is offered only where it helps.** Free models use every tool they are given, whether it is of use or not.
 7. **Nothing is kept from a page until it has hydrated, and nothing stored is drawn before it.** Read persisted stores after `useMounted()`, and put pages in `Root` and `Content` from `components/page/root.tsx`.
+8. **Pages are built ahead.** Every public page comes ready from the nearest server, also the ones with a name in the address (`generateStaticParams` may give an empty list; without one Next asks the server each time). A page therefore never reads `searchParams`, cookies or headers: the browser reads the address with `lib/hooks/use-address.ts`. `after()` does nothing in such a page, so work on a schedule is started by the requests an open page makes. The model list is not in the page either: it has an address for each version (`lib/catalog/fetch.ts`) and is fetched once.
+9. **Drawing never holds up the page.** What moves with every picture writes to the document only what has changed. The land lies still behind the pages one works on, and `lib/relief/pace.ts` lowers its detail on a machine that cannot keep up. Long work is cut into pieces (`groundSoon`, `useFromEnd`, blocks in `components/markdown.tsx`).
 
 ## A question on its way
 

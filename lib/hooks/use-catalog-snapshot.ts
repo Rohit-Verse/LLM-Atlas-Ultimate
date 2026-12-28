@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { catalogHref } from "@/lib/catalog/fetch";
 import {
   activeSnapshot,
   installSnapshot,
@@ -36,10 +37,10 @@ export function useCatalogSnapshot(): CatalogSnapshot {
 let inflight: Promise<void> | null = null;
 let fetched = false;
 
-function loadOnce(): void {
+function loadOnce(version?: string): void {
   if (fetched || inflight) return;
 
-  inflight = fetch("/api/v1/catalog", { headers: { Accept: "application/json" } })
+  inflight = fetch(version ? catalogHref(version) : "/api/v1/catalog", { headers: { Accept: "application/json" } })
     .then(async (res) => {
       if (!res.ok) return;
       const snapshot = (await res.json()) as CatalogSnapshot;
@@ -91,7 +92,7 @@ async function revalidate(): Promise<void> {
 
     // The catalog moved under us. Now — and only now — pay for the models.
     fetched = false;
-    loadOnce();
+    loadOnce(head.version);
   } catch {
     // Offline, or the server is restarting. The installed catalog stays; a later
     // focus tries again.

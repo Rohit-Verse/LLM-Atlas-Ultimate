@@ -48,6 +48,8 @@ test("page 90 of a 100-page PDF is found, read on from, and still there after a 
   expect(first.all.length).toBeLessThan(60_000);
 
   await page.reload();
+  // Enter does something once the conversation is back.
+  await expect(answer(page, "It was Ada Quill, on page 90.")).toBeVisible();
   await say(page, "And what is on page 91?");
   await expect(answer(page, "Page 91 is about the year 1890.")).toBeVisible({ timeout: 30_000 });
   expectNoErrors(pageErrors);

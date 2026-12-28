@@ -13,7 +13,7 @@ import { useMarkdownPlugins } from "./markdown-plugins";
 import { cn } from "@/lib/utils";
 import { scanFences } from "@/lib/chat/artifact-extract";
 import { parseChart } from "@/lib/chat/chart-spec";
-import { splitMarkdownBlocks } from "@/lib/chat/markdown-blocks";
+import { canSplit, splitMarkdownBlocks } from "@/lib/chat/markdown-blocks";
 import { citationIndex, linkCitations } from "@/lib/chat/citation-links";
 import type { WebSource } from "@/lib/chat/types";
 import { CitationChip, CitationContext } from "./markdown-citations";
@@ -175,49 +175,23 @@ function withCitations(text: string, citations?: readonly WebSource[]): string {
   return citations?.length ? linkCitations(text, citations.length) : text;
 }
 
-export const Markdown = React.memo(function Markdown({
-  children,
-  className,
-  streaming = false,
-  document = false,
-  citations,
-}: MarkdownProps) {
-  const text = React.useMemo(() => withCitations(children, citations), [children, citations]);
-  return (
-    <CitationContext.Provider value={citations ?? null}>
-      <div className={cn(PROSE, className)}>
-        <MarkdownBody streaming={streaming} document={document}>
-          {text}
-        </MarkdownBody>
-      </div>
-    </CitationContext.Provider>
-  );
-});
-
 /**
- * Markdown that is still arriving.
- *
- * Rendering the whole reply on every flush parses all of it every ~48 ms, so a
- * long answer got slower the longer it streamed. Split into blocks
- * (`splitMarkdownBlocks`), every finished block is memoised and only the tail
- * is parsed again. The blocks share one wrapper, so spacing between them is
- * the same as in a single document. Once the reply settles it is rendered by
- * `Markdown` as a whole, so the final output does not depend on the split.
+ * Text as a page, drawn block by block (`splitMarkdownBlocks`), each of them
+ * remembered. While an answer arrives only its last block is read again, so a
+ * long one does not get slower the longer it is. When it is done the same
+ * blocks stay, and those with code get their colours one after another, with
+ * room for a key press or a scroll in between.
  */
-export const StreamingMarkdown = React.memo(function StreamingMarkdown({
-  children,
-  className,
-  citations,
-}: Omit<MarkdownProps, "streaming" | "document">) {
-  const blocks = React.useMemo(
-    () => splitMarkdownBlocks(withCitations(children, citations)),
-    [children, citations],
-  );
+export const Markdown = React.memo(function Markdown({ children, className, streaming = false, document = false, citations }: MarkdownProps) {
+  const text = React.useMemo(() => withCitations(children, citations), [children, citations]);
+  // What is still arriving may be split anywhere: how it ends is not known yet.
+  const blocks = React.useMemo(() => (streaming || canSplit(text) ? splitMarkdownBlocks(text) : [text]), [streaming, text]);
+  const arriving = React.useDeferredValue(streaming);
   return (
     <CitationContext.Provider value={citations ?? null}>
       <div className={cn(PROSE, className)}>
         {blocks.map((block, i) => (
-          <MarkdownBody key={i} streaming>
+          <MarkdownBody key={i} streaming={streaming || arriving} document={document}>
             {block}
           </MarkdownBody>
         ))}

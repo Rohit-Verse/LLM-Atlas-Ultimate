@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COLS, ROWS, groundOf, peaksOf, type ReliefModel } from "./ground";
+import { COLS, ROWS, groundOf, groundSoon, peaksOf, type ReliefModel } from "./ground";
 
 const model = (id: string, score: number, price: number, date: string): ReliefModel => ({ id, name: id, score, price, date });
 const MODELS = [model("strong", 65, 8, "2026-12-01"), model("middle", 40, 0.5, "2026-08-01"), model("small", 15, 0.05, "2026-03-01")];
@@ -45,6 +45,13 @@ describe("the land of the 3D map", () => {
     expect(ground.at(middle.x, middle.z)).toBeGreaterThan(0.1);
     ground.raise([1, 1, 1]);
     expect(ground.heights).toEqual(before);
+  });
+
+  it("is the same land when it is built bit by bit", async () => {
+    const peaks = peaksOf(MODELS);
+    const [once, soon] = [groundOf(peaks), await groundSoon(peaks)];
+    expect(soon.heights).toEqual(once.heights);
+    expect(soon.slopes).toEqual(once.slopes);
   });
 
   it("is sea all round, so that the land has no cut edge", () => {

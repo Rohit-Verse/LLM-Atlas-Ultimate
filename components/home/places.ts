@@ -11,11 +11,28 @@ export const PEAK_NAME = cn(NAME, "bottom-[1.125rem] rounded-xl px-3.5 text-xl f
 export const STOP_NAME = cn(NAME, "bottom-3.5 rounded-lg px-2.5 text-sm font-medium leading-7 opacity-0 group-hover:opacity-100 group-data-[hot]:opacity-100");
 export const SMALL_NAME = cn(NAME, "bottom-3.5 rounded-lg px-2 text-[0.8125rem] font-medium leading-6");
 
+/** What each one was last told. Only a change is written: every write has the browser work out the look of the page again. */
+const told = new WeakMap<HTMLElement, { at: string; on: boolean; hot: boolean }>();
+
 export function put(el: HTMLElement | null | undefined, at: { x: number; y: number }, on: boolean, hot = false): void {
   if (!el) return;
-  el.style.transform = `translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px)`;
-  el.toggleAttribute("data-on", on);
-  el.toggleAttribute("data-hot", hot);
+  let was = told.get(el);
+  if (!was) told.set(el, (was = { at: "", on: false, hot: false }));
+  if (on || was.on) {
+    const to = `translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px)`;
+    if (to !== was.at) el.style.transform = was.at = to;
+  }
+  if (on !== was.on) el.toggleAttribute("data-on", (was.on = on));
+  if (hot !== was.hot) el.toggleAttribute("data-hot", (was.hot = hot));
+}
+
+/** The colour of the text, looked up now and then: asking for it makes the browser finish all its styling first. */
+const inks = new WeakMap<HTMLElement, { is: string; at: number }>();
+function inkOf(el: HTMLElement): string {
+  const now = performance.now();
+  let ink = inks.get(el);
+  if (!ink || now - ink.at > 400) inks.set(el, (ink = { is: getComputedStyle(el).color, at: now }));
+  return ink.is;
 }
 
 /** An empty sheet exactly over the land, in the colour of its text. */
@@ -27,7 +44,7 @@ export function sheet(canvas: HTMLCanvasElement | null, land: Scenery): CanvasRe
   if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
   g.setTransform(fine, 0, 0, fine, 0, 0);
   g.clearRect(0, 0, land.w, land.h);
-  g.strokeStyle = getComputedStyle(canvas).color;
+  g.strokeStyle = inkOf(canvas);
   g.lineWidth = 2.5;
   g.lineCap = g.lineJoin = "round";
   return g;

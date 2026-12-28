@@ -1,4 +1,3 @@
-import { unstable_cache } from "next/cache";
 import { Climb } from "@/components/home/climb";
 import { Flight } from "@/components/home/flight";
 import { Hero } from "@/components/home/hero";
@@ -9,6 +8,7 @@ import { MenuLink } from "@/components/nav/app-link";
 import { Button } from "@/components/ui/button";
 import { checkoutEnabled } from "@/lib/billing/checkout";
 import { pricingPageEnabled } from "@/lib/billing/plans";
+import { notForLong } from "@/lib/built-ahead";
 import { getCatalogSnapshot } from "@/lib/catalog/store";
 import { homeModels, homeStories, leaders, named, newest } from "@/lib/home/data";
 import { TOTAL_LESSONS, TRACKS } from "@/lib/learn/curriculum";
@@ -18,12 +18,6 @@ import { cn } from "@/lib/utils";
 // Made anew every ten minutes, from what is in store then. That is also what
 // starts the next catalog sync once the snapshot is old.
 export const revalidate = 600;
-
-/**
- * A new version is built with the models of its bundle. That page is not one to
- * keep for ten minutes: what it reads here makes Next do it over at the next visit.
- */
-const notForLong = unstable_cache(async () => true, ["home-not-for-long"], { revalidate: 5 });
 
 const H2 = "font-display text-display-sm text-balance";
 const LEAD = "mt-4 max-w-[46ch] text-pretty text-lg leading-relaxed text-soft";

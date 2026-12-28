@@ -157,9 +157,11 @@ export function toWireSnapshot(record: CatalogSnapshot): CatalogSnapshot {
 // --- The pointer -----------------------------------------------------------
 //
 // Exactly two places may write it:
-//   1. `components/catalog/catalog-scope.tsx`, in its render body, from a
-//      server-serialized prop — so SSR and hydration read the same object.
-//   2. A post-hydration effect in the two `ssr: false` shell widgets.
+//   1. `lib/catalog/fetch.ts`, which `CatalogScope` waits for before anything
+//      below it hydrates, so the server's page and the browser's read the same
+//      version. On the server, `getCatalogSnapshot()`.
+//   2. `lib/hooks/use-catalog-snapshot.ts`, once the page is there: in a
+//      transition, when the list has moved on.
 //
 // `runSync()` deliberately does NOT install: it persists and revalidates. A
 // write from anywhere else risks tearing a render that is already in progress.
@@ -214,10 +216,8 @@ export function installSnapshot(next?: CatalogSnapshot | null): boolean {
 /**
  * Tell subscribers the pointer moved — on the next microtask, not now.
  *
- * `CatalogScope` installs from its *render body*, deliberately, so that the tree
- * beneath it renders against the same snapshot the server serialized. That is
- * still exactly what happens: `s.current` moves synchronously above, so anything
- * rendering below reads the new catalog immediately.
+ * `s.current` moves synchronously above, so whatever renders next reads the new
+ * catalog immediately. That is what `CatalogScope` counts on.
  *
  * What cannot happen synchronously is the notification. Subscribers reach the
  * pointer through `useSyncExternalStore`, and several of them — the topbar

@@ -10,8 +10,8 @@ export const metadata: Metadata = {
   description: "Plans for LLM Atlas: learn, research and build with every major model.",
 };
 
-// Read per request: checkout is switched on by env, not at build time.
-export const dynamic = "force-dynamic";
+// Built ahead, and again now and then: checkout is switched on by env, not at build time.
+export const revalidate = 600;
 
 // Off unless the deployment sells plans. A self-hosted install has nothing to
 // sell, so the route simply does not exist there.

@@ -71,6 +71,7 @@ import { chatAtlasBus, chatTerminals } from "@/lib/chat/shell/terminals";
 import { useChatRunStore } from "@/lib/chat/session/run-store";
 import { useChatStore } from "@/lib/store/chat-store";
 import { useIncognitoStore } from "@/lib/store/incognito-store";
+import { useLoadedSoon } from "@/lib/hooks/use-loaded-soon";
 import { usePanels } from "@/lib/store/panels-store";
 import { useUIStore } from "@/lib/store/ui-store";
 import { ToCode } from "@/components/handoff/to-code";
@@ -84,11 +85,20 @@ import { keyFor, layoutOf, useWorkbench } from "@/lib/workbench/store";
 import type { PointedAt } from "@/lib/workbench/context";
 
 // Fetched when they are opened: most chats need none of them.
-const PreviewPane = dynamic(() => import("@/components/chat/panes/preview").then((m) => m.PreviewPane), { ssr: false });
-const AtlasBrowser = dynamic(() => import("@/components/browser/atlas-browser").then((m) => m.AtlasBrowser), { ssr: false });
-const SidePane = dynamic(() => import("@/components/side/side-pane").then((m) => m.SidePane), { ssr: false });
-const PlanPane = dynamic(() => import("@/components/plan/plan-pane").then((m) => m.PlanPane), { ssr: false });
-const TerminalPane = dynamic(() => import("@/components/terminal/terminal-pane").then((m) => m.TerminalPane), { ssr: false });
+/** What is not in sight at first. It comes once the conversation is there. */
+const load = {
+  preview: () => import("@/components/chat/panes/preview"),
+  browser: () => import("@/components/browser/atlas-browser"),
+  side: () => import("@/components/side/side-pane"),
+  plan: () => import("@/components/plan/plan-pane"),
+  terminal: () => import("@/components/terminal/terminal-pane"),
+};
+const SOON = Object.values(load);
+const PreviewPane = dynamic(() => load.preview().then((m) => m.PreviewPane), { ssr: false });
+const AtlasBrowser = dynamic(() => load.browser().then((m) => m.AtlasBrowser), { ssr: false });
+const SidePane = dynamic(() => load.side().then((m) => m.SidePane), { ssr: false });
+const PlanPane = dynamic(() => load.plan().then((m) => m.PlanPane), { ssr: false });
+const TerminalPane = dynamic(() => load.terminal().then((m) => m.TerminalPane), { ssr: false });
 const VoiceMode = dynamic(() => import("@/components/voice/voice-mode").then((m) => m.VoiceMode), { ssr: false });
 
 /** What was pointed at in a page goes into the message, as something that can be taken out again. */
@@ -302,6 +312,7 @@ export function ChatClient({ children }: { /** The page of the address, which dr
   }, [latest]);
 
   const live = useJobsStore((s) => jobsOf(`chat:${runKey}`)(s).filter((j) => j.state === "running").length);
+  useLoadedSoon(SOON);
   const list = React.useMemo<Pane[]>(
     () => [
       { id: "preview", title: "Preview", icon: PanelsTopLeft, keep: true, body: () => preview },

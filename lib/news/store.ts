@@ -215,6 +215,8 @@ function scheduleBackgroundSync(previous: NewsSnapshotRecord | null): void {
     });
   } catch {
     // `after()` throws outside a request scope (e.g. during a static build).
+    // For a page that is built ahead it does not throw and does nothing either:
+    // the requests that an open page makes are what gets here.
     // A build-time page simply renders the baseline; the first real request
     // schedules the sync.
   }

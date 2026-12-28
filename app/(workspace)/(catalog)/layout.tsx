@@ -1,38 +1,36 @@
 import { CatalogScope } from "@/components/catalog/catalog-scope";
+import { notForLong } from "@/lib/built-ahead";
+import { catalogHref } from "@/lib/catalog/fetch";
 import { getCatalogSnapshot } from "@/lib/catalog/store";
 
 /**
- * The catalog boundary — every route beneath here reads the model catalog.
+ * Every page beneath is built ahead, with the models of that moment, and comes
+ * from the server nearest to who asks. After this many seconds the next visit
+ * has it built anew, and still gets the one there is at once. The page itself
+ * looks for a newer list of models once it is open.
+ */
+export const revalidate = 900;
+
+/**
+ * The catalog boundary: every route beneath here reads the model catalog.
  *
  * A route group, so none of this shows up in a URL: `/chat` is still `/chat`.
- * What it buys is a *segment* the router can cache, and the right set of routes
- * inside it.
+ * It is deliberately not the workspace layout, as `/account` and `/admin` show
+ * no models at all.
  *
- * The install used to be repeated by all fourteen pages that show models. Each
- * one serialized the whole snapshot into its own RSC payload — ~11 KB gzipped
- * per route on the bundled 97-model baseline, several times that on a live
- * synced catalog — so the sidebar's `prefetch={true}` on seventeen modules
- * fetched the same catalog over and over, and every navigation fetched it
- * again. Hoisting it to a shared layout collapses that to one copy that the
- * router keeps: measured on the production build, navigating between the
- * dynamic catalog routes fell from ~13 KB to ~2 KB.
- *
- * It is deliberately *not* the workspace layout. Some routes show no models at
- * all — `/docs`, `/prompt`, `/admin` — and hoisting
- * that far would have made each of them carry a catalog they never read, which
- * measured as a straight +11 KB on routes that were previously the cheapest in
- * the app. This group is exactly the set that reads it.
- *
- * The mechanism is otherwise unchanged: a server read handed to a client
- * component that installs the pointer in its render body, before any page below
- * renders — so SSR and hydration still agree on which models exist, with no
- * mismatch and no swap-in flash.
+ * The list is not in the page. It is 300 kB that would come again with each step
+ * from page to page; the browser fetches it once, by its version. Reading it
+ * here also puts it where the components find it while the page is written, and
+ * starts the daily sync when it has grown old.
  */
-export default async function CatalogLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default async function CatalogLayout({ children }: { children: React.ReactNode }) {
   const snapshot = await getCatalogSnapshot();
-  return <CatalogScope snapshot={snapshot}>{children}</CatalogScope>;
+  if (snapshot.origin === "baseline") await notForLong();
+  return (
+    <>
+      {/* Asked for while the scripts are still coming. */}
+      <link rel="preload" as="fetch" crossOrigin="anonymous" href={catalogHref(snapshot.version)} />
+      <CatalogScope version={snapshot.version}>{children}</CatalogScope>
+    </>
+  );
 }

@@ -1,5 +1,5 @@
 /**
- * Split streaming markdown into blocks that can each be rendered on their own.
+ * Split markdown into blocks that can each be rendered on their own.
  *
  * A reply re-renders every ~48 ms while it streams, and parsing the whole of it
  * each time makes a long answer slower the longer it gets. Split into blocks,
@@ -23,6 +23,12 @@ const MATH_FENCE = /^\s*\$\$/;
 function continues(line: string): boolean {
   return LIST_ITEM.test(line) || INDENTED.test(line) || TABLE_ROW.test(line) || QUOTE.test(line);
 }
+
+/** A link or a footnote that is explained elsewhere in the text, and markup that runs on over blank lines. */
+const REACHES_FAR = /^\s{0,3}(?:[-*+>]\s+)?\[[^\]\n]+\]:|<!--|<!\[CDATA\[|<\?|<![a-z]|<(?:pre|script|style|textarea)\b/im;
+
+/** Whether every block of a finished text means the same on its own as it does in the whole. */
+export const canSplit = (text: string): boolean => !REACHES_FAR.test(text);
 
 export function splitMarkdownBlocks(text: string): string[] {
   const lines = text.split("\n");

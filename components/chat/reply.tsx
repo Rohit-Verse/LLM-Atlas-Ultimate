@@ -20,7 +20,7 @@ import { NothingWritten, stoppedAt, Unfinished } from "@/components/chat/unfinis
 import { MODEL_POPOVER, ModelList } from "@/components/catalog/model-picker";
 import { CopyButton, Versions } from "@/components/conversation/message";
 import { Steps } from "@/components/conversation/steps";
-import { Markdown, StreamingMarkdown } from "@/components/markdown";
+import { Markdown } from "@/components/markdown";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -123,7 +123,9 @@ export const Reply = React.memo(function Reply({
       {images.length > 0 && <GeneratedImages images={images} />}
       {answering && (
         <div className="prose-atlas my-2 text-body">
-          {live ? <StreamingMarkdown citations={m.sources}>{view.answer}</StreamingMarkdown> : <Markdown citations={m.sources}>{view.answer}</Markdown>}
+          <Markdown streaming={live} citations={m.sources}>
+            {view.answer}
+          </Markdown>
         </div>
       )}
 

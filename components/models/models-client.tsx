@@ -19,6 +19,7 @@ import { useSurfaceContext } from "@/lib/agent/surface-context";
 import { leaderboardSurface } from "@/lib/agent/surface-summaries";
 import { blendedPrice, getModelById, isNewModel, modelScore, SCORE_SOURCE, type CatalogModel } from "@/lib/catalog";
 import { compareHref, modelHref } from "@/lib/catalog/links";
+import { useAddress } from "@/lib/hooks/use-address";
 import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
 import { useGlide } from "@/lib/hooks/use-glide";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
@@ -57,6 +58,13 @@ let kept: Kept | null = null;
 
 const GRID = "grid grid-cols-[1.25rem_minmax(0,1fr)_2.25rem_3.75rem_2rem] items-center gap-3";
 const WIDE = "md:grid-cols-[1.25rem_minmax(0,1fr)_18%_2.25rem_4rem_4rem_5.5rem_2rem]";
+
+/** `/models?access=free` begins with those. */
+export function ModelsClientFromAddress() {
+  const asked = useAddress().get("access");
+  const access = asked === "free" || asked === "byok" ? asked : undefined;
+  return <ModelsClient key={access} access={access} />;
+}
 
 export function ModelsClient({ access }: { access?: "free" | "byok" }) {
   const snapshot = useCatalogSnapshot();

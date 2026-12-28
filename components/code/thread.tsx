@@ -22,6 +22,7 @@ import { Working } from "@/components/conversation/working";
 import { getModelById } from "@/lib/catalog";
 import type { TurnReport } from "@/lib/code/engine/turn";
 import { threadReader, type Turn, type TurnItem } from "@/lib/code/thread";
+import { useFromEnd } from "@/lib/hooks/use-from-end";
 import { useCodeStore } from "@/lib/store/code-store";
 import { cn } from "@/lib/utils";
 
@@ -33,13 +34,15 @@ export function CodeThread({ onSend }: { onSend: (text: string) => void }) {
   const running = useCodeStore((s) => s.running);
   const reader = React.useRef(threadReader());
   const turns = React.useMemo(() => reader.current(trace), [trace]);
+  const from = useFromEnd(turns.length, turns[0]?.id);
   const send = React.useRef(onSend);
   send.current = onSend;
   const say = React.useCallback((t: string) => send.current(t), []);
 
   return (
     <div className="space-y-7">
-      {turns.map((turn, i) => {
+      {turns.slice(from).map((turn, k) => {
+        const i = from + k;
         const last = i === turns.length - 1;
         return (
           <div
