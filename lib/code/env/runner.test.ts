@@ -171,7 +171,7 @@ describe("terminals and servers", () => {
     let out = "";
     const p = await line().start({ kind: "terminal", cols: 90, rows: 20 }, (d) => (out += d));
     p.resize(100, 30);
-    p.write('node -e "console.log(process.stdout.isTTY, process.stdout.columns)"\r');
+    p.write(`node -e "console.log(process.stdout.isTTY + ' ' + process.stdout.columns)"\r`);
     await vi.waitFor(() => expect(out).toMatch(/true 100/), { timeout: 20_000 });
     p.write("exit\r");
     expect(await p.exit).toHaveProperty("code");
