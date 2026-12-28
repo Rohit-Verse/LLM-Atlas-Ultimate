@@ -162,6 +162,8 @@ Controls 9 to 11 px, menus 14, panels, windows and the message box 20, the large
 ## Components
 
 - **Landscape** (`components/relief/`, `lib/relief/`): `ground.ts` makes the land, `scene.ts` draws it, `useLandscape("chat")` puts it behind a page of the frame. What is marked `data-keep` stays free of names, `data-room` is where the land has to fit. A machine without WebGL gets the flat map instead; a hidden, covered or idle landscape stops drawing.
+- **Land in a part of a page** (`components/relief/scenery.tsx`, `lib/relief/scenery.ts`): for land with a job of its own, such as the three summits, the range of models that grows with time and the mountain of the plans on the home page. `lib/home/lands.ts` says where the peaks stand, `components/home/places.ts` puts names and paths on them. The words are in the page and the names are only a shortcut, so everything can be read and used without the picture. It is made when the page comes near and let go when that is far away. With reduced motion the camera jumps. Every such part has a flat version.
+- **Order of the home page**: land and quiet parts take turns. Two lands never touch.
 - **Makers' marks** (`components/brand/maker-mark.tsx`): beside a model's name wherever models are listed.
 - **Message box** (`components/conversation/composer-box.tsx`): the same one in Chat, Code, Ask Atlas and on the home page. One "+" menu holds what can be added, `/` opens commands, a setting that is not the usual one shows as a chip that can be removed.
 - **Steps** (`components/conversation/steps.tsx`): what Atlas did, as one line that opens. While it works, the line says what it is doing now.

@@ -44,16 +44,48 @@ export function Plans({ checkout, heading }: { checkout: boolean; heading: React
           <Column key={p.id} plan={p} currency={currency} interval={interval} checkout={checkout} />
         ))}
       </div>
-      <p className="mt-3 text-sm text-muted-foreground">
-        {pricesConfirmed ? "Taxes are not included. Usage starts again every 30 days." : "Paid plans open soon, and prices may still change. Leave your address and you get one email when they do."} What you ask on your own key is never counted.
-      </p>
+      <PlanTerms />
     </>
   );
 }
 
+export function PlanTerms() {
+  return (
+    <p className="mt-3 text-sm text-muted-foreground">
+      {pricesConfirmed ? "Taxes are not included. Usage starts again every 30 days." : "Paid plans open soon, and prices may still change. Leave your address and you get one email when they do."} What you ask on your own key is never counted.
+    </p>
+  );
+}
+
+/** What stands under a price. */
+export function planNote(plan: Plan, currency: Currency, interval: BillingInterval): string {
+  const price = plan.prices[currency];
+  if (price.monthly === 0) return "No card needed";
+  if (interval === "month") return `About ${usageMultiple(plan)} times the usage of Free`;
+  const saving = yearlySavingPercent(price);
+  return `${formatPrice(price.yearly, currency)} a year${saving > 0 ? `, ${saving}% less` : ""}`;
+}
+
+/** The way to a plan: free at once, paid as soon as it can be bought, and until then a list to be told. */
+export function PlanAction({ plan, currency, interval, checkout }: { plan: Plan; currency: Currency; interval: BillingInterval; checkout: boolean }) {
+  if (plan.prices[currency].monthly === 0)
+    return (
+      <Button asChild className="w-full">
+        <MenuLink href="/chat">Start free</MenuLink>
+      </Button>
+    );
+  if (checkout) return <CheckoutButton plan={plan} currency={currency} interval={interval} />;
+  if (pricesConfirmed)
+    return (
+      <Button asChild variant={plan.featured ? "primary" : "secondary"} className="w-full">
+        <MenuLink href={`/register?plan=${plan.id}&interval=${interval}&currency=${currency}`}>Choose {plan.name}</MenuLink>
+      </Button>
+    );
+  return <WaitlistForm plan={plan} currency={currency} interval={interval} />;
+}
+
 function Column({ plan, currency, interval, checkout }: { plan: Plan; currency: Currency; interval: BillingInterval; checkout: boolean }) {
   const free = plan.prices[currency].monthly === 0;
-  const saving = yearlySavingPercent(plan.prices[currency]);
   return (
     <div className={cn("flex flex-col px-[1.375rem] pb-7 pt-6", plan.featured && "bg-surface-2")}>
       <h3 className="text-base font-semibold">{plan.name}</h3>
@@ -61,20 +93,8 @@ function Column({ plan, currency, interval, checkout }: { plan: Plan; currency: 
       <p className="mt-3">
         <span className="tnum font-display text-[2.375rem] leading-none">{formatPrice(free ? 0 : displayMonthly(plan, currency, interval), currency)}</span> <span className="text-sm text-muted-foreground">a month</span>
       </p>
-      <p className="mb-4 mt-1.5 min-h-5 text-sm text-muted-foreground">{free ? "No card needed" : interval === "year" ? `${formatPrice(plan.prices[currency].yearly, currency)} a year${saving > 0 ? `, ${saving}% less` : ""}` : `About ${usageMultiple(plan)} times the usage of Free`}</p>
-      {free ? (
-        <Button asChild className="w-full">
-          <MenuLink href="/chat">Start free</MenuLink>
-        </Button>
-      ) : checkout ? (
-        <CheckoutButton plan={plan} currency={currency} interval={interval} />
-      ) : pricesConfirmed ? (
-        <Button asChild variant={plan.featured ? "primary" : "secondary"} className="w-full">
-          <MenuLink href={`/register?plan=${plan.id}&interval=${interval}&currency=${currency}`}>Choose {plan.name}</MenuLink>
-        </Button>
-      ) : (
-        <WaitlistForm plan={plan} currency={currency} interval={interval} />
-      )}
+      <p className="mb-4 mt-1.5 min-h-5 text-sm text-muted-foreground">{planNote(plan, currency, interval)}</p>
+      <PlanAction plan={plan} currency={currency} interval={interval} checkout={checkout} />
       <ul className="mt-5 grid gap-2 text-soft">
         {plan.highlights.map((h) => (
           <li key={h} className="flex gap-2.5">

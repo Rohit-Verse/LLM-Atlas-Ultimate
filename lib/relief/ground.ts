@@ -108,20 +108,27 @@ export const knot = (i: number, j: number): [number, number] => [(i / (COLS - 1)
 const colOf = (x: number) => (x / WIDE + 0.5) * (COLS - 1);
 const rowOf = (z: number) => (z / DEEP + 0.5) * (ROWS - 1);
 
-export function groundOf(peaks: readonly Peak[]): Ground {
-  const n = COLS * ROWS;
-  const heights = new Float32Array(n);
-  const slopes = new Float32Array(n * 2);
-  const sum = new Float32Array(n);
-  // What does not change with the peaks, worked out once.
-  const rough = new Float32Array(n);
-  const edge = new Float32Array(n);
+/** What does not change with the peaks, and is the same for every land: worked out once. */
+let rock: { rough: Float32Array; edge: Float32Array } | null = null;
+function rockOf(): { rough: Float32Array; edge: Float32Array } {
+  if (rock) return rock;
+  const rough = new Float32Array(COLS * ROWS);
+  const edge = new Float32Array(COLS * ROWS);
   for (let j = 0; j < ROWS; j++)
     for (let i = 0; i < COLS; i++) {
       const [x, z] = knot(i, j);
       rough[j * COLS + i] = ridged(x * 3.1 + 4, z * 3.1 + 2);
       edge[j * COLS + i] = Math.max(0, 1 - Math.max(Math.abs(x) / (WIDE / 2), Math.abs(z) / (DEEP / 2)) ** 5);
     }
+  return (rock = { rough, edge });
+}
+
+export function groundOf(peaks: readonly Peak[]): Ground {
+  const n = COLS * ROWS;
+  const heights = new Float32Array(n);
+  const slopes = new Float32Array(n * 2);
+  const sum = new Float32Array(n);
+  const { rough, edge } = rockOf();
   // Each peak's own part of the net, cubed: adding cubes joins neighbours without one hiding the other.
   const parts = peaks.map((p) => {
     const from = { i: Math.max(0, Math.floor(colOf(p.x - p.w * REACH))), j: Math.max(0, Math.floor(rowOf(p.z - p.w * REACH))) };
@@ -156,9 +163,13 @@ export function groundOf(peaks: readonly Peak[]): Ground {
   raise(peaks.map(() => 1));
 
   const at = (x: number, z: number) => {
-    const i = Math.round(colOf(x));
-    const j = Math.round(rowOf(z));
-    return i < 0 || j < 0 || i >= COLS || j >= ROWS ? 0 : Math.max(0, heights[j * COLS + i]);
+    const u = colOf(x);
+    const v = rowOf(z);
+    const i = Math.floor(u);
+    const j = Math.floor(v);
+    if (i < 0 || j < 0 || i >= COLS - 1 || j >= ROWS - 1) return 0;
+    const [f, g, k] = [u - i, v - j, j * COLS + i];
+    return Math.max(0, (heights[k] * (1 - f) + heights[k + 1] * f) * (1 - g) + (heights[k + COLS] * (1 - f) + heights[k + COLS + 1] * f) * g);
   };
   return { heights, slopes, raise, at };
 }

@@ -107,7 +107,8 @@ test("the home page can be read without JavaScript", async ({ browser }) => {
   const page = await context.newPage();
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Start with a question" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^(Start with a question|Start free)/ })).toBeVisible();
+  for (const name of ["Learn", "Research", "Develop"]) await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open Atlas" })).toBeVisible();
   await context.close();
 });

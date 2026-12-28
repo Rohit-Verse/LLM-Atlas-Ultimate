@@ -38,13 +38,38 @@ test("a question asked on the home page is sent in Chat, on the very first visit
   expectNoErrors(pageErrors);
 });
 
-test("the example app runs, and changes when asked", async ({ page, pageErrors }) => {
+test("the home page says what can be learned, researched and built, and leads there", async ({ page, pageErrors }) => {
   await page.goto("/");
-  const app = page.frameLocator('iframe[title^="Pomodoro"]');
-  await page.getByRole("button", { name: "Make it purple" }).scrollIntoViewIfNeeded();
-  await app.getByRole("button", { name: "Start", exact: true }).click();
-  await expect(app.locator("#time")).not.toHaveText("25:00", { timeout: 5_000 });
-  await page.getByRole("button", { name: "Make it purple" }).click();
-  await expect(app.getByRole("button", { name: "Pause" })).toHaveCSS("background-color", "rgb(122, 79, 208)");
+  const flight = page.getByRole("region", { name: "What Atlas is for" });
+  for (const [title, action, href] of [["Learn", "Open the course", "/learn"], ["Research", "Compare answers", "/compare"], ["Develop", "Build in Code", "/code"]]) {
+    // With a landscape only one of the three shows at a time, and the chip flies there.
+    const chip = flight.getByRole("button", { name: title, exact: true });
+    // Without one the chips are gone as soon as the page has found that out.
+    await expect(async () => {
+      if (await chip.count()) await chip.click({ timeout: 1_000 });
+      await expect(flight.getByRole("heading", { name: title, exact: true })).toBeVisible({ timeout: 3_000 });
+    }).toPass();
+    await expect(flight.getByRole("link", { name: action })).toHaveAttribute("href", href);
+  }
+  expectNoErrors(pageErrors);
+});
+
+test("the stories on the home page can be gone through, and explained in Chat", async ({ page, pageErrors }) => {
+  await page.route("**/api/v1/router/chat", (route) => route.fulfill({ contentType: "text/event-stream", body: 'data: {"type":"delta","text":"It is about this."}\n\ndata: {"type":"done"}\n\n' }));
+  await page.goto("/");
+  const next = page.getByRole("button", { name: "Next story" });
+  test.skip(!(await next.count()), "no stories have been collected yet");
+  const front = page.locator("article[aria-hidden=false] h3");
+  const first = await front.innerText();
+  await expect(async () => {
+    await next.click();
+    await expect(front).not.toHaveText(first, { timeout: 1_000 });
+  }).toPass();
+  await page.getByRole("group", { name: /^Stories/ }).focus();
+  await page.keyboard.press("Home");
+  const title = await front.innerText();
+  await page.getByRole("button", { name: "Explain this story" }).click();
+  await expect(page).toHaveURL(/\/chat/, { timeout: 20_000 });
+  await expect(page.getByText(title.slice(0, 40)).last()).toBeVisible();
   expectNoErrors(pageErrors);
 });

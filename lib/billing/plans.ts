@@ -110,9 +110,9 @@ export const PLANS: readonly Plan[] = [
     allowance: { periodMicroUsd: 0.5 * USD, burstMicroUsd: 0.1 * USD, burstWindowHours: 5, compareLanes: 2 },
     byok: true,
     highlights: [
-      "All Learn tracks, quizzes and graded practicals",
+      "All lessons, quizzes and graded practice",
       "Chat, Code and Compare on free open models",
-      "Bring your own API key for any other model",
+      "Your own key for any other model",
       "Work saved in this browser",
     ],
   },
@@ -129,9 +129,9 @@ export const PLANS: readonly Plan[] = [
     byok: true,
     highlights: [
       "Everything in Free",
-      "Standard models on Atlas's keys, about 4x Free usage",
-      "Work synced to your account across devices",
-      "Verifiable Learn certificates",
+      "Standard models, about 4 times the use of Free",
+      "Your work on all your devices",
+      "Certificates others can check",
     ],
   },
   {
@@ -156,9 +156,10 @@ export const PLANS: readonly Plan[] = [
     featured: true,
     highlights: [
       "Everything in Starter",
-      "Premium models, about 10x Free usage",
+      "Premium models, about 10 times the use of Free",
       "Deep research with cited reports",
-      "Code agent task loop and subagents",
+      "Code works through a list of tasks by itself",
+      "Helpers that work side by side",
       "Create and Agents workspaces",
     ],
   },
@@ -184,9 +185,9 @@ export const PLANS: readonly Plan[] = [
     byok: true,
     highlights: [
       "Everything in Pro",
-      "About 2x Pro usage",
-      "Priority routing when providers are busy",
-      "Early access to new verticals",
+      "About twice the use of Pro",
+      "First in line when providers are busy",
+      "New workspaces before anyone else",
     ],
   },
 ];
