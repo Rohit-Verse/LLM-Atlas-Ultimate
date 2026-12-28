@@ -29,12 +29,12 @@ export default function Today() {
   if (!lines.length) return null;
 
   return (
-    <ul className="mx-auto mt-9 max-w-[42.5rem] divide-y divide-border border-t border-border text-left text-sm">
+    <ul className="mx-auto mt-7 max-w-[42.5rem] divide-y divide-border rounded-2xl bg-surface/90 px-4 text-left text-sm">
       {lines.map((l) => (
         <li key={l.id}>
           <AppLink
             href={l.href}
-            className="group flex min-h-12 items-center gap-4 rounded-lg px-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            className="group flex min-h-12 items-center gap-4 rounded-lg text-soft transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
           >
             <span className="min-w-0 flex-1 truncate">{l.text}</span>
             <span className="shrink-0 font-medium text-foreground underline-offset-4 group-hover:underline">{l.label}</span>

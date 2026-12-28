@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useLandscape } from "@/lib/relief/stage";
 import { ChevronRight, Plus } from "lucide-react";
 import { ModelHealNotice } from "@/components/catalog/heal-notice";
 import { ModelMultiPicker } from "@/components/catalog/model-picker";
@@ -248,6 +249,8 @@ export function CompareClient({ initialIds, sessionId }: { initialIds?: string[]
               ],
             }
           : null;
+
+  useLandscape(run ? null : "compare");
 
   return (
     <Page

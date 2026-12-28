@@ -19,7 +19,7 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   return (
-    <div role="group" aria-label={label} className={cn("inline-flex gap-0.5 rounded-[0.625rem] bg-surface-2 p-[3px]", className)}>
+    <div role="group" aria-label={label} className={cn("inline-flex gap-0.5 rounded-xl bg-surface-2 p-1", className)}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -27,9 +27,9 @@ export function Segmented<T extends string>({
           aria-pressed={o.value === value}
           onClick={() => onChange(o.value)}
           className={cn(
-            "h-7 flex-1 whitespace-nowrap rounded-[0.4375rem] px-3 text-sm font-medium transition-colors",
+            "h-8 flex-1 whitespace-nowrap rounded-lg px-3.5 text-sm font-medium transition-colors",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-            o.value === value ? "bg-surface text-foreground ring-1 ring-border-strong" : "text-muted-foreground hover:text-foreground",
+            o.value === value ? "bg-background text-foreground shadow-[0_1px_3px_rgb(0_0_0/.16)]" : "text-muted-foreground hover:text-foreground",
           )}
         >
           {o.label}
@@ -50,9 +50,9 @@ export const Toggle = React.forwardRef<HTMLButtonElement, Omit<React.ButtonHTMLA
       type="button"
       aria-pressed={on}
       className={cn(
-        "inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[0.8125rem] transition-colors",
+        "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[0.8125rem] transition-colors",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50 [&_svg]:size-3.5",
-        on ? "border-foreground bg-foreground text-background" : "border-border-strong text-soft hover:bg-surface-2 hover:text-foreground",
+        on ? "bg-foreground text-background" : "bg-surface-2 text-soft hover:bg-surface-3 hover:text-foreground",
         className,
       )}
       {...rest}

@@ -9,11 +9,13 @@ import { BestLine, Names, Plot } from "@/components/charts/plot";
 import { Slider } from "@/components/ui/slider";
 import { modelHref } from "@/lib/catalog/links";
 import { placeLabels } from "@/lib/charts/labels";
+import { MakerMark } from "@/components/brand/maker-mark";
+import { MenuLink } from "@/components/nav/app-link";
 import type { HomeModel } from "@/lib/home/data";
 import { LOOKS, TIMER } from "@/lib/home/timer";
 import { useWidth } from "@/lib/hooks/use-width";
 import { navigateTo } from "@/lib/nav/document-routes";
-import { formatUSD } from "@/lib/utils";
+import { cn, formatContext, formatUSD } from "@/lib/utils";
 
 const PRICES = [0.05, 0.08, 0.1, 0.15, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10, 20];
 const dollars = (p: number) => formatUSD(p);
@@ -30,7 +32,7 @@ export function RankPiece({ models }: { models: readonly HomeModel[] }) {
   const price = PRICES[at];
   const list = models.filter((m) => m.open && m.price <= price).slice(0, 5);
   return (
-    <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
+    <div className="rounded-3xl bg-surface p-5 sm:p-7">
       <div className="mb-3 flex items-center gap-4">
         <span className="shrink-0 font-medium" id="most">
           Most I would pay
@@ -38,7 +40,7 @@ export function RankPiece({ models }: { models: readonly HomeModel[] }) {
         <Slider aria-labelledby="most" value={[at]} min={0} max={PRICES.length - 1} step={1} onValueChange={([v]) => setAt(v)} />
         <span className="tnum w-14 shrink-0 text-right font-medium">{dollars(price)}</span>
       </div>
-      <BarList label={`Open models up to ${dollars(price)}`} max={models[0]?.score} rows={list.map((m) => ({ id: m.id, label: m.name, value: m.score, note: dollars(m.price), onClick: () => open(m.id) }))} />
+      <BarList label={`Open models up to ${dollars(price)}`} max={models[0]?.score} rows={list.map((m) => ({ id: m.id, label: m.name, mark: <MakerMark maker={m.maker} size={18} />, value: m.score, note: dollars(m.price), onClick: () => open(m.id) }))} />
       <p aria-live="polite" className="mt-3 text-sm text-muted-foreground">
         {list.length ? `${list[0].name} is the strongest open model up to ${dollars(price)}. ` : "No rated open model costs that little. "}
         Scores by Artificial Analysis; price per million tokens, three parts input to one part output.
@@ -47,19 +49,57 @@ export function RankPiece({ models }: { models: readonly HomeModel[] }) {
   );
 }
 
+/** A few models next to each other, each better at something said beside it. */
+export function SideBySide({ models }: { models: readonly HomeModel[] }) {
+  const score = Math.max(...models.map((m) => m.score));
+  const price = Math.min(...models.map((m) => m.price));
+  return (
+    <ul className="grid overflow-hidden rounded-3xl bg-surface md:grid-cols-3">
+      {models.map((m) => (
+        <li key={m.id} className="border-border max-md:border-t max-md:first:border-0 md:border-l md:first:border-0">
+          <MenuLink href={modelHref(m.id)} className="group block h-full p-6 transition-colors hover:bg-surface-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 sm:p-8 lg:p-10">
+            <MakerMark maker={m.maker} size={36} />
+            <h3 className="mt-5 text-xl font-semibold tracking-[-0.01em] group-hover:underline group-hover:underline-offset-4">{m.name}</h3>
+            <p className="text-sm text-muted-foreground">{m.maker}</p>
+            <dl className="mt-7 grid grid-cols-2 gap-x-4 gap-y-6">
+              <Fact name="Score" best={m.score === score && "the strongest"}>{m.score}</Fact>
+              <Fact name="Per million tokens" best={m.price === price && "costs the least"}>{dollars(m.price)}</Fact>
+              <Fact name="Reads at once" last>{formatContext(m.reads)}</Fact>
+              <Fact name="Released" last>{when(Date.parse(m.date), "month")}</Fact>
+            </dl>
+          </MenuLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Fact({ name, best, last, children }: { name: string; best?: string | false; /** Nothing stands under it. */ last?: boolean; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="text-sm text-muted-foreground">{name}</dt>
+      <dd className={cn("tnum mt-0.5 text-[1.375rem] font-semibold leading-tight tracking-[-0.02em] lg:text-[1.75rem]", best && "text-success")}>
+        {children}
+        {/* Room for the words is kept in every column, or the rows would not line up. */}
+        {!last && <span className={cn("block text-sm font-normal tracking-normal", !best && "max-md:hidden")}>{best || "\u00a0"}</span>}
+      </dd>
+    </div>
+  );
+}
+
 /** An app like the ones Code makes, running, with changes one can ask for. */
 export function AppPiece() {
   const frame = React.useRef<HTMLIFrameElement>(null);
   return (
-    <div className="overflow-hidden rounded-2xl border border-border bg-surface">
+    <div className="overflow-hidden rounded-3xl bg-surface">
       <iframe ref={frame} title="Pomodoro timer, running" srcDoc={TIMER} sandbox="allow-scripts" loading="lazy" className="block h-[26rem] w-full border-0" />
-      <div className="flex flex-wrap gap-2 border-t border-border p-3">
+      <div className="flex flex-wrap gap-2 p-4">
         {LOOKS.map((l) => (
           <button
             key={l.label}
             type="button"
             onClick={() => frame.current?.contentWindow?.postMessage(l.set, "*")}
-            className="h-9 rounded-full border border-border-strong px-3.5 text-sm text-soft transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            className="h-10 rounded-full bg-surface-2 px-4 text-sm text-soft transition-colors hover:bg-surface-3 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
           >
             {l.label}
           </button>
@@ -102,7 +142,7 @@ export function ArrivalsPiece({ models }: { models: readonly HomeModel[] }) {
     return {
       points,
       line: `${best.map((p, i) => (i ? `H${p.x.toFixed(1)}V${p.y.toFixed(1)}` : `M${p.x.toFixed(1)} ${p.y.toFixed(1)}`)).join("")}H${(width - right + 8).toFixed(1)}`,
-      names: placeLabels([...best].reverse().map((p) => ({ id: p.id, x: p.x, y: p.y, text: p.m.name })), points, { width, height, letter: 6.1, bottom: 30, start: 40, side: "end" }),
+      names: placeLabels([...best].reverse().map((p) => ({ id: p.id, x: p.x, y: p.y, text: p.m.name })), points, { width, height, letter: 6.7, bottom: 30, start: 40, side: "end" }),
       months: months.filter((_, i) => i % every === 0),
       scores: [20, 40, 60, 80].filter((s) => s > s0 && s < s1).map((s) => ({ at: y(s), text: String(s) })),
     };

@@ -66,6 +66,7 @@ import { jobsOf, stopJob, useJobsStore } from "@/lib/work/jobs";
 import { answerAsk } from "@/lib/chat/session/asks";
 import { sideOfChat } from "@/lib/chat/side";
 import { useUserKeyHeaders } from "@/lib/hooks/use-user-key-headers";
+import { useLandscape } from "@/lib/relief/stage";
 import { chatAtlasBus, chatTerminals } from "@/lib/chat/shell/terminals";
 import { useChatRunStore } from "@/lib/chat/session/run-store";
 import { useChatStore } from "@/lib/store/chat-store";
@@ -377,9 +378,13 @@ export function ChatClient({ children }: { /** The page of the address, which dr
   const toCode = chat && !empty && !chat.temporary ? () => setTimeout(() => setHanding(true), 0) : undefined;
   const along = React.useMemo(() => [...new Set([...attached.map((a) => a.name), ...work.produced.map((f) => f.path), ...texts.map((t) => t.path)])], [attached, work.produced, texts]);
 
+  const untouched = empty && !opening && !question && !c.streaming;
+  // What is not kept says so by being plain.
+  useLandscape(untouched && !temporary ? "chat" : null);
+
   const thread = (
     <Thread
-      turns={!empty ? <ChatThread runKey={runKey} around={c.around} /> : opening || question || c.streaming ? <div /> : null}
+      turns={!empty ? <ChatThread runKey={runKey} around={c.around} /> : untouched ? null : <div />}
       resetKey={activeId ?? "new"}
       running={c.streaming || !!c.around.checking}
       greeting={<Greeting temporary={temporary} copy={!!activeId} />}

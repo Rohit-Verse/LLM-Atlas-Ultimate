@@ -62,7 +62,7 @@ export function CatalogSyncCard() {
               </Badge>
               {status.origin === "synced" && <span>{syncedAgo(status.syncedAt)}</span>}
               {status.stats && (
-                <span className="tabular-nums">
+                <span className="tnum">
                   {status.stats.models} models, {status.stats.rated} rated, {status.stats.deprecated} retiring
                 </span>
               )}
@@ -104,7 +104,7 @@ function SyncResult({ result }: { result: SyncActionResult }) {
         <Badge variant={result.rejected ? "amber" : "accent"}>
           {result.rejected ? "Rejected" : "Applied"}
         </Badge>
-        <span className="tabular-nums">{result.models} models</span>
+        <span className="tnum">{result.models} models</span>
         {Object.entries(result.sources ?? {}).map(([id, s]) => (
           <span
             key={id}

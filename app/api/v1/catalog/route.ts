@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { getCatalogSnapshot } from "@/lib/catalog/store";
 import type { CatalogSnapshot } from "@/lib/catalog/snapshot";
+import { homeModels } from "@/lib/home/data";
 
 export const runtime = "nodejs";
 // Reads a runtime snapshot that changes daily; never prerender it.
@@ -15,7 +16,8 @@ export const dynamic = "force-dynamic";
  * all.
  *
  * `?fields=stats` returns just the headline counts, for callers that want the
- * numbers without ~400 models.
+ * numbers without ~400 models. `?fields=relief` returns the few things the 3D map
+ * draws of each rated model.
  */
 export async function GET(req: NextRequest) {
   const snapshot = await getCatalogSnapshot();
@@ -31,6 +33,11 @@ export async function GET(req: NextRequest) {
       },
       { headers: cacheHeaders(snapshot, "stats") },
     );
+  }
+
+  if (searchParams.get("fields") === "relief") {
+    const models = homeModels(snapshot.models).map(({ id, name, score, price, date }) => ({ id, name, score, price: Math.round(price * 1000) / 1000, date }));
+    return Response.json({ version: snapshot.version, models }, { headers: cacheHeaders(snapshot, "relief") });
   }
 
   // The version is a content hash, so a conditional request costs one hash

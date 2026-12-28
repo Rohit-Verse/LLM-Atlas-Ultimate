@@ -222,7 +222,7 @@ export function Wordmark({ className }: { className?: string }) {
   return (
     <span
       className={cn(
-        "font-display text-[1.05rem] font-semibold leading-none tracking-tight",
+        "font-display text-[1.05rem] font-[650] leading-none tracking-[-0.015em]",
         className,
       )}
     >

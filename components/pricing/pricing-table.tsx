@@ -79,7 +79,7 @@ export function PlanTable() {
               Models per Compare run
             </th>
             {PLANS.map((p) => (
-              <td key={p.id} className="px-4 py-2.5 text-center tabular-nums text-muted-foreground">
+              <td key={p.id} className="px-4 py-2.5 text-center tnum text-muted-foreground">
                 {p.allowance.compareLanes}
               </td>
             ))}

@@ -3,6 +3,7 @@
 /** What a month of answers costs with each of a few models, at a volume the reader sets. */
 
 import * as React from "react";
+import { MakerMark } from "@/components/brand/maker-mark";
 import { BarList } from "@/components/charts/bar-list";
 import { useGo } from "@/components/workbench/use-go";
 import { Slider } from "@/components/ui/slider";
@@ -71,6 +72,7 @@ export function MonthCost({
         rows={rows.map(({ m, month }) => ({
           id: m.id,
           label: m.name,
+          mark: <MakerMark maker={m.provider} size={18} />,
           value: month,
           shown: month > 0 && month < 0.01 ? "under 1 cent" : formatUSD(month),
           tone: chosen === undefined ? undefined : m.id === chosen ? "action" : "quiet",

@@ -35,19 +35,39 @@ export function Page({
   className?: string;
 }) {
   const scroll = useScrollMemory(usePathname());
+  const [gone, mark] = useGone();
   return (
     <>
-      <Header title={title} hint={hint}>
+      <Header title={!heading || gone ? title : null} hint={hint}>
         {bar}
       </Header>
       <div ref={scroll} data-page-scroll className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div className={cn("mx-auto w-full px-4 pb-16 pt-1 sm:px-8", narrow ? "max-w-[51.5rem]" : "max-w-[70.25rem]", className)}>
-          {heading && <Heading about={about} tools={tools}>{heading}</Heading>}
+          {heading && (
+            <>
+              <span ref={mark} aria-hidden className="block h-px" />
+              <Heading about={about} tools={tools}>{heading}</Heading>
+            </>
+          )}
           {children}
         </div>
       </div>
     </>
   );
+}
+
+/** Whether what the reference is on has been scrolled out of sight. The bar says the page's name from then on. */
+export function useGone(): [boolean, React.RefCallback<HTMLElement>] {
+  const [gone, setGone] = React.useState(false);
+  const seen = React.useRef<IntersectionObserver | null>(null);
+  const mark = React.useCallback((el: HTMLElement | null) => {
+    seen.current?.disconnect();
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    // The name is there once most of the large title has gone.
+    seen.current = new IntersectionObserver(([e]) => setGone(!e.isIntersecting), { rootMargin: "36px 0px 0px" });
+    seen.current.observe(el);
+  }, []);
+  return [gone, mark];
 }
 
 /** A page's title, what the page is for, and the controls that change all of it. */

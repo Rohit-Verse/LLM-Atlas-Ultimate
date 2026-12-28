@@ -30,7 +30,7 @@ interface Plan {
  * Every rated model by price and score as terrain, behind the words. The
  * ground rises a little under the pointer; the nearest model says what it is.
  */
-export function HeroMap({ models, named, words, children }: { models: readonly HomeModel[]; /** Whose names are always there, the most important first. */ named: readonly string[]; /** What the map must leave free. */ words: React.RefObject<HTMLElement | null>; children: React.ReactNode }) {
+export function HeroMap({ models, named, words }: { models: readonly HomeModel[]; /** Whose names are always there, the most important first. */ named: readonly string[]; /** What the map must leave free. */ words: React.RefObject<HTMLElement | null> }) {
   const router = useRouter();
   const { resolvedTheme } = useTheme();
   const box = React.useRef<HTMLDivElement>(null);
@@ -72,7 +72,7 @@ export function HeroMap({ models, named, words, children }: { models: readonly H
         h,
         points,
         ground: groundOf([...points.map((p) => ({ x: p.x, y: p.y, width: 54, height: 44 })), ...land], w, h, CELL),
-        names: placeLabels(spots, points, { width: w, height: narrow ? y1 + 24 : h, max: narrow ? 5 : 9, letter: 6.9, start: narrow ? 4 : right + 12 }),
+        names: placeLabels(spots, points, { width: w, height: narrow ? y1 + 24 : h, max: narrow ? 5 : 9, letter: 7.3, start: narrow ? 4 : right + 12 }),
       });
     };
     lay();
@@ -175,7 +175,7 @@ export function HeroMap({ models, named, words, children }: { models: readonly H
       onPointerMove={over}
       onPointerLeave={leave}
       onClick={(e) => at && !(e.target as HTMLElement).closest("[data-words], a, button") && navigateTo(modelHref(at.id), router.push)}
-      className={cn("relative overflow-hidden", at && "cursor-pointer")}
+      className={cn("absolute inset-0 overflow-hidden", at && "cursor-pointer")}
     >
       <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 size-full max-lg:[mask-image:linear-gradient(#000_38%,rgb(0_0_0/.14)_56%)] lg:[mask-image:linear-gradient(to_right,rgb(0_0_0/.16)_0%,rgb(0_0_0/.3)_40%,#000_54%)]" />
       {plan?.names.map((n) => (
@@ -199,7 +199,6 @@ export function HeroMap({ models, named, words, children }: { models: readonly H
           </div>
         </>
       )}
-      {children}
     </div>
   );
 }

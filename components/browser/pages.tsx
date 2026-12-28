@@ -310,7 +310,7 @@ function NewTab({ project, servers, onGo }: { project: ArtifactProject | null; s
   const pages = project ? [...project.files.keys()].filter((p) => /\.(html?|svg)$/i.test(p)).slice(0, 12) : [];
   const row = "flex h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
   return (
-    <div className="h-full overflow-auto bg-background">
+    <div className="h-full overflow-auto bg-surface">
       <div className="mx-auto max-w-md px-4 py-10">
         <h2 className="px-2.5 pb-2 text-lg font-semibold">Open a page</h2>
         {servers.map((s) => (
@@ -459,7 +459,7 @@ function ReaderPage({ url, reason, onGo }: { url: string; reason: string; onGo: 
   }, [url]);
 
   return (
-    <div className="h-full overflow-auto bg-background">
+    <div className="h-full overflow-auto bg-surface">
       <Above icon={<BookOpen aria-hidden />}>
         {reason} This is its text. <TabLink url={url}>Open the real page</TabLink>
       </Above>
@@ -517,7 +517,7 @@ function SearchPage({ query, onGo }: { query: string; onGo: (p: BrowserPage) => 
   }
 
   return (
-    <div className="h-full overflow-auto bg-background">
+    <div className="h-full overflow-auto bg-surface">
       <ol className="mx-auto max-w-[46rem] space-y-5 px-5 py-5">
         {result.sources.map((s) => (
           <li key={s.url}>
@@ -565,7 +565,7 @@ function OwnTab({ url }: { url: string }) {
 
 function Opening({ children }: { children: React.ReactNode }) {
   return (
-    <div role="status" className="grid h-full place-items-center bg-background text-sm">
+    <div role="status" className="grid h-full place-items-center bg-surface text-sm">
       <span className="atlas-live-text">{children}</span>
     </div>
   );
@@ -573,7 +573,7 @@ function Opening({ children }: { children: React.ReactNode }) {
 
 function Notice({ icon, title, children, actions }: { icon: typeof Globe; title: string; children: React.ReactNode; actions?: React.ReactNode }) {
   return (
-    <div className="grid h-full place-items-center overflow-auto bg-background">
+    <div className="grid h-full place-items-center overflow-auto bg-surface">
       <Empty icon={icon} title={title} actions={actions}>
         {children}
       </Empty>

@@ -407,7 +407,7 @@ export function CodeWorkspace({ projectId }: { projectId: string }) {
         resetKey={sessionId ?? projectId}
         running={running}
         greeting={
-          <h1 className="font-display text-2xl text-foreground sm:text-3xl">
+          <h1 className="font-display text-headline text-foreground">
             {opening ? "Opening the project" : `What should we do in ${project?.name ?? "this project"}?`}
           </h1>
         }
@@ -651,7 +651,7 @@ function Approval() {
 function Notice({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center text-sm text-muted-foreground">
-      <h1 className="font-display text-2xl text-foreground">{title}</h1>
+      <h1 className="font-display text-title text-foreground">{title}</h1>
       <div className="max-w-md space-y-4">{children}</div>
     </div>
   );

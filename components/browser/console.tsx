@@ -27,7 +27,7 @@ export function PageConsole({ logs, onClear, onClose, onAdd }: { logs: readonly 
     if (box.current && !away.current) box.current.scrollTop = box.current.scrollHeight;
   }, [logs]);
   return (
-    <section aria-label="Console" className="flex h-2/5 min-h-32 shrink-0 flex-col border-t border-border bg-background">
+    <section aria-label="Console" className="flex h-2/5 min-h-32 shrink-0 flex-col border-t border-border bg-surface">
       <div className="flex h-10 shrink-0 items-center gap-0.5 border-b border-border pl-3 pr-1.5">
         <h3 className="flex-1 text-sm font-medium">Console</h3>
         {onAdd && (

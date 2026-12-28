@@ -11,11 +11,14 @@ import type { NewsArticle } from "@/lib/news/types";
 export interface HomeModel {
   id: string;
   name: string;
+  maker: string;
   score: number;
   /** Dollars per million tokens, three parts input to one part output. */
   price: number;
   open: boolean;
   date: string;
+  /** Tokens it can read at once. */
+  reads: number;
 }
 
 /** Every model with a score and a price, the best first. */
@@ -25,12 +28,20 @@ export function homeModels(models: readonly CatalogModel[]): HomeModel[] {
     .map((m) => ({
       id: m.id,
       name: m.name,
+      maker: m.provider,
       score: modelScore(m)!,
       price: blendedPrice(m),
       open: m.license === "open",
       date: m.releaseDate,
+      reads: m.contextWindow,
     }))
     .sort((a, b) => b.score - a.score || a.price - b.price);
+}
+
+/** The strongest model of each of the makers that lead. */
+export function leaders(models: readonly HomeModel[], count = 3): HomeModel[] {
+  const from = new Set<string>();
+  return models.filter((m) => !from.has(m.maker) && from.add(m.maker)).slice(0, count);
 }
 
 /** The newest release of each big lab, newest first, rated or not. */

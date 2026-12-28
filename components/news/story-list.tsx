@@ -36,7 +36,7 @@ export function Lead({ story }: { story: NewsArticle }) {
     <AppLink href={storyHref(story.id)} data-story={story.id} className={cn(LINK, "group mb-8 grid items-center gap-x-6 gap-y-4 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]")}>
       <Picture story={story} first className="h-52 md:h-[18.75rem]" />
       <span className="block">
-        <span className="block text-pretty font-display text-title group-hover:underline sm:text-[1.75rem] sm:leading-tight">{story.title}</span>
+        <span className="block text-pretty font-display text-headline group-hover:underline group-hover:underline-offset-4">{story.title}</span>
         <span className="mb-3 mt-2.5 line-clamp-4 text-body text-soft">{story.summary}</span>
         <From story={story} />
       </span>

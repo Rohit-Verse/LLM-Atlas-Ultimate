@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { MakerMark } from "@/components/brand/maker-mark";
 import { ChevronRight } from "lucide-react";
 import { ModelMultiPicker } from "@/components/catalog/model-picker";
 import { BarList } from "@/components/charts/bar-list";
@@ -182,6 +183,7 @@ export function CostClient({ initialModelId }: { initialModelId?: string }) {
                 rows={list.map((m) => ({
                   id: m.id,
                   label: m.name,
+                  mark: <MakerMark maker={m.provider} size={18} />,
                   value: monthly(m, w),
                   shown: dollars(monthly(m, w)),
                   note: env && freeHere(m, env) ? "Free here" : (modelScore(m) ?? "Not rated"),

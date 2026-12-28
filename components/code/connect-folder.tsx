@@ -34,7 +34,7 @@ export function ConnectFromLink() {
         </p>
       ) : (
         <>
-          <h1 className="font-display text-2xl">Atlas could not connect</h1>
+          <h1 className="font-display text-title">Atlas could not connect</h1>
           <p className="pb-4 pt-2 text-sm text-danger">{error}</p>
           <ConnectComputer onCreds={connect} />
         </>

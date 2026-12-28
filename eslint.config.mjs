@@ -36,6 +36,8 @@ export default tseslint.config(
       "node_modules/**",
       "public/artifact-runtime/**",
       "agent/**",
+      // The designs that were chosen from: pages of their own, not part of the app.
+      "docs/design/**",
       "next-env.d.ts",
       // Type declarations for runner/atlas-runner.mjs; tsc checks them.
       "runner/*.d.mts",

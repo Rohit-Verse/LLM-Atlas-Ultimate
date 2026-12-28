@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogModel } from "@/lib/catalog";
 import type { NewsArticle } from "@/lib/news/types";
-import { homeModels, homeStories, named } from "./data";
+import { homeModels, homeStories, leaders, named } from "./data";
 
 const NOW = Date.parse("2026-12-24T12:00:00Z");
 const story = (id: string, sourceName: string, hoursAgo: number, image = true) =>
@@ -37,6 +37,11 @@ describe("what the home page shows", () => {
     expect(named(models, 3)).toEqual(["best", "new", "cheap"]);
     expect(named(models)).toHaveLength(4);
     expect(named([])).toEqual([]);
+  });
+
+  it("puts the best of each maker beside the others", () => {
+    const from = (maker: string, ids: string[]) => ids.map((id) => ({ ...models[0], id, maker }));
+    expect(leaders([...from("A", ["a1", "a2"]), ...from("B", ["b1"]), ...from("C", ["c1"]), ...from("D", ["d1"])]).map((m) => m.id)).toEqual(["a1", "b1", "c1"]);
   });
 
   it("takes the freshest stories with a picture, one from each publisher", () => {

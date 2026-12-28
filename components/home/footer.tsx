@@ -14,8 +14,8 @@ const LINKS = [
 
 export function HomeFooter() {
   return (
-    <footer className="border-t border-border">
-      <div className="mx-auto flex max-w-[70rem] flex-wrap items-center gap-x-5 gap-y-1 px-4 py-6 text-sm text-muted-foreground sm:px-8">
+    <footer>
+      <div className="mx-auto flex max-w-[96rem] flex-wrap items-center gap-x-5 gap-y-1 px-4 py-8 text-sm text-muted-foreground sm:px-8 lg:px-16">
         <span className="mr-auto inline-flex items-center gap-2">
           <AtlasMark size={18} /> LLM Atlas, open source under the MIT License
         </span>

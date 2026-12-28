@@ -3,6 +3,7 @@
 /** Answers about models: the best ones under a price, one of them, several beside each other. */
 
 import * as React from "react";
+import { MakerMark } from "@/components/brand/maker-mark";
 import { AppLink as Link } from "@/components/nav/app-link";
 import { useRouter } from "next/navigation";
 import { useThreadActions } from "@/components/conversation/actions";
@@ -72,6 +73,7 @@ export function RankingCard({ card }: { card: CardOf<"ranking"> }) {
         rows={found.map((m) => ({
           id: m.id,
           label: m.name,
+          mark: <MakerMark maker={m.provider} size={18} />,
           value: modelScore(m)!,
           note: formatUSD(blendedPrice(m)),
           onClick: () => router.push(modelHref(m.id)),
@@ -111,8 +113,9 @@ export function ModelCard({ card }: { card: CardOf<"model"> }) {
   return (
     <Frame label={m.name}>
       <div className="flex items-start gap-3.5">
+        <MakerMark maker={m.provider} size={28} className="mt-1.5" />
         <div className="min-w-0 flex-1">
-          <h3 className="text-base font-medium">{m.name}</h3>
+          <h3 className="text-base font-semibold">{m.name}</h3>
           <p className="text-muted-foreground">
             {m.provider}, released {day(m.releaseDate)}
           </p>

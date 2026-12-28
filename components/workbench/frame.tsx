@@ -10,6 +10,7 @@ import { Header } from "@/components/workbench/header";
 import { Menu } from "@/components/workbench/menu";
 import { useActivity } from "@/components/workbench/use-activity";
 import { useGo } from "@/components/workbench/use-go";
+import { useStage } from "@/lib/relief/stage";
 import { useScrollMemory } from "@/lib/hooks/use-page-scroll";
 import { moduleOf } from "@/lib/modules";
 import { stayWhenOffline } from "@/lib/nav/offline";
@@ -19,6 +20,9 @@ import { cn } from "@/lib/utils";
 import { onNotice } from "@/lib/workbench/activity";
 
 const LeaveDialog = dynamic(() => import("@/components/code/leave-dialog").then((m) => m.LeaveDialog), { ssr: false });
+
+// Comes with the first page that wants it, and stays: the camera flies between pages.
+const Backdrop = dynamic(() => import("@/components/relief/backdrop"), { ssr: false });
 
 const WORKPLACE = /^\/(chat|code)(\/|$)/;
 /** Every page brings its own bar, but these are not rebuilt yet and get one here. */
@@ -35,6 +39,11 @@ export function Frame({ beside, children }: { /** Stands next to the page: Ask A
   const open = useUIStore((s) => s.mobileNavOpen);
   const setOpen = useUIStore((s) => s.setMobileNavOpen);
   const asked = usePanels((s) => s.ask);
+  const { view, works } = useStage();
+  const [met, setMet] = React.useState(false);
+  if (view && !met) setMet(true);
+  // Seen from above the landscape is the page, and the pointer goes through to its peaks.
+  const through = view === "models" && works === true;
 
   // Choosing something in the drawer is what it was opened for.
   const pathname = usePathname();
@@ -43,8 +52,13 @@ export function Frame({ beside, children }: { /** Stands next to the page: Ask A
   useStayWhenOffline();
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-background">
-      <aside className={cn("hidden w-[17rem] shrink-0 border-r border-border bg-surface/50", !hidden && "lg:block", asked && !WORKPLACE.test(pathname) && "max-[1979px]:min-[1700px]:hidden")}>
+    <div className="relative isolate flex h-dvh w-full overflow-hidden bg-background">
+      {met && (
+        <div className="absolute inset-0 -z-10">
+          <Backdrop />
+        </div>
+      )}
+      <aside data-keep className={cn("my-3 ml-3 hidden w-[16.5rem] shrink-0 overflow-hidden rounded-2xl bg-surface/90", !hidden && "lg:block", asked && !WORKPLACE.test(pathname) && "max-[1979px]:min-[1700px]:hidden")}>
         <Menu />
       </aside>
       <Sheet open={open} onOpenChange={setOpen}>
@@ -54,7 +68,7 @@ export function Frame({ beside, children }: { /** Stands next to the page: Ask A
           <Menu />
         </SheetContent>
       </Sheet>
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className={cn("flex min-w-0 flex-1 flex-col", through && "pointer-events-none")}>
         <WithBar pathname={pathname} page={<Content>{children}</Content>} />
       </main>
       {beside}

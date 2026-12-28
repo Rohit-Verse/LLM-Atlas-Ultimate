@@ -43,10 +43,10 @@ function loadMermaid() {
         fontFamily: "inherit",
         themeVariables: {
           background: "transparent",
-          primaryColor: token("--surface-2", dark ? "#202225" : "#F0EFEC"),
-          primaryBorderColor: token("--action", dark ? "#D9752F" : "#B0521A"),
-          primaryTextColor: token("--foreground", dark ? "#E9E9EA" : "#17181A"),
-          lineColor: token("--border-strong", dark ? "#3A3D42" : "#CFCCC7"),
+          primaryColor: token("--surface-2", dark ? "#16303A" : "#E8F0F0"),
+          primaryBorderColor: token("--action", dark ? "#F07C38" : "#B4480C"),
+          primaryTextColor: token("--foreground", dark ? "#EFF5F3" : "#0A1D22"),
+          lineColor: token("--border-strong", dark ? "#2C4C57" : "#BFD0D2"),
           fontSize: "13px",
         },
       });

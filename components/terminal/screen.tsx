@@ -6,6 +6,17 @@ import "@xterm/xterm/css/xterm.css";
 import { tokenHex } from "@/components/code/token-color";
 import type { TerminalBus } from "@/lib/terminal/bus";
 
+/** What programs colour their words with. The terminal's own blue cannot be read on our ground. */
+function inks() {
+  const of = { red: "--danger", green: "--success", yellow: "--warning", blue: "--chart-3", magenta: "--chart-4", cyan: "--accent", white: "--soft-foreground" };
+  return Object.fromEntries(
+    Object.entries(of).flatMap(([name, token]) => {
+      const bright = name === "white" ? "--foreground" : token;
+      return [[name, tokenHex(token)], [`bright${name[0].toUpperCase()}${name.slice(1)}`, tokenHex(bright)]];
+    }),
+  );
+}
+
 function themeFor() {
   const action = tokenHex("--action");
   return {
@@ -14,6 +25,7 @@ function themeFor() {
     cursor: action,
     cursorAccent: tokenHex("--code"),
     selectionBackground: `${action}44`,
+    ...inks(),
     black: tokenHex("--surface-3"),
     brightBlack: tokenHex("--muted-foreground"),
   };

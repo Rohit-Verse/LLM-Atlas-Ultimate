@@ -47,15 +47,15 @@ export const CHART_INK = {
 type Resolved = Record<keyof typeof CHART_INK, string> & { series: string[] };
 
 const SSR: Resolved = {
-  grid: "#292B2E",
-  axis: "#90929A",
-  cursor: "#3A3D42",
-  surface: "#1D1F21",
-  border: "#3A3D42",
-  text: "#E9E9EA",
-  action: "#D9752F",
-  accent: "#46B3AE",
-  series: ["#2BA59F", "#C98325", "#6C8FE8", "#C96A9B"],
+  grid: "#1B343D",
+  axis: "#96AEB1",
+  cursor: "#2C4C57",
+  surface: "#132930",
+  border: "#2C4C57",
+  text: "#EFF5F3",
+  action: "#F07C38",
+  accent: "#5CC4BC",
+  series: ["#2FA8A2", "#D9822F", "#7497EE", "#D2709F"],
 };
 
 function readVar(cs: CSSStyleDeclaration, name: string, fallback: string) {

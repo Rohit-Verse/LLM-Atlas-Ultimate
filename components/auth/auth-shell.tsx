@@ -1,7 +1,7 @@
 import { BrandLockup } from "@/components/brand/logo";
-import { Cover } from "@/components/charts/cover";
 import { AppLink } from "@/components/nav/app-link";
 import { Content } from "@/components/page/root";
+import { SignScenery } from "@/components/relief/sign-scenery";
 
 /** What an account is for. Everything else works without one. */
 const GAINS = ["Your chats and projects on every device", "Your plan, and what you have used of it", "Your keys stay in this browser, as before"];
@@ -20,9 +20,9 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
           <Content>{children}</Content>
         </main>
       </div>
-      <aside aria-label="What an account is for" className="relative m-3 hidden flex-1 overflow-hidden rounded-2xl bg-surface-2 lg:block">
-        <Cover name="sign in" width={800} height={900} className="absolute inset-0 !h-full" />
-        <ul className="absolute inset-x-8 bottom-8 max-w-sm space-y-2 rounded-xl bg-surface p-5 text-body">
+      <aside aria-label="What an account is for" className="relative m-3 hidden flex-1 overflow-hidden rounded-3xl lg:block">
+        <SignScenery />
+        <ul className="absolute inset-x-8 bottom-8 max-w-sm space-y-2 rounded-2xl bg-surface/95 p-6 text-body">
           {GAINS.map((g) => (
             <li key={g}>{g}</li>
           ))}

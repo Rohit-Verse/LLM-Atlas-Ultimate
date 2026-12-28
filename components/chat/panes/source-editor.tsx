@@ -75,7 +75,7 @@ export function SourceEditor({
         aria-label={`Source of ${path}`}
         className="min-h-0 flex-1 resize-none bg-transparent p-4 font-mono text-xs leading-relaxed outline-none"
       />
-      <div className="shrink-0 border-t border-border bg-background p-2">
+      <div className="shrink-0 border-t border-border bg-surface p-2">
         {picked && !dirty && (
           <div className="mb-2">
             {place?.ok ? (

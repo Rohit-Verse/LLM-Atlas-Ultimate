@@ -23,7 +23,7 @@ export function AskBox({ ideas = [], className }: { ideas?: readonly string[]; c
     <div className={className}>
       <ComposerBox value={text} onChange={setText} onSend={() => ask(text)} disabled={going} placeholder="Ask anything, or describe an app" label="Ask Atlas" />
       {ideas.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">
           {ideas.map((i) => (
             <button
               key={i}
@@ -31,7 +31,7 @@ export function AskBox({ ideas = [], className }: { ideas?: readonly string[]; c
               disabled={going}
               onClick={() => ask(i)}
               className={cn(
-                "min-h-9 rounded-full border border-border-strong bg-background px-3.5 text-left text-sm text-soft transition-colors hover:bg-surface-2 hover:text-foreground",
+                "min-h-11 shrink-0 whitespace-nowrap rounded-full bg-surface/85 px-4 text-left text-sm text-soft transition-colors hover:bg-surface-2 hover:text-foreground sm:min-h-10",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50",
               )}
             >

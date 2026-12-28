@@ -26,6 +26,7 @@ import { projectNameFor } from "@/lib/code/project/name";
 import { PROJECT_TEMPLATES } from "@/lib/code/project/templates";
 import { useDraft } from "@/lib/hooks/use-draft";
 import { useUnsentList } from "@/lib/hooks/use-unsent";
+import { useLandscape } from "@/lib/relief/stage";
 
 /** Filled into the box, so they can be changed before they are sent. */
 const IDEAS = [
@@ -61,6 +62,7 @@ export function CodeHome() {
   /** What was sent, on screen while the workspace it runs in is opening. */
   const [sent, setSent] = React.useState<string | null>(null);
   const starting = sent ?? shell.opening;
+  useLandscape(starting === null ? "code" : null);
 
   const start = () => {
     const said = text.trim();
@@ -92,7 +94,7 @@ export function CodeHome() {
           turns={starting === null ? null : <Starting text={starting} />}
           resetKey="home"
           running={starting !== null}
-          greeting={<h1 className="font-display text-3xl text-foreground sm:text-4xl">What are we building?</h1>}
+          greeting={<h1 className="font-display text-headline text-foreground">What are we building?</h1>}
           onFiles={(list) => setFiles((f) => [...f, ...Array.from(list)])}
           composer={
             <CodeComposer

@@ -153,7 +153,7 @@ function RowButton({ icon: Icon, children, onClick, on = false, keys }: { icon: 
     <button type="button" onClick={onClick} aria-current={on ? "page" : undefined} className={cn(ROW, tone(on))}>
       <Icon className="size-4 shrink-0" aria-hidden />
       <span className="flex-1">{children}</span>
-      {keys && <kbd className="hidden text-2xs text-faint lg:inline">{keys}</kbd>}
+      {keys && <kbd className="hidden font-sans text-2xs text-faint lg:inline">{keys}</kbd>}
     </button>
   );
 }

@@ -27,8 +27,8 @@ export default function manifest(): MetadataRoute.Manifest {
     display: "standalone",
     orientation: "any",
     // In step with `viewport.themeColor` in app/layout.tsx.
-    background_color: "#101112",
-    theme_color: "#101112",
+    background_color: "#071216",
+    theme_color: "#071216",
     categories: ["news", "productivity", "developer"],
     icons: [
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },

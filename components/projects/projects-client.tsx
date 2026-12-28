@@ -3,6 +3,7 @@
 /** Every project of this browser. */
 
 import * as React from "react";
+import { useLandscape } from "@/lib/relief/stage";
 import { ChevronDown, FolderPlus, Search } from "lucide-react";
 import { Cover } from "@/components/charts/cover";
 import { Busy, useAddProject } from "@/components/code/add-project";
@@ -80,6 +81,8 @@ export function ProjectsClient() {
       New project
     </Button>
   );
+
+  useLandscape(mounted && ready && !projects.length ? "projects" : null);
 
   return (
     <Page

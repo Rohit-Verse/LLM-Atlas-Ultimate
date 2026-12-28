@@ -67,7 +67,7 @@ export function AtlasBrowser({ start, className, ...rest }: AtlasBrowserProps) {
   const name = React.useCallback((id: number, title: string) => setTabs((all) => (all.some((t) => t.id === id && t.title !== title) ? all.map((t) => (t.id === id ? { ...t, title } : t)) : all)), []);
 
   return (
-    <div className={cn("flex h-full min-h-0 flex-col bg-background", className)}>
+    <div className={cn("flex h-full min-h-0 flex-col bg-surface", className)}>
       {tabs.length > 1 && (
         <div className="flex h-10 shrink-0 items-center gap-0.5 border-b border-border px-1.5">
           <div role="tablist" aria-label="Pages" className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
@@ -202,7 +202,7 @@ function BrowserTab({ start, alone = false, onPoint, onPort, onNewTab, onTitle, 
         </DropdownMenu>
       </div>
       {view.picking && <PickHint />}
-      <div ref={screen} className="min-h-0 flex-1 bg-background">
+      <div ref={screen} className="min-h-0 flex-1 bg-surface">
         <Pages view={view} alone={alone} {...pages} />
       </div>
       {log && ours && <PageConsole logs={view.logs} onClear={view.clearLogs} onClose={() => setLog(false)} onAdd={onPoint && (() => onPoint(ofLogs(uuid(), view.logs, address)))} />}

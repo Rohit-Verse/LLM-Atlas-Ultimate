@@ -92,7 +92,7 @@ export function VoicePanel({
       <section>
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-medium">Speed</h3>
-          <span className="text-xs tabular-nums text-muted-foreground">{rate.toFixed(2)}×</span>
+          <span className="text-xs tnum text-muted-foreground">{rate.toFixed(2)}×</span>
         </div>
         <Slider
           className="mt-3"

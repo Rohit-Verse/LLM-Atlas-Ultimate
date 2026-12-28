@@ -396,7 +396,7 @@ function FreeHeadroom({ provider }: { provider: ProviderId }) {
   const head = laneHeadroom(lanes, provider);
   if (!head || !head.low) return null;
   return (
-    <span className="tabular-nums">, {head.remaining.toLocaleString("en-US")} left</span>
+    <span className="tnum">, {head.remaining.toLocaleString("en-US")} left</span>
   );
 }
 

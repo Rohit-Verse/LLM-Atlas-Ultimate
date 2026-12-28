@@ -28,7 +28,7 @@ export function AtWorkOver({ owner, shown = true }: { /** The chat, or `code:` a
   if (!work) return null;
   return (
     <div className={cn("absolute inset-x-0 z-10 flex flex-col bg-code", away ? "bottom-0" : "inset-y-0")}>
-      <p role="status" className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-background pl-3 pr-1.5 text-sm">
+      <p role="status" className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface pl-3 pr-1.5 text-sm">
         <span className="atlas-live-text shrink-0">Atlas is trying it</span>
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{work.step}</span>
         <button

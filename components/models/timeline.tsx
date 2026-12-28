@@ -79,7 +79,7 @@ export function Timeline({
         ? placeLabels(
             [...plan.best].reverse().filter((p) => !shown || shown.has(p.id)).map((p) => ({ id: p.id, x: p.x, y: p.y, text: p.model.name })),
             plan.points,
-            { width, height, letter: 6.1, bottom: 30, start: 40, side: "end" },
+            { width, height, letter: 6.7, bottom: 30, start: 40, side: "end" },
           )
         : [],
     [plan, shown, width, height],

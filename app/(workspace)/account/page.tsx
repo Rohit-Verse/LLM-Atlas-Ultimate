@@ -33,7 +33,7 @@ function Meter({ title, percent, note }: { title: string; percent: number; note:
     <div>
       <div className="flex items-baseline justify-between gap-4 text-sm">
         <span>{title}</span>
-        <span className="tabular-nums text-muted-foreground">{percent}% used</span>
+        <span className="tnum text-muted-foreground">{percent}% used</span>
       </div>
       <Progress value={percent / 100} tone="budget" className="mt-2" label={`${title}, share used`} />
       <p className="mt-1.5 text-xs text-muted-foreground">{note}</p>
@@ -49,7 +49,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
 
   return (
     <div className="mx-auto w-full max-w-2xl px-4 py-10 sm:px-6">
-      <h1 className="font-display text-3xl font-semibold tracking-tight">Plan and usage</h1>
+      <h1 className="font-display text-headline">Plan and usage</h1>
       {user.email && <p className="mt-1.5 text-sm text-muted-foreground">Signed in as {user.email}</p>}
 
       {checkout === "success" && (

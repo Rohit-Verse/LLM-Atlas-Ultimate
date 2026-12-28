@@ -23,7 +23,7 @@ export default function PricingPage() {
         checkout={checkoutEnabled()}
         heading={
           <>
-            <h1 className="font-display text-[2.375rem] leading-[1.08] tracking-[-0.02em] text-balance md:text-[3rem]">Start free. Pay when you need more.</h1>
+            <h1 className="font-display text-display-sm text-balance">Start free. Pay when you need more.</h1>
             <p className="mt-3 max-w-[52ch] text-pretty text-lg text-soft">Chat, Code, Compare and Learn are in every plan. The bigger ones add usage, stronger models and deep research.</p>
           </>
         }

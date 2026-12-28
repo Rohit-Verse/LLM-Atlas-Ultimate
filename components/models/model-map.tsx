@@ -23,8 +23,8 @@ const SCORE_MARKS = [10, 20, 30, 40, 50, 60, 70, 80, 90];
 
 type Point = Mark & { model: CatalogModel };
 
-/** Model names in the size used on the map. Measured on Inter, not exact, and on the safe side. */
-const LETTER = 6.1;
+/** Model names in the size used on the map. Nine names in ten are narrower. */
+const LETTER = 6.7;
 
 export function ModelMap({
   models,

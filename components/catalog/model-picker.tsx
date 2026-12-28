@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
+import { MakerMark } from "@/components/brand/maker-mark";
 import { Check, ChevronDown, Cpu, LayoutGrid, Plus, Sparkles, X } from "lucide-react";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -203,6 +204,7 @@ const ModelRow = React.memo(function ModelRow({
   const about = [`by ${model.provider}`, isNewModel(model) && "new", model.modalities.includes("vision") && "sees images"].filter(Boolean);
   return (
     <CommandItem value={model.id} onSelect={() => onPick(model.id)} className="gap-3">
+      <MakerMark maker={model.provider} size={20} />
       <span className="min-w-0 flex-1">
         <span className="block truncate">{model.name}</span>
         <span className="block truncate text-xs text-muted-foreground">{about.join(", ")}</span>

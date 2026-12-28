@@ -5,6 +5,7 @@ import type { Config } from "tailwindcss";
 // dev server down with it, mid-session, on the first route whose CSS was
 // compiled after the config cache was cold.
 import tailwindcssAnimate from "tailwindcss-animate";
+import plugin from "tailwindcss/plugin";
 import typography from "@tailwindcss/typography";
 
 const config: Config = {
@@ -102,7 +103,7 @@ const config: Config = {
       },
       fontFamily: {
         sans: ["var(--font-sans)", "system-ui", "sans-serif"],
-        display: ["var(--font-display)", "var(--font-sans)", "sans-serif"],
+        display: ["var(--font-sans)", "system-ui", "sans-serif"],
         mono: ["var(--font-mono)", "ui-monospace", "monospace"],
       },
       fontSize: {
@@ -114,13 +115,11 @@ const config: Config = {
         // Sits between `sm` and `base` because 16px is too loose for a
         // message list and 14px is too tight to read for minutes at a time.
         body: ["0.9375rem", { lineHeight: "1.6" }],
-        // Fraunces: a section's title, a page's title, and the sizes only the
-        // home page uses.
-        title: ["1.5625rem", { lineHeight: "1.25", letterSpacing: "-0.008em" }],
-        headline: ["2.125rem", { lineHeight: "1.14", letterSpacing: "-0.012em" }],
-        "display-sm": ["2.5rem", { lineHeight: "1.08", letterSpacing: "-0.015em" }],
-        "display-md": ["4rem", { lineHeight: "1.04", letterSpacing: "-0.022em" }],
-        "display-lg": ["6rem", { lineHeight: "1", letterSpacing: "-0.028em" }],
+        // Titles: a section's, a page's, and the sizes only the home page uses.
+        title: ["1.5rem", { lineHeight: "1.2", letterSpacing: "-0.024em" }],
+        headline: ["clamp(2rem, 1.55rem + 1.6vw, 2.875rem)", { lineHeight: "1.06", letterSpacing: "-0.032em" }],
+        "display-sm": ["clamp(2.125rem, 1.4rem + 2.9vw, 3.75rem)", { lineHeight: "1.04", letterSpacing: "-0.034em" }],
+        "display-md": ["clamp(2.625rem, 1.55rem + 4.3vw, 5.75rem)", { lineHeight: "1.02", letterSpacing: "-0.036em" }],
       },
       borderRadius: {
         sm: "calc(var(--radius) - 3px)",
@@ -207,7 +206,12 @@ const config: Config = {
       },
     },
   },
-  plugins: [tailwindcssAnimate, typography],
+  plugins: [
+    tailwindcssAnimate,
+    typography,
+    // As wide as a map and a list beside it need, whatever else is open.
+    plugin(({ addVariant }) => addVariant("split", "@container (min-width: 60rem)")),
+  ],
 };
 
 export default config;

@@ -18,9 +18,9 @@ export function Cover({ name, width = 360, height = 112, className }: { name: st
           key={n}
           d={d}
           fill="none"
-          stroke="currentColor"
-          className={cn(n === lines.length - 1 && "text-action")}
-          opacity={n === lines.length - 1 ? 1 : 0.28 + n * 0.06}
+          strokeWidth={1.25}
+          stroke={`rgb(var(--elev-${Math.min(4, Math.floor((n / Math.max(1, lines.length - 1)) * 3.99) + 1)}))`}
+          opacity={0.42 + (n / lines.length) * 0.5}
         />
       ))}
     </svg>

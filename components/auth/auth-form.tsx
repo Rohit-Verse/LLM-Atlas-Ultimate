@@ -167,7 +167,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
           >
             <ArrowLeft className="size-4" /> Another address
           </Button>
-          <Button type="button" variant="ghost" className="-mr-3 tabular-nums" disabled={cooldown > 0 || busy} onClick={() => void requestCode()}>
+          <Button type="button" variant="ghost" className="-mr-3 tnum" disabled={cooldown > 0 || busy} onClick={() => void requestCode()}>
             {cooldown > 0 ? `New code in ${cooldown} s` : "Send a new code"}
           </Button>
         </div>

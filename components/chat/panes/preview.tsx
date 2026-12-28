@@ -242,7 +242,7 @@ function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, o
   const elsewhere = view.page.kind === "project" ? (view.page.path !== path ? view.page.path : null) : view.page.kind === "web" ? view.page.url : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <div className="flex h-full min-h-0 flex-col bg-surface">
       <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-border px-1.5">
         {runs && !asSource && (
           <>
@@ -359,7 +359,7 @@ function Shown({ files, file, version, onLook, busy, onRestore, onKeep, onAsk, o
           const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
           away.current = scrollHeight - scrollTop - clientHeight > 80;
         }}
-        className="min-h-0 flex-1 overflow-auto bg-background"
+        className="min-h-0 flex-1 overflow-auto bg-surface"
       >
         {/* It keeps running behind its source: going back finds it as it was left. */}
         {project && (

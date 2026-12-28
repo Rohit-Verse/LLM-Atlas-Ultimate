@@ -52,13 +52,13 @@ export function renderIcon({
           justifyContent: "center",
           // A maskable icon must fill its canvas edge to edge; the launcher
           // supplies the shape. A transparent badge must not.
-          background: transparent ? "transparent" : padding > 0 ? "#191A1C" : "transparent",
+          background: transparent ? "transparent" : padding > 0 ? "#0F2229" : "transparent",
         }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={atlasMarkDataUri({
-            ground: transparent || padding > 0 ? "none" : "#191A1C",
+            ground: transparent || padding > 0 ? "none" : "#0F2229",
             // The rounding comes from the plate below on a maskable icon, and
             // from the mark itself otherwise.
             radius: padding > 0 ? 0 : 7,

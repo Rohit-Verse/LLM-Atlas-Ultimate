@@ -196,8 +196,8 @@ export function Workbench({
         return (
           <div
             key={g.id}
-            className={cn("absolute z-10 flex items-center gap-0.5 border-b border-border bg-background px-1.5", r.x > 0 && "border-l", r.y > 0 && "border-t")}
-            style={{ left: pc(r.x), top: pc(r.y), width: pc(r.w), height: strip }}
+            className={cn("absolute z-10 flex items-center gap-0.5 bg-surface px-1.5", narrow ? "border-b border-border" : "rounded-t-2xl")}
+            style={{ ...inset(r, narrow), height: strip }}
           >
             <div role="tablist" aria-label="Panes" className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
               {g.tabs.map((id) => {
@@ -304,8 +304,8 @@ export function Workbench({
             id={`${layoutKey}-pane-${id}`}
             role={strip ? "tabpanel" : undefined}
             aria-label={title(id)}
-            className={cn("absolute overflow-hidden", !shown && "invisible pointer-events-none", r.x > 0 && "border-l border-border")}
-            style={{ left: pc(r.x), top: `calc(${pc(r.y)} + ${strip}px)`, width: pc(r.w), height: `calc(${pc(r.h)} - ${strip}px)` }}
+            className={cn("absolute overflow-hidden", !shown && "invisible pointer-events-none", strip && !narrow && "rounded-b-2xl bg-surface")}
+            style={strip ? inset(r, narrow, strip) : { left: pc(r.x), top: pc(r.y), width: pc(r.w), height: pc(r.h) }}
           >
             {id === "thread" ? thread : <PaneBody pane={pane!} shown={shown} alone={!groups.some((g) => g.group.active === "thread")} />}
           </section>
@@ -369,6 +369,16 @@ export function Workbench({
 }
 
 const pc = (f: number) => `${(f * 100).toFixed(4)}%`;
+
+/** A pane is a sheet of its own, with the page showing between two of them. On a phone it is the whole screen. */
+function inset(r: Rect, narrow: boolean, strip = 0): React.CSSProperties {
+  const gap = (atEdge: boolean, edge: number) => (narrow ? 0 : atEdge ? edge : 4);
+  const left = gap(r.x < 0.001, 12);
+  const right = gap(r.x + r.w > 0.999, 12);
+  const top = gap(r.y < 0.001, 0) + strip;
+  const bottom = gap(r.y + r.h > 0.999, 12);
+  return { left: `calc(${pc(r.x)} + ${left}px)`, width: `calc(${pc(r.w)} - ${left + right}px)`, top: `calc(${pc(r.y)} + ${top}px)`, height: `calc(${pc(r.h)} - ${top + bottom}px)` };
+}
 
 /** Only when the pane itself changed or came forward: a dragged border re-renders none of them. */
 const PaneBody = React.memo(function PaneBody({ pane, shown, alone }: { pane: Pane; shown: boolean; alone: boolean }) {

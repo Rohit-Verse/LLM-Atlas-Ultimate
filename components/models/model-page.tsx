@@ -3,12 +3,14 @@
 /** One model: where it stands, what comes close for less, what a month costs, and what it can do. */
 
 import * as React from "react";
+import { MakerMark } from "@/components/brand/maker-mark";
 import { ArrowLeft } from "lucide-react";
 import { MonthCost } from "@/components/catalog/month-cost";
 import { BarList } from "@/components/charts/bar-list";
 import { Cover } from "@/components/charts/cover";
 import { AppLink } from "@/components/nav/app-link";
-import { Page } from "@/components/page/page";
+import { Heading, useGone } from "@/components/page/page";
+import { Header } from "@/components/workbench/header";
 import { Button } from "@/components/ui/button";
 import { useGo } from "@/components/workbench/use-go";
 import { useSurfaceContext } from "@/lib/agent/surface-context";
@@ -18,10 +20,12 @@ import { compareHref, modelHref } from "@/lib/catalog/links";
 import { rankOf, ratedModels } from "@/lib/catalog/ranking";
 import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
+import { useScrollMemory } from "@/lib/hooks/use-page-scroll";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
 import { bestForPrice, closeForLess, dated, freeHere, onMap } from "@/lib/models/view";
+import { setStage, useLandscape, useStage } from "@/lib/relief/stage";
 import { useKeysStore } from "@/lib/store/keys-store";
-import { formatContext, formatUSD } from "@/lib/utils";
+import { cn, formatContext, formatUSD } from "@/lib/utils";
 import { ModelMap } from "./model-map";
 
 /** What a test is about, in words. Its own name follows. */
@@ -61,24 +65,51 @@ export function ModelPage({ model: given }: { model: CatalogModel }) {
 
   useSurfaceContext({ moduleId: "leaderboard", summary: `the page of ${m.name}`, focus: [m.id] });
 
+  // The camera stands at its peak while the top of the page is in sight.
+  const scroll = useScrollMemory(modelHref(m.id));
+  const [below, mark] = useGone();
+  const [past, end] = useGone();
+  const { works } = useStage();
+  const land = plotted && works !== false;
+  useLandscape(land && !past ? "peak" : null, m.id);
+  React.useEffect(() => {
+    if (land && !past) setStage({ hot: m.id });
+  }, [land, past, m.id]);
+
   return (
-    <Page title={m.name} heading={m.name} about={m.blurb || `A model by ${m.provider}.`}>
-      <div className="-mt-2 mb-7 flex flex-wrap items-center gap-2">
-        <Actions model={m} env={env} connect={connect} go={go} />
-      </div>
+    <>
+      <Header title={below ? m.name : null} />
+      <div ref={scroll} data-page-scroll className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+        <div className="relative isolate">
+          {land && <div aria-hidden className="absolute inset-0 -z-10 bg-gradient-to-r from-background from-20% via-background/75 via-45% to-transparent to-70% max-[899px]:hidden" />}
+          <div className={cn("mx-auto grid w-full max-w-[70.25rem] px-4 sm:px-8 min-[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]", land && "min-[900px]:min-h-[min(30rem,62svh)]")}>
+            <div data-keep className={cn("flex flex-col justify-center pb-6 pt-1", !land && "min-[900px]:col-span-2")}>
+              <span ref={mark} aria-hidden className="block h-px" />
+              <MakerMark maker={m.provider} size={44} className="mb-4" />
+              <Heading about={m.blurb || `A model by ${m.provider}.`}>{m.name}</Heading>
+              <div className="flex flex-wrap items-center gap-2">
+                <Actions model={m} env={env} connect={connect} go={go} />
+              </div>
+            </div>
+            {land && <div data-room className="h-[17rem] min-[900px]:h-auto" />}
+          </div>
+          <span ref={end} aria-hidden className="absolute bottom-0 h-px w-px" />
+        </div>
+        <div className={cn("relative", land && "bg-background before:pointer-events-none before:absolute before:inset-x-0 before:-top-20 before:h-20 before:bg-gradient-to-t before:from-background")}>
+          <div className="mx-auto w-full max-w-[70.25rem] px-4 pb-16 pt-5 sm:px-8">
       <div className="grid gap-x-8 gap-y-8 min-[900px]:grid-cols-[minmax(0,1fr)_15.5rem]">
         <div className="min-w-0 space-y-7">
           {plotted ? (
             <ModelMap models={snapshot.models} selected={m.id} hot={hot} onHot={setHot} onPick={(id) => id !== m.id && go(modelHref(id))} isFree={(x) => freeHere(x, env)} height={phone ? 280 : 330} names={9} />
           ) : (
-            <Cover name={m.name} width={700} height={180} className="rounded-xl border border-border" />
+            <Cover name={m.name} width={700} height={180} className="rounded-2xl" />
           )}
           <Section title={near.length ? "Close to it, for less" : place ? "Nothing cheaper comes close" : "Not rated yet"}>
             {near.length ? (
               <BarList
                 label={`Models close to ${m.name}, for less`}
                 max={best}
-                rows={near.map((x) => ({ id: x.id, label: x.name, value: modelScore(x)!, note: formatUSD(blendedPrice(x)), onClick: () => go(modelHref(x.id)) }))}
+                rows={near.map((x) => ({ id: x.id, label: x.name, mark: <MakerMark maker={x.provider} size={18} />, value: modelScore(x)!, note: formatUSD(blendedPrice(x)), onClick: () => go(modelHref(x.id)) }))}
               />
             ) : (
               <p className="max-w-[60ch] text-soft">
@@ -122,7 +153,10 @@ export function ModelPage({ model: given }: { model: CatalogModel }) {
         </div>
         <Facts model={m} score={score} place={place} />
       </div>
-    </Page>
+          </div>
+        </div>
+      </div>
+    </>
   );
 }
 

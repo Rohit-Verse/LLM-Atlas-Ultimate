@@ -13,6 +13,7 @@ const { GET: news } = await import("./news/route");
 const asked = [
   [models, "catalog"],
   [models, "catalog?fields=stats"],
+  [models, "catalog?fields=relief"],
   [news, "news?limit=300"],
   [news, "news?fields=headlines"],
 ] as const;

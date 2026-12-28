@@ -157,7 +157,7 @@ export function ComposerBox(p: ComposerBoxProps) {
       )}
       <div
         className={cn(
-          "rounded-3xl border bg-surface shadow-[0_2px_12px_-4px_rgb(0_0_0/0.18)] transition-colors focus-within:border-border-strong",
+          "rounded-2xl border bg-surface shadow-pop transition-colors focus-within:border-border-strong",
           p.tone === "private" ? "border-dashed border-border-strong" : "border-border",
         )}
         onClick={(e) => {
@@ -177,7 +177,7 @@ export function ComposerBox(p: ComposerBoxProps) {
           aria-autocomplete={p.complete ? "list" : undefined}
           aria-controls={menu ? listId : undefined}
           aria-activedescendant={menu ? `${listId}-${at}` : undefined}
-          className="block max-h-[220px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-body text-foreground outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-faint disabled:opacity-60"
+          className="block max-h-[220px] w-full resize-none bg-transparent px-[1.125rem] pb-1.5 pt-4 text-base text-foreground outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-faint disabled:opacity-60"
           onChange={(e) => {
             onChange(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);

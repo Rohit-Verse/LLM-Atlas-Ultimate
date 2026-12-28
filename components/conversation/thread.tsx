@@ -85,7 +85,7 @@ export function Thread({
       )}
       {banner}
       {empty ? (
-        <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto px-4 pb-6 pt-10 text-center">{greeting}</div>
+        <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto px-4 pb-7 pt-6 text-center">{greeting}</div>
       ) : (
         <Scroller running={running} resetKey={resetKey}>
           {turns}
@@ -97,7 +97,7 @@ export function Thread({
         {!empty && <div className="h-3 sm:h-4" />}
         {footnote}
       </div>
-      {empty && <div className="min-h-0 flex-[1.3] overflow-y-auto px-4 pt-4">{suggestions}</div>}
+      {empty && <div className="min-h-0 flex-[1.9] overflow-y-auto px-4 pt-4">{suggestions}</div>}
     </div>
   );
 }
@@ -239,8 +239,8 @@ export function Suggestion({
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        "inline-flex min-h-9 items-center gap-2 rounded-full border border-border px-3.5 text-sm text-muted-foreground transition-colors",
-        "hover:border-border-strong hover:bg-surface-2/60 hover:text-foreground disabled:opacity-50",
+        "inline-flex min-h-10 items-center gap-2 rounded-full bg-surface/85 px-4 text-sm text-soft transition-colors",
+        "hover:bg-surface-2 hover:text-foreground disabled:opacity-50",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
       )}
     >

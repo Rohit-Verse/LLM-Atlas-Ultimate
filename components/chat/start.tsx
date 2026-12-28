@@ -10,7 +10,7 @@ import { useSettingsStore } from "@/lib/store/settings-store";
 // Under the message box and after it: the box is ready before the catalogue is ranked.
 const Today = dynamic(() => import("@/components/chat/today"), { ssr: false });
 
-const TITLE = "font-display text-3xl text-foreground sm:text-4xl";
+const TITLE = "font-display text-headline text-foreground";
 
 function greeting(hour: number): string {
   if (hour >= 5 && hour < 12) return "Good morning";

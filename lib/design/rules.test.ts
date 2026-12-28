@@ -6,7 +6,7 @@ import stillOld from "./still-old.json";
 
 const ROOT = path.resolve(__dirname, "../..");
 /** Drawn outside the page, where the theme does not reach: a logo's own colours, a shared picture. */
-const EXEMPT = /opengraph-image|apple-icon|provider-icon|brand-icon|\.test\.tsx$/;
+const EXEMPT = /apple-icon|provider-icon|brand-icon|\.test\.tsx$/;
 
 function* files(dir: string): Generator<string> {
   for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {

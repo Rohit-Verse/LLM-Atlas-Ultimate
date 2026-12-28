@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 export interface BarRow {
   id: string;
   label: string;
+  /** Before the label: the mark of who made it. */
+  mark?: React.ReactNode;
   /** Length of the bar, against `max`. */
   value: number;
   /** The value as it is read. The bare number when left out. */
@@ -66,6 +68,7 @@ export function BarList({
             >
               <span className="flex min-w-0 items-baseline gap-2.5">
                 {ranked && <span className="tnum w-4 shrink-0 text-right text-xs text-muted-foreground">{i + 1}</span>}
+                {r.mark && <span className="self-center">{r.mark}</span>}
                 <span className="truncate">{r.label}</span>
               </span>
               <span aria-hidden className="h-[7px] overflow-hidden rounded bg-surface-3">

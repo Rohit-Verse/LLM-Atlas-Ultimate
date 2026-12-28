@@ -29,7 +29,7 @@ export const RULES: Rule[] = [
   },
   {
     id: "small-serif",
-    instead: "Fraunces is for titles: text-title, text-headline or larger.",
+    instead: "The wide letters are for titles: text-title, text-headline or larger.",
     test: (s) => strings(s).some((x) => /\bfont-display\b/.test(x) && /(^|[\s"'`])text-(2xs|xs|sm|base|body|lg|xl)\b/.test(x)),
   },
   {

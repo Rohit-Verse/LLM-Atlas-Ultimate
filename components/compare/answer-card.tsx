@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { MakerMark } from "@/components/brand/maker-mark";
 import { Maximize2, Minimize2, RotateCw, Square, X } from "lucide-react";
 import { ModelPicker } from "@/components/catalog/model-picker";
 import { Markdown } from "@/components/markdown";
@@ -43,7 +44,10 @@ export function PickCard({
   return (
     <section aria-label={m?.name ?? id} className={cn(CARD, "min-h-32 border-border")}>
       <div className={cn(TOP, "justify-between pl-1.5")}>
-        <ModelPicker value={id} onChange={onChange} quiet className="font-medium text-foreground" />
+        <span className="flex min-w-0 items-center pl-2">
+          {m && <MakerMark maker={m.provider} size={20} />}
+          <ModelPicker value={id} onChange={onChange} quiet className="text-base font-semibold text-foreground" />
+        </span>
         {onRemove && (
           <IconButton label={`Remove ${m?.name ?? id}`} onClick={onRemove}>
             <X />

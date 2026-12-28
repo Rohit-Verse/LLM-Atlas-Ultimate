@@ -58,7 +58,7 @@ export function TerminalPane({
 
   return (
     <div className="flex h-full flex-col bg-code">
-      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b border-border bg-background px-1.5">
+      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b border-border bg-surface px-1.5">
         <div role="tablist" aria-label="Terminals" className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
           {tabs.map((t) => (
             <div key={t.id} className={cn("group/tab flex h-7 shrink-0 items-center rounded-lg text-xs transition-colors", on === t.id ? "bg-surface-2 text-foreground" : "text-muted-foreground hover:bg-surface-2/60 hover:text-foreground")}>

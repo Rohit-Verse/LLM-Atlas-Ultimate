@@ -27,7 +27,7 @@ export interface VisualTheme {
 
 const BASE = `*,*::before,*::after{box-sizing:border-box}
 html,body{margin:0}
-body{padding:16px;font:14px/1.5 Inter,system-ui,sans-serif;color:var(--text);overflow-x:hidden}
+body{padding:16px;font:14px/1.5 "Mona Sans",Inter,system-ui,sans-serif;color:var(--text);overflow-x:hidden}
 button,select,input:not([type=range]):not([type=checkbox]):not([type=radio]){font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:6px 12px}
 button{cursor:pointer}
 button:hover{border-color:var(--muted)}

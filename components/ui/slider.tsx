@@ -17,10 +17,10 @@ const Slider = React.forwardRef<
     )}
     {...props}
   >
-    <SliderPrimitive.Track className="relative h-1 w-full grow overflow-hidden rounded-full bg-surface-3">
-      <SliderPrimitive.Range className="absolute h-full bg-soft" />
+    <SliderPrimitive.Track className="relative h-[5px] w-full grow overflow-hidden rounded-full bg-surface-3">
+      <SliderPrimitive.Range className="absolute h-full bg-action" />
     </SliderPrimitive.Track>
-    <SliderPrimitive.Thumb aria-label={label} aria-labelledby={labelledBy} aria-valuetext={valueText} className="block size-[1.125rem] rounded-full border-4 border-surface bg-foreground ring-1 ring-border-strong transition-transform active:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50" />
+    <SliderPrimitive.Thumb aria-label={label} aria-labelledby={labelledBy} aria-valuetext={valueText} className="relative block size-5 rounded-full bg-white shadow-[0_1px_5px_rgb(0_0_0/.35)] ring-1 ring-black/10 after:absolute after:-inset-3 transition-transform active:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50" />
   </SliderPrimitive.Root>
 ));
 Slider.displayName = SliderPrimitive.Root.displayName;

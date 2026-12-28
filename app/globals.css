@@ -3,146 +3,124 @@
 @tailwind utilities;
 
 /* ----------------------------------------------------------------------------
-   LLM Atlas — "Terrain" design tokens
-   Dark-first. RGB channel triplets so Tailwind `<alpha-value>` works.
+   LLM Atlas, "Relief"
 
-   The system: chrome is achromatic warm grey and carries exactly one hue —
-   `--action` — reserved for the primary action and live state. Everything
-   plural-coloured is data, and data draws from `--elev-0..5`, an elevation
-   ramp running deep water → shelf → lowland → upland → ridge → summit.
-   Colour means something here because there is almost none of it in the
-   chrome, so resist adding a second chrome hue.
+   Dark is a landscape over deep water, light the same one at midday. Every
+   surface leans to the colour of the sea, one orange is kept for the main
+   action, and the colours of height (`--elev-0..5`, water to snow) belong to
+   data. `DESIGN.md` says why; `lib/design/rules.test.ts` measures that text
+   can be read and that series can be told apart, so change colours there first.
+   Channels, not hex, so that Tailwind can add an opacity.
 ---------------------------------------------------------------------------- */
 
 @layer base {
   :root {
-    /* Light theme surfaces */
-    --background: 247 246 244; /* #F7F6F4 */
-    --surface: 255 255 255;
-    --surface-2: 240 239 236; /* #F0EFEC */
-    --surface-3: 231 229 225; /* #E7E5E1 */
-    --card: 255 255 255;
-    --card-foreground: 23 24 26;
-    --popover: 255 255 255;
-    --popover-foreground: 23 24 26;
-    --code: 251 250 248; /* #FBFAF8 — the code/terminal ground */
+    --background: 242 247 247; /* #F2F7F7 */
+    --surface: 255 255 255; /* #FFFFFF */
+    --surface-2: 232 240 240; /* #E8F0F0 */
+    --surface-3: 217 229 230; /* #D9E5E6 */
+    --card: 255 255 255; /* #FFFFFF */
+    --card-foreground: 10 29 34; /* #0A1D22 */
+    --popover: 255 255 255; /* #FFFFFF */
+    --popover-foreground: 10 29 34; /* #0A1D22 */
+    --code: 248 251 251; /* #F8FBFB */
 
-    --foreground: 23 24 26; /* #17181A */
-    --muted: 240 239 236;
-    --muted-foreground: 94 96 102; /* #5E6066 — 5.9:1 on background */
-    /* The quiet third text tier (timestamps, hints, counts). Replaces the old
-       `muted-foreground/60–80` opacity trick, which composited down to
-       2.6–4.3:1. Floor: 4.5:1 on background, surface and surface-2. */
-    --faint-foreground: 104 106 112; /* #686A70 — 5.0:1 bg, 4.7:1 surface-2 */
-    /* Between the two: sentences that support a heading, menu rows at rest. */
-    --soft-foreground: 68 70 75; /* #44464B */
+    --foreground: 10 29 34; /* #0A1D22 */
+    --soft-foreground: 46 71 77; /* #2E474D */
+    --muted-foreground: 72 96 103; /* #486067 */
+    --faint-foreground: 82 106 112; /* #526A70 */
+    --muted: 232 240 240; /* #E8F0F0 */
 
-    --border: 226 224 220; /* #E2E0DC */
-    --border-strong: 207 204 199; /* #CFCCC7 */
-    --input: 222 220 215;
-    --ring: 176 82 26;
+    --border: 214 226 227; /* #D6E2E3 */
+    --border-strong: 183 202 204; /* #B7CACC */
+    --input: 205 219 221; /* #CDDBDD */
+    --ring: 180 72 12; /* #B4480C */
 
-    /* The one chrome hue. Primary buttons, active nav, focus, live state. */
-    --action: 176 82 26; /* #B0521A — 5.2:1 on background */
-    --action-hover: 154 69 18; /* #9A4512 */
-    --action-foreground: 255 255 255;
-    --primary: 176 82 26;
-    --primary-foreground: 255 255 255;
-    --accent: 31 115 112; /* #1F7370 — the shelf, for secondary accents */
-    --accent-foreground: 255 255 255;
-    --amber: 128 97 10; /* #80610A — 5.3:1 on background; #96700B was 4.2 */
+    --action: 180 72 12; /* #B4480C */
+    --action-hover: 150 57 6; /* #963906 */
+    --action-foreground: 255 255 255; /* #FFFFFF */
+    --primary: 180 72 12; /* #B4480C */
+    --primary-foreground: 255 255 255; /* #FFFFFF */
+    --accent: 12 111 106; /* #0C6F6A */
+    --accent-foreground: 255 255 255; /* #FFFFFF */
+    --amber: 122 90 5; /* #7A5A05 */
 
-    --success: 53 112 44; /* #35702C */
-    --warning: 128 97 10; /* #80610A — same reason as amber */
-    --danger: 184 29 51; /* #B81D33 */
+    --success: 31 110 67; /* #1F6E43 */
+    --warning: 122 90 5; /* #7A5A05 */
+    --danger: 184 33 58; /* #B8213A */
 
-    /* Elevation ramp — the only place colour is allowed to be plural.
-       Bands double as text colour in Learn and in the composer's mode pills,
-       so every one of them is darkened until it clears 4.5:1 on `--background`,
-       not just the 3:1 a chart fill would need. */
-    --elev-0: 31 76 114; /* deep    #1F4C72 — 8.3:1 */
-    --elev-1: 31 115 112; /* shelf   #1F7370 — 5.2:1 */
-    --elev-2: 53 112 44; /* lowland #35702C — 5.5:1 */
-    --elev-3: 138 106 10; /* upland  #8A6A0A — 4.7:1 */
-    --elev-4: 176 82 26; /* ridge   #B0521A — 4.8:1 */
-    --elev-5: 107 98 85; /* summit  #6B6255 — 5.6:1 */
+    --elev-0: 29 84 128; /* #1D5480 */
+    --elev-1: 12 111 106; /* #0C6F6A */
+    --elev-2: 61 107 34; /* #3D6B22 */
+    --elev-3: 127 95 8; /* #7F5F08 */
+    --elev-4: 180 72 12; /* #B4480C */
+    --elev-5: 95 90 76; /* #5F5A4C */
 
-    /* Chart series, for things with no order among them. Four at most, always
-       in this order, and told apart by people who see red and green alike:
-       `lib/design/rules.test.ts` measures that, so change them there first. */
-    --chart-1: 0 137 123; /* #00897B */
-    --chart-2: 180 105 14; /* #B4690E */
-    --chart-3: 74 99 201; /* #4A63C9 */
-    --chart-4: 168 69 122; /* #A8457A */
+    --chart-1: 0 138 128; /* #008A80 */
+    --chart-2: 186 99 12; /* #BA630C */
+    --chart-3: 70 99 204; /* #4663CC */
+    --chart-4: 172 66 121; /* #AC4279 */
 
-    --diff-add: 225 241 223; /* #E1F1DF */
-    --diff-del: 250 226 229; /* #FAE2E5 */
+    --diff-add: 220 241 228; /* #DCF1E4 */
+    --diff-del: 250 223 227; /* #FADFE3 */
 
-    /* The two shadows there are: over the page, and over everything. */
-    --shadow-pop: 0 10px 30px -6px rgb(28 24 18 / 0.16);
-    --shadow-window: 0 24px 64px -12px rgb(28 24 18 / 0.24);
-
-    /* Controls take it as it is. Cards and menus are 14px, the message box 20. */
-    --radius: 0.5625rem;
+    --shadow-pop: 0 14px 36px -8px rgb(10 45 52 / 0.2);
+    --shadow-window: 0 28px 72px -12px rgb(10 45 52 / 0.3);
+    --radius: 0.6875rem;
   }
 
   .dark {
-    --background: 16 17 18; /* #101112 */
-    --surface: 25 26 28; /* #191A1C */
-    --surface-2: 32 34 37; /* #202225 */
-    --surface-3: 42 44 48; /* #2A2C30 */
-    --card: 25 26 28;
-    --card-foreground: 233 233 234;
-    --popover: 29 31 33; /* #1D1F21 */
-    --popover-foreground: 233 233 234;
-    --code: 12 13 14; /* #0C0D0E */
+    --background: 7 18 22; /* #071216 */
+    --surface: 15 34 41; /* #0F2229 */
+    --surface-2: 22 48 58; /* #16303A */
+    --surface-3: 31 63 74; /* #1F3F4A */
+    --card: 15 34 41; /* #0F2229 */
+    --card-foreground: 239 245 243; /* #EFF5F3 */
+    --popover: 19 41 48; /* #132930 */
+    --popover-foreground: 239 245 243; /* #EFF5F3 */
+    --code: 5 14 17; /* #050E11 */
 
-    --foreground: 233 233 234; /* #E9E9EA */
-    --muted: 26 27 29;
-    --muted-foreground: 144 146 154; /* #90929A — 6.1:1 on background */
-    --faint-foreground: 136 138 145; /* #888A91 — 5.5:1 bg, 4.6:1 surface-2 */
-    --soft-foreground: 185 187 193; /* #B9BBC1 */
+    --foreground: 239 245 243; /* #EFF5F3 */
+    --soft-foreground: 188 205 205; /* #BCCDCD */
+    --muted-foreground: 150 174 177; /* #96AEB1 */
+    --faint-foreground: 138 163 167; /* #8AA3A7 */
+    --muted: 16 35 41; /* #102329 */
 
-    --border: 41 43 46; /* #292B2E */
-    --border-strong: 58 61 66; /* #3A3D42 */
-    --input: 46 49 53;
-    --ring: 217 117 47;
+    --border: 27 52 61; /* #1B343D */
+    --border-strong: 44 76 87; /* #2C4C57 */
+    --input: 36 67 77; /* #24434D */
+    --ring: 240 124 56; /* #F07C38 */
 
-    --action: 217 117 47; /* #D9752F — 5.9:1 on background */
-    --action-hover: 230 135 63; /* #E6873F */
-    --action-foreground: 36 16 4; /* #241004 */
-    --primary: 217 117 47;
-    --primary-foreground: 36 16 4;
-    --accent: 70 179 174; /* #46B3AE — 7.5:1 */
-    --accent-foreground: 4 33 31;
-    --amber: 217 183 64; /* #D9B740 */
+    --action: 240 124 56; /* #F07C38 */
+    --action-hover: 255 147 83; /* #FF9353 */
+    --action-foreground: 32 13 2; /* #200D02 */
+    --primary: 240 124 56; /* #F07C38 */
+    --primary-foreground: 32 13 2; /* #200D02 */
+    --accent: 92 196 188; /* #5CC4BC */
+    --accent-foreground: 4 33 31; /* #04211F */
+    --amber: 227 190 79; /* #E3BE4F */
 
-    --success: 93 168 78; /* #5DA84E */
-    --warning: 217 183 64;
-    /* ~30° off the action orange. Destructive controls always pair this with
-       an icon so the distinction never rests on hue alone. */
-    --danger: 236 106 123; /* #EC6A7B — 5.9:1 on surface */
+    --success: 127 211 160; /* #7FD3A0 */
+    --warning: 227 190 79; /* #E3BE4F */
+    --danger: 255 138 147; /* #FF8A93 */
 
-    /* `--elev-0` is lighter than a literal deep-water blue would be: at
-       #2C5F8A it only reached 2.8:1 here, and it carries code attributes and
-       variables in the highlight.js rules below. */
-    --elev-0: 74 130 184; /* deep    #4A82B8 — 4.7:1 */
-    --elev-1: 46 143 140; /* shelf   #2E8F8C — 4.9:1 */
-    --elev-2: 93 168 78; /* lowland #5DA84E — 6.5:1 */
-    --elev-3: 217 183 64; /* upland  #D9B740 — 9.7:1 */
-    --elev-4: 217 117 47; /* ridge   #D9752F — 5.9:1 */
-    --elev-5: 232 228 218; /* summit  #E8E4DA — 14.9:1 */
+    --elev-0: 111 168 214; /* #6FA8D6 */
+    --elev-1: 79 181 174; /* #4FB5AE */
+    --elev-2: 143 192 106; /* #8FC06A */
+    --elev-3: 224 181 74; /* #E0B54A */
+    --elev-4: 240 124 56; /* #F07C38 */
+    --elev-5: 245 234 216; /* #F5EAD8 */
 
-    --chart-1: 43 165 159; /* #2BA59F */
-    --chart-2: 201 131 37; /* #C98325 */
-    --chart-3: 108 143 232; /* #6C8FE8 */
-    --chart-4: 201 106 155; /* #C96A9B */
+    --chart-1: 47 168 162; /* #2FA8A2 */
+    --chart-2: 217 130 47; /* #D9822F */
+    --chart-3: 116 151 238; /* #7497EE */
+    --chart-4: 210 112 159; /* #D2709F */
 
-    --diff-add: 20 41 26; /* #14291A */
-    --diff-del: 51 25 30; /* #33191E */
+    --diff-add: 15 50 38; /* #0F3226 */
+    --diff-del: 58 27 34; /* #3A1B22 */
 
-    --shadow-pop: 0 12px 36px -4px rgb(0 0 0 / 0.5);
-    --shadow-window: 0 28px 80px -8px rgb(0 0 0 / 0.65);
+    --shadow-pop: 0 18px 50px -6px rgb(0 0 0 / 0.55);
+    --shadow-window: 0 32px 90px -8px rgb(0 0 0 / 0.7);
   }
 
   * {
@@ -156,20 +134,14 @@
 
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     text-rendering: optimizeLegibility;
   }
 
-  /* Fraunces is for titles of 24px and up, and nothing else. SOFT 0 keeps the
-     joints crisp and WONK 0 turns off the cursive alternates. The optical size
-     is left to the browser, which cuts the letters for the size they are shown
-     at: pinned to its largest cut, the thin strokes broke up in small titles. */
+  /* Titles: the same family as everything else, drawn wider and heavier. */
   .font-display {
-    font-variation-settings:
-      "SOFT" 0,
-      "WONK" 0;
-    font-optical-sizing: auto;
-    font-weight: 400;
+    font-stretch: 112%;
+    font-weight: 620;
+    letter-spacing: -0.03em;
   }
 
   /* Every figure in the product is meant to be compared against the one above
@@ -298,9 +270,10 @@
   .text-pretty {
     text-wrap: pretty;
   }
+  /* Figures one compares. Not `tabular-nums`: with it this typeface slashes its
+     zeros, and its own figures are as good as equally wide. */
   .tnum {
-    font-variant-numeric: tabular-nums;
-    font-feature-settings: "tnum";
+    font-variant-numeric: lining-nums proportional-nums;
   }
   .mask-fade-r {
     -webkit-mask-image: linear-gradient(90deg, #000 70%, transparent);

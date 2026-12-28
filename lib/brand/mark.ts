@@ -11,9 +11,9 @@
 // path that behaves identically across every element it supports.
 
 /** Ink and ridge, matching the dark theme in `app/globals.css`. */
-const GROUND = "#191A1C";
-const INK = "#E9E9EA";
-const RIDGE = "#D9752F";
+const GROUND = "#0F2229";
+const INK = "#EFF5F3";
+const RIDGE = "#F07C38";
 
 export interface MarkOptions {
   /** Background fill, or `none` for a transparent plate. */
