@@ -183,19 +183,13 @@ function groupVariants(models: OpenRouterModel[]): Map<string, {
 export interface NormalizeOpenRouterOptions {
   /** ISO date recorded on every derived benchmark score and price. */
   today: string;
-  /**
-   * Blended $/Mtok at or below which an *open-weight* model is treated as free
-   * (operator-funded). Defaults to 0 — see `merge.ts` for why the default is
-   * deliberately conservative.
-   */
-  freeOpenCeilingPerM?: number;
 }
 
 export function normalizeOpenRouter(
   models: OpenRouterModel[],
   options: NormalizeOpenRouterOptions,
 ): ModelDraft[] {
-  const { today, freeOpenCeilingPerM = 0 } = options;
+  const { today } = options;
   const drafts: ModelDraft[] = [];
 
   for (const [baseId, group] of groupVariants(models.filter(isChatModel))) {
@@ -236,18 +230,12 @@ export function normalizeOpenRouter(
     // turn. Folding in a rate that only applies when the model draws would make
     // an image model look expensive for work it does at the ordinary rate.
     const imageOutputPerM = perMillion(m.pricing?.image_output);
-    const blended = (inputPerM * 3 + outputPerM) / 4;
 
     // Routes, in failover order: a free serving tier always precedes the paid one.
     const freeVariant = group.variants.find((v) => v.variant === "free");
     const routes: CatalogModel["routes"] = [];
     if (freeVariant) routes.push({ provider: "openrouter", model: freeVariant.id });
     routes.push({ provider: "openrouter", model: baseId });
-
-    const isFree =
-      blended === 0 ||
-      freeVariant != null ||
-      (license === "open" && blended <= freeOpenCeilingPerM);
 
     drafts.push({
       atlasId: id,

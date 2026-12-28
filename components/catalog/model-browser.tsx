@@ -20,7 +20,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { unavailableReason, type Availability } from "@/lib/catalog/availability";
-import { PROVIDERS, producesImages, type CatalogModel, type ProviderId } from "@/lib/catalog";
+import { PROVIDERS, producesImages, type ProviderId } from "@/lib/catalog";
 import { laneHeadroom, useQuota } from "@/lib/hooks/use-quota";
 import { browseModels, type AccessTab, type BrowseRow } from "@/lib/catalog/search";
 import { useCatalogSnapshotLive } from "@/lib/hooks/use-catalog-snapshot";

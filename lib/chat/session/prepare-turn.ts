@@ -18,7 +18,6 @@ import { intrinsicAccess } from "@/lib/catalog/availability";
 import { applyFold, hasFoldedContext, type FoldSummary } from "@/lib/chat/compact";
 import { aboutModels, askedFor, detectBuildIntent, isBuild, leavesOpen, takesSteps, wantsLook, wantsPython, type AgenticMode } from "@/lib/chat/agentic";
 import { BuildBudget, limitsFor, maxMsFor } from "@/lib/chat/build-budget";
-import { lexicalEmbedder } from "@/lib/chat/embed";
 import type { ExecRuntime } from "@/lib/chat/exec/runtime";
 import { filesAtHand, type FileAtHand } from "@/lib/chat/files/at-hand";
 import { isExecutable } from "@/lib/chat/artifact-sandbox";

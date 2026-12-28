@@ -104,10 +104,6 @@ export function measureHealth(
   return { estimatedTokens, contextWindow, usage, status };
 }
 
-export function shouldSuggestSummarize(health: ConversationHealth): boolean {
-  return health.usage >= 0.6;
-}
-
 // `buildContinuationSummary` used to live here. It was superseded by
 // `lib/chat/compact.ts`, which folds messages in place and keeps the transcript
 // intact, and had no production callers by the time it was removed — dead code

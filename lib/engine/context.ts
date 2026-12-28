@@ -85,39 +85,3 @@ export function taskFactBlock(state: TaskState): string {
   return lines.join("\n");
 }
 
-/**
- * /handoff (A.4): a resume-brief so a fresh session — or a different model —
- * continues cleanly. Doubles as the session-model groundwork for B.5.
- */
-export function buildHandoffBrief(
-  state: TaskState | null,
-  extras: { changedFiles?: string[]; openQuestions?: string[]; costUsd?: number } = {},
-): string {
-  const lines: string[] = ["# Atlas Code — session handoff", ""];
-  if (state) {
-    lines.push(`**Goal:** ${state.goal}`, `**Phase reached:** ${state.phase}`, "");
-    if (state.todos.length) {
-      lines.push("## Plan state");
-      for (const t of state.todos) {
-        lines.push(`- [${t.status === "done" ? "x" : " "}] ${t.text} — done when: ${t.acceptance}`);
-        if (t.strategyLog.length)
-          lines.push(`  - strategies tried: ${t.strategyLog.join(" → ")}`);
-      }
-      lines.push("");
-    }
-    if (state.exploreSummary) lines.push("## Explore summary", state.exploreSummary, "");
-    if (state.report) {
-      lines.push("## Delivered");
-      for (const f of state.report.files) lines.push(`- ${f.kind}: ${f.path}`);
-      if (state.report.leftUndone.length)
-        lines.push("", "## Left undone", ...state.report.leftUndone.map((l) => `- ${l}`));
-      lines.push("");
-    }
-  }
-  if (extras.changedFiles?.length)
-    lines.push("## Changed files", ...extras.changedFiles.map((f) => `- ${f}`), "");
-  if (extras.openQuestions?.length)
-    lines.push("## Open questions", ...extras.openQuestions.map((q) => `- ${q}`), "");
-  if (extras.costUsd != null) lines.push(`_Session cost so far: $${extras.costUsd.toFixed(4)}_`);
-  return lines.join("\n").trim() + "\n";
-}

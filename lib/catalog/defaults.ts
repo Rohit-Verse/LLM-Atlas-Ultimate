@@ -94,14 +94,6 @@ export function defaultBenchModels(): string[] {
   return pick(AGENT_GRADE_FREE, 3, { free: true });
 }
 
-/** Cost's initial comparison set — spans the price range on purpose. */
-export function defaultCostModels(): string[] {
-  return pick(
-    ["claude-sonnet-4-5", "gpt-5", "gpt-5-mini", "deepseek-v4-pro", "llama-3-3-70b", "gemini-2-5-flash"],
-    6,
-  );
-}
-
 /** Playground's initial models. */
 export function defaultPlaygroundModels(): string[] {
   return pick(AGENT_GRADE_FREE, 2, { free: true });

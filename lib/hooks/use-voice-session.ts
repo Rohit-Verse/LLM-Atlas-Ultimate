@@ -26,7 +26,7 @@ import {
 } from "@/lib/voice/backchannel";
 import { CONFIRM_ABANDONED, confirmQuestion, parseConfirm } from "@/lib/voice/confirm";
 import { KEEPALIVE_MS, bestVoice, clampRate } from "@/lib/voice/voices";
-import { feedWake, initWake, resetWake, type WakeState } from "@/lib/voice/wake";
+import { feedWake, initWake, type WakeState } from "@/lib/voice/wake";
 import type { AtlasGraph } from "@/lib/graph/types";
 
 /**

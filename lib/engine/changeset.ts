@@ -8,7 +8,7 @@
 
 import { diffLines, type DiffLine } from "@/lib/diff";
 import type { ChangeRecord } from "@/lib/code/tools";
-import type { ChangeSet, Hunk } from "./types";
+import type { Hunk } from "./types";
 
 /** Collapse many ChangeRecords for one path into net before/after. */
 export function netChange(records: ChangeRecord[]): { before: string | null; after: string | null } {
@@ -104,22 +104,6 @@ function hunkFromSlice(path: string, slice: DiffLine[], before: string): Hunk {
   };
 }
 
-/** Build a ChangeSet (all hunks accepted) from a todo's records. */
-export function buildChangeSet(
-  id: string,
-  taskId: string,
-  checkpointId: string,
-  label: string,
-  records: ChangeRecord[],
-  todoId?: string,
-): ChangeSet {
-  const nets = netByPath(records);
-  const hunks = nets.flatMap((n) =>
-    splitHunks(n.path, n.before ?? "", n.after ?? ""),
-  );
-  return { id, taskId, todoId, label, checkpointId, records, status: "staged", hunks };
-}
-
 /**
  * The file as it would be with only the accepted hunks applied, rebuilt from
  * the ORIGINAL text by position.
@@ -143,7 +127,3 @@ export function applyHunkDecisions(original: string, hunks: Hunk[]): string {
   return out.join("\n");
 }
 
-/** Files touched by a change set, for the grouped review header. */
-export function changeSetFiles(cs: ChangeSet): string[] {
-  return [...new Set(cs.hunks.map((h) => h.path))];
-}

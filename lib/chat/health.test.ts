@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   measureHealth,
   messageChars,
-  shouldSuggestSummarize,
 } from "./health";
 import { estimateTokens } from "@/lib/engine/context";
 import type { ChatMessage } from "./types";
@@ -73,16 +72,6 @@ describe("measureHealth", () => {
         );
       });
     }
-  });
-});
-
-describe("shouldSuggestSummarize", () => {
-  it("suggests summarize at 60%+ usage", () => {
-    expect(shouldSuggestSummarize({ estimatedTokens: 80_000, contextWindow: 128_000, usage: 0.625, status: "warning" })).toBe(true);
-  });
-
-  it("does not suggest at low usage", () => {
-    expect(shouldSuggestSummarize({ estimatedTokens: 1000, contextWindow: 128_000, usage: 0.008, status: "ok" })).toBe(false);
   });
 });
 

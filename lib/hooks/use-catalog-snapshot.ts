@@ -118,12 +118,6 @@ export function useCatalogRevalidation(): void {
   }, []);
 }
 
-/** Test-only: forget when we last checked. */
-export function resetCatalogRevalidation(): void {
-  lastChecked = 0;
-  fetched = false;
-}
-
 /**
  * The snapshot, fetching it once if the server never supplied one.
  *

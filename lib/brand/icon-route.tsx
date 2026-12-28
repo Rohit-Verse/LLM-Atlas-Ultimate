@@ -74,16 +74,3 @@ export function renderIcon({
   );
 }
 
-/**
- * One year, immutable.
- *
- * These bytes are a pure function of the code that produced them, so a deploy
- * that changes the mark changes the build and busts the CDN anyway. The OS
- * notification service in particular re-fetches an icon per notification if it
- * is allowed to, which on a daily brief is a request a day per subscriber for a
- * file that never changes.
- */
-export const ICON_CACHE_HEADERS = {
-  "Cache-Control": "public, max-age=31536000, immutable",
-  "Content-Type": "image/png",
-};

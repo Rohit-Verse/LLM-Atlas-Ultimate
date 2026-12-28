@@ -621,14 +621,6 @@ export const NEWS_FEEDS: readonly FeedSource[] = [
   ...AGGREGATORS,
 ];
 
-export const FEED_MAP: ReadonlyMap<string, FeedSource> = new Map(
-  NEWS_FEEDS.map((f) => [f.id, f]),
-);
-
-export function getFeed(id: string): FeedSource | undefined {
-  return FEED_MAP.get(id);
-}
-
 /**
  * Fetch order for one sync.
  *
@@ -659,13 +651,6 @@ export function activeFeeds(
     .slice()
     .sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || b.weight - a.weight);
 }
-
-export const FEED_TIER_LABEL: Record<FeedTier, string> = {
-  first_party: "First-party",
-  research: "Research",
-  analyst: "Analyst",
-  press: "Press",
-};
 
 /** Display order for grouping sources in the filter popover. */
 export const FEED_TIER_ORDER: readonly FeedTier[] = [

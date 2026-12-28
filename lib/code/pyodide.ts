@@ -63,10 +63,6 @@ export function getPyodide(): Promise<any> {
   return globalThis.__atlasPyodide;
 }
 
-export function isPyodideLoaded(): boolean {
-  return !!globalThis.__atlasPyodide;
-}
-
 const MAX_SYNC_FILE = 2_000_000;
 const MAX_OUTPUT = 16_000;
 const HOME = "/home/pyodide";

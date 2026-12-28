@@ -25,7 +25,5 @@
     "components/voice/voice-confirm.tsx",
     "components/voice/voice-mode.tsx"
   ],
-  "waits-to-show": [
-    "components/motion/reveal.tsx"
-  ]
+  "waits-to-show": []
 }

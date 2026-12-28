@@ -152,13 +152,3 @@ export async function fanOut<T>(
   return results.filter(Boolean);
 }
 
-/** Structured merge of subagent reports (context hygiene: summaries only). */
-export function mergeSummaries(results: FanOutResult<string>[]): string {
-  return results
-    .map((r) =>
-      r.ok
-        ? `### ${r.id}\n${(r.value ?? "").trim() || "(empty report)"}`
-        : `### ${r.id}\n(failed: ${r.error})`,
-    )
-    .join("\n\n");
-}

@@ -1,8 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   appendTurn,
-  describeSession,
-  forkSession,
   inheritedEvidence,
   newSession,
   orderedTurns,
@@ -11,7 +9,6 @@ import {
   sessionId,
   setLanes,
   titleFrom,
-  togglePinned,
   turnIndexOf,
   type CompareSession,
 } from "./session";
@@ -128,53 +125,6 @@ describe("setLanes / renameSession / togglePinned", () => {
     expect(renameSession(session(), "   ").title).toBe("Untitled");
   });
 
-  it("toggles the pin both ways", () => {
-    const on = togglePinned(session());
-    expect(on.pinned).toBe(true);
-    expect(togglePinned(on).pinned).toBe(false);
-  });
-});
-
-describe("forkSession", () => {
-  const base = { ...session(), turnIds: ["r1", "r2", "r3"] };
-  const runs = [run("r1"), run("r2"), run("r3")];
-
-  it("copies the prefix up to and including the chosen turn", () => {
-    const fork = forkSession(base, runs, 1, 9000)!;
-    expect(fork.runs).toHaveLength(2);
-    expect(fork.session.turnIds).toHaveLength(2);
-  });
-
-  it("regenerates run ids, so editing the fork cannot mutate the original", () => {
-    const fork = forkSession(base, runs, 1)!;
-    expect(fork.runs.map((r) => r.id)).not.toContain("r1");
-    expect(fork.runs.every((r) => r.sessionId === fork.session.id)).toBe(true);
-  });
-
-  it("renumbers the copied turns from zero", () => {
-    expect(forkSession(base, runs, 2)!.runs.map((r) => r.turnIndex)).toEqual([0, 1, 2]);
-  });
-
-  it("records where it came from", () => {
-    expect(forkSession(base, runs, 1)!.session.forkedFrom).toEqual({
-      sessionId: base.id,
-      turnIndex: 1,
-    });
-  });
-
-  it("inherits incognito — a fork must not become the copy the user declined", () => {
-    const temp = { ...base, incognito: true };
-    expect(forkSession(temp, runs, 0)!.session.incognito).toBe(true);
-  });
-
-  it("does not inherit the pin", () => {
-    expect(forkSession({ ...base, pinned: true }, runs, 0)!.session.pinned).toBe(false);
-  });
-
-  it("refuses a turn index that does not exist", () => {
-    expect(forkSession(base, runs, 9)).toBeNull();
-    expect(forkSession(base, runs, -1)).toBeNull();
-  });
 });
 
 describe("inheritedEvidence", () => {
@@ -215,14 +165,3 @@ describe("inheritedEvidence", () => {
   });
 });
 
-describe("describeSession", () => {
-  it("counts turns and models", () => {
-    const s = { ...session(), turnIds: ["a", "b", "c"] };
-    expect(describeSession(s)).toBe("3 turns · 2 models");
-  });
-
-  it("uses the singular for one of each", () => {
-    const s = { ...session({ modelIds: ["only"] }), turnIds: ["a"] };
-    expect(describeSession(s)).toBe("1 turn · 1 model");
-  });
-});

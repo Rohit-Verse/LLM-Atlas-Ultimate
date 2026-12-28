@@ -1,7 +1,7 @@
 import type { CatalogSnapshot } from "@/lib/catalog/snapshot";
 import type { FeedSource } from "../../feeds";
 import { isUsableStoryImage } from "../../image";
-import { classify, isAiRelevant, relevanceScore } from "../classify";
+import { classify, isAiRelevant, } from "../classify";
 import { signatureOf } from "../cluster";
 import { extractEntities } from "../entities";
 import { fetchText, SyncFetchError } from "../fetch";
@@ -253,15 +253,6 @@ function toImage(item: RawFeedItem, articleUrl: string): NewsImage | undefined {
     height: item.image.height,
     source: "feed",
   };
-}
-
-/** Every image host a set of articles references. Feeds the proxy allowlist. */
-export function imageHostsOf(articles: readonly { image?: NewsImage }[]): string[] {
-  const hosts = new Set<string>();
-  for (const article of articles) {
-    if (article.image?.host) hosts.add(article.image.host.toLowerCase());
-  }
-  return [...hosts].sort();
 }
 
 export { registrableDomain };

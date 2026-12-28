@@ -7,8 +7,8 @@ import type { ModelDraft } from "./types";
 
 const TODAY = "2026-07-25";
 
-function normalize(freeOpenCeilingPerM = 0): Map<string, ModelDraft> {
-  const drafts = normalizeOpenRouter(OPENROUTER_SAMPLE, { today: TODAY, freeOpenCeilingPerM });
+function normalize(): Map<string, ModelDraft> {
+  const drafts = normalizeOpenRouter(OPENROUTER_SAMPLE, { today: TODAY });
   return new Map(drafts.map((d) => [d.atlasId, d]));
 }
 
@@ -43,7 +43,7 @@ describe("filtering", () => {
           supported_parameters: ["max_tokens"],
         },
       ] as unknown as typeof OPENROUTER_SAMPLE,
-      { today: TODAY, freeOpenCeilingPerM: 0 },
+      { today: TODAY },
     );
     expect(drafted).toHaveLength(1);
     expect(drafted[0].model.outputModalities).toEqual(["text", "image"]);
@@ -87,7 +87,7 @@ describe("filtering", () => {
           supported_parameters: ["max_tokens"],
         },
       ] as unknown as typeof OPENROUTER_SAMPLE,
-      { today: TODAY, freeOpenCeilingPerM: 0 },
+      { today: TODAY },
     );
     expect(drafted[0].model.pricing.imageOutputPerM).toBe(120);
     expect(drafted[0].model.pricing.outputPerM).toBe(12);

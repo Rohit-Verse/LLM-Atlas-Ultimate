@@ -2,8 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { ConfirmDialog } from "./alert-dialog";
 import { Toaster, toast, useToastStore } from "./toast";
-import { Textarea } from "./textarea";
-
 describe("ui primitives", () => {
   it("ConfirmDialog focuses Cancel first and confirms only on the confirm button", () => {
     const onConfirm = vi.fn();
@@ -39,9 +37,4 @@ describe("ui primitives", () => {
     expect(useToastStore.getState().items.map((t) => t.message)).toEqual(["n2", "n3", "n4"]);
   });
 
-  it("Textarea forwards its ref and value", () => {
-    const ref = { current: null as HTMLTextAreaElement | null };
-    render(<Textarea ref={ref} autoGrow value="hello" onChange={() => {}} />);
-    expect(ref.current?.value).toBe("hello");
-  });
 });

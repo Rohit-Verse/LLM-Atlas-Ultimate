@@ -6,7 +6,6 @@ import {
   defaultBenchModels,
   defaultChatModel,
   defaultCompareModels,
-  defaultCostModels,
   defaultFlowModel,
   defaultPlaygroundModels,
   servableChatModel,
@@ -34,7 +33,6 @@ const FREE_DEFAULTS: [string, () => string | string[]][] = [
 const ALL_DEFAULTS: [string, () => string | string[]][] = [
   ...FREE_DEFAULTS,
   ["defaultCompareModels", defaultCompareModels],
-  ["defaultCostModels", defaultCostModels],
   ["defaultPlaygroundModels", defaultPlaygroundModels],
 ];
 
@@ -75,7 +73,6 @@ describe("against the bundled baseline", () => {
     expect(defaultCompareModels()).toHaveLength(3);
     expect(defaultBenchModels()).toHaveLength(3);
     expect(defaultPlaygroundModels()).toHaveLength(2);
-    expect(defaultCostModels()).toHaveLength(6);
   });
 });
 

@@ -3,7 +3,6 @@ import {
   BUILTIN_ROLES,
   fanOut,
   mergeRoles,
-  mergeSummaries,
   parseAgentMd,
 } from "./orchestrator";
 
@@ -104,13 +103,3 @@ describe("fanOut", () => {
   });
 });
 
-describe("mergeSummaries", () => {
-  it("renders structured sections including failures", () => {
-    const merged = mergeSummaries([
-      { id: "explorer", ok: true, value: "found 3 modules" },
-      { id: "researcher", ok: false, error: "timeout" },
-    ]);
-    expect(merged).toContain("### explorer\nfound 3 modules");
-    expect(merged).toContain("### researcher\n(failed: timeout)");
-  });
-});

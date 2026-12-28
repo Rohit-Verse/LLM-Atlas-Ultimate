@@ -6,7 +6,6 @@ import {
   defaultBenchModels,
   defaultChatModel,
   defaultCompareModels,
-  defaultCostModels,
   defaultFlowModel,
   defaultPlaygroundModels,
 } from "./defaults";
@@ -148,7 +147,6 @@ describe("default model sets", () => {
     ["chat", () => [defaultChatModel()]],
     ["compare", defaultCompareModels],
     ["bench", defaultBenchModels],
-    ["cost", defaultCostModels],
     ["playground", defaultPlaygroundModels],
     ["flow", () => [defaultFlowModel()]],
     ["agent", () => [defaultAgentModel()]],

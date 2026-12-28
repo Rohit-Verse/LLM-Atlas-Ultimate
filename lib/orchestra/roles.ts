@@ -129,10 +129,6 @@ export const ROLES: Record<RoleId, AgentRole> = {
 
 export const ROLE_IDS = Object.keys(ROLES) as RoleId[];
 
-export function isRoleId(v: unknown): v is RoleId {
-  return typeof v === "string" && v in ROLES;
-}
-
 /**
  * The tools a role actually gets this turn.
  *
@@ -179,12 +175,3 @@ export function roleWritesMatchTools(role: AgentRole): boolean {
   return writes === role.writes;
 }
 
-/** One line per role, for the planner's prompt. */
-export function rolesBlock(roles: readonly AgentRole[]): string {
-  if (roles.length === 0) return "";
-  return [
-    "<agents>",
-    ...roles.map((r) => `- ${r.id}: ${r.blurb}. Tools: ${r.tools.join(", ")}.`),
-    "</agents>",
-  ].join("\n");
-}

@@ -371,14 +371,3 @@ export function relatedArticles(
     .map((entry) => entry.article);
 }
 
-/** Model ids ranked by how often the current corpus mentions them. */
-export function trendingFromNews(articles: readonly NewsArticle[], limit = 6): string[] {
-  const counts = new Map<string, number>();
-  for (const article of articles) {
-    for (const id of article.models) counts.set(id, (counts.get(id) ?? 0) + 1);
-  }
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
-    .slice(0, limit)
-    .map(([id]) => id);
-}

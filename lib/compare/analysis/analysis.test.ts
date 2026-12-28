@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { analyseRun, headlines } from "./index";
 import { hedgeProfile, lengthProfile, profileText, structureProfile, stripCode } from "./text";
-import { describeCitations, profileCitations, sourceCoverage } from "./citations";
+import { profileCitations, sourceCoverage } from "./citations";
 import { checkCompliance, graderForRule } from "./compliance";
 import { CLUSTER_THRESHOLD, cluster, compareAnswers, cosine, vectorize } from "./similarity";
 import { QUALITY_FLOOR, decideVerdict, efficiencyFrontier, laneMetrics } from "./metrics";
@@ -172,20 +172,6 @@ describe("sourceCoverage", () => {
 
   it("is zero-safe with no sources", () => {
     expect(sourceCoverage(lanes, 0).coverage).toBe(0);
-  });
-});
-
-describe("describeCitations", () => {
-  it("leads with fabrication when there is any", () => {
-    expect(describeCitations(profileCitations("[9]", 3), 3)).toContain("not exist");
-  });
-
-  it("pluralises when several markers were invented", () => {
-    expect(describeCitations(profileCitations("[9][10]", 3), 3)).toContain("do not exist");
-  });
-
-  it("says so when an answer is ungrounded", () => {
-    expect(describeCitations(profileCitations("no markers", 3), 3)).toContain("ungrounded");
   });
 });
 

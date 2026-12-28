@@ -60,12 +60,6 @@ export {
   type ProviderListings,
 } from "./first-party";
 
-/** Blended $/Mtok ceiling below which an open-weight model is served free. */
-function freeOpenCeiling(): number {
-  const raw = Number(process.env.ATLAS_FREE_OPEN_CEILING_PER_M ?? 0);
-  return Number.isFinite(raw) && raw >= 0 ? raw : 0;
-}
-
 interface ProviderListResult<T> {
   data: T[] | null;
   result: CatalogSourceResult;
@@ -204,7 +198,6 @@ export async function runSync(options: RunSyncOptions = {}): Promise<RunSyncResu
   if (or.data) {
     openrouterDrafts = normalizeOpenRouter(or.data, {
       today,
-      freeOpenCeilingPerM: freeOpenCeiling(),
     });
   }
 

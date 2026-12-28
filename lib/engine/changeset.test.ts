@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { ChangeRecord } from "@/lib/code/tools";
 import {
   applyHunkDecisions,
-  buildChangeSet,
-  changeSetFiles,
   netByPath,
   netChange,
   splitHunks,
@@ -103,19 +101,3 @@ describe("applyHunkDecisions (by position)", () => {
   });
 });
 
-describe("buildChangeSet", () => {
-  it("assembles staged hunks across files", () => {
-    const cs = buildChangeSet(
-      "cs1",
-      "task1",
-      "cp1",
-      "add divide",
-      [rec("math.js", "export const add=1", "export const add=1\nexport const div=2", 1), rec("test.js", null, "assert(div)", 2)],
-      "todo1",
-    );
-    expect(cs.status).toBe("staged");
-    expect(cs.checkpointId).toBe("cp1");
-    expect(changeSetFiles(cs).sort()).toEqual(["math.js", "test.js"]);
-    expect(cs.hunks.every((h) => h.accepted)).toBe(true);
-  });
-});

@@ -26,7 +26,6 @@ import {
   get,
   getAll,
   getAllByIndex,
-  idbAvailable,
   openChatDb,
   put,
   putMany,
@@ -78,10 +77,6 @@ function db(): Promise<IDBDatabase> {
 
 export function resetCompareRepo(): void {
   dbPromise = null;
-}
-
-export function compareStorageAvailable(): boolean {
-  return idbAvailable();
 }
 
 function split(run: CompareRun): { header: RunRecord; lanes: LaneRecord[] } {

@@ -31,15 +31,6 @@ export function loadBranchState(conversationId: string): Record<string, string> 
   return read()[conversationId] ?? {};
 }
 
-export function saveBranchState(
-  conversationId: string,
-  active: Record<string, string>,
-) {
-  const map = read();
-  map[conversationId] = active;
-  write(map);
-}
-
 export function clearBranchState(conversationId: string) {
   const map = read();
   delete map[conversationId];

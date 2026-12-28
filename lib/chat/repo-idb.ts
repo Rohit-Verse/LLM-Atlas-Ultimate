@@ -192,13 +192,4 @@ export function makeIdbRepo(): ChatRepo {
   };
 }
 
-/** Exported for tests: clears the one-time migration marker. */
-export function resetIdbMigrationFlag(): void {
-  try {
-    localStorage.removeItem(MIGRATED_FLAG);
-  } catch {
-    /* ignore */
-  }
-}
-
 export { MIGRATED_FLAG, LEGACY_KEY, del };

@@ -1,4 +1,4 @@
-import { firstImageFrom, htmlToText, looksLikeHtml } from "./html";
+import { firstImageFrom, htmlToText, } from "./html";
 import { attr, child, children, elements, parseXml, textOf, type XmlNode } from "./xml";
 
 // One reader for RSS 2.0, Atom 1.0 and RDF/RSS 1.0.
@@ -341,7 +341,3 @@ export function itemText(item: RawFeedItem): string {
   return summary;
 }
 
-/** True when the item shipped markup we had to flatten. Useful in tests. */
-export function hadMarkup(item: RawFeedItem): boolean {
-  return looksLikeHtml(item.summaryHtml) || looksLikeHtml(item.contentHtml);
-}

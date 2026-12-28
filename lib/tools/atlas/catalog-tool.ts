@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { allModels, blendedPrice, getModelById, modelScore, SCORE_SOURCE } from "@/lib/catalog";
-import { bestModels, rankOf, ratedModels } from "@/lib/catalog/ranking";
+import { bestModels, rankOf, } from "@/lib/catalog/ranking";
 import { searchModels } from "@/lib/catalog/search";
 import type { AnswerCard } from "@/lib/chat/blocks";
 import { modelAvailability, type RouteEnv } from "@/lib/catalog/availability";

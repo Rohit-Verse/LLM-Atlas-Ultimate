@@ -108,19 +108,3 @@ export function resumable(run: CompareRun, now: number = Date.now()): boolean {
   return !planResume(run).complete;
 }
 
-/**
- * One line for the resume prompt.
- *
- * Says what will actually be re-run, because "continue?" without a subject is
- * a question nobody can answer.
- */
-export function describeResume(plan: ResumePlan): string {
-  if (plan.complete) return "This run finished.";
-  const parts: string[] = [];
-  if (plan.laneIds.length) {
-    parts.push(`${plan.laneIds.length} lane${plan.laneIds.length === 1 ? "" : "s"}`);
-  }
-  const others = plan.stages.filter((s) => s !== "lanes");
-  if (others.length) parts.push(others.join(", "));
-  return parts.length ? `Continue: ${parts.join(" and ")}.` : "Continue this run.";
-}

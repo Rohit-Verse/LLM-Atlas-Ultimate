@@ -103,18 +103,3 @@ export function sourceCoverage(
   };
 }
 
-/**
- * One line about how grounded a lane is, for the scorecard.
- *
- * Leads with fabrication when there is any: it is the finding that changes what
- * the reader should do with the answer.
- */
-export function describeCitations(profile: CitationProfile, sourceCount: number): string {
-  if (sourceCount === 0) return "No sources were provided for this run.";
-  if (profile.fabricated.length > 0) {
-    const list = profile.fabricated.map((n) => `[${n}]`).join(", ");
-    return `Cited ${list}, which ${profile.fabricated.length === 1 ? "does" : "do"} not exist in the pack.`;
-  }
-  if (profile.cited.length === 0) return "Cited nothing — this answer is ungrounded.";
-  return `Cited ${profile.cited.length} of ${sourceCount} sources.`;
-}

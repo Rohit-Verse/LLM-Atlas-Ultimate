@@ -14,7 +14,6 @@ import { readUserKeys } from "@/lib/router/user-keys";
 import { RateLimiter, callerKey } from "@/lib/compare/rate-limit";
 import { allowanceBlock } from "@/lib/billing/gate";
 import { messagesText, parseVertical, startMeter } from "@/lib/billing/meter";
-import { TEST_PLAN_COOKIE } from "@/lib/billing/entitlements";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

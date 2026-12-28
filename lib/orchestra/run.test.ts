@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ROLES, ROLE_IDS, allowedRoles, rolesBlock, roleWritesMatchTools, toolsFor } from "./roles";
+import { ROLES, ROLE_IDS, allowedRoles, roleWritesMatchTools, toolsFor } from "./roles";
 import {
   MAX_AGENTS,
   MIN_AGENT_USD,
@@ -70,12 +70,6 @@ describe("roles", () => {
     expect(ids).not.toContain("scout");
   });
 
-  it("renders a stable block for the planner", () => {
-    const block = rolesBlock(allowedRoles(ALL_TOOLS, true));
-    expect(block).toContain("<agents>");
-    expect(block).toContain("cartographer:");
-    expect(rolesBlock([])).toBe("");
-  });
 });
 
 describe("agentCapacity", () => {

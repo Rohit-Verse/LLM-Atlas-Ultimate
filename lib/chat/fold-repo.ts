@@ -1,7 +1,7 @@
 "use client";
 
 import type { FoldSummary } from "./compact";
-import { del, FOLD_SUMMARIES, get, idbAvailable, openChatDb, put } from "./idb";
+import { FOLD_SUMMARIES, get, idbAvailable, openChatDb, put } from "./idb";
 import { isPrivateChat } from "./incognito";
 
 /**
@@ -58,13 +58,3 @@ export async function saveFoldSummary(summary: FoldSummary): Promise<void> {
   }
 }
 
-export async function clearFoldSummary(conversationId: string): Promise<void> {
-  const d = await db();
-  if (!d) return;
-  try {
-    await del(d, FOLD_SUMMARIES, conversationId);
-  } catch {
-    // Nothing to do: the fingerprint check already stops a stale summary being
-    // used, so a failed delete is untidy rather than incorrect.
-  }
-}

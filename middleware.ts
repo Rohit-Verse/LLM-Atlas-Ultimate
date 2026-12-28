@@ -6,6 +6,9 @@ import {
   DEFAULT_SIGNED_IN_PATH,
 } from "@/lib/auth/routes";
 
+/** Whether Chat, Code and the other tools ask for an account. */
+const SIGN_IN_FOR_TOOLS: boolean = false;
+
 /**
  * Refreshes the Supabase auth session on navigation, and gates the surfaces
  * that hold user data.
@@ -80,12 +83,9 @@ export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const kind = classifyPath(pathname);
 
-  // --- AUTH GATING DISABLED FOR TESTING ---
-  // Set to true (or remove this block) to re-enable sign-in enforcement.
-  const gatingEnabled: boolean = false;
-  if (!gatingEnabled) return response;
-
-  if (!user && (kind === "protected" || kind === "admin")) {
+  // Chat, Code and the other tools need no account: the home page promises it,
+  // and without one everything stays in the browser. The admin pages always do.
+  if (!user && (kind === "admin" || (SIGN_IN_FOR_TOOLS && kind === "protected"))) {
     // `next` carries the search string too, so a deep link with filters survives
     // the detour through sign-in.
     return redirectTo(request, signInUrlFor(pathname, search), response);

@@ -116,16 +116,6 @@ export function lessonForExercise(exerciseId: string): Lesson | undefined {
   return EXERCISE_LESSON.get(exerciseId);
 }
 
-/**
- * Which lesson any assessed item came from.
- *
- * The Practice view pulls items out of their lessons and needs a way back —
- * a review card that can't say where the idea was taught is a dead end.
- */
-export function lessonForItem(itemId: string): Lesson | undefined {
-  return ITEM_LESSON.get(itemId);
-}
-
 export function getExercise(id: string): ExerciseBlock | undefined {
   return ALL_EXERCISES.find((e) => e.id === id);
 }

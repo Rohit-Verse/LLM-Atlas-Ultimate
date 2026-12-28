@@ -139,57 +139,10 @@ export function renameSession(
   return { ...session, title: next || "Untitled", updatedAt: now };
 }
 
-export function togglePinned(session: CompareSession, now: number = Date.now()): CompareSession {
-  return { ...session, pinned: !session.pinned, updatedAt: now };
-}
-
 export interface ForkResult {
   session: CompareSession;
   /** Copies of the turns up to and including `turnIndex`, with fresh ids. */
   runs: CompareRun[];
-}
-
-/**
- * Branch a new session from an existing turn.
- *
- * Copies the prefix rather than sharing it, mirroring `chat-store.forkConversation`.
- * Sharing would mean editing one session mutated the other's history, and the
- * whole point of a fork is to change what happens next without disturbing what
- * already did.
- *
- * The forked session inherits `incognito`: a fork of a temporary session must
- * not become the durable copy the user declined to make.
- */
-export function forkSession(
-  session: CompareSession,
-  runs: CompareRun[],
-  turnIndex: number,
-  now: number = Date.now(),
-): ForkResult | null {
-  const turns = orderedTurns(session, runs);
-  if (turnIndex < 0 || turnIndex >= turns.length) return null;
-
-  const id = sessionId();
-  const copied: CompareRun[] = turns.slice(0, turnIndex + 1).map((run, i) => ({
-    ...run,
-    id: runId(),
-    sessionId: id,
-    turnIndex: i,
-  }));
-
-  return {
-    session: {
-      ...session,
-      id,
-      title: `${session.title} (fork)`,
-      createdAt: now,
-      updatedAt: now,
-      pinned: false,
-      turnIds: copied.map((r) => r.id),
-      forkedFrom: { sessionId: session.id, turnIndex },
-    },
-    runs: copied,
-  };
 }
 
 /**
@@ -210,11 +163,3 @@ export function inheritedEvidence(runs: CompareRun[]): CompareRun["evidence"] | 
   return pack;
 }
 
-/** One line for the history rail's second row. */
-export function describeSession(session: CompareSession, laneCount?: number): string {
-  const turns = session.turnIds.length;
-  const parts = [`${turns} turn${turns === 1 ? "" : "s"}`];
-  const lanes = laneCount ?? session.modelIds.length;
-  if (lanes) parts.push(`${lanes} model${lanes === 1 ? "" : "s"}`);
-  return parts.join(" · ");
-}

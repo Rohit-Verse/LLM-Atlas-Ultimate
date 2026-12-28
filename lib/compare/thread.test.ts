@@ -1,8 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  CONTEXT_WARN_AT,
   contextUse,
-  describeContext,
   fitLaneHistory,
   laneHistory,
   laneJoinedAt,
@@ -221,22 +219,3 @@ describe("contextUse", () => {
   });
 });
 
-describe("describeContext", () => {
-  it("says what it folded", () => {
-    expect(describeContext({ used: 0, usable: 10, fraction: 0 }, 3)).toContain("3 earlier turns");
-  });
-
-  it("warns before folding becomes necessary", () => {
-    const use = { used: 90, usable: 100, fraction: 0.9 };
-    expect(describeContext(use, 0)).toContain("90%");
-  });
-
-  it("says nothing when there is room", () => {
-    expect(describeContext({ used: 1, usable: 100, fraction: 0.01 }, 0)).toBeNull();
-  });
-
-  it("stays quiet just under the warning threshold", () => {
-    const use = { used: 1, usable: 100, fraction: CONTEXT_WARN_AT - 0.01 };
-    expect(describeContext(use, 0)).toBeNull();
-  });
-});

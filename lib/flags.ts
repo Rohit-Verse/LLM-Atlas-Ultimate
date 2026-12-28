@@ -28,4 +28,3 @@ export const FLAG_DEFS = {
 
 export type FlagId = keyof typeof FLAG_DEFS;
 
-export const FLAG_IDS = Object.keys(FLAG_DEFS) as FlagId[];

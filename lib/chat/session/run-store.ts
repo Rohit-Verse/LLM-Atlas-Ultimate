@@ -172,11 +172,6 @@ export function stopRun(conversationId: string | null | undefined): boolean {
   return !!ctrl;
 }
 
-/** The signal of a conversation's running turn, if one is running. */
-export function runSignal(conversationId: string | null | undefined): AbortSignal | undefined {
-  return conversationId ? controllers.get(conversationId)?.signal : undefined;
-}
-
 export function isRunning(conversationId: string | null | undefined): boolean {
   return !!conversationId && controllers.has(conversationId);
 }

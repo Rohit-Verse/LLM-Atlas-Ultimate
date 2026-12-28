@@ -276,10 +276,6 @@ const EMPTY: ProjectTemplate = {
 
 export const PROJECT_TEMPLATES: ProjectTemplate[] = [NODE, STATIC_SITE, REACT_VITE, PYTHON, EMPTY];
 
-export function templateById(id: string): ProjectTemplate | undefined {
-  return PROJECT_TEMPLATES.find((t) => t.id === id);
-}
-
 /** Whether a project needs `npm install` before it can run. */
 export function needsInstall(packageJson: string | null, hasNodeModules: boolean): boolean {
   if (!packageJson || hasNodeModules) return false;

@@ -167,12 +167,3 @@ export function compareAnswers(
   return { pairs, matrix, clusters, consensus, outlier };
 }
 
-/** One line for the analysis header. */
-export function describeSimilarity(report: SimilarityReport, nameOf: (id: string) => string): string {
-  if (report.pairs.length === 0) return "Only one answer to compare.";
-  if (report.clusters.length === 1) {
-    return `All ${report.clusters[0].length} answers covered the same ground.`;
-  }
-  if (report.outlier) return `${nameOf(report.outlier)} took a different line from the rest.`;
-  return `${report.clusters.length} distinct lines of argument.`;
-}

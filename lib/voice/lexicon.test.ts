@@ -13,7 +13,6 @@ import {
 } from "./lexicon";
 
 const lexicon = buildLexicon(miniGraph());
-const fix = (s: string) => correctTranscript(s, lexicon).text;
 
 /**
  * The real shipped vocabulary, for the accuracy fixture.

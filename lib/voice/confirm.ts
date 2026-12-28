@@ -101,9 +101,6 @@ export function parseConfirm(raw: string): ConfirmVerdict {
 /** How long to wait for an answer before treating it as a refusal. */
 export const CONFIRM_TIMEOUT_MS = 15_000;
 
-/** How many times to re-ask after an unclear reply. */
-export const CONFIRM_RETRIES = 1;
-
 export interface PendingConfirm {
   /** Tool or command name, for the record. */
   name: string;
@@ -124,9 +121,6 @@ export function confirmQuestion(description: string): string {
   if (!clean) return "Should I go ahead?";
   return `${clean.charAt(0).toUpperCase()}${clean.slice(1)}. Should I go ahead?`;
 }
-
-/** What to say when a reply did not land. */
-export const CONFIRM_RETRY_PROMPT = "Sorry — was that a yes?";
 
 /** What to say when nothing usable came back and the action is dropped. */
 export const CONFIRM_ABANDONED = "I will leave it for now.";

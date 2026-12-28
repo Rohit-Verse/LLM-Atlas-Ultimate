@@ -116,11 +116,6 @@ export function breakEvenRequestsPerDay(
   return selfHostCost / DAYS / api.perRequest;
 }
 
-/** A coarse "intelligence" score for the cost-vs-capability frontier axis. */
-export function capabilityScore(model: CatalogModel, benchmarkKey: string): number | undefined {
-  return model.benchmarks.find((b) => b.key === benchmarkKey)?.score;
-}
-
 export const DEFAULT_WORKLOAD: Workload = {
   requestsPerDay: 50000,
   avgInputTokens: 1200,

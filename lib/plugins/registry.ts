@@ -6,8 +6,6 @@ import { deleteSkill, saveSkillMd } from "@/lib/skills/registry";
 import { toSkillMd } from "@/lib/skills/parse";
 import { deleteConnector, saveConnector } from "@/lib/mcp/registry";
 import {
-  isPluginError,
-  parsePluginManifest,
   type PluginContents,
   type PluginError,
 } from "./manifest";
@@ -74,16 +72,6 @@ export async function listPlugins(): Promise<InstalledPlugin[]> {
     );
   } catch {
     return [];
-  }
-}
-
-export async function getPlugin(id: string): Promise<InstalledPlugin | undefined> {
-  const d = await ready();
-  if (!d) return undefined;
-  try {
-    return await get<InstalledPlugin>(d, PLUGINS, id);
-  } catch {
-    return undefined;
   }
 }
 
@@ -167,11 +155,3 @@ export async function uninstallPlugin(id: string): Promise<void> {
   await del(d, PLUGINS, id);
 }
 
-/** Parse, then install, in one step for the UI. */
-export async function installFromManifest(
-  raw: string,
-): Promise<InstallResult | PluginError> {
-  const contents = parsePluginManifest(raw);
-  if (isPluginError(contents)) return contents;
-  return installPlugin(contents);
-}

@@ -103,10 +103,6 @@ export function topicLabel(id: NewsTopic): string {
   return TOPIC_MAP.get(id)?.label ?? id;
 }
 
-export function topicAccent(id: NewsTopic): TopicAccent {
-  return TOPIC_MAP.get(id)?.accent ?? "ridge";
-}
-
 /** Every topic id, in display order. Handy for building total records. */
 export const TOPIC_IDS: readonly NewsTopic[] = NEWS_TOPICS.map((t) => t.id);
 

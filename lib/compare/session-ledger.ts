@@ -206,25 +206,3 @@ export function buildLedger(session: CompareSession, runs: CompareRun[]): Sessio
   };
 }
 
-/**
- * Which way consensus is moving across the session.
- *
- * Rising means the models are converging as the question narrows; falling means
- * it is opening up and the extra lanes are earning their cost. Needs at least
- * two points to have a direction at all.
- */
-export function consensusTrend(ledger: SessionLedger): "rising" | "falling" | "flat" | null {
-  const points = ledger.consensusDrift;
-  if (points.length < 2) return null;
-  const delta = points[points.length - 1].consensus - points[0].consensus;
-  if (Math.abs(delta) < 0.05) return "flat";
-  return delta > 0 ? "rising" : "falling";
-}
-
-/** One line for the rail's foot. */
-export function describeLedger(ledger: SessionLedger): string {
-  if (ledger.turns === 0) return "Nothing yet";
-  const parts = [`${ledger.turns} turn${ledger.turns === 1 ? "" : "s"}`];
-  if (ledger.totalMs > 0) parts.push(`${Math.round(ledger.totalMs / 1000)}s`);
-  return parts.join(" · ");
-}

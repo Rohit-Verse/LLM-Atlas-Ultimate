@@ -34,38 +34,4 @@ export const ACCENT_RGB: Record<Accent, string> = {
   upland: "rgb(var(--elev-3))",
 };
 
-/** Tailwind text classes, for the `accent === "…"` branches in Learn. */
-export const ACCENT_TEXT: Record<Accent, string> = {
-  ridge: "text-elev-4",
-  shelf: "text-elev-1",
-  upland: "text-elev-3",
-};
 
-/**
- * Resolve a band to a literal hex at call time.
- *
- * Only for the handful of consumers that cannot take a CSS variable — canvas
- * 2D, Monaco, and anything serialised into a document that leaves the app.
- * Everything else should use `ACCENT_RGB`. Falls back to the dark-theme value
- * during SSR, where there is no computed style to read.
- */
-const SSR_FALLBACK: Record<Accent, string> = {
-  ridge: "#D9752F",
-  shelf: "#2E8F8C",
-  upland: "#D9B740",
-};
-
-export function accentHex(accent: Accent): string {
-  if (typeof window === "undefined") return SSR_FALLBACK[accent];
-  const raw = getComputedStyle(document.documentElement)
-    .getPropertyValue(ACCENT_VAR[accent])
-    .trim();
-  const parts = raw.split(/[\s,]+/).map(Number);
-  if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) {
-    return SSR_FALLBACK[accent];
-  }
-  return `#${parts
-    .slice(0, 3)
-    .map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, "0"))
-    .join("")}`;
-}

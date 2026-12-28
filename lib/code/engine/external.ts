@@ -17,7 +17,6 @@ import type { ProjectText } from "@/lib/projects/files";
 import type { AtlasToolPorts } from "@/lib/tools/atlas";
 import type { AgentToolResult } from "@/lib/agent-core/types";
 import { executeTool, toolDefsFor, type ToolContext } from "@/lib/chat/tools";
-import type { WebSource } from "@/lib/chat/types";
 import { readPage } from "@/lib/research/client";
 import type { WebAnswer } from "@/lib/research/search";
 import { connectorsIndexBlock, connectorToolDefs, runMcpTool } from "@/lib/mcp/bridge";

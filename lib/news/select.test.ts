@@ -7,7 +7,6 @@ import {
   relatedArticles,
   selectArticles,
   toNewsSearchParams,
-  trendingFromNews,
 } from "./select";
 import type { NewsArticle, NewsCluster, NewsFilterState } from "./types";
 
@@ -450,21 +449,6 @@ describe("relatedArticles", () => {
     const subject = article({ id: "s", title: "S", clusterId: "c1", topics: ["models"] });
     const sibling = article({ id: "sib", title: "Sib", clusterId: "c1", topics: ["models"] });
     expect(relatedArticles(subject, [subject, sibling], 4, NOW)).toEqual([]);
-  });
-});
-
-describe("trendingFromNews", () => {
-  it("ranks model ids by mention count", () => {
-    const corpus = [
-      article({ id: "1", title: "a", models: ["gpt-5-5", "claude-opus-4-8"] }),
-      article({ id: "2", title: "b", models: ["gpt-5-5"] }),
-      article({ id: "3", title: "c", models: ["gemini-3-flash"] }),
-    ];
-    expect(trendingFromNews(corpus, 2)).toEqual(["gpt-5-5", "claude-opus-4-8"]);
-  });
-
-  it("is empty when nothing is linked", () => {
-    expect(trendingFromNews([article({ id: "1", title: "a" })])).toEqual([]);
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatMessage as RouterMsg } from "@/lib/router";
-import { buildHandoffBrief, compactHistory, estimateTokens, taskFactBlock } from "./context";
+import { compactHistory, estimateTokens, taskFactBlock } from "./context";
 import type { TaskState } from "./types";
 
 const msg = (role: RouterMsg["role"], content: string, extra: Partial<RouterMsg> = {}): RouterMsg =>
@@ -108,17 +108,4 @@ describe("taskFactBlock / buildHandoffBrief", () => {
     expect(block).toContain("small node app");
   });
 
-  it("handoff brief is a self-contained markdown resume", () => {
-    const brief = buildHandoffBrief(state, {
-      changedFiles: ["lib/x.js"],
-      openQuestions: ["keep the old API?"],
-      costUsd: 0.1234,
-    });
-    expect(brief).toContain("# Atlas Code — session handoff");
-    expect(brief).toContain("[x] implement");
-    expect(brief).toContain("strategies tried: minimal fix");
-    expect(brief).toContain("lib/x.js");
-    expect(brief).toContain("keep the old API?");
-    expect(brief).toContain("$0.1234");
-  });
 });

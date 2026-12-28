@@ -6,7 +6,6 @@ import {
   activate,
   close,
   drop,
-  groupWith,
   groupsOf,
   isShown,
   open,
@@ -197,5 +196,3 @@ export function stacked(layout: Layout, front: PaneId | null): Layout {
   return { root: { kind: "group", id: "stack", tabs, active }, max: null };
 }
 
-/** The group a pane is in, for a caller that wants to place something next to it. */
-export const groupIdOf = (layout: Layout, pane: PaneId): string | null => groupWith(layout, pane)?.id ?? null;

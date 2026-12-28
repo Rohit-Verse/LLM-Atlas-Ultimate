@@ -267,10 +267,6 @@ export const moduleOf = (pathname: string): ModuleDef | undefined => {
   return MODULES.find((m) => m.href === top);
 };
 
-export function getModule(id: string): ModuleDef | undefined {
-  return MODULE_INDEX.get(id);
-}
-
 export function modulesByGroup(group: ModuleGroup): ModuleDef[] {
   return MODULES_BY_GROUP[group] ?? [];
 }

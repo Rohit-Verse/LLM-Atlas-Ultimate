@@ -1,6 +1,6 @@
 "use client";
 
-import { PRINT_CSP, printDocumentHtml, type PrintMode } from "./document";
+import { printDocumentHtml, type PrintMode } from "./document";
 
 /**
  * The browser half of PDF export.

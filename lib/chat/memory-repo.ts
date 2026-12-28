@@ -26,11 +26,6 @@ function db(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-/** Test seam: drop the memoized connection. */
-export function resetMemoryDb(): void {
-  dbPromise = null;
-}
-
 /**
  * A store that reads normally but drops writes.
  *

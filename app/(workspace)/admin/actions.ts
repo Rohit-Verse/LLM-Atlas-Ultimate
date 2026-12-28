@@ -27,9 +27,8 @@ export interface SyncActionResult {
 export async function runCatalogSync(): Promise<SyncActionResult> {
   // Redirects rather than returning for a non-admin, which is the behaviour we
   // want: this is a real authorization check on the action itself, not a hint
-  // from the UI that rendered the button. It matters here more than usual —
-  // `(workspace)/admin/layout.tsx` currently has its own `requireAdmin()` call
-  // commented out, so middleware is the only other gate.
+  // from the UI that rendered the button. An action can be
+  // called without its page, so neither the middleware nor the layout covers it.
   await requireAdmin();
 
   try {

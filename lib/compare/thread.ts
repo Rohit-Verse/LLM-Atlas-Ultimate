@@ -187,13 +187,3 @@ export function contextUse(
 /** Above this the meter warns: the next turn or two will start folding. */
 export const CONTEXT_WARN_AT = 0.75;
 
-/** One line for the lane card. */
-export function describeContext(use: ContextUse, foldedCount: number): string | null {
-  if (foldedCount > 0) {
-    return `Summarised ${foldedCount} earlier turn${foldedCount === 1 ? "" : "s"} to fit its window.`;
-  }
-  if (use.usable > 0 && use.fraction >= CONTEXT_WARN_AT) {
-    return `${Math.round(use.fraction * 100)}% of this model's window is the conversation so far.`;
-  }
-  return null;
-}

@@ -146,10 +146,6 @@ export const ARCHIVE_HOSTS: ReadonlySet<string> = new Set(["api.github.com", "co
 /** Largest repository archive the import will download. */
 export const MAX_ARCHIVE_BYTES = 60 * 1024 * 1024;
 
-export function repoUrl(ref: RepoRef): string {
-  return `${GITHUB_API}/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}`;
-}
-
 /** Headers for a GitHub API call. The token is a header, never a query param. */
 export function githubHeaders(token?: string): Record<string, string> {
   return {

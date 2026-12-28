@@ -114,11 +114,6 @@ export function fallbackModelId(pref: FallbackPreference = {}): string {
   return models[0].id;
 }
 
-/** Resolve a stored id, falling back to a live model when it cannot be. */
-export function resolveOrFallback(id: string | null | undefined, pref?: FallbackPreference): string {
-  return resolveModelId(id) ?? fallbackModelId(pref);
-}
-
 /** Filter a stored list of ids down to the ones that still resolve, de-duplicated. */
 export function resolveModelIds(ids: readonly string[]): string[] {
   const out: string[] = [];

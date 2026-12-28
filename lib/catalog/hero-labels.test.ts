@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { brandDepth, heroLabels, heroName } from "./hero-labels";
+import { heroLabels, heroName } from "./hero-labels";
 import type { CatalogModel } from "./types";
 
 const NOW = Date.parse("2026-12-16T12:00:00Z");
@@ -132,22 +132,3 @@ describe("heroLabels", () => {
   });
 });
 
-describe("brandDepth", () => {
-  it("counts selectable models and open weights per brand, deepest first", () => {
-    const models = [
-      model({ name: "a", provider: "Meta", releaseDate: "2025-01-01", license: "open" }),
-      model({ name: "b", provider: "Meta", releaseDate: "2025-01-01", license: "open" }),
-      model({ name: "c", provider: "OpenAI", releaseDate: "2025-01-01" }),
-      model({ name: "d", provider: "OpenAI", releaseDate: "2025-01-01", license: "open" }),
-      model({ name: "e", provider: "OpenAI", releaseDate: "2025-01-01", status: "deprecated" }),
-      model({ name: "f", provider: "Anthropic", releaseDate: "2025-01-01" }),
-      model({ name: "g", provider: "Cohere", releaseDate: "2025-01-01" }),
-    ];
-    expect(brandDepth(models)).toEqual([
-      { name: "Meta", models: 2, open: 2 },
-      { name: "OpenAI", models: 2, open: 1 },
-      { name: "Anthropic", models: 1, open: 0 },
-      { name: "Cohere", models: 1, open: 0 },
-    ]);
-  });
-});

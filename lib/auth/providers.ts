@@ -40,7 +40,6 @@ export const AUTH_PROVIDERS: readonly AuthProviderMeta[] = [
   { id: "discord", label: "Discord", tint: "#5865F2" },
 ] as const;
 
-const BY_ID = new Map(AUTH_PROVIDERS.map((p) => [p.id, p]));
 
 /**
  * Providers enabled for this deployment, in display order.
@@ -61,6 +60,3 @@ export function enabledProviders(): AuthProviderMeta[] {
   return AUTH_PROVIDERS.filter((p) => wanted.has(p.id));
 }
 
-export function providerMeta(id: string): AuthProviderMeta | undefined {
-  return BY_ID.get(id as AuthProviderId);
-}

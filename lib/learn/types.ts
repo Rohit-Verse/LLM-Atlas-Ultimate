@@ -17,13 +17,6 @@ export const DIFFICULTY_ORDER: Difficulty[] = [
   "expert",
 ];
 
-export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
-  beginner: "Beginner",
-  intermediate: "Intermediate",
-  advanced: "Advanced",
-  expert: "Expert",
-};
-
 /**
  * XP multiplier per level. Advanced work is worth more, but not so much more
  * that a beginner who finishes the whole foundations track feels unrewarded.

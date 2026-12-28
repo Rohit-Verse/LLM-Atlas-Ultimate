@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   RESUME_MAX_AGE_MS,
-  describeResume,
   planResume,
   resumable,
   retryableLanes,
@@ -186,21 +185,3 @@ describe("resumable", () => {
   });
 });
 
-describe("describeResume", () => {
-  it("names what will actually be re-run", () => {
-    const plan = planResume(
-      run({
-        stages: stages({ brief: "done", evidence: "done", lanes: "running" }),
-        lanes: [lane("a", "streaming"), lane("b", "queued")],
-      }),
-    );
-    expect(describeResume(plan)).toContain("2 lanes");
-    expect(describeResume(plan)).toContain("analyse");
-  });
-
-  it("says so when there is nothing left", () => {
-    expect(describeResume({ stages: [], laneIds: [], complete: true, retryable: [] })).toBe(
-      "This run finished.",
-    );
-  });
-});

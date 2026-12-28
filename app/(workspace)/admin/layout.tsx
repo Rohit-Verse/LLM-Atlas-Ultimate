@@ -20,6 +20,6 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // await requireAdmin(); // DISABLED FOR TESTING — re-enable with middleware gating
+  await requireAdmin();
   return <>{children}</>;
 }

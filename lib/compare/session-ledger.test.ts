@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildLedger, consensusTrend, describeLedger } from "./session-ledger";
+import { buildLedger, } from "./session-ledger";
 import { appendTurn, newSession, type CompareSession } from "./session";
 import { emptyStages, type CompareRun, type JudgeScore, type LaneState } from "./types";
 
@@ -169,37 +169,3 @@ describe("buildLedger", () => {
   });
 });
 
-describe("consensusTrend", () => {
-  const ledgerWith = (values: number[]) =>
-    ({ consensusDrift: values.map((consensus, turn) => ({ turn, consensus })) }) as ReturnType<
-      typeof buildLedger
-    >;
-
-  it("has no direction from a single point", () => {
-    expect(consensusTrend(ledgerWith([0.5]))).toBeNull();
-  });
-
-  it("reads a rise as converging", () => {
-    expect(consensusTrend(ledgerWith([0.3, 0.8]))).toBe("rising");
-  });
-
-  it("reads a fall as the question opening up", () => {
-    expect(consensusTrend(ledgerWith([0.8, 0.3]))).toBe("falling");
-  });
-
-  it("calls a small change flat rather than a trend", () => {
-    expect(consensusTrend(ledgerWith([0.5, 0.52]))).toBe("flat");
-  });
-});
-
-describe("describeLedger", () => {
-  it("says so when nothing has run", () => {
-    const s = newSession({ question: "q", modelIds: [], depth: "quick" });
-    expect(describeLedger(buildLedger(s, []))).toBe("Nothing yet");
-  });
-
-  it("counts turns and seconds", () => {
-    const turns = [turn("r1", [lane("a", { meters: { totalMs: 3_000 } })])];
-    expect(describeLedger(buildLedger(sessionOf(turns), turns))).toBe("1 turn · 3s");
-  });
-});

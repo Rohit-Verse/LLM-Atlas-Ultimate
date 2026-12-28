@@ -114,14 +114,3 @@ export function checkCompliance(rules: string[], output: string): ComplianceRepo
   };
 }
 
-/** One line for the scorecard. */
-export function describeCompliance(report: ComplianceReport): string {
-  if (report.checks.length === 0) return "No format rules were set.";
-  if (report.failed === 0 && report.passed > 0) {
-    return `Followed all ${report.passed} checkable rule${report.passed === 1 ? "" : "s"}.`;
-  }
-  if (report.failed > 0) {
-    return `Broke ${report.failed} of ${report.passed + report.failed} format rules.`;
-  }
-  return `${report.unchecked} rule${report.unchecked === 1 ? "" : "s"} could not be checked automatically.`;
-}

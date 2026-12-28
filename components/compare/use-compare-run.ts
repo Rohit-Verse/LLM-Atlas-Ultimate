@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { compareRuntime, type CompareView } from "@/lib/compare/runtime";
-import type { CompareRun } from "@/lib/compare/types";
 
 /**
  * Read the live session from the runtime singleton.
@@ -21,11 +20,6 @@ export function useCompareView(): CompareView | null {
     compareRuntime.getSnapshot,
     compareRuntime.getServerSnapshot,
   );
-}
-
-/** The turn being driven right now, or null when no session is open. */
-export function useCompareRun(): CompareRun | null {
-  return useCompareView()?.current ?? null;
 }
 
 /** Another tab is running this one. */

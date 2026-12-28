@@ -178,11 +178,6 @@ export const useKeysStore = create<KeysState>()(
   ),
 );
 
-/** Does the user have a key for any provider at all? */
-export function hasAnyUserKey(s: Pick<KeysState, "keysPresent">): boolean {
-  return s.keysPresent.length > 0;
-}
-
 /**
  * Read every key outside React (e.g. inside an async send loop).
  *
@@ -217,10 +212,6 @@ export function getOpenrouterKey(): string {
 
 export function hasOpenrouterKey(): boolean {
   return getOpenrouterKey().length > 0;
-}
-
-export function awaitOpenrouterKey(): Promise<string> {
-  return awaitUserKeys().then((k) => k.openrouter ?? "");
 }
 
 /** Mask a key for display, e.g. `sk-or-…a1b2`. */

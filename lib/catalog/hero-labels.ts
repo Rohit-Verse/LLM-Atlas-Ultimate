@@ -124,15 +124,3 @@ export interface BrandDepth {
   open: number;
 }
 
-/** Selectable models per brand, deepest first, ties by name. */
-export function brandDepth(models: readonly CatalogModel[]): BrandDepth[] {
-  const map = new Map<string, BrandDepth>();
-  for (const m of models) {
-    if (!isSelectable(m)) continue;
-    const row = map.get(m.provider) ?? { name: m.provider, models: 0, open: 0 };
-    row.models += 1;
-    if (m.license === "open") row.open += 1;
-    map.set(m.provider, row);
-  }
-  return [...map.values()].sort((a, b) => b.models - a.models || a.name.localeCompare(b.name));
-}

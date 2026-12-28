@@ -21,13 +21,6 @@ const image = (name: string): Attachment => ({
   dataUrl: "data:image/png;base64,AAAA",
 });
 
-const call = (name: string, args: unknown, result = "ok"): StoredToolCall => ({
-  id: `c${n++}`,
-  name,
-  arguments: JSON.stringify(args),
-  result,
-});
-
 const base = { system: "SYS", vision: false } as const;
 
 describe("toRouterMessages", () => {

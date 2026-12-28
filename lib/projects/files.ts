@@ -30,11 +30,6 @@ export async function putProjectFiles(rows: StoredProjectFile[]): Promise<void> 
   await complete(tx);
 }
 
-export async function getProjectFile(id: string): Promise<StoredProjectFile | undefined> {
-  const tx = (await openAgentDb()).transaction(PROJECT_FILES, "readonly");
-  return request(tx.objectStore(PROJECT_FILES).get(id) as IDBRequest<StoredProjectFile | undefined>);
-}
-
 export async function filesOfProject(projectId: string): Promise<StoredProjectFile[]> {
   const tx = (await openAgentDb()).transaction(PROJECT_FILES, "readonly");
   return request(tx.objectStore(PROJECT_FILES).index(BY_PROJECT).getAll(projectId) as IDBRequest<StoredProjectFile[]>);
