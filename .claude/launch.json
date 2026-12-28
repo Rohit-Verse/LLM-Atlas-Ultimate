@@ -2,6 +2,12 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "designs",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["docs/design/choices/serve.mjs"],
+      "port": 3230
+    },
+    {
       "name": "atlas",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev"],
