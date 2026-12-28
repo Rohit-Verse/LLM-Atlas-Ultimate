@@ -60,3 +60,14 @@ test("the home page leads into Atlas", async ({ page }) => {
   await page.getByRole("link", { name: "Open Atlas" }).click();
   await expect(page).toHaveURL(/\/chat/);
 });
+
+// Nor has it a key for any provider, as a new deployment has none.
+test("models: where a key is all that is missing, the page asks for it", async ({ page, pageErrors }) => {
+  await page.goto("/models");
+  await page.getByRole("list", { name: "Models" }).getByRole("link", { name: "GPT-5.5", exact: true }).click();
+  await expect(page.getByText("Needs your own key")).toBeVisible();
+  await expect(page.getByText("Cannot run here")).toHaveCount(0);
+  await page.getByRole("button", { name: "Connect a key to use it" }).click();
+  await expect(page.getByRole("dialog", { name: /^Add your .+ key$/ })).toBeVisible();
+  expectNoErrors(pageErrors);
+});

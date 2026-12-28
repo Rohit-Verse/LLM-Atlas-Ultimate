@@ -238,6 +238,20 @@ export function intrinsicAccess(model: RoutableModel): ModelAccess {
   return "byok";
 }
 
+/**
+ * The providers for which a key of one's own would make this model run. Empty when
+ * it runs already, and when no key helps.
+ *
+ * Where the operator has no key at all, every model is "unavailable": the router and
+ * the pickers need it so. To a person that is not the same as a model nobody serves.
+ */
+export function keysThatHelp(model: RoutableModel, a: Availability): ProviderId[] {
+  if (a.kind === "needs_key") return a.providers;
+  if (a.kind !== "unavailable" || a.reason !== "no_configured_provider") return [];
+  // One's own machine is an address, not a key.
+  return [...new Set((model.routes ?? []).map((r) => r.provider))].filter((p) => p !== "local");
+}
+
 /** Human-readable one-liner for why a model cannot be run. */
 export function unavailableReason(a: Availability): string | undefined {
   if (a.kind === "needs_key") {

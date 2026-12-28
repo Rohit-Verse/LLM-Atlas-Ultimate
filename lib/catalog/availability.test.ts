@@ -3,6 +3,7 @@ import {
   ALL_PROVIDERS,
   NO_PROVIDERS,
   intrinsicAccess,
+  keysThatHelp,
   modelAvailability,
   routeCost,
   unavailableReason,
@@ -108,6 +109,22 @@ describe("routeCost", () => {
       pricing: { inputPerM: 0.01, outputPerM: 0.01, effectiveFrom: "2026-01-01" },
     });
     expect(routeCost(orPaid, m, env(["openrouter"], { freeCeilingPerM: 5 }))).toBe("metered");
+  });
+});
+
+describe("keysThatHelp", () => {
+  const helps = (m: Parameters<typeof modelAvailability>[0], e: Parameters<typeof modelAvailability>[1]) => keysThatHelp(m, modelAvailability(m, e));
+
+  it("names the providers where a key is all that is missing, also when there is no key anywhere", () => {
+    expect(helps(model([orPaid]), env(["openrouter"]))).toEqual(["openrouter"]);
+    expect(helps(model([orPaid, orPaid, groq]), env([]))).toEqual(["openrouter", "groq"]);
+  });
+
+  it("names none when the model runs, when nobody serves it, or when it is served on one's own machine only", () => {
+    expect(helps(model([groq]), env(["groq"]))).toEqual([]);
+    expect(helps(model([orPaid]), env([], { userKeys: ["openrouter"] }))).toEqual([]);
+    expect(helps(model([]), env([]))).toEqual([]);
+    expect(helps(model([{ ...groq, provider: "local" }]), env([]))).toEqual([]);
   });
 });
 

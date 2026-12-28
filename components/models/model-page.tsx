@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useGo } from "@/components/workbench/use-go";
 import { useSurfaceContext } from "@/lib/agent/surface-context";
 import { BENCHMARK_MAP, blendedPrice, getModelById, modelScore, producesImages, PROVIDERS, type CatalogModel } from "@/lib/catalog";
-import { modelAvailability } from "@/lib/catalog/availability";
+import { keysThatHelp, modelAvailability } from "@/lib/catalog/availability";
 import { compareHref, modelHref } from "@/lib/catalog/links";
 import { rankOf, ratedModels } from "@/lib/catalog/ranking";
 import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
@@ -171,7 +171,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function Actions({ model: m, env, connect, go }: { model: CatalogModel; env: ReturnType<typeof useRouteEnv>; connect: ReturnType<typeof useKeysStore.getState>["setKeyModalOpen"]; go: (href: string) => void }) {
   const at = env ? modelAvailability(m, env) : null;
-  const served = m.status !== "upcoming" && m.status !== "deprecated" && at?.kind !== "unavailable";
+  const keys = at ? keysThatHelp(m, at) : [];
+  const served = m.status !== "upcoming" && m.status !== "deprecated" && (at?.kind !== "unavailable" || keys.length > 0);
   const inCode = async () => {
     const { useCodeStore } = await import("@/lib/store/code-store");
     useCodeStore.getState().setModelId(m.id);
@@ -187,8 +188,8 @@ function Actions({ model: m, env, connect, go }: { model: CatalogModel; env: Ret
       </Button>
       {served && (
         <>
-          {at?.kind === "needs_key" ? (
-            <Button variant="primary" onClick={() => connect(true, at.providers[0])}>
+          {keys.length > 0 ? (
+            <Button variant="primary" onClick={() => connect(true, keys[0])}>
               Connect a key to use it
             </Button>
           ) : (
@@ -198,7 +199,7 @@ function Actions({ model: m, env, connect, go }: { model: CatalogModel; env: Ret
               </AppLink>
             </Button>
           )}
-          {at?.kind !== "needs_key" && m.capabilities.toolUse && <Button onClick={() => void inCode()}>Use in Code</Button>}
+          {!keys.length && m.capabilities.toolUse && <Button onClick={() => void inCode()}>Use in Code</Button>}
           <Button asChild>
             <AppLink href={compareHref([m.id])} prefetch={false}>
               Compare
@@ -215,7 +216,7 @@ function Actions({ model: m, env, connect, go }: { model: CatalogModel; env: Ret
               ? "Free here, no key needed"
               : at?.kind === "your_key"
                 ? "Runs on your own key"
-                : at?.kind === "needs_key"
+                : keys.length > 0
                   ? "Needs your own key"
                   : at
                     ? "Cannot run here"

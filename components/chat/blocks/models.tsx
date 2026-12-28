@@ -12,7 +12,7 @@ import { SortTable } from "@/components/charts/sort-table";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { blendedPrice, getModelById, modelScore, SCORE_SOURCE, type CatalogModel } from "@/lib/catalog";
-import { modelAvailability, type RouteEnv } from "@/lib/catalog/availability";
+import { keysThatHelp, modelAvailability, type RouteEnv } from "@/lib/catalog/availability";
 import { compareHref, modelHref } from "@/lib/catalog/links";
 import { bestModels, rankOf, ratedModels } from "@/lib/catalog/ranking";
 import type { AnswerCard } from "@/lib/chat/blocks";
@@ -164,8 +164,9 @@ export function CompareCard({ card }: { card: CardOf<"compare"> }) {
           { label: "Here" },
         ]}
         rows={models.map((m) => {
-          const kind = env ? modelAvailability(m, env).kind : null;
-          const here = kind === "free" ? "Free" : kind === "your_key" ? "Your key" : kind === "needs_key" ? "Needs a key" : kind ? "Not available" : null;
+          const at = env ? modelAvailability(m, env) : null;
+          const kind = at?.kind;
+          const here = kind === "free" ? "Free" : kind === "your_key" ? "Your key" : at && keysThatHelp(m, at).length ? "Needs a key" : kind ? "Not available" : null;
           return {
             id: m.id,
             cells: [
