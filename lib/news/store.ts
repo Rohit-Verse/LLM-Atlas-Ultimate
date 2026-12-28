@@ -2,6 +2,7 @@ import "server-only";
 import { after } from "next/server";
 import { revalidateTag, unstable_cache } from "next/cache";
 import { sharedRecord } from "@/lib/shared-record";
+import { endSyncPause, nobodyAnswered, pauseSync, syncPauseLeft } from "@/lib/sync-pause";
 import { getSupabaseServer, isSupabaseServerConfigured } from "@/lib/supabase/server";
 import { BASELINE_NEWS_SNAPSHOT } from "./baseline";
 import { isStale, syncIntervalMinutes, toWireNews } from "./snapshot";
@@ -160,9 +161,10 @@ const cachedRecord = unstable_cache(async () => loadNewsRecord(), ["news:snapsho
  * refresh is scheduled with `after()` and the current corpus is returned
  * immediately. This is what makes "syncs every hour" true on a deployment with
  * no scheduler configured at all — the first request after the interval triggers
- * the sweep, and nobody waits for it.
+ * the sweep, and nobody waits for it. A page that is built ahead passes
+ * `start: false`: see `ReadOptions` in `lib/catalog/store.ts`.
  */
-export async function getNewsSnapshot(): Promise<NewsSnapshot> {
+export async function getNewsSnapshot({ start = true }: { start?: boolean } = {}): Promise<NewsSnapshot> {
   let record: NewsSnapshotRecord | null = isSupabaseServerConfigured() ? readMemory() : await readLocal();
 
   if (isSupabaseServerConfigured()) {
@@ -179,7 +181,7 @@ export async function getNewsSnapshot(): Promise<NewsSnapshot> {
   // have no tail to serve. The page-level cap lives in the news route segment.
   const snapshot: NewsSnapshot = record ? toWireNews(record) : BASELINE_NEWS_SNAPSHOT;
 
-  if (isStale(snapshot)) scheduleBackgroundSync(record);
+  if (start && isStale(snapshot)) scheduleBackgroundSync(record);
 
   return snapshot;
 }
@@ -197,7 +199,7 @@ function syncDisabled(): boolean {
 }
 
 function scheduleBackgroundSync(previous: NewsSnapshotRecord | null): void {
-  if (inflightSync) return;
+  if (inflightSync || syncPauseLeft("news")) return;
   if (syncDisabled()) return;
   // Never during `next build`. A prerender that calls `revalidateTag` is treated
   // as dynamic server usage, which silently demotes otherwise-static pages to
@@ -215,10 +217,7 @@ function scheduleBackgroundSync(previous: NewsSnapshotRecord | null): void {
     });
   } catch {
     // `after()` throws outside a request scope (e.g. during a static build).
-    // For a page that is built ahead it does not throw and does nothing either:
-    // the requests that an open page makes are what gets here.
-    // A build-time page simply renders the baseline; the first real request
-    // schedules the sync.
+    // The first real request schedules the sweep.
   }
 }
 
@@ -244,7 +243,12 @@ export async function performNewsSync(
     const before = previous ?? (await loadNewsRecord());
     const { record, ok } = await runNewsSync({ previous: before });
 
-    await saveNewsRecord(record);
+    const nothing = nobodyAnswered(Object.values(record.results));
+    if (nothing) pauseSync("news");
+    else {
+      endSyncPause("news");
+      await saveNewsRecord(record);
+    }
     await recordNewsSyncRun({
       startedAt,
       finishedAt: new Date().toISOString(),
@@ -254,6 +258,11 @@ export async function performNewsSync(
       articleCount: record.articles.length,
       clusterCount: record.clusters.length,
     });
+
+    if (nothing) {
+      console.warn("News sync: no source answered, so the stories stay as they were.", record.warnings[0] ?? "");
+      return record;
+    }
 
     // Non-fatal: outside a request scope (a prerender, a script) this throws,
     // and the sync itself has already succeeded and been persisted.

@@ -2,6 +2,7 @@ import "server-only";
 import { after } from "next/server";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { sharedRecord } from "@/lib/shared-record";
+import { endSyncPause, nobodyAnswered, pauseSync, syncPauseLeft } from "@/lib/sync-pause";
 import { getSupabaseServer, isSupabaseServerConfigured } from "@/lib/supabase/server";
 import { BASELINE_SNAPSHOT } from "./baseline";
 import { readDiskRecord, writeDiskRecord } from "./disk-cache";
@@ -31,7 +32,7 @@ function syncIntervalHours(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : 24;
 }
 
-function isStale(snapshot: Pick<CatalogSnapshot, "syncedAt">, now = Date.now()): boolean {
+export function isStale(snapshot: Pick<CatalogSnapshot, "syncedAt">, now = Date.now()): boolean {
   const age = now - Date.parse(snapshot.syncedAt);
   return !Number.isFinite(age) || age > syncIntervalHours() * 3_600_000;
 }
@@ -187,6 +188,16 @@ const cachedRecord = unstable_cache(
 );
 
 /**
+ * How a page that is built ahead reads: it starts nothing. What Next does with
+ * `after()` there depends on the host. Its own server skips it; another ran the
+ * round as a part of the page, where no request may leave the server, and the
+ * empty result passed for a fresh one. An open page's requests start the round.
+ */
+export interface ReadOptions {
+  start?: boolean;
+}
+
+/**
  * The snapshot for this request, installed into the module pointer so the
  * server-only router and every server component read the same catalog.
  *
@@ -196,7 +207,7 @@ const cachedRecord = unstable_cache(
  * scheduler at all — the first request after the interval triggers the refresh,
  * and nobody waits for it.
  */
-export async function getCatalogSnapshot(): Promise<CatalogSnapshot> {
+export async function getCatalogSnapshot({ start = true }: ReadOptions = {}): Promise<CatalogSnapshot> {
   let record: CatalogSnapshotRecord | null = await readLocal();
 
   if (isSupabaseServerConfigured()) {
@@ -211,7 +222,7 @@ export async function getCatalogSnapshot(): Promise<CatalogSnapshot> {
   const snapshot: CatalogSnapshot = record ? toWireSnapshot(record) : BASELINE_SNAPSHOT;
   installSnapshot(snapshot);
 
-  if (isStale(snapshot)) scheduleBackgroundSync(record);
+  if (start && isStale(snapshot)) scheduleBackgroundSync(record);
 
   return snapshot;
 }
@@ -220,7 +231,7 @@ export async function getCatalogSnapshot(): Promise<CatalogSnapshot> {
 let inflightSync: Promise<unknown> | null = null;
 
 function scheduleBackgroundSync(previous: CatalogSnapshotRecord | null): void {
-  if (inflightSync) return;
+  if (inflightSync || syncPauseLeft("catalog")) return;
   if (process.env.ATLAS_CATALOG_SYNC_DISABLED === "true") return;
   // Never during `next build`. A prerender that calls `revalidateTag` is treated
   // as dynamic server usage, which silently demotes otherwise-static pages to
@@ -239,10 +250,7 @@ function scheduleBackgroundSync(previous: CatalogSnapshotRecord | null): void {
     });
   } catch {
     // `after()` throws outside a request scope (e.g. during a static build).
-    // For a page that is built ahead it does not throw and does nothing either:
-    // the requests that an open page makes are what gets here.
-    // A build-time page simply renders the baseline; the first real request
-    // schedules the sync.
+    // The first real request schedules the sync.
   }
 }
 
@@ -264,7 +272,12 @@ export async function performSync(
   const before = previous ?? (await loadSnapshotRecord());
   const { record, ok } = await runSync({ previous: before });
 
-  await saveSnapshotRecord(record);
+  const nothing = nobodyAnswered(Object.values(record.sources));
+  if (nothing) pauseSync("catalog");
+  else {
+    endSyncPause("catalog");
+    await saveSnapshotRecord(record);
+  }
   await recordSyncRun({
     startedAt,
     finishedAt: new Date().toISOString(),
@@ -274,6 +287,11 @@ export async function performSync(
     modelCount: record.models.length,
     diffCount: record.diff.length,
   });
+
+  if (nothing) {
+    console.warn("Catalog sync: no provider answered, so the list stays as it was.", record.warnings[0] ?? "");
+    return record;
+  }
 
   // Non-fatal: outside a request scope (a prerender, a script) this throws, and
   // the sync itself has already succeeded and been persisted.

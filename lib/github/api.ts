@@ -150,6 +150,8 @@ export const MAX_ARCHIVE_BYTES = 60 * 1024 * 1024;
 export function githubHeaders(token?: string): Record<string, string> {
   return {
     Accept: "application/vnd.github+json",
+    // GitHub refuses a request without one, and not every host adds its own.
+    "User-Agent": "llm-atlas",
     "X-GitHub-Api-Version": "2022-11-28",
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };

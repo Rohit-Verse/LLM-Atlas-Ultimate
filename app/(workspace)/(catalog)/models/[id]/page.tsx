@@ -19,7 +19,7 @@ async function find(params: Params["params"]) {
   } catch {
     /* not encoded after all */
   }
-  const { models, aliases } = await getCatalogSnapshot();
+  const { models, aliases } = await getCatalogSnapshot({ start: false });
   return models.find((m) => m.id === id) ?? models.find((m) => m.id === aliases[id]);
 }
 

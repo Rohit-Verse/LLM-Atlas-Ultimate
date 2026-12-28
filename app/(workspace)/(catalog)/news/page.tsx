@@ -22,14 +22,14 @@ export const revalidate = 300;
 /**
  * Built ahead like every page of this group, with the stories of that moment.
  * The open page asks `/api/v1/news` for the rest, and that is what starts the
- * next round through the sources once the stories are old: Next does not run
- * `after()` for a page that is built ahead. There is no button for it, by
+ * next round through the sources once the stories are old: a page
+ * that is built ahead starts nothing. There is no button for it, by
  * design. The conditions in the
  * address are read by the browser. A link of the old kind to one story
  * (`/news?a=…`) is sent on in `next.config.mjs`.
  */
 export default async function NewsPage() {
-  const [news, catalog] = await Promise.all([getNewsSnapshot(), getCatalogSnapshot()]);
+  const [news, catalog] = await Promise.all([getNewsSnapshot({ start: false }), getCatalogSnapshot({ start: false })]);
   if (news.origin === "baseline") await notForLong();
   return (
     <Root>

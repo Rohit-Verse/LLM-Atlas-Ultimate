@@ -20,11 +20,10 @@ export const revalidate = 900;
  *
  * The list is not in the page. It is 300 kB that would come again with each step
  * from page to page; the browser fetches it once, by its version. Reading it
- * here also puts it where the components find it while the page is written, and
- * starts the daily sync when it has grown old.
+ * here also puts it where the components find it while the page is written.
  */
 export default async function CatalogLayout({ children }: { children: React.ReactNode }) {
-  const snapshot = await getCatalogSnapshot();
+  const snapshot = await getCatalogSnapshot({ start: false });
   if (snapshot.origin === "baseline") await notForLong();
   return (
     <>

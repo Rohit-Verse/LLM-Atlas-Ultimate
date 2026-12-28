@@ -11,7 +11,7 @@ import { getNewsSnapshot } from "@/lib/news/store";
 export const generateStaticParams = () => [];
 
 async function findArticle(id: string) {
-  const snapshot = await getNewsSnapshot();
+  const snapshot = await getNewsSnapshot({ start: false });
   const article = snapshot.articles.find((a) => a.id === id);
   return { snapshot, article };
 }

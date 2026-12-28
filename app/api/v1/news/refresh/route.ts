@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { getNewsSnapshot, inflightNewsSync, performNewsSync } from "@/lib/news/store";
+import { syncPauseLeft } from "@/lib/sync-pause";
 import { refreshCooldownMs, takeToken, type TokenBucket } from "@/lib/news/snapshot";
 
 export const runtime = "nodejs";
@@ -80,7 +81,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   // 4. Global cooldown, checked BEFORE the rate limiter spends a token — being
   //    told "already fresh" should never cost the user part of their allowance.
-  const cooldown = refreshCooldownMs(snapshot, now);
+  const cooldown = Math.max(refreshCooldownMs(snapshot, now), syncPauseLeft("news", now));
   if (cooldown > 0) {
     return Response.json(
       {

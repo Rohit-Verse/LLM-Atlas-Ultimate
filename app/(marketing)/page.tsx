@@ -4,15 +4,16 @@ import { Hero } from "@/components/home/hero";
 import { RankPiece, SideBySide } from "@/components/home/pieces";
 import { Rising } from "@/components/home/rising";
 import { Stories } from "@/components/home/stories";
+import { Wake } from "@/components/home/wake";
 import { MenuLink } from "@/components/nav/app-link";
 import { Button } from "@/components/ui/button";
 import { checkoutEnabled } from "@/lib/billing/checkout";
 import { pricingPageEnabled } from "@/lib/billing/plans";
 import { notForLong } from "@/lib/built-ahead";
-import { getCatalogSnapshot } from "@/lib/catalog/store";
+import { getCatalogSnapshot, isStale as modelsOld } from "@/lib/catalog/store";
 import { homeModels, homeStories, leaders, named, newest } from "@/lib/home/data";
 import { TOTAL_LESSONS, TRACKS } from "@/lib/learn/curriculum";
-import { getNewsSnapshot } from "@/lib/news/store";
+import { getNewsSnapshot, isStale as newsOld } from "@/lib/news/store";
 import { cn } from "@/lib/utils";
 
 // Made anew every ten minutes, from what is in store then. That is also what
@@ -39,7 +40,7 @@ function Section({ title, text, href, action, children }: { title: string; text:
 }
 
 export default async function HomePage() {
-  const [catalog, news] = await Promise.all([getCatalogSnapshot(), getNewsSnapshot()]);
+  const [catalog, news] = await Promise.all([getCatalogSnapshot({ start: false }), getNewsSnapshot({ start: false })]);
   if (catalog.origin === "baseline" || news.origin === "baseline") await notForLong();
   const models = homeModels(catalog.models);
   const stories = homeStories(news.articles, 7);
@@ -48,6 +49,7 @@ export default async function HomePage() {
   const priced = pricingPageEnabled();
   return (
     <>
+      {(modelsOld(catalog) || newsOld(news)) && <Wake models={modelsOld(catalog)} news={newsOld(news)} />}
       <Hero models={models} named={named(models)} fresh={newest(catalog.models, 3)} />
 
       {rated && (
