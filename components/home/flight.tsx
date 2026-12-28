@@ -207,7 +207,8 @@ export function Flight({ rated, lessons, parts, priced, heading, lead }: { rated
                   {t.stops.map(([, title], k) => (
                     <button key={title} ref={(e) => void (dots.current[i][k] = e)} type="button" tabIndex={-1} onClick={() => choose(i, k)} className={PLACE}>
                       <i className={DOT} />
-                      <span className={STOP_NAME}>{title}</span>
+                      {/* On a phone the buttons lie right above the summit. */}
+                      <span className={cn(STOP_NAME, k === 3 && "max-[899px]:bottom-auto max-[899px]:top-3.5")}>{title}</span>
                     </button>
                   ))}
                 </React.Fragment>
