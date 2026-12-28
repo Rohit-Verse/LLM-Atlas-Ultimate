@@ -10,6 +10,7 @@ import {
   type MemoryCategory,
   type MemoryItem,
 } from "@/lib/chat/memory";
+import { followOtherWindows } from "@/lib/store/other-windows";
 
 interface MemoryState {
   items: MemoryItem[];
@@ -84,3 +85,5 @@ export const useMemoryStore = create<MemoryState>()(
     { name: "atlas-chat-memory" },
   ),
 );
+
+followOtherWindows(useMemoryStore);

@@ -60,5 +60,5 @@ export async function settleHandoff(chat: string, message: ChatMessage): Promise
   const code = useCodeStore.getState();
   if (code.running && code.project?.id === h.projectId) return;
   const saved = h.taskId ? await codeSessions.load(h.taskId).catch(() => null) : null;
-  await tellOutcome(chat, message.id, h, saved ? outcomeOf(saved.state.trace) : { state: "stopped", text: "", changed: [] });
+  await tellOutcome(chat, message.id, h, saved ? outcomeOf(saved.state.trace) : { state: "stopped", text: h.taskId ? "" : "The work in Atlas Code did not begin.", changed: [] });
 }

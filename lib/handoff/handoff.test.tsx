@@ -17,6 +17,11 @@ vi.mock("@/lib/sse-client", async (real) => ({
   },
 }));
 
+const startNew = vi.fn();
+vi.mock("@/components/workbench/use-go", () => ({ useGo: () => ({ go: vi.fn(), startNew }) }));
+
+import { fireEvent, render, screen } from "@testing-library/react";
+import { HandoffCard } from "@/components/handoff/handoff-card";
 import { chatRepo } from "@/lib/chat/repo";
 import type { ChatMessage } from "@/lib/chat/types";
 import { keepFile } from "@/lib/chat/workspace/sync";
@@ -122,7 +127,16 @@ describe("a chat that goes on in Code", { timeout: 30_000 }, () => {
     const chat = await aChat();
     await handOver(chat, "Go on")();
     await settleHandoff(chat, useChatStore.getState().messages.at(-1)!);
-    expect(useChatStore.getState().messages.at(-1)).toMatchObject({ content: "The work in Atlas Code was stopped before it was finished.", handoff: { state: "stopped" } });
+    expect(useChatStore.getState().messages.at(-1)).toMatchObject({ content: "The work in Atlas Code did not begin.", handoff: { state: "stopped" } });
+  });
+
+  it("offers one that never began again, with what was asked", async () => {
+    const chat = await aChat();
+    await handOver(chat, "Go on")();
+    await settleHandoff(chat, useChatStore.getState().messages.at(-1)!);
+    render(<HandoffCard message={useChatStore.getState().messages.at(-1)!} chatId={chat} />);
+    fireEvent.click(screen.getByRole("button", { name: /Not begun in Code.*Start/ }));
+    expect(startNew).toHaveBeenCalledWith("code", "Go on", { handOver: expect.any(Function) });
   });
 
   it("is told about in Chat again, with what it changed", async () => {

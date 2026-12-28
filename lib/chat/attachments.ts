@@ -83,9 +83,11 @@ const MOST_EDGE = 2_048;
 const MOST_PICTURE_BYTES = 1_000_000;
 const SEEN = /^image\/(png|jpeg|webp|gif)$/;
 
-/** A picture as a model can take it, or null when this browser cannot open it. */
+/** A picture as a model can take it, or null when it is of a kind that this browser cannot open. Throws for one that is damaged. */
 export async function asPicture(file: File): Promise<{ dataUrl: string; smaller: boolean } | null> {
-  const image = typeof createImageBitmap === "function" ? await createImageBitmap(file).catch(() => null) : null;
+  const opens = typeof createImageBitmap === "function";
+  const image = opens ? await createImageBitmap(file).catch(() => null) : null;
+  if (!image && opens && SEEN.test(file.type)) throw new Error("the picture is damaged, or not a picture");
   if (!image) return SEEN.test(file.type) ? { dataUrl: await dataUrlOf(file), smaller: false } : null;
   const scale = Math.min(1, MOST_EDGE / Math.max(image.width, image.height));
   if (SEEN.test(file.type) && scale === 1 && file.size <= MOST_PICTURE_BYTES) return { dataUrl: await dataUrlOf(file), smaller: false };

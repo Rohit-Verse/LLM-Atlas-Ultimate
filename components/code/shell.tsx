@@ -6,7 +6,7 @@
  */
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { toast } from "@/components/ui/toast";
 import { leaveFor } from "@/lib/code/leaving";
 import { followCode } from "@/lib/code/activity";
@@ -46,6 +46,8 @@ interface CodeShellApi {
    * not stop at it.
    */
   startTask: (make: () => Promise<Start>, passing?: boolean) => void;
+  /** What a task handed over from another page asks, while its project is opening. */
+  opening: string | null;
   /** The empty message box, on this project when one is given. */
   newTask: (projectId?: string) => void;
   brought: Brought | null;
@@ -63,11 +65,18 @@ export function useCodeShell(): CodeShellApi {
 export function CodeShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [brought, setBrought] = React.useState<Brought | null>(null);
+  const [opening, setOpening] = React.useState<string | null>(null);
+  const here = usePathname();
+  React.useEffect(() => {
+    if (here !== "/code") setOpening(null);
+  }, [here]);
 
   const api = React.useMemo<CodeShellApi>(
     () => ({
       openTask: (projectId, taskId) => leaveFor(() => router.push(taskHref(projectId, taskId)), { projectId, taskId }),
       startTask(make, passing) {
+        // It would make a project and then have no page to open it on.
+        if (!navigator.onLine) return void toast("You are offline. A task can start once you are back.");
         leaveFor(() => {
           make().then(
             (next) => {
@@ -76,17 +85,21 @@ export function CodeShell({ children }: { children: React.ReactNode }) {
               if (passing && window.location.pathname === "/code") router.replace(href);
               else router.push(href);
             },
-            (e) => toast((e as Error).message, { tone: "error", durationMs: 6_000 }),
+            (e) => {
+              setOpening(null);
+              toast((e as Error).message, { tone: "error", durationMs: 6_000 });
+            },
           );
         });
       },
       newTask(projectId) {
         router.push(projectId ? `/code?project=${encodeURIComponent(projectId)}` : "/code");
       },
+      opening,
       brought,
       taken: () => setBrought(null),
     }),
-    [router, brought],
+    [router, brought, opening],
   );
 
   useSurfaceApi("code", {
@@ -95,6 +108,7 @@ export function CodeShell({ children }: { children: React.ReactNode }) {
       const { handOver } = carry ?? {};
       if (handOver) {
         return api.startTask(async () => {
+          setOpening(said ?? "");
           const handed = await handOver();
           return { projectId: handed.projectId, text: said ?? "", files: [], handed };
         }, true);
@@ -103,6 +117,7 @@ export function CodeShell({ children }: { children: React.ReactNode }) {
       const into = carry?.project;
       if (into && carry.begin) {
         return api.startTask(async () => {
+          setOpening(said ?? "");
           await codeFor(into);
           return { projectId: into, text: said ?? "", files };
         }, true);

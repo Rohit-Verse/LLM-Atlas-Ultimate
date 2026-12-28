@@ -120,6 +120,37 @@ test("another try is another version of the answer", async ({ page }) => {
   await expect(reply(page, "The first idea.")).toBeVisible({ timeout: 20_000 });
 });
 
+test("another model can be asked for its opinion of the answer", async ({ page }) => {
+  let n = 0;
+  await scriptedModel(page, () => [text(n++ ? "I see it differently." : "It is like this.")]);
+  await page.goto("/chat");
+  await say(page, "How is it?");
+  await expect(reply(page, "It is like this.")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Get a second opinion" }).click();
+  // The menu closes after it, and must not take the list with it.
+  const who = page.getByPlaceholder("Who should check this answer?");
+  await expect(who).toBeFocused();
+  await page.waitForTimeout(500);
+  await expect(who).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(reply(page, "I see it differently.")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/A second opinion from/)).toBeVisible();
+});
+
+test("what is written without a connection is sent once there is one", async ({ page, context }) => {
+  await scriptedModel(page, () => [text("Here I am.")]);
+  await page.goto("/chat");
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeEditable();
+  await context.setOffline(true);
+  await expect(page.getByText(/You are offline/)).toBeVisible();
+  await say(page, "Written on a train");
+  await expect(page.getByText("Sends when you are back online")).toBeVisible();
+  await context.setOffline(false);
+  await expect(reply(page, "Here I am.")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("region", { name: "Chat" }).getByText("Written on a train")).toBeVisible();
+});
+
 test("what is typed while an answer is written waits for its turn", async ({ page, pageErrors }) => {
   const first = gate();
   await scriptedModel(page, async function* (a) {

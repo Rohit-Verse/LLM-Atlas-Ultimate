@@ -7,6 +7,7 @@ import type { AgenticMode } from "@/lib/chat/agentic";
 import { WHAT_LOADS } from "@/lib/chat/page-libs";
 import { setToolRule } from "@/lib/tools/policy";
 import type { ApprovalPolicy, ApprovalRule } from "@/lib/tools/policy";
+import { followOtherWindows } from "@/lib/store/other-windows";
 
 export type StyleId =
   | "default"
@@ -271,6 +272,8 @@ export const useSettingsStore = create<SettingsState>()(
     },
   ),
 );
+
+followOtherWindows(useSettingsStore);
 
 export interface SystemContext {
   style: StyleId;

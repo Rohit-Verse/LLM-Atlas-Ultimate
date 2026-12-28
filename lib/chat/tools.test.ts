@@ -649,6 +649,12 @@ describe("skill tool", () => {
     expect(r.content).toContain("Use for current information.");
   });
 
+  it("loads it by the name a message gives it, too", async () => {
+    const r = await executeTool("skill", JSON.stringify({ skill_id: RESEARCH.name.toUpperCase() }), { skills: skillSource([RESEARCH, OPEN]) });
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toBe((await executeTool("skill", JSON.stringify({ skill_id: "research" }), { skills: skillSource([RESEARCH]) })).content);
+  });
+
   it("loads a skill body by id", async () => {
     const r = await executeTool("skill", JSON.stringify({ skill_id: "research" }), {
       skills: skillSource([RESEARCH]),

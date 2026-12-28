@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { DEFAULT_RATE, clampRate } from "@/lib/voice/voices";
+import { followOtherWindows } from "@/lib/store/other-windows";
 
 /**
  * How this person likes to be spoken to.
@@ -57,3 +58,5 @@ export const useVoiceStore = create<VoiceState>()(
     { name: "atlas-voice" },
   ),
 );
+
+followOtherWindows(useVoiceStore);

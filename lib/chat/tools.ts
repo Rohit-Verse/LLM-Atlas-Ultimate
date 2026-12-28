@@ -549,9 +549,11 @@ const skill = defineTool({
       if (all.length === 0) return { content: "No skills are installed." };
       return { content: all.map((s) => `${s.id}: ${s.name} — ${s.description}`).join("\n") };
     }
-    const found = await source.get(skill_id);
-    if (!found || !found.enabled) {
-      const all = await source.list();
+    const all = await source.list();
+    const byId = await source.get(skill_id);
+    // A message says which one by its name, and that is what a small model passes on.
+    const found = byId?.enabled ? byId : all.find((s) => s.name.toLowerCase() === skill_id.trim().toLowerCase());
+    if (!found) {
       return {
         content:
           `No enabled skill with id "${skill_id}".` +

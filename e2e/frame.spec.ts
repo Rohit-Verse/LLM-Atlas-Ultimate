@@ -106,3 +106,40 @@ test("Ask Atlas knows the page it stands beside, and what is said is an ordinary
   await expect(panel).toBeHidden();
   expectNoErrors(pageErrors);
 });
+
+test("without a connection a page that cannot open leaves the one that is open", async ({ page, context }) => {
+  const rest = gate();
+  await scriptedModel(page, async function* () {
+    yield text("The first half, ");
+    await rest.until;
+    yield text("and the second.");
+  });
+  await page.goto("/chat");
+  await page.evaluate(() => void ((window as unknown as { same: boolean }).same = true));
+  await page.getByRole("textbox", { name: "Message" }).fill("Tell me something");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("The first half,")).toBeVisible({ timeout: 20_000 });
+  await context.setOffline(true);
+  await menu(page).getByRole("link", { name: "News", exact: true }).click();
+  await expect(page.getByText(/You are offline, so that page cannot open yet/)).toBeVisible();
+  await expect(page.getByText("The first half,")).toBeVisible();
+  // Back again, and nothing was lost on the way: the same document goes on.
+  await Promise.all([page.waitForResponse((r) => r.url().includes("_rsc=")), context.setOffline(false)]);
+  await page.waitForTimeout(500);
+  await menu(page).getByRole("link", { name: "News", exact: true }).click();
+  await expect(page).toHaveURL(/\/news$/);
+  expect(await page.evaluate(() => (window as unknown as { same?: boolean }).same)).toBe(true);
+  rest.go();
+});
+
+test("a task asked for without a connection waits in the box", async ({ page, context }) => {
+  await page.goto("/code");
+  const box = page.getByRole("textbox").first();
+  await expect(box).toBeEditable();
+  await context.setOffline(true);
+  await expect(page.getByText(/You are offline/)).toBeVisible();
+  await box.fill("Make a clock");
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveValue("Make a clock");
+  await expect(page).toHaveURL(/\/code$/);
+});

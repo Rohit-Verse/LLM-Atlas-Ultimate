@@ -208,7 +208,7 @@ describe("vapidHeaders", () => {
     // every push service answers 401 without saying why.
     const { signature } = parts();
     expect(signature).toHaveLength(64);
-    expect(signature[0]).not.toBe(0x30); // a DER SEQUENCE would start here
+    // DER is told by its length, and by the next test: a raw one may start with any byte, 0x30 too.
   });
 
   it("produces a signature the public key actually verifies", () => {

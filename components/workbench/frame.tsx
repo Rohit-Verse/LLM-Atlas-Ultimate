@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Content } from "@/components/page/root";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { toast, Toaster } from "@/components/ui/toast";
@@ -12,6 +12,7 @@ import { useActivity } from "@/components/workbench/use-activity";
 import { useGo } from "@/components/workbench/use-go";
 import { useScrollMemory } from "@/lib/hooks/use-page-scroll";
 import { moduleOf } from "@/lib/modules";
+import { stayWhenOffline } from "@/lib/nav/offline";
 import { usePanels } from "@/lib/store/panels-store";
 import { useUIStore } from "@/lib/store/ui-store";
 import { cn } from "@/lib/utils";
@@ -39,6 +40,7 @@ export function Frame({ beside, children }: { /** Stands next to the page: Ask A
   const pathname = usePathname();
   React.useEffect(() => setOpen(false), [pathname, setOpen]);
   useMenuKey();
+  useStayWhenOffline();
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-background">
@@ -71,6 +73,18 @@ function WithBar({ pathname, page }: { pathname: string; page: React.ReactNode }
         {page}
       </div>
     </>
+  );
+}
+
+function useStayWhenOffline() {
+  const router = useRouter();
+  React.useEffect(
+    () =>
+      stayWhenOffline(
+        () => toast("You are offline, so that page cannot open yet. What you have open here stays."),
+        () => router.refresh(),
+      ),
+    [router],
   );
 }
 

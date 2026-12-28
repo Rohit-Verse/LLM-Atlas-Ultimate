@@ -204,13 +204,16 @@ function start(chat: string, asstId: string, job: (run: AbortController) => Prom
   return over;
 }
 
+/** What waits on the start screen, written without a connection, begins a chat: there is none yet to add it to. */
+const chatOrNew = (chat: string): string | null => (chat === NO_CONVERSATION ? null : chat);
+
 /** Send the first of the messages that wait, when nothing stands in its way. */
 export function nextInLine(chat: string): void {
   const line = useQueueStore.getState().lines[chat];
   const c = contexts.get(chat);
   if (!c || !line?.items.length || line.held || isOccupied(chat) || !navigator.onLine || c.needsKey(c.activeModelId)) return;
   const next = dequeue(chat);
-  if (next) void send(chat, next.text, next.attachments);
+  if (next) void send(chatOrNew(chat), next.text, next.attachments);
 }
 
 /** Stop the answer and what follows it. What waits in line waits for the person to say go. */
@@ -230,7 +233,7 @@ export async function sendNow(chat: string, messageId: string): Promise<void> {
   }
   const m = dequeue(chat, messageId);
   releaseQueue(chat);
-  if (m) await send(chat, m.text, m.attachments);
+  if (m) await send(chatOrNew(chat), m.text, m.attachments);
 }
 
 // ── Asking ───────────────────────────────────────────────────────────────────

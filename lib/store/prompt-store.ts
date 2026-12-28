@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { followOtherWindows } from "@/lib/store/other-windows";
 
 export interface PromptVersion {
   v: number;
@@ -153,6 +154,8 @@ export const usePromptStore = create<PromptState>()(
     { name: "atlas-prompts" },
   ),
 );
+
+followOtherWindows(usePromptStore);
 
 export function latest(p: Prompt): PromptVersion {
   return p.versions[p.versions.length - 1];

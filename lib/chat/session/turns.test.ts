@@ -31,7 +31,7 @@ import { activePath, treeFromList } from "@/lib/chat/tree";
 import { useChatStore } from "@/lib/store/chat-store";
 import { useSettingsStore } from "@/lib/store/settings-store";
 import { NO_CONVERSATION, useChatRunStore } from "./run-store";
-import { carryOn, editUser, isOccupied, regenerate, send, sendNow, setTurnContext, stop, watchChat, type TurnContext } from "./turns";
+import { carryOn, editUser, isOccupied, nextInLine, regenerate, send, sendNow, setTurnContext, stop, watchChat, type TurnContext } from "./turns";
 
 const MODEL = "nemotron-3-ultra-550b";
 /** What trying a page out comes to. */
@@ -348,6 +348,16 @@ describe("a new chat", () => {
     await vi.waitFor(() => expect(store().conversations[0].title).toBe("A good title"));
     go();
     await over;
+  });
+
+  it("begins with what was written on the start screen without a connection", async () => {
+    await look(null);
+    enqueue(NO_CONVERSATION, "Written on a train", []);
+    nextInLine(NO_CONVERSATION);
+    await vi.waitFor(() => expect(store().conversations).toHaveLength(1));
+    const id = store().conversations[0].id;
+    await idle(id);
+    expect(await lines(id)).toEqual(["u: Written on a train", "a: Answer to Written on a train"]);
   });
 
   it("is not named after an answer that failed", async () => {

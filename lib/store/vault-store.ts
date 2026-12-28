@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { nanoid } from "nanoid";
 import { encryptedLocalStorage } from "@/lib/crypto/encrypted-storage";
+import { followOtherWindows } from "@/lib/store/other-windows";
 
 /**
  * Atlas Vault — a browser-local store for tool/agent credentials plus an audit
@@ -157,6 +158,8 @@ export const useVaultStore = create<VaultState>()(
     { name: "atlas-vault", storage: encryptedLocalStorage<VaultState>() },
   ),
 );
+
+followOtherWindows(useVaultStore);
 
 function pushAudit(
   audit: AuditEntry[],

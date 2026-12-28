@@ -5,6 +5,7 @@ import { persist } from "zustand/middleware";
 import { encryptedLocalStorage } from "@/lib/crypto/encrypted-storage";
 import type { ProviderId } from "@/lib/catalog/types";
 import type { UserKeys } from "@/lib/router/user-keys";
+import { followOtherWindows } from "@/lib/store/other-windows";
 
 /**
  * BYOK key store. The user's provider keys live ONLY in their browser and are
@@ -172,11 +173,16 @@ export const useKeysStore = create<KeysState>()(
       onRehydrateStorage: () => (state) => {
         const keysPresent = presentIn(state?.providerKeys ?? {});
         writePresence(keysPresent);
-        useKeysStore.setState({ hydrated: true, keysPresent });
+        // Setting anything writes it, and another window would answer that with
+        // the same: what is so already is not set again.
+        const now = useKeysStore.getState();
+        if (!now.hydrated || now.keysPresent.join() !== keysPresent.join()) useKeysStore.setState({ hydrated: true, keysPresent });
       },
     },
   ),
 );
+
+followOtherWindows(useKeysStore);
 
 /**
  * Read every key outside React (e.g. inside an async send loop).

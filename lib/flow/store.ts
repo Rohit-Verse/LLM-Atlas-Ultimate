@@ -8,6 +8,7 @@ import { persist } from "zustand/middleware";
 import { notify, publishActivity } from "@/lib/workbench/activity";
 import { after, EXAMPLES, type Flow } from "./graph";
 import { runFlow, type Results, type Work } from "./run";
+import { followOtherWindows } from "@/lib/store/other-windows";
 
 export interface SavedFlow {
   id: string;
@@ -103,3 +104,5 @@ export const useFlow = create<FlowState>()(
     },
   ),
 );
+
+followOtherWindows(useFlow, { only: ["saved"] });

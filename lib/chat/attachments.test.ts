@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   admitFiles,
   attachmentsToPromptText,
@@ -147,6 +147,17 @@ describe("parseAttachment", () => {
 
   it("takes a drawing in SVG as text, which every model can read", async () => {
     expect(await read("logo.svg", "<svg/>", "image/svg+xml")).toMatchObject({ kind: "code", text: "<svg/>" });
+  });
+
+  it("does not take a damaged picture for one", async () => {
+    vi.stubGlobal("createImageBitmap", () => Promise.reject(new Error("no")));
+    try {
+      expect(await parseAttachment(new File(["nope"], "photo.png", { type: "image/png" }))).toMatchObject({ failed: true, name: "photo.png" });
+      // Of a kind the browser does not know: Python may.
+      expect(await parseAttachment(new File(["II*"], "scan.tiff", { type: "image/tiff" }))).toMatchObject({ kind: "file" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("says why a file could not be read", async () => {

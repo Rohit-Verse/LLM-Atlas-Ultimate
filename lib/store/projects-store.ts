@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { uuid } from "@/lib/chat/types";
+import { followOtherWindows } from "@/lib/store/other-windows";
 
 /** What is known of a file without opening it. What it says is in `lib/projects/files.ts`. */
 export interface ProjectFile {
@@ -93,6 +94,8 @@ export const useProjectsStore = create<ProjectsState>()(
     },
   ),
 );
+
+followOtherWindows(useProjectsStore);
 
 /** Where an earlier Atlas cut every file. */
 const OLD_CUT = 20_000;

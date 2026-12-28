@@ -60,11 +60,12 @@ export function CodeHome() {
 
   /** What was sent, on screen while the workspace it runs in is opening. */
   const [sent, setSent] = React.useState<string | null>(null);
+  const starting = sent ?? shell.opening;
 
   const start = () => {
     const said = text.trim();
     const attached = files;
-    if ((!said && !attached.length) || sent !== null) return;
+    if ((!said && !attached.length) || starting !== null) return;
     shell.startTask(async () => {
       setSent(said);
       setText("");
@@ -88,9 +89,9 @@ export function CodeHome() {
       <Header title={null} />
       <div className="min-h-0 flex-1">
         <Thread
-          turns={sent === null ? null : <Starting text={sent} />}
+          turns={starting === null ? null : <Starting text={starting} />}
           resetKey="home"
-          running={sent !== null}
+          running={starting !== null}
           greeting={<h1 className="font-display text-3xl text-foreground sm:text-4xl">What are we building?</h1>}
           onFiles={(list) => setFiles((f) => [...f, ...Array.from(list)])}
           composer={
@@ -101,7 +102,7 @@ export function CodeHome() {
               onFiles={(list) => setFiles((f) => [...f, ...list])}
               files={files}
               onRemoveFile={(i) => setFiles((f) => f.filter((_, n) => n !== i))}
-              disabled={!!add.busy || sent !== null}
+              disabled={!!add.busy || starting !== null}
               placeholder={project ? `What should change in ${project.name}?` : "Describe what you want built"}
               paths={NO_PATHS}
               focusKey={target ?? "new"}

@@ -179,9 +179,10 @@ function Actions({ message: m, text, newest, index, count, failed }: { message: 
   const act = useReplyActions();
   /** A model is being picked, and this is what for. */
   const [picking, setPicking] = React.useState<"again" | "opinion" | null>(null);
-  // Radix hands the focus back to the button as the menu closes, which would
-  // close a popover opened in the same breath.
-  const pick = (what: "again" | "opinion") => setTimeout(() => setPicking(what), 0);
+  // The menu fades out and only then hands the focus back to its button, which
+  // would close a list that is already open. So the list opens at that moment.
+  const next = React.useRef<"again" | "opinion" | null>(null);
+  const pick = (what: "again" | "opinion") => void (next.current = what);
   const reading = act.tts.speakingId === m.id;
   const cost = m.costUsd ?? paidUsd(m.model, m.promptTokens, m.completionTokens, m.imageTokens);
   const used = [
@@ -221,7 +222,16 @@ function Actions({ message: m, text, newest, index, count, failed }: { message: 
               </DropdownMenuTrigger>
             </span>
           </PopoverAnchor>
-          <DropdownMenuContent align="start" className="w-64">
+          <DropdownMenuContent
+            align="start"
+            className="w-64"
+            onCloseAutoFocus={(e) => {
+              if (!next.current) return;
+              e.preventDefault();
+              setPicking(next.current);
+              next.current = null;
+            }}
+          >
             {!m.handoff && (
               <DropdownMenuItem disabled={!act.canAct} onSelect={() => pick("again")}>
                 <RefreshCw /> Try another model

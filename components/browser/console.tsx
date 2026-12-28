@@ -9,9 +9,10 @@ import { cn } from "@/lib/utils";
 const TONE: Record<LogLine["kind"], string> = { log: "", info: "", warn: "text-warning", error: "text-danger", net: "text-muted-foreground", ask: "text-muted-foreground" };
 const SAID: Partial<Record<LogLine["kind"], string>> = { warn: "Warning", error: "Error", net: "Request" };
 
+/** Under the page: above it, it would push away what the pointer is on its way to. */
 export function PickHint() {
   return (
-    <p role="status" className="shrink-0 border-b border-border bg-surface px-3 py-1.5 text-xs text-muted-foreground">
+    <p role="status" className="order-last shrink-0 border-t border-border bg-surface px-3 py-1.5 text-xs text-muted-foreground">
       Click what you mean in the page. It goes into your message. Esc stops.
     </p>
   );

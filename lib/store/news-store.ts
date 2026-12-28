@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { NewsSort } from "@/lib/news/types";
+import { followOtherWindows } from "@/lib/store/other-windows";
 
 // Per-reader news state: what they saved, what they have opened, and how they
 // like the feed laid out.
@@ -115,3 +116,5 @@ export const useNewsStore = create<NewsState>()(
     },
   ),
 );
+
+followOtherWindows(useNewsStore);

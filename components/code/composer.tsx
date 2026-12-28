@@ -4,7 +4,7 @@ import * as React from "react";
 import { AtSign, Check, ChevronDown, FileText, Hand, ListChecks, MessageSquareText, MousePointerClick, Paperclip, Pencil, Plus, Settings2, SlashSquare, Zap } from "lucide-react";
 import { ModelPicker } from "@/components/catalog/model-picker";
 import { usePromptOffers } from "@/components/conversation/prompt-offers";
-import { Chip, ComposerBox, type Completion } from "@/components/conversation/composer-box";
+import { BoxNotice, Chip, ComposerBox, type Completion } from "@/components/conversation/composer-box";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   DropdownMenu,
@@ -18,11 +18,13 @@ import { defaultAgentModel } from "@/lib/catalog/defaults";
 import { PERMISSION_MODES, type PermissionMode } from "@/lib/code/engine/permissions";
 import { TASK_TEMPLATES } from "@/lib/engine/templates";
 import { useCatalogSnapshot } from "@/lib/hooks/use-catalog-snapshot";
+import { useOnline } from "@/lib/hooks/use-online";
 import { useRouteEnv } from "@/lib/hooks/use-route-env";
 import { CODE_COMMANDS, useCodeStore } from "@/lib/store/code-store";
 import { cn } from "@/lib/utils";
 import type { PointedAt } from "@/lib/workbench/context";
 
+const NOT_NOW = () => {};
 const COMMANDS = [...CODE_COMMANDS, ...TASK_TEMPLATES].map((c) => ({ command: c.command, description: c.description }));
 
 /** Pick a model that can do this kind of work, once what the person chose before has been read back. */
@@ -89,6 +91,7 @@ export function CodeComposer({
   onComputer?: boolean;
 }) {
   useDefaultModel();
+  const online = useOnline();
   const modelId = useCodeStore((s) => s.modelId);
   const setModelId = useCodeStore((s) => s.setModelId);
   const pick = React.useRef<HTMLInputElement>(null);
@@ -143,7 +146,9 @@ export function CodeComposer({
       <ComposerBox
         value={value}
         onChange={onChange}
-        onSend={onSend}
+        // What was written stays in the box.
+        onSend={online ? onSend : NOT_NOW}
+        notice={!online && <BoxNotice>You are offline. What you write stays here until you are back.</BoxNotice>}
         running={running}
         onStop={onStop}
         disabled={disabled}

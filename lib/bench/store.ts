@@ -6,6 +6,7 @@ import { THINKING } from "@/lib/agent-core/thinking";
 import { ask as realAsk } from "@/lib/playground/ask";
 import { notify, publishActivity } from "@/lib/workbench/activity";
 import { at, judge, TESTS, type Cell, type Cells, type Test } from "./tests";
+import { followOtherWindows } from "@/lib/store/other-windows";
 
 export interface BenchRun {
   id: string;
@@ -119,3 +120,5 @@ export const useBench = create<BenchState>()(
     },
   ),
 );
+
+followOtherWindows(useBench, { busy: (s) => s.running });

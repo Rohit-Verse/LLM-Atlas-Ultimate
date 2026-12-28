@@ -19,6 +19,7 @@ import {
   type QuizRecord,
 } from "@/lib/learn/progress";
 import type { GradeResult, Lesson, Track } from "@/lib/learn/types";
+import { followOtherWindows } from "@/lib/store/other-windows";
 
 /**
  * Learn progress, persisted locally.
@@ -354,3 +355,5 @@ export const useLearnStore = create<LearnState>()(
     },
   ),
 );
+
+followOtherWindows(useLearnStore);
