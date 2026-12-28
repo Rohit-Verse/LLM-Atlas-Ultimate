@@ -78,7 +78,7 @@ export function CourseClimb({ parts, value, onChange }: { parts: ClimbPart[]; va
                 key={p.id}
                 aria-hidden
                 className={cn("pointer-events-none absolute -translate-x-1/2 whitespace-nowrap text-xs", on ? "font-semibold" : "text-soft")}
-                style={{ left: Math.max(44, Math.min(width - 48, stops[i].x)), top: stops[i].y - 32 }}
+                style={{ left: Math.max(44, Math.min(width - 48, stops[i].x)), top: stops[i].y - (small ? 48 : 32) }}
               >
                 {p.title}
               </span>

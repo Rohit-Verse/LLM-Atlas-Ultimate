@@ -18,13 +18,15 @@ export function Hero({ models, named, fresh }: { models: HomeModel[]; named: str
   const [works, setWorks] = React.useState(true);
   return (
     <section className="relative isolate -mt-[4.5rem] overflow-hidden">
-      <div className="absolute inset-0 -z-10">{works ? <Land models={models} view="home" onWorks={setWorks} className="max-[899px]:top-auto max-[899px]:h-[max(27rem,62vw)]" /> : <HeroMap models={models} named={named} words={words} />}</div>
+      <div className="absolute inset-0 -z-10">{works ? <Land models={models} view="home" onWorks={setWorks} className="max-[899px]:top-auto max-[899px]:h-[max(27rem,62vw)]" /> : <div className="absolute inset-0 max-[899px]:top-auto max-[899px]:h-[max(21rem,54vw)]"><HeroMap models={models} named={named} words={words} /></div>}</div>
       {works && <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-r from-background/90 via-background/60 via-35% to-transparent to-60% max-[899px]:hidden" />}
       <div className="pointer-events-none mx-auto flex max-w-[96rem] px-4 pb-[max(21rem,54vw)] pt-24 sm:px-8 min-[900px]:min-h-[max(100svh,42rem)] min-[900px]:items-center min-[900px]:pb-12 lg:px-16">
-        <div ref={words} data-words data-keep className="pointer-events-auto w-full max-w-[39rem]">
+        <div ref={words} data-words data-keep className="pointer-events-auto w-full max-w-[42.5rem]">
           <h1 className="font-display text-display-md text-balance max-sm:text-[11.6vw]">Every AI model, on one map</h1>
           <p className="mb-7 mt-5 max-w-[36ch] text-pretty text-lg leading-normal text-soft xl:text-xl">Ask a question, compare the answers, or build an app. Free to start, no account.</p>
-          <AskBox ideas={IDEAS} />
+          <div className="max-w-[39rem]">
+            <AskBox ideas={IDEAS} />
+          </div>
           {fresh.length > 0 && (
             <p className="mt-6 text-sm text-soft">
               Newest:{" "}

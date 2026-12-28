@@ -15,7 +15,7 @@ import { cn, formatUSD } from "@/lib/utils";
 const CELL = 11;
 const LEVELS = 10;
 /** Under this width the map stands over the words, not beside them. */
-const NARROW = 1024;
+const NARROW = 900;
 
 type Point = { id: string; x: number; y: number; m: HomeModel };
 interface Plan {
@@ -47,9 +47,8 @@ export function HeroMap({ models, named, words }: { models: readonly HomeModel[]
       const narrow = w < NARROW;
       const at = el.getBoundingClientRect();
       const own = words.current?.getBoundingClientRect();
-      const top = own ? own.top - at.top : h;
       const right = own ? own.right - at.left : w * 0.42;
-      const [x0, x1, y0, y1] = narrow ? [22, w - 28, 34, Math.max(140, top - 34)] : [right + 36, w - 60, 70, h - 76];
+      const [x0, x1, y0, y1] = narrow ? [22, w - 28, 34, h - 34] : [right + 36, w - 60, 70, h - 76];
       const span = (of: (m: HomeModel) => number) => [Math.min(...models.map(of)), Math.max(...models.map(of))] as const;
       const [p0, p1] = span((m) => Math.log10(m.price));
       const [s0, s1] = span((m) => m.score);
@@ -72,7 +71,7 @@ export function HeroMap({ models, named, words }: { models: readonly HomeModel[]
         h,
         points,
         ground: groundOf([...points.map((p) => ({ x: p.x, y: p.y, width: 54, height: 44 })), ...land], w, h, CELL),
-        names: placeLabels(spots, points, { width: w, height: narrow ? y1 + 24 : h, max: narrow ? 5 : 9, letter: 7.3, start: narrow ? 4 : right + 12 }),
+        names: placeLabels(spots, points, { width: w, height: h, max: narrow ? 5 : 9, letter: 7.3, start: narrow ? 4 : right + 12 }),
       });
     };
     lay();
@@ -177,7 +176,7 @@ export function HeroMap({ models, named, words }: { models: readonly HomeModel[]
       onClick={(e) => at && !(e.target as HTMLElement).closest("[data-words], a, button") && navigateTo(modelHref(at.id), router.push)}
       className={cn("absolute inset-0 overflow-hidden", at && "cursor-pointer")}
     >
-      <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 size-full max-lg:[mask-image:linear-gradient(#000_38%,rgb(0_0_0/.14)_56%)] lg:[mask-image:linear-gradient(to_right,rgb(0_0_0/.16)_0%,rgb(0_0_0/.3)_40%,#000_54%)]" />
+      <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 size-full min-[900px]:[mask-image:linear-gradient(to_right,rgb(0_0_0/.16)_0%,rgb(0_0_0/.3)_40%,#000_54%)]" />
       {plan?.names.map((n) => (
         <MenuLink
           key={n.id}

@@ -26,7 +26,7 @@ const PAGES = [
   "/pricing",
   "/login",
   "/register",
-  "/chat?settings=models",
+  "/chat?settings=keys",
   "/chat?settings=computer",
 ];
 const WIDTHS = [375, 768, 1440];

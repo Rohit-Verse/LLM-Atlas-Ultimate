@@ -340,7 +340,7 @@ const Row = React.memo(function Row({ model: m, tight, n, best, free, compared, 
         {tag && !tight && <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{tag}</span>}
       </span>
       {!tight && (
-        <span aria-hidden className="hidden h-[7px] overflow-hidden rounded bg-surface-3 md:block">
+        <span aria-hidden className={cn("hidden h-[7px] overflow-hidden rounded md:block", score !== null && "bg-surface-3")}>
           <span className="block h-full rounded bg-chart-1" style={{ width: `${((score ?? 0) / best) * 100}%` }} />
         </span>
       )}
