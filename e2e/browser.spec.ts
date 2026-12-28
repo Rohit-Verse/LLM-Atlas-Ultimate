@@ -60,6 +60,26 @@ test("the Browser pane has tabs, a console and sizes, and what is pointed at goe
   expectNoErrors(pageErrors);
 });
 
+test("Atlas moves a slider with the keys", async ({ page }) => {
+  const asked: Asked[] = [];
+  const slider = '<!doctype html><title>Tip</title><h1>Tip</h1><label>Tip <input id="tip" type="range" min="0" max="30" value="15"></label><p id="out">15%</p><script>tip.oninput = () => (out.textContent = tip.value + "%")</script>';
+  await scriptedModel(page, function* (a) {
+    if (!a.tools.includes("write_file")) return yield text("Fine.");
+    asked.push(a);
+    if (asked.length === 1) yield call("write_file", { path: "index.html", content: slider });
+    else if (asked.length === 2) yield call("browser_open", { url: "index.html" });
+    else if (asked.length === 3) yield call("browser_act", { action: "press", target: "Tip", text: "ArrowRight" });
+    else if (asked.length === 4) yield call("browser_act", { action: "press", target: "Tip", text: "End" });
+    else if (asked.length === 5) yield call("browser_act", { action: "drag", target: "Tip", text: "80%" });
+    else yield text("The slider works.");
+  });
+  await newTask(page, "Make a page with a tip slider");
+  await expect(answer(page, "The slider works.")).toBeVisible({ timeout: 50_000 });
+  expect(asked[3].last).toContain("16%");
+  expect(asked[4].last).toContain("30%");
+  expect(asked[5].last).toContain("use type with the value");
+});
+
 test("on a phone, what is pointed at leads back to the message", async ({ page, pageErrors }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await scriptedModel(page, () => [text(`Here it is.\n\n\`\`\`html path="index.html"\n${HTML.replace('<script src="app.js"></script>', "<script>add.onclick = clear.onclick = () => list.append(1)</script><svg width=80 height=80><g><circle cx=40 cy=40 r=30 /></g></svg>")}\n\`\`\`\n`)]);

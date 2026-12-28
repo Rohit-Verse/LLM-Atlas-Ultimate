@@ -1,7 +1,7 @@
 import { AskBox } from "@/components/home/ask-box";
 import { Hero } from "@/components/home/hero";
 import { AppPiece, ArrivalsPiece, RankPiece } from "@/components/home/pieces";
-import { AppLink } from "@/components/nav/app-link";
+import { MenuLink } from "@/components/nav/app-link";
 import { Picture } from "@/components/news/picture";
 import { Plans } from "@/components/pricing/plans";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,7 @@ function Section({ title, text, href, action, flip, children }: { title: string;
         <h2 className={H2}>{title}</h2>
         <p className="mb-5 mt-3.5 text-pretty text-lg leading-relaxed text-soft">{text}</p>
         <Button asChild>
-          <AppLink href={href}>{action}</AppLink>
+          <MenuLink href={href}>{action}</MenuLink>
         </Button>
       </div>
       <div className="min-w-0">{children}</div>
@@ -68,19 +68,19 @@ export default async function HomePage() {
           <div className="mb-5 flex items-baseline justify-between gap-4">
             <h2 className={H2}>In the news today</h2>
             <Button asChild variant="ghost" className="shrink-0">
-              <AppLink href="/news">All stories</AppLink>
+              <MenuLink href="/news">All stories</MenuLink>
             </Button>
           </div>
           <ul className="grid gap-x-5 gap-y-8 md:grid-cols-3">
             {stories.map((s) => (
               <li key={s.id}>
-                <AppLink href={`/news/${encodeURIComponent(s.id)}`} className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
+                <MenuLink href={`/news/${encodeURIComponent(s.id)}`} className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
                   <Picture story={s} className="h-48" />
                   <h3 className="mt-3 line-clamp-3 text-pretty text-base font-medium leading-snug group-hover:underline group-hover:underline-offset-4">{s.title}</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
                     {s.sourceName}, {new Date(s.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" })}
                   </p>
-                </AppLink>
+                </MenuLink>
               </li>
             ))}
           </ul>
@@ -95,9 +95,9 @@ export default async function HomePage() {
             heading={
               <>
                 <h2 className={H2}>Pricing</h2>
-                <AppLink href="/pricing" className="mt-1.5 inline-block text-sm text-soft underline underline-offset-4 hover:text-foreground">
+                <MenuLink href="/pricing" className="mt-1.5 inline-block text-sm text-soft underline underline-offset-4 hover:text-foreground">
                   Everything the plans differ in
-                </AppLink>
+                </MenuLink>
               </>
             }
           />

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Check } from "lucide-react";
-import { AppLink } from "@/components/nav/app-link";
+import { MenuLink } from "@/components/nav/app-link";
 import { CheckoutButton, WaitlistForm } from "@/components/pricing/buy";
 import { useLocalCurrency } from "@/components/pricing/use-local-currency";
 import { Button } from "@/components/ui/button";
@@ -64,13 +64,13 @@ function Column({ plan, currency, interval, checkout }: { plan: Plan; currency: 
       <p className="mb-4 mt-1.5 min-h-5 text-sm text-muted-foreground">{free ? "No card needed" : interval === "year" ? `${formatPrice(plan.prices[currency].yearly, currency)} a year${saving > 0 ? `, ${saving}% less` : ""}` : `About ${usageMultiple(plan)} times the usage of Free`}</p>
       {free ? (
         <Button asChild className="w-full">
-          <AppLink href="/chat">Start free</AppLink>
+          <MenuLink href="/chat">Start free</MenuLink>
         </Button>
       ) : checkout ? (
         <CheckoutButton plan={plan} currency={currency} interval={interval} />
       ) : pricesConfirmed ? (
         <Button asChild variant={plan.featured ? "primary" : "secondary"} className="w-full">
-          <AppLink href={`/register?plan=${plan.id}&interval=${interval}&currency=${currency}`}>Choose {plan.name}</AppLink>
+          <MenuLink href={`/register?plan=${plan.id}&interval=${interval}&currency=${currency}`}>Choose {plan.name}</MenuLink>
         </Button>
       ) : (
         <WaitlistForm plan={plan} currency={currency} interval={interval} />

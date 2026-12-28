@@ -299,7 +299,7 @@ export function VoiceMode({
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 overflow-y-auto px-6 pb-6">
+      <div className="flex min-h-0 flex-1 flex-col items-center gap-5 overflow-y-auto px-6 pb-6 [justify-content:safe_center]">
         {!voice.supported ? (
           <p className="max-w-sm text-center text-sm text-muted-foreground">
             This browser cannot listen. Use Chrome, Edge or Safari to talk to Atlas. Everything else works here.

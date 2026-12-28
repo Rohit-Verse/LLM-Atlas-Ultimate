@@ -727,17 +727,16 @@ export function mergeSnapshot(input: MergeInput): CatalogSnapshotRecord {
         diff.push({
           kind: "deprecation",
           modelId: m.id,
-          detail: `${m.name} was delisted upstream`,
+          detail: `${m.name} is no longer listed by its provider`,
         });
       }
       const was = blended(before.pricing);
       const is = blended(m.pricing);
       if (was > 0 && Math.abs(is - was) / was > PRICE_CHANGE_THRESHOLD) {
-        const direction = is < was ? "down" : "up";
         diff.push({
           kind: "price_change",
           modelId: m.id,
-          detail: `${m.name} blended price ${direction} $${was.toFixed(2)} → $${is.toFixed(2)} /Mtok`,
+          detail: `${m.name} costs ${is < was ? "less" : "more"}: $${is.toFixed(2)} per million tokens, was $${was.toFixed(2)}`,
         });
       }
     }
@@ -745,7 +744,7 @@ export function mergeSnapshot(input: MergeInput): CatalogSnapshotRecord {
       diff.push({
         kind: "deprecation",
         modelId: t.id,
-        detail: `${t.name} removed — no longer served by any provider`,
+        detail: `${t.name} is gone. No provider offers it any more`,
       });
     }
   }

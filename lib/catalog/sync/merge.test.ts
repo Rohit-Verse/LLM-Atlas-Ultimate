@@ -587,7 +587,7 @@ describe("diff reporting", () => {
     const second = merge({ openrouter: repriced, previous: first, now: LATER });
     const entry = second.diff.find((d) => d.modelId === "claude-opus-5" && d.kind === "price_change");
     expect(entry).toBeDefined();
-    expect(entry!.detail).toContain("down");
+    expect(entry!.detail).toContain("less");
   });
 
   it("ignores price noise below the reporting threshold", () => {

@@ -1,5 +1,5 @@
 import { AtlasMark } from "@/components/brand/logo";
-import { AppLink } from "@/components/nav/app-link";
+import { MenuLink } from "@/components/nav/app-link";
 
 const LINKS = [
   ["Chat", "/chat"],
@@ -21,9 +21,9 @@ export function HomeFooter() {
         </span>
         <nav aria-label="Pages" className="flex flex-wrap gap-x-5">
           {LINKS.map(([label, href]) => (
-            <AppLink key={href} href={href} className="py-2 hover:text-foreground">
+            <MenuLink key={href} href={href} className="py-2 hover:text-foreground">
               {label}
-            </AppLink>
+            </MenuLink>
           ))}
         </nav>
       </div>

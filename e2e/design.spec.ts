@@ -23,6 +23,7 @@ const PAGES = [
   "/flow",
   "/bench",
   "/router",
+  "/pricing",
   "/login",
   "/register",
   "/chat?settings=models",
@@ -53,6 +54,7 @@ function faults(): string[] {
 for (const theme of ["dark", "light"] as const) {
   for (const path of PAGES) {
     test(`${path} stands in ${theme}`, async ({ page, pageErrors }) => {
+      test.skip(path === "/pricing" && (await page.request.get(path)).status() === 404, "this build shows no prices");
       await page.addInitScript((t) => {
         // Frames without an address of their own have no storage.
         if (window === top) localStorage.setItem("theme", t);
@@ -64,7 +66,7 @@ for (const theme of ["dark", "light"] as const) {
         if (width === WIDTHS[0]) await page.goto(path);
         await page.waitForLoadState("networkidle", { timeout: 4_000 }).catch(() => undefined);
         // What loads is on its way: a page of grey bars is not what is looked at here.
-        if (await page.locator("[data-page-scroll]").count()) await page.locator("[data-page-scroll] :is(a, button, input)").first().waitFor({ timeout: 20_000 }).catch(() => undefined);
+        if (await page.locator("[data-page-scroll]").count()) await page.locator("[data-page-scroll] :is(a, button, input)").first().waitFor({ state: "attached", timeout: 20_000 }).catch(() => undefined);
         await page.waitForTimeout(350);
         for (const f of await page.evaluate(faults)) found.push(`${width}: ${f}`);
         if (process.env.DESIGN_SHOTS) await page.screenshot({ path: `${process.env.DESIGN_SHOTS}/${path.replace(/\W+/g, "_") || "home"}-${theme}-${width}.png` });

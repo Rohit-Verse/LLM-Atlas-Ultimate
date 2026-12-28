@@ -443,6 +443,12 @@ function strike(e,combo){
     else if(e.matches&&e.matches('button,a[href]'))press(e);
   }
   if(went&&k===' '&&e.matches&&e.matches('button,[type=checkbox]'))press(e);
+  if(went&&e.matches&&e.matches('input[type=range],input[type=number]')){
+    var was=e.value,far=e.type==='range',by=/^Arrow(Up|Right)$/.test(k)?1:/^Arrow(Down|Left)$/.test(k)?-1:/^Page/.test(k)?(k==='PageUp'?10:-10):0;
+    if(by&&(far||/^Arrow(Up|Down)$/.test(k))){try{if(by>0)e.stepUp(by);else e.stepDown(-by)}catch(x){}}
+    else if(far&&/^(Home|End)$/.test(k))e.value=k==='Home'?e.min||'0':e.max||'100';
+    if(e.value!==was){var now=e.value;e.value=was;set(e,now)}
+  }
   if(went&&k==='Escape'){var d=D.querySelector('dialog[open]');if(d&&d.close)d.close()}
   fire(e,'keyup',KeyboardEvent,o);
 }
@@ -561,6 +567,7 @@ async function act(a){
     said=e?'Scrolled to '+say(e)+'.':'Scrolled '+(/up|top/i.test(t)?'up':'down')+'.';
     does=function(){if(e)e.scrollIntoView({block:'center',behavior:'instant'});else w.scrollTo({top:/top/i.test(t)?0:/bottom|end/i.test(t)?1e9:w.scrollY+(/up/i.test(t)?-1:1)*w.innerHeight*.8,behavior:'instant'})};
   }else if(kind==='drag'){
+    if(e.type==='range')return {ok:false,said:'To move '+say(e)+', use type with the value as text. It goes from '+(e.min||'0')+' to '+(e.max||'100')+'.',changed:[],also:[]};
     var to=find(t,'click');
     if(!to.e)return {ok:false,said:to.no,changed:[],also:[]};
     said='Dragged '+say(e)+' to '+say(to.e)+'.';

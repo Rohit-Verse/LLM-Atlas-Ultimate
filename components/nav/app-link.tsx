@@ -32,13 +32,14 @@ export const AppLink = React.forwardRef<HTMLAnchorElement, LinkProps>(function A
  * For links that are on every page: the page behind one is fetched when the
  * pointer or the focus reaches it. Next fetches every link it can see, and
  * with the menu in view that was the script of Chat and of the whole course on
- * every page, for people who went to neither.
+ * every page, for people who went to neither. The home page does the same.
  */
-export function MenuLink({ onPointerEnter, onFocus, ...rest }: LinkProps) {
+export const MenuLink = React.forwardRef<HTMLAnchorElement, LinkProps>(function MenuLink({ onPointerEnter, onFocus, ...rest }, ref) {
   const [near, setNear] = React.useState(false);
   return (
     <AppLink
       {...rest}
+      ref={ref}
       prefetch={near ? undefined : false}
       onPointerEnter={(e) => {
         onPointerEnter?.(e);
@@ -50,4 +51,4 @@ export function MenuLink({ onPointerEnter, onFocus, ...rest }: LinkProps) {
       }}
     />
   );
-}
+});

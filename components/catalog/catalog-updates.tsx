@@ -48,7 +48,7 @@ const WHY: Record<string, string> = {
 
 function CatalogUpdates({ onClose }: { onClose: () => void }) {
   const status = useCatalogStatus();
-  const silent = Object.entries(status.sources).filter(([, s]) => s?.status === "failed").map(([id]) => PROVIDERS[id as ProviderId]?.short ?? id);
+  const silent = Object.entries(status.sources).filter(([, s]) => s?.status === "failed").map(([id]) => PROVIDERS[id as ProviderId]?.name ?? id);
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>

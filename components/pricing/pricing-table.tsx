@@ -36,7 +36,7 @@ const features = Object.keys(FEATURE_LABELS) as FeatureKey[];
 /** Everything the plans differ in, line by line. */
 export function PlanTable() {
   return (
-    <div className="overflow-x-auto">
+    <div tabIndex={0} className="overflow-x-auto">
       <table className="w-full min-w-[640px] text-sm">
         <caption className="sr-only">What each plan includes</caption>
         <thead className="border-b border-border-strong">

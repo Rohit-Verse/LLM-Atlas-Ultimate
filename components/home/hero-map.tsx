@@ -4,7 +4,7 @@ import * as React from "react";
 import { useTheme } from "next-themes";
 import { useRouter } from "next/navigation";
 import { nearest } from "@/components/charts/plot";
-import { AppLink } from "@/components/nav/app-link";
+import { MenuLink } from "@/components/nav/app-link";
 import { groundOf, seeded, trace, type Field, type Hill } from "@/lib/charts/contours";
 import { placeLabels, type Placed } from "@/lib/charts/labels";
 import { modelHref } from "@/lib/catalog/links";
@@ -179,14 +179,14 @@ export function HeroMap({ models, named, words, children }: { models: readonly H
     >
       <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 size-full max-lg:[mask-image:linear-gradient(#000_38%,rgb(0_0_0/.14)_56%)] lg:[mask-image:linear-gradient(to_right,rgb(0_0_0/.16)_0%,rgb(0_0_0/.3)_40%,#000_54%)]" />
       {plan?.names.map((n) => (
-        <AppLink
+        <MenuLink
           key={n.id}
           href={modelHref(n.id)}
           style={{ left: n.x, top: n.y, transform: `translate(${n.anchor === "start" ? "0" : n.anchor === "end" ? "-100%" : "-50%"}, -78%)` }}
           className="absolute z-[1] whitespace-nowrap rounded text-[0.8125rem] leading-4 text-soft [text-shadow:0_0_3px_rgb(var(--background)),0_0_6px_rgb(var(--background))] hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
         >
           {n.text}
-        </AppLink>
+        </MenuLink>
       ))}
       {at && plan && (
         <>

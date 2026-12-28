@@ -3,7 +3,7 @@
 import * as React from "react";
 import { AskBox } from "@/components/home/ask-box";
 import { HeroMap } from "@/components/home/hero-map";
-import { AppLink } from "@/components/nav/app-link";
+import { MenuLink } from "@/components/nav/app-link";
 import { modelHref } from "@/lib/catalog/links";
 import type { HomeModel } from "@/lib/home/data";
 
@@ -24,9 +24,9 @@ export function Hero({ models, named, fresh }: { models: HomeModel[]; named: str
               {fresh.map((m, i) => (
                 <React.Fragment key={m.id}>
                   {i > 0 && ", "}
-                  <AppLink href={modelHref(m.id)} className="text-soft underline-offset-4 hover:text-foreground hover:underline">
+                  <MenuLink href={modelHref(m.id)} className="text-soft underline-offset-4 hover:text-foreground hover:underline">
                     {m.name}
-                  </AppLink>
+                  </MenuLink>
                 </React.Fragment>
               ))}
             </p>

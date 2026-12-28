@@ -403,7 +403,7 @@ function FreeHeadroom({ provider }: { provider: ProviderId }) {
 /** What it costs, and via which provider — the answer the user is really after. */
 function AccessBadge({ availability }: { availability: Availability }) {
   if (availability.kind === "free") {
-    const via = PROVIDERS[availability.route.provider]?.short ?? availability.route.provider;
+    const via = PROVIDERS[availability.route.provider]?.name ?? availability.route.provider;
     return (
       <Badge variant="accent" className="shrink-0">
         Free, by {via}
