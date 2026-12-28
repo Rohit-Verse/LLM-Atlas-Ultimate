@@ -142,7 +142,7 @@ test("another model can be asked for its opinion of the answer", async ({ page }
 test("what is written without a connection is sent once there is one", async ({ page, context }) => {
   await scriptedModel(page, () => [text("Here I am.")]);
   await page.goto("/chat");
-  await expect(page.getByRole("textbox", { name: "Message" })).toBeEditable();
+  await awake(page);
   await context.setOffline(true);
   await expect(page.getByText(/You are offline/)).toBeVisible();
   await say(page, "Written on a train");

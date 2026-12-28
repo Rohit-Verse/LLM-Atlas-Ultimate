@@ -4,7 +4,7 @@ import AnswerVisual from "@/components/chat/blocks/visual";
 import { ThreadActionsProvider } from "@/components/conversation/actions";
 import { VISUAL_CHANNEL } from "@/lib/chat/visual-doc";
 
-vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "dark" }) }));
+vi.mock("@/lib/theme", () => ({ useTheme: () => "dark" }));
 
 const code = "<h2>Attention</h2><p>Hello</p>";
 const frame = () => screen.getByTitle<HTMLIFrameElement>("Attention");

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/lib/theme";
 import "@xterm/xterm/css/xterm.css";
 import { tokenHex } from "@/components/code/token-color";
 import type { TerminalBus } from "@/lib/terminal/bus";
@@ -67,7 +67,7 @@ export const TerminalScreen = React.forwardRef<ScreenHandle, TerminalScreenProps
   const search = React.useRef<import("@xterm/addon-search").SearchAddon | null>(null);
   const latest = React.useRef(props);
   latest.current = props;
-  const { resolvedTheme } = useTheme();
+  const resolvedTheme = useTheme();
 
   React.useImperativeHandle(ref, () => ({
     size: () => term.current && { cols: term.current.cols, rows: term.current.rows },

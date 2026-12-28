@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, expectNoErrors, scriptedModel, test } from "./fixtures";
 
 /** What keeps Atlas quick, where a change elsewhere could undo it without anybody noticing. */
@@ -71,5 +72,55 @@ test("an address that does not exist says so, without a fault", async ({ page, p
     await expect(page.getByText(says)).toBeVisible();
     await page.waitForTimeout(400);
   }
+  expectNoErrors(pageErrors);
+});
+
+// It used to be thrown away and drawn anew when the computer was set to another
+// theme than Atlas: a grey page in between, and the words were gone.
+const slowLine = (page: Page) =>
+  page.route("**/api/v1/catalog/*", async (route) => {
+    await new Promise((r) => setTimeout(r, 3_000));
+    await route.continue().catch(() => {});
+  });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`on a slow line the page stays, with what was typed in it (${colorScheme} computer)`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await slowLine(page);
+    await page.goto("/chat", { waitUntil: "commit" });
+    const box = page.getByRole("textbox", { name: "Message" });
+    await box.fill("Written before the models came");
+    await box.evaluate((el) => void ((window as unknown as { first: Element }).first = el));
+    // Awake: only then does the button to send take the place of the one to talk.
+    await expect(page.getByRole("button", { name: /^Send/ })).toBeVisible({ timeout: 20_000 });
+    await expect(box).toHaveValue("Written before the models came");
+    expect(await box.evaluate((el) => (window as unknown as { first: Element }).first === el)).toBe(true);
+  });
+}
+
+test("a message sent before the page is awake is answered, once", async ({ page, pageErrors }) => {
+  await slowLine(page);
+  const asked: string[] = [];
+  await scriptedModel(page, function* (a) {
+    asked.push(a.last);
+    yield { type: "delta", text: "Good that you asked early." };
+  });
+  await page.goto("/chat", { waitUntil: "commit" });
+  await page.getByRole("textbox", { name: "Message" }).fill("Asked at once");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".prose-atlas").filter({ hasText: "Good that you asked early." })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  expect(asked.filter((a) => a.includes("Asked at once"))).toHaveLength(1);
+  expectNoErrors(pageErrors);
+});
+
+test("what is searched and pressed before the page is awake is done", async ({ page, pageErrors }) => {
+  await slowLine(page);
+  await page.goto("/models", { waitUntil: "commit" });
+  await page.getByLabel("Find a model").fill("llama");
+  await page.getByRole("button", { name: "Free here" }).click();
+  await expect(page.getByRole("button", { name: "Free here" })).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
+  await expect(page.getByLabel("Find a model")).toHaveValue("llama");
+  await expect.poll(() => page.getByRole("list", { name: "Models" }).innerText()).not.toMatch(/Claude/);
   expectNoErrors(pageErrors);
 });

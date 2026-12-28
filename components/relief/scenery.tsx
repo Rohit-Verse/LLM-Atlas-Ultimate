@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/lib/theme";
 import type { Ground, Peak } from "@/lib/relief/ground";
 import type { Scenery as Land, Shot } from "@/lib/relief/scenery";
 import type { V3 } from "@/lib/relief/surface";
@@ -33,7 +33,7 @@ export function Scenery({
   onWorks: (works: boolean) => void;
   className?: string;
 }) {
-  const { resolvedTheme } = useTheme();
+  const resolvedTheme = useTheme();
   const day = resolvedTheme === "light";
   const box = React.useRef<HTMLDivElement>(null);
   const ground = React.useRef<{ of: readonly Peak[]; is: Ground } | null>(null);

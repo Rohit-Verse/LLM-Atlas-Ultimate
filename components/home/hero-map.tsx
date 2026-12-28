@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/lib/theme";
 import { useRouter } from "next/navigation";
 import { nearest } from "@/components/charts/plot";
 import { MenuLink } from "@/components/nav/app-link";
@@ -32,7 +32,7 @@ interface Plan {
  */
 export function HeroMap({ models, named, words }: { models: readonly HomeModel[]; /** Whose names are always there, the most important first. */ named: readonly string[]; /** What the map must leave free. */ words: React.RefObject<HTMLElement | null> }) {
   const router = useRouter();
-  const { resolvedTheme } = useTheme();
+  const resolvedTheme = useTheme();
   const box = React.useRef<HTMLDivElement>(null);
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const [plan, setPlan] = React.useState<Plan | null>(null);

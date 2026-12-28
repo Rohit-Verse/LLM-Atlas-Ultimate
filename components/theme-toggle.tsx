@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useTheme } from "next-themes";
+import { setTheme, useTheme } from "@/lib/theme";
 import { Moon, Sun } from "lucide-react";
 import { useMounted } from "@/lib/hooks/use-media-query";
 import { cn } from "@/lib/utils";
@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
  * resolved theme is not knowable on the server.
  */
 export function ThemeToggle({ className }: { className?: string }) {
-  const { resolvedTheme, setTheme } = useTheme();
+  const resolvedTheme = useTheme();
   const mounted = useMounted();
   const isDark = resolvedTheme === "dark";
 

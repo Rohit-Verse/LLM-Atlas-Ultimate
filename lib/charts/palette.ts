@@ -70,7 +70,7 @@ function readVar(cs: CSSStyleDeclaration, name: string, fallback: string) {
 /**
  * Resolved hex for the current theme, re-read when the theme class flips.
  *
- * The `MutationObserver` matters: `next-themes` swaps a class on `<html>`
+ * The `MutationObserver` matters: `lib/theme.ts` swaps a class on `<html>`
  * rather than remounting, so without it a chart keeps its old colours until
  * something else happens to re-render it.
  */

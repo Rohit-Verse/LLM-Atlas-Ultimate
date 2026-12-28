@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { useTheme } from "next-themes";
+import { setTheme, useTheme } from "@/lib/theme";
 import { CircleHelp, CircleUser, Gauge, KeyRound, LogIn, LogOut, Moon, Shield, Sparkles, Sun } from "lucide-react";
 import { AppLink } from "@/components/nav/app-link";
 import {
@@ -27,7 +27,7 @@ export function AccountRow({ className }: { className?: string }) {
   const sells = pricingPageEnabled();
   const openSettings = usePanels((s) => s.openSettings);
   const setAsk = usePanels((s) => s.setAsk);
-  const { resolvedTheme, setTheme } = useTheme();
+  const resolvedTheme = useTheme();
   // The server cannot know the theme, so its label must not claim to.
   const mounted = useMounted();
   const dark = mounted && resolvedTheme === "dark";

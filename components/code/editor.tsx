@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/lib/theme";
 import { tokenHex } from "@/components/code/token-color";
 
 const loading = () => (
@@ -114,7 +114,7 @@ function FallbackEditor({ value, onChange, path }: { value: string; onChange?: (
 
 /** Keep a Monaco instance's theme in step with the app's light/dark choice. */
 function useAtlasTheme() {
-  const { resolvedTheme } = useTheme();
+  const resolvedTheme = useTheme();
   const monacoRef = React.useRef<MonacoApi | null>(null);
   const name = resolvedTheme === "light" ? "atlas-light" : "atlas-dark";
   // Only the active theme's tokens are computable, so the theme is rebuilt

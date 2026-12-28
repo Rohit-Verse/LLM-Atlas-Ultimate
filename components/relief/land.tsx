@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/lib/theme";
 import { useRouter } from "next/navigation";
 import { modelHref } from "@/lib/catalog/links";
 import { navigateTo } from "@/lib/nav/document-routes";
@@ -43,7 +43,7 @@ export function Land({
   className?: string;
 }) {
   const router = useRouter();
-  const { resolvedTheme } = useTheme();
+  const resolvedTheme = useTheme();
   const day = resolvedTheme === "light";
   const box = React.useRef<HTMLDivElement>(null);
   const names = React.useRef<HTMLDivElement>(null);

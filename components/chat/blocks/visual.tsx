@@ -3,7 +3,7 @@
 /** A small thing to play with, written by the model as part of its answer. */
 
 import * as React from "react";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/lib/theme";
 import { useThreadActions } from "@/components/conversation/actions";
 import { useChartColors } from "@/lib/charts/palette";
 import { ARTIFACT_SANDBOX } from "@/lib/chat/artifact-sandbox";
@@ -20,7 +20,7 @@ const TRIES = 3;
 const titleOf = (code: string) => /<(?:title|h[1-4])[^>]*>([^<]{2,80})</i.exec(code)?.[1]?.trim() || "Drawing";
 
 export default function AnswerVisual({ code, fallback }: { code: string; fallback: React.ReactNode }) {
-  const { resolvedTheme } = useTheme();
+  const resolvedTheme = useTheme();
   const c = useChartColors();
   const { fill, keep } = useThreadActions();
   const frame = React.useRef<HTMLIFrameElement | null>(null);

@@ -5,6 +5,8 @@ import "./globals.css";
 // rehype-highlight plugin that needs it, so it ships only with the routes that
 // actually render markdown rather than on every page including the landing.
 import { Providers } from "@/components/providers";
+import { EARLY_SCRIPT } from "@/lib/early-script";
+import { THEME_SCRIPT } from "@/lib/theme-script";
 import { cn } from "@/lib/utils";
 
 // One family for everything. Titles are the same letters drawn wider (see
@@ -83,6 +85,7 @@ export default function RootLayout({
         suppressHydrationWarning
         className="min-h-screen bg-background font-sans text-foreground"
       >
+        <script dangerouslySetInnerHTML={{ __html: `${THEME_SCRIPT};${EARLY_SCRIPT}` }} />
         <Providers>{children}</Providers>
       </body>
     </html>

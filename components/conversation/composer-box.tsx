@@ -5,7 +5,6 @@ import { ArrowUp, AudioLines, Loader2, Mic, Square, X } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { LanguageSelect } from "@/components/voice/language-select";
 import { useDictation } from "@/lib/hooks/use-speech";
-import { useTypedEarly } from "@/lib/hooks/use-typed-early";
 import { cn } from "@/lib/utils";
 
 /** One thing the box can finish for the person: a command, a file name. */
@@ -70,8 +69,6 @@ export function ComposerBox(p: ComposerBoxProps) {
   const { value, onChange } = p;
 
   const label = p.label ?? "Message";
-  useTypedEarly(() => document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${CSS.escape(label)}"]`), value, onChange);
-
   const valueRef = React.useRef(value);
   valueRef.current = value;
   const dictation = useDictation((said) => {

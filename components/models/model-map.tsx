@@ -6,7 +6,7 @@
  */
 
 import * as React from "react";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/lib/theme";
 import { BestLine, Names, Plot, type Mark } from "@/components/charts/plot";
 import { groundOf, trace } from "@/lib/charts/contours";
 import { placeLabels } from "@/lib/charts/labels";
@@ -53,7 +53,7 @@ export function ModelMap({
   const box = React.useRef<HTMLDivElement>(null);
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const width = useWidth(box);
-  const { resolvedTheme } = useTheme();
+  const resolvedTheme = useTheme();
   const list = React.useMemo(() => onMap(models).sort((a, b) => blendedPrice(a) - blendedPrice(b) || modelScore(a)! - modelScore(b)!), [models]);
   const best = React.useMemo(() => bestForPrice(list), [list]);
 

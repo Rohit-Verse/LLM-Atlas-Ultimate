@@ -3,7 +3,7 @@
 /** How Atlas looks and answers. What changes for one message is behind the "+" of the message box instead. */
 
 import * as React from "react";
-import { useTheme } from "next-themes";
+import { setTheme, useThemeChoice, type ThemeChoice } from "@/lib/theme";
 import { ModelPicker } from "@/components/catalog/model-picker";
 import { Choice, Group, Row, SwitchRow, TextRow } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { STYLE_PRESETS, useSettingsStore, type ReasoningEffort } from "@/lib/sto
 import { useUIStore } from "@/lib/store/ui-store";
 import { classify } from "@/lib/tools/spec";
 
-const THEMES = [
+const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: "system", label: "Like this computer" },
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
@@ -43,7 +43,7 @@ const CARRYING_ON = [
 
 export function GeneralSection() {
   const s = useSettingsStore();
-  const { theme = "system", setTheme } = useTheme();
+  const theme = useThemeChoice();
   const modelId = useUIStore((u) => u.activeModelId);
   const setModel = useUIStore((u) => u.setActiveModel);
   const remembered = Object.entries(s.toolPolicy).filter(([, rule]) => rule !== "ask");
