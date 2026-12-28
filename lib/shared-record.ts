@@ -56,24 +56,36 @@ export function sharedRecord<T extends Dated>(name: string, everyHours: () => nu
     return [...row("step", step, back ? 6 : 1), ...row("day", 24 * HOUR, back ? 3 : 1)];
   };
   let looked = 0;
+  /** A look that is still under way. Who asks meanwhile waits for it: a page asks several times at once. */
+  let looking: Promise<T | null> | null = null;
+
+  async function look(now: number): Promise<T | null> {
+    const found = await Promise.all(places(now, 1).map((p) => at(p).catch(() => null)));
+    let best: T | null = null;
+    for (const body of new Set(found)) {
+      if (!body) continue;
+      try {
+        const record = JSON.parse((await unpack(Buffer.from(body, "base64"))).toString("utf8")) as T;
+        if (Number.isFinite(Date.parse(record.syncedAt)) && (!best || record.syncedAt > best.syncedAt)) best = record;
+      } catch {
+        /* half written or of another shape: as if it were not there */
+      }
+    }
+    return best;
+  }
 
   return {
     async read(mine) {
       const now = Date.now();
-      if (now - looked < (mine ? LOOK_AGAIN_MS.old : LOOK_AGAIN_MS.nothing)) return mine;
-      looked = now;
-      const found = await Promise.all(places(now, 1).map((p) => at(p).catch(() => null)));
-      let best = mine;
-      for (const body of new Set(found)) {
-        if (!body) continue;
-        try {
-          const record = JSON.parse((await unpack(Buffer.from(body, "base64"))).toString("utf8")) as T;
-          if (Number.isFinite(Date.parse(record.syncedAt)) && (!best || record.syncedAt > best.syncedAt)) best = record;
-        } catch {
-          /* half written or of another shape: as if it were not there */
-        }
+      if (!looking) {
+        if (now - looked < (mine ? LOOK_AGAIN_MS.old : LOOK_AGAIN_MS.nothing)) return mine;
+        looked = now;
+        looking = look(now).finally(() => {
+          looking = null;
+        });
       }
-      return best;
+      const found = await looking;
+      return found && (!mine || found.syncedAt > mine.syncedAt) ? found : mine;
     },
     async write(record) {
       const body = (await pack(JSON.stringify(record))).toString("base64");

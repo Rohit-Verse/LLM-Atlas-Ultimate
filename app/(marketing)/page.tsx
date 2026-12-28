@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { AskBox } from "@/components/home/ask-box";
 import { Hero } from "@/components/home/hero";
 import { Rings } from "@/components/home/rings";
@@ -14,9 +15,14 @@ import { getNewsSnapshot } from "@/lib/news/store";
 import { cn } from "@/lib/utils";
 
 // Made anew every ten minutes, from what is in store then. That is also what
-// starts the next catalog sync once the snapshot is old. A new version begins with
-// the models of its bundle, so this is how long until it shows those of today.
+// starts the next catalog sync once the snapshot is old.
 export const revalidate = 600;
+
+/**
+ * A new version is built with the models of its bundle. That page is not one to
+ * keep for ten minutes: what it reads here makes Next do it over at the next visit.
+ */
+const notForLong = unstable_cache(async () => true, ["home-not-for-long"], { revalidate: 5 });
 
 const H2 = "font-display text-display-sm text-balance";
 const LEAD = "mt-4 max-w-[46ch] text-pretty text-lg leading-relaxed text-soft";
@@ -39,6 +45,7 @@ function Section({ title, text, href, action, flip, children }: { title: string;
 
 export default async function HomePage() {
   const [catalog, news] = await Promise.all([getCatalogSnapshot(), getNewsSnapshot()]);
+  if (catalog.origin === "baseline" || news.origin === "baseline") await notForLong();
   const models = homeModels(catalog.models);
   const stories = homeStories(news.articles);
   /** Before the first sync nothing is rated yet, and a chart of nothing says nothing. */

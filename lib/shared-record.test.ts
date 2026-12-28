@@ -43,6 +43,13 @@ describe("what servers share", () => {
     expect(await (await server()).read(null)).toMatchObject({ words: "first" });
   });
 
+  it("who asks while a look is under way gets what it finds", async () => {
+    await (await server()).write(note("first"));
+    const s = await server();
+    const asked = await Promise.all([s.read(null), s.read(null), Promise.resolve().then(() => s.read(null))]);
+    expect(asked.map((r) => r?.words)).toEqual(["first", "first", "first"]);
+  });
+
   it("does not look at every question", async () => {
     const s = await server();
     expect(await s.read(null)).toBeNull();
