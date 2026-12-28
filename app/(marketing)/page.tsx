@@ -12,10 +12,10 @@ import { homeModels, homeStories, named, newest } from "@/lib/home/data";
 import { getNewsSnapshot } from "@/lib/news/store";
 import { cn } from "@/lib/utils";
 
-// Made anew every hour, from what is in store then. That is also what starts
-// the next catalog sync once the snapshot is old, and a finished sync makes
-// this page anew at once.
-export const revalidate = 3_600;
+// Made anew every ten minutes, from what is in store then. That is also what
+// starts the next catalog sync once the snapshot is old. A new version begins with
+// the models of its bundle, so this is how long until it shows those of today.
+export const revalidate = 600;
 
 const H2 = "font-display text-[1.875rem] leading-[1.15] tracking-[-0.015em] text-balance md:text-[2.375rem]";
 const WIDE = "mx-auto max-w-[70rem] px-4 py-14 sm:px-8 md:py-20";

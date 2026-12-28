@@ -1,6 +1,7 @@
 import "server-only";
 import { after } from "next/server";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
+import { sharedRecord } from "@/lib/shared-record";
 import { getSupabaseServer, isSupabaseServerConfigured } from "@/lib/supabase/server";
 import { BASELINE_SNAPSHOT } from "./baseline";
 import { readDiskRecord, writeDiskRecord } from "./disk-cache";
@@ -30,7 +31,7 @@ function syncIntervalHours(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : 24;
 }
 
-function isStale(snapshot: CatalogSnapshot, now = Date.now()): boolean {
+function isStale(snapshot: Pick<CatalogSnapshot, "syncedAt">, now = Date.now()): boolean {
   const age = now - Date.parse(snapshot.syncedAt);
   return !Number.isFinite(age) || age > syncIntervalHours() * 3_600_000;
 }
@@ -67,6 +68,9 @@ function writeMemory(record: CatalogSnapshotRecord | null): void {
 /** What this process knows, or what the last one on this machine left behind. */
 let diskRead: Promise<void> | null = null;
 
+/** For a deployment of many servers without a database. Raise the number when `CatalogSnapshotRecord` changes shape. */
+const shared = sharedRecord<CatalogSnapshotRecord>("catalog-1", syncIntervalHours);
+
 async function readLocal(): Promise<CatalogSnapshotRecord | null> {
   // A server told not to sync wants the bundled list, not someone else's sync.
   if (!readMemory() && process.env.ATLAS_CATALOG_SYNC_DISABLED !== "true") {
@@ -74,6 +78,13 @@ async function readLocal(): Promise<CatalogSnapshotRecord | null> {
       if (record && !readMemory()) writeMemory(record);
     });
     await diskRead;
+  }
+  const mine = readMemory();
+  // One that is new enough is not looked for elsewhere, nor while there is a database to ask.
+  const enough = (mine && mine.origin === "synced" && !isStale(mine)) || isSupabaseServerConfigured() || process.env.ATLAS_CATALOG_SYNC_DISABLED === "true" || process.env.NEXT_PHASE === "phase-production-build";
+  if (!enough) {
+    const found = await shared.read(mine).catch(() => mine);
+    if (found !== mine && isUsableRecord(found)) writeMemory(found);
   }
   const record = readMemory();
   return record && oneRowPerModel(record);
@@ -112,7 +123,8 @@ export async function saveSnapshotRecord(record: CatalogSnapshotRecord): Promise
   await writeDiskRecord(record);
 
   const supabase = getSupabaseServer();
-  if (!supabase) return;
+  // Only what a provider answered: the list in the bundle is on every server anyway.
+  if (!supabase) return record.origin === "synced" ? shared.write(record).catch(() => {}) : undefined;
 
   // `version` is a content hash with a unique constraint, so an unchanged sync
   // upserts onto the existing row instead of storing another ~400 KB of jsonb.
@@ -272,7 +284,9 @@ export async function performSync(
   // cache, so the tag alone left its hero on the previous catalog until the
   // page's own timer ran out. Separate try: one failing must not skip the other.
   try {
-    revalidatePath("/");
+    // It would also throw out, for that page, what was just put away for the other
+    // servers. Where those are what counts, the page's own timer has to do.
+    if (!process.env.VERCEL || isSupabaseServerConfigured()) revalidatePath("/");
   } catch {
     /* outside a request scope */
   }

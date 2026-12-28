@@ -1,9 +1,10 @@
 import "server-only";
 import { after } from "next/server";
 import { revalidateTag, unstable_cache } from "next/cache";
+import { sharedRecord } from "@/lib/shared-record";
 import { getSupabaseServer, isSupabaseServerConfigured } from "@/lib/supabase/server";
 import { BASELINE_NEWS_SNAPSHOT } from "./baseline";
-import { isStale, toWireNews } from "./snapshot";
+import { isStale, syncIntervalMinutes, toWireNews } from "./snapshot";
 import type { NewsSnapshot, NewsSnapshotRecord } from "./types";
 
 // Server-side corpus storage and the read path every news surface uses.
@@ -45,6 +46,18 @@ function writeMemory(record: NewsSnapshotRecord | null): void {
   (globalThis as MemoryHost)[MEMORY_KEY] = record;
 }
 
+/** For a deployment of many servers without a database. Raise the number when `NewsSnapshotRecord` changes shape. */
+const shared = sharedRecord<NewsSnapshotRecord>("news-1", () => syncIntervalMinutes() / 60);
+
+/** What this server has, or what another one gathered when that is newer. */
+async function readLocal(): Promise<NewsSnapshotRecord | null> {
+  const mine = readMemory();
+  if ((mine && !isStale(mine)) || syncDisabled() || process.env.NEXT_PHASE === "phase-production-build") return mine;
+  const found = await shared.read(mine).catch(() => mine);
+  if (found !== mine && isUsableRecord(found)) writeMemory(found);
+  return readMemory();
+}
+
 function isUsableRecord(record: unknown): record is NewsSnapshotRecord {
   const r = record as NewsSnapshotRecord | null;
   // A truncated or hand-edited row must not take the page down.
@@ -54,7 +67,7 @@ function isUsableRecord(record: unknown): record is NewsSnapshotRecord {
 /** The newest known record: Supabase when configured, else this process's own. */
 export async function loadNewsRecord(): Promise<NewsSnapshotRecord | null> {
   const supabase = getSupabaseServer();
-  if (!supabase) return readMemory();
+  if (!supabase) return readLocal();
 
   const { data, error } = await supabase
     .from("news_snapshots")
@@ -77,7 +90,7 @@ export async function saveNewsRecord(record: NewsSnapshotRecord): Promise<void> 
   writeMemory(record);
 
   const supabase = getSupabaseServer();
-  if (!supabase) return;
+  if (!supabase) return shared.write(record).catch(() => {});
 
   // `version` is a content hash with a unique constraint, so an hour in which
   // nothing was published upserts onto the existing row instead of storing
@@ -150,7 +163,7 @@ const cachedRecord = unstable_cache(async () => loadNewsRecord(), ["news:snapsho
  * the sweep, and nobody waits for it.
  */
 export async function getNewsSnapshot(): Promise<NewsSnapshot> {
-  let record: NewsSnapshotRecord | null = readMemory();
+  let record: NewsSnapshotRecord | null = isSupabaseServerConfigured() ? readMemory() : await readLocal();
 
   if (isSupabaseServerConfigured()) {
     try {

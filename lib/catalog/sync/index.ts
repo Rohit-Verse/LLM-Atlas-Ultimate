@@ -1,4 +1,5 @@
 import { getProviderRuntime, type ProviderRuntime } from "@/lib/router";
+import { PROVIDERS } from "../providers";
 import { BASELINE_SNAPSHOT } from "../baseline";
 import type { CatalogSnapshotRecord, CatalogSourceResult } from "../snapshot";
 import type { ProviderId } from "../types";
@@ -65,6 +66,13 @@ interface ProviderListResult<T> {
   result: CatalogSourceResult;
 }
 
+/** Its list of models is public. A key is only needed to ask one of them something. */
+const OPENROUTER_WITHOUT_KEY = () => ({
+  protocol: "openai" as const,
+  baseUrl: process.env.OPENROUTER_BASE_URL || PROVIDERS.openrouter.defaultBaseUrl,
+  headers: {},
+});
+
 async function fetchProviderModels<T>(
   provider: ProviderId,
   signal?: AbortSignal,
@@ -72,7 +80,7 @@ async function fetchProviderModels<T>(
   // Reuses the router's runtime resolution verbatim, so base-URL overrides
   // (`NVIDIA_BASE_URL`, `OPENROUTER_BASE_URL`), auth, and OpenRouter's
   // attribution headers all behave exactly as they do for inference.
-  const runtime = getProviderRuntime(provider);
+  const runtime = getProviderRuntime(provider) ?? (provider === "openrouter" ? OPENROUTER_WITHOUT_KEY() : null);
   if (!runtime) {
     return { data: null, result: { status: "skipped", count: 0, error: "no API key configured" } };
   }

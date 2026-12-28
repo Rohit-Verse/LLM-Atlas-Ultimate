@@ -39,7 +39,8 @@ async function readAll(was: NewsSnapshot): Promise<NewsSnapshot | null> {
   try {
     const res = await fetch(`/api/v1/news?limit=${MOST}`, { cache: "no-store" });
     const got = res.ok ? await res.json() : null;
-    return Array.isArray(got?.articles) ? { ...was, ...got } : null;
+    // Another server can answer than the one the page came from, and know less.
+    return Array.isArray(got?.articles) && got.syncedAt >= was.syncedAt ? { ...was, ...got } : null;
   } catch {
     return null;
   }
