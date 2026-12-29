@@ -23,7 +23,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       # The title is passed through the environment, never interpolated into
       # the shell. `${{ github.event.pull_request.title }}` inside a `run:`

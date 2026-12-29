@@ -25,7 +25,7 @@ permissions:
 
 env:
   # Kept in step with .nvmrc — see CONTRIBUTING.md.
-  NODE_VERSION: "20"
+  NODE_VERSION: "22"
 
 jobs:
   verify:

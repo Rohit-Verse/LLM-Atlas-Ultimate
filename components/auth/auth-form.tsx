@@ -101,7 +101,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
     setCode("");
     setCooldown(RESEND_SECONDS);
     setStep("code");
-    announce(`Sign-in code sent to ${email}. Enter the six digits.`);
+    announce(`Sign-in email sent to ${email}. Open the link in it.`);
   }
 
   async function submitCode(value: string) {
@@ -137,7 +137,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
   if (step === "code") {
     return (
       <div className="space-y-5">
-        <Title note={<>A code with six digits is on its way to <span className="text-foreground">{email}</span>. Enter it here, or open the link in the same email.</>}>Look in your inbox</Title>
+        <Title note={<>An email is on its way to <span className="text-foreground">{email}</span>. Open the link in it. If it also has a six-digit code, you can enter that here.</>}>Look in your inbox</Title>
         <OtpInput
           id="auth-code"
           value={code}
@@ -168,7 +168,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
             <ArrowLeft className="size-4" /> Another address
           </Button>
           <Button type="button" variant="ghost" className="-mr-3 tnum" disabled={cooldown > 0 || busy} onClick={() => void requestCode()}>
-            {cooldown > 0 ? `New code in ${cooldown} s` : "Send a new code"}
+            {cooldown > 0 ? `New email in ${cooldown} s` : "Send it again"}
           </Button>
         </div>
       </div>
@@ -177,7 +177,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
 
   return (
     <div className="space-y-5">
-      <Title note="No password to remember. Use an account you have, or get a code by email.">{copy.title}</Title>
+      <Title note="No password to remember. Use an account you have, or get a link by email.">{copy.title}</Title>
       {callbackError && (
         <div role="alert" className="flex items-start gap-2 rounded-xl bg-danger/10 p-3 text-sm text-foreground">
           <span className="flex-1">{callbackError}</span>
