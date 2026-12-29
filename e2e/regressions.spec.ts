@@ -54,7 +54,8 @@ test.describe("phone layout", () => {
         [...document.querySelectorAll("button")]
           .filter((b) => {
             const r = b.getBoundingClientRect();
-            if (!r.width || !r.height || b.closest("label")) return false;
+            // What is not in sight has no innerText, whatever it says.
+            if (!r.width || !r.height || b.closest("label") || !b.checkVisibility({ visibilityProperty: true })) return false;
             return !b.innerText.trim() && !b.getAttribute("aria-label") && !b.title &&
               !b.getAttribute("aria-labelledby") && !b.querySelector(".sr-only");
           })

@@ -151,6 +151,20 @@ describe("what is done before the page is awake", () => {
     expect(done).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a link from React as long as the page is only half awake", async () => {
+    arrive();
+    await wake();
+    // React is there now, and Next with it, but not all it needs.
+    window.__early!.asleep = true;
+    const press = new MouseEvent("click", { bubbles: true, cancelable: true });
+    $("a").dispatchEvent(press);
+    expect(done).not.toHaveBeenCalled();
+    expect(press.defaultPrevented).toBe(false);
+    window.__early!.asleep = false;
+    $("a").click();
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
   it("does nothing outside the part that says when it is awake", () => {
     document.body.innerHTML = "<main><form><input></form></main>";
     expect(enter("input").defaultPrevented).toBe(false);
