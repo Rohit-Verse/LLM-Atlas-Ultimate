@@ -24,16 +24,19 @@ export const AUTO_FREE_MODEL_ID = "auto-free";
  * Free models that call a tool and use its result, in the order to ask them.
  *
  * Quickest to answer first, because a free model that takes a minute to start
- * is no use to somebody waiting. Measured on 2026-12-24, time to the first word
- * and to a finished tool call: Super VL 4.5 s and 10 s, Lightning 4.3 s and
- * 8 s, Inkling 2 Small 11 s to start. The last three are stronger and were too
- * busy to start within 45 s; they are asked when the others cannot answer.
+ * is no use to somebody waiting. Measured on NVIDIA on 2026-12-30, three files
+ * written with a tool by each: Super VL 2.7 to 3.9 s, Lightning 2.7 to 5.7 s,
+ * Nano Omni 4.4 to 6.7 s, Inkling 2 Mini 1.7 to 12.3 s and one refusal. The
+ * others are stronger and were too busy to start within 45 s; they are asked
+ * when the first cannot answer.
  *
  * Re-run `scripts/agent-probe.mjs` and re-order when the free catalog shifts.
  */
 export const AGENT_GRADE_FREE: readonly string[] = [
   "nemotron-3-5-super-vl",
   "nemotron-3-5-lightning",
+  "nemotron-3-nano-omni-30b-a3b-reasoning",
+  "inkling-2-mini",
   "inkling-2-small",
   "glm-5-3-flash",
   "kimi-k3-1-pro",

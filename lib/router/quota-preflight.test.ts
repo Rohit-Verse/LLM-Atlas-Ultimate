@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeModel, makeSnapshot } from "@/lib/catalog/__fixtures__/snapshots";
 import { installSnapshot, resetSnapshot } from "@/lib/catalog/snapshot";
 import { PROVIDERS } from "@/lib/catalog/providers";
-import { bumpUsage, quotaFor, resetLedgerMemory } from "@/lib/quota";
-import { RouterError, streamChatEvents, type RouterEvent } from "./index";
+import { bumpUsage, counterKey, msUntilReset, quotaFor, readUsage, resetLedgerMemory, spendWritten } from "@/lib/quota";
+import { forgetOpenRouterFree } from "@/lib/quota/openrouter";
+import { ALL_SILENT_MS, MOST_SCARCE, RouterError, streamChatEvents, type RouterEvent } from "./index";
+import { forgetTrouble } from "./pace";
 
 // Pre-flight blocking, proven through the real streaming path.
 //
@@ -129,9 +131,8 @@ describe("pre-flight quota blocking", () => {
 
   it("lets the lane back in after its window rolls over", async () => {
     await exhaust("nvidia");
-    // NVIDIA's tier is stated per *day* (rpd 1000, no rpm), so the day window is
-    // the one that has to roll. Tomorrow is a different row entirely, which is
-    // what lets the lane recover without anything having to reset a counter.
+    // Tomorrow is a different row entirely, which is what lets the lane recover
+    // without anything having to reset a counter.
     const later = Date.now() + 86_400_000 + 60_000;
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(later);
@@ -297,5 +298,103 @@ describe("recording spend", () => {
     const { readUsage, counterKey } = await import("@/lib/quota");
     const usage = await readUsage("operator", ["nvidia"]);
     expect(usage.get(counterKey("nvidia", "day", "requests"))).toBeUndefined();
+  });
+});
+
+// OpenRouter gives 50 free requests a day and counts refusals. On 2026-12-29
+// four questions at a busy hour used them up, and Atlas had counted 16.
+describe("few free requests a day", () => {
+  const able = makeModel({ id: "x" }).capabilities;
+  const free = (id: string) => makeModel({ id, name: id, contextWindow: 128_000, capabilities: { ...able, toolUse: true }, routes: [{ provider: "openrouter", model: `x/${id}:free` }] });
+  const both = makeModel({ id: "both", name: "Both", contextWindow: 128_000, capabilities: { ...able, toolUse: true }, routes: [{ provider: "openrouter", model: "x/both:free" }, { provider: "nvidia", model: "x/both" }] });
+  const ask = async (extra: Partial<Parameters<typeof streamChatEvents>[0]> = {}) => {
+    const out: RouterEvent[] = [];
+    for await (const ev of streamChatEvents({ modelId: "a", messages: [{ role: "user", content: "hi" }], freeSwap: true, ...extra })) out.push(ev);
+    return out;
+  };
+  /** Refuse everything with `said`, except the count itself. */
+  const refuse = (said: string, today: { used: number; limit: number }) => {
+    seen = [];
+    globalThis.fetch = vi.fn(async (url: string | URL) => {
+      if (String(url).endsWith("/key")) return Response.json({ data: { free_model_daily_requests: today } });
+      seen.push(String(url));
+      return new Response(said, { status: 429 });
+    }) as unknown as typeof fetch;
+  };
+  const usedToday = async () => (await readUsage("operator", ["openrouter"])).get(counterKey("openrouter", "day", "requests")) ?? 0;
+
+  beforeEach(() => {
+    forgetTrouble();
+    forgetOpenRouterFree();
+    resetSnapshot();
+    installSnapshot(makeSnapshot([..."abcdefgh"].map(free)));
+  });
+
+  it("takes no more than a few of them for one question, however busy it is", async () => {
+    delete process.env.NVIDIA_API_KEY;
+    refuse("this model is temporarily rate-limited upstream", { used: 4, limit: 50 });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const failed = expect(ask()).rejects.toMatchObject({ code: "nobody_answered" });
+      await vi.advanceTimersByTimeAsync(ALL_SILENT_MS + 1_000);
+      await failed;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(seen).toHaveLength(MOST_SCARCE);
+    await spendWritten();
+    // Refused, and counted.
+    expect(await usedToday()).toBe(MOST_SCARCE);
+  });
+
+  it("remembers that the day is used up, and asks nobody again", async () => {
+    delete process.env.NVIDIA_API_KEY;
+    refuse("Rate limit exceeded: free-models-per-day", { used: 52, limit: 50 });
+    await expect(ask()).rejects.toMatchObject({ code: "quota_exhausted" });
+    expect(seen).toHaveLength(1);
+    await spendWritten();
+    const err = await ask().catch((e: RouterError) => e);
+    expect(err).toMatchObject({ code: "quota_exhausted" });
+    // The end of the day, not of the minute.
+    expect(Math.abs((err as RouterError).retryAfterMs! - msUntilReset("day", Date.now()))).toBeLessThan(5_000);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("goes on when OpenRouter says there are more than the table knows", async () => {
+    delete process.env.NVIDIA_API_KEY;
+    for (let i = 0; i < 60; i++) await bumpUsage("operator", "openrouter", {}, Date.now() - 60_000);
+    globalThis.fetch = vi.fn(async (url: string | URL) =>
+      String(url).endsWith("/key") ? Response.json({ data: { free_model_daily_requests: { used: 60, limit: 1000 } } }) : okStream("hi"),
+    ) as unknown as typeof fetch;
+    expect(await ask()).toContainEqual({ type: "token", text: "hi" });
+  });
+
+  it("asks a provider without a daily limit first", async () => {
+    installSnapshot(makeSnapshot([free("a"), both, free("b")]));
+    await ask({ modelId: "auto-free" });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain("nvidia");
+  });
+
+  it("leaves the second half of the day to answers", async () => {
+    delete process.env.NVIDIA_API_KEY;
+    await ask({ aside: true });
+    expect(seen).toHaveLength(1);
+    for (let i = 0; i < 30; i++) await bumpUsage("operator", "openrouter", {}, Date.now() - 60_000);
+    await expect(ask({ aside: true })).rejects.toMatchObject({ code: "quota_exhausted" });
+    expect(seen).toHaveLength(1);
+    expect(await ask()).toContainEqual({ type: "token", text: "hi" });
+  });
+
+  it("goes on with the person's own key when the operator's day ends in the middle of it", async () => {
+    delete process.env.NVIDIA_API_KEY;
+    seen = [];
+    globalThis.fetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      seen.push(String(url));
+      const mine = JSON.stringify(init?.headers).includes("sk-or-mine");
+      return mine ? okStream("hi") : new Response("free-models-per-day", { status: 429 });
+    }) as unknown as typeof fetch;
+    expect(await ask({ userKeys: { openrouter: "sk-or-mine" } })).toContainEqual({ type: "token", text: "hi" });
+    expect(seen).toHaveLength(2);
   });
 });

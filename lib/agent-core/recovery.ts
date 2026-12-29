@@ -99,9 +99,11 @@ export function createRecovery(o: RecoveryOptions): RecoveryState {
       // Our own connection dropped. It may come back; another model is no nearer.
       const offline = failure.code === "network_unreachable";
       const alternative = offline ? null : next();
-      const worthWaiting = offline || failure.code === "stalled" || isTransient(failure);
-      const tries = alternative ? TRIES_WITH_FALLBACK : TRIES_ALONE;
       const asked = failure.retryAfterMs ?? 0;
+      // A minute's allowance is soon there again. A day's is not worth sitting through.
+      const refills = failure.code === "quota_exhausted" && asked > 0 && asked <= MAX_WAIT_ALONE_MS;
+      const worthWaiting = offline || failure.code === "stalled" || refills || isTransient(failure);
+      const tries = alternative ? TRIES_WITH_FALLBACK : TRIES_ALONE;
       const patient = asked <= (alternative ? MAX_WAIT_MS : MAX_WAIT_ALONE_MS);
 
       if (worthWaiting && failures < tries && patient) {

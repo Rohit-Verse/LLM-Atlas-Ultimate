@@ -67,6 +67,13 @@ export interface Busy {
   why: string;
 }
 
+/** Which allowance of the whole key is used up, when that is what the refusal says. */
+export function spentFrom(status: number | undefined, said: string): "minute" | "day" | undefined {
+  if (status !== 429) return undefined;
+  if (/per[ -]?day|daily/i.test(said)) return "day";
+  return /free-models-per-min/i.test(said) ? "minute" : undefined;
+}
+
 /**
  * Whether asking this route again in a moment could help. A free allowance that
  * is used up for the day arrives as the same 429 as one minute's worth.

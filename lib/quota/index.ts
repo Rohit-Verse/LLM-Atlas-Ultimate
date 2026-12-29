@@ -3,6 +3,8 @@ import type { ProviderId } from "@/lib/catalog/types";
 import { applyProviderHeaders } from "./headers";
 import { bumpUsage, counterKey, raiseUsage, readUsage, type ObservedWindow } from "./ledger";
 import { isExhausted, laneQuota, quotaFor, retryAfterMs, type LaneQuota } from "./lanes";
+import { forgetOpenRouterFree, openRouterFreeToday } from "./openrouter";
+import type { WindowKind } from "./windows";
 
 // The quota ledger's public face.
 //
@@ -109,6 +111,55 @@ export async function recordSpend(
   }
 }
 
+/** Counts on their way to the database. Kept so that a server does not go to sleep on them. */
+const underway = new Set<Promise<void>>();
+
+/** {@link recordSpend} for a caller that does not wait. See {@link spendWritten}. */
+export function noteSpend(lane: ProviderId, headers?: Headers, delta: { requests?: number; tokens?: number } = {}): void {
+  keep(recordSpend(lane, headers, delta));
+}
+
+function keep(work: Promise<void>): void {
+  const p: Promise<void> = work.catch(() => undefined).finally(() => underway.delete(p));
+  underway.add(p);
+}
+
+/** Resolves when every count so far is written. */
+export async function spendWritten(): Promise<void> {
+  while (underway.size) await Promise.all(underway);
+}
+
+/** The provider said that this window is used up, whatever was counted here. */
+export function noteSpent(lane: ProviderId, kind: WindowKind): void {
+  if (lane === "openrouter") forgetOpenRouterFree();
+  const limit = quotaFor(PROVIDERS[lane]).find((q) => q.kind === kind && q.unit === "requests")?.limit;
+  if (limit) keep(raiseUsage(OPERATOR_SUBJECT, lane, [{ kind, requests: limit }]));
+}
+
+/** So few free requests a day that each of them is worth keeping. */
+const FEW_A_DAY = 200;
+
+export function isScarce(lane: ProviderId): boolean {
+  return quotaFor(PROVIDERS[lane]).some((q) => q.kind === "day" && q.unit === "requests" && q.limit <= FEW_A_DAY);
+}
+
+/** Which of these lanes have used half of their day, so that only answers may have the rest. */
+export async function lanesRunningLow(lanes: readonly ProviderId[], now: number = Date.now()): Promise<Set<ProviderId>> {
+  const low = new Set<ProviderId>();
+  for (const [lane, quotas] of await laneQuotas(lanes, now)) {
+    if (quotas.some((q) => q.kind === "day" && q.unit === "requests" && q.used >= q.limit / 2)) low.add(lane);
+  }
+  return low;
+}
+
+/** The windows of a lane that are used up. OpenRouter is asked before its day is called over. */
+async function spentWindows(lane: ProviderId, quotas: LaneQuota[], now: number): Promise<LaneQuota[]> {
+  const out = quotas.filter((q) => isExhausted(q, now));
+  if (lane !== "openrouter" || !out.some((q) => q.kind === "day")) return out;
+  const today = await openRouterFreeToday(now);
+  return today && today.used < today.limit ? out.filter((q) => q.kind !== "day") : out;
+}
+
 /** A route the ledger can reason about, without importing the router's types. */
 export interface MeterableRoute {
   provider: ProviderId;
@@ -149,14 +200,15 @@ export async function dropExhausted<T extends MeterableRoute>(
 
   const spent = new Map<ProviderId, LaneQuota[]>();
   for (const [lane, qs] of quotas) {
-    const out = qs.filter((q) => isExhausted(q, now));
+    const out = await spentWindows(lane, qs, now);
     if (out.length > 0) spent.set(lane, out);
   }
   if (spent.size === 0) return { keep: [...routes], blocked: [], retryAfterMs: 0 };
 
   const keep = routes.filter((r) => !(r.operatorFunded && spent.has(r.provider)));
   const blocked = [...spent.keys()];
-  const soonest = Math.min(...[...spent.values()].map((qs) => retryAfterMs(qs, now)));
+  // A lane is back when the last of its spent windows is over, not the first.
+  const soonest = Math.min(...[...spent.values()].map((qs) => Math.max(...qs.map((q) => retryAfterMs([q], now)))));
 
   return { keep, blocked, retryAfterMs: soonest };
 }

@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { after, NextRequest } from "next/server";
 import {
   streamChatEvents,
   candidatesFor,
@@ -9,6 +9,7 @@ import {
 } from "@/lib/router";
 import { sse, SSE_HEADERS } from "@/lib/router/sse";
 import { getCatalogSnapshot } from "@/lib/catalog/store";
+import { spendWritten } from "@/lib/quota";
 import { guardApi, MODEL_KEY_HEADERS } from "@/lib/auth/api-guard";
 import { readUserKeys } from "@/lib/router/user-keys";
 import { RateLimiter, callerKey } from "@/lib/compare/rate-limit";
@@ -80,6 +81,8 @@ interface Body {
   freeSwap?: boolean;
   /** Not this one, though. See `StreamParams`. */
   except?: string;
+  /** Something small beside the answer. See `StreamParams`. */
+  aside?: boolean;
   /** Which product vertical made the call, for the usage ledger. Optional. */
   vertical?: string;
 }
@@ -123,6 +126,7 @@ export async function POST(req: NextRequest) {
       maxTokens: body.maxTokens,
       freeSwap: body.freeSwap === true,
       except: typeof body.except === "string" ? body.except : undefined,
+      aside: body.aside === true,
       userKeys,
     });
     providerId = candidates[0].route.provider;
@@ -206,6 +210,7 @@ export async function POST(req: NextRequest) {
           toolChoice: body.toolChoice,
           freeSwap: body.freeSwap === true,
           except: typeof body.except === "string" ? body.except : undefined,
+          aside: body.aside === true,
           // Every agent surface reaches models through this route, so the
           // default lives here: a route that rejects native `tools` gets them
           // through the prompt instead of silently losing them. A caller that
@@ -269,6 +274,7 @@ export async function POST(req: NextRequest) {
           type: "error",
           message: err.message ?? "Inference failed",
           code: err.code ?? "upstream_error",
+          retryAfterMs: err.retryAfterMs,
         });
       } finally {
         controller.close();
@@ -279,5 +285,7 @@ export async function POST(req: NextRequest) {
     },
   });
 
+  // The server may go to sleep with the last byte, and the counts with it.
+  after(spendWritten);
   return new Response(stream, { headers: SSE_HEADERS });
 }

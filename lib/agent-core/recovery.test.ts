@@ -66,6 +66,16 @@ describe("createRecovery", () => {
     expect(heldUpBy(nobody, "Best free model")).not.toContain("Best free model");
   });
 
+  it("waits for a minute's allowance, and not for a day's", async () => {
+    const spent = (retryAfterMs: number) => ({ message: "used up", status: 429, code: "quota_exhausted", retryAfterMs });
+    const soon = make();
+    expect(await soon.r.recover(spent(40_000), 1)).toBe("retry");
+    expect(soon.waits[0]).toBeGreaterThanOrEqual(40_000);
+    const tomorrow = make();
+    expect(await tomorrow.r.recover(spent(5 * 3_600_000), 1)).toBe("give_up");
+    expect(tomorrow.waits).toEqual([]);
+  });
+
   it("does not retry what only the user can fix", async () => {
     const { r } = make({ fallbacks: () => ["b"] });
     expect(await r.recover({ message: "bad key", status: 401, code: "unauthorized" }, 1)).toBe("give_up");

@@ -53,7 +53,7 @@ export type WireEvent =
   /** Tools are travelling through the prompt on this route, not the native field. */
   | { type: "tool_protocol"; protocol: "text" }
   | { type: "usage"; promptTokens?: number; completionTokens?: number; imageTokens?: number }
-  | { type: "error"; message: string; code?: string }
+  | { type: "error"; message: string; code?: string; retryAfterMs?: number }
   | { type: "meta"; provider?: string; model?: string }
   /** The model asked for is quiet or down, so this one has been asked as well. */
   | { type: "asking"; model: string; because: "slow" | "failed" | "again" }
@@ -738,7 +738,7 @@ async function run(
               }
               break;
             case "error":
-              failure = { message: ev.message, code: ev.code };
+              failure = { message: ev.message, code: ev.code, ...(ev.retryAfterMs ? { retryAfterMs: ev.retryAfterMs } : {}) };
               break;
             case "done":
               finishReason = ev.finishReason;

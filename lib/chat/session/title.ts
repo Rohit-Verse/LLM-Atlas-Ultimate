@@ -72,6 +72,7 @@ export async function generateTitle(
       // while thinking leaves no title at all. The title is a dozen tokens.
       thinkingTokens: THINKING.none,
       maxTokens: 1_500,
+      aside: true,
     })) {
       if (ev.type === "delta") text += ev.text;
       else if (ev.type === "error") return null;

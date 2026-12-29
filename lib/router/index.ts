@@ -29,8 +29,8 @@ import {
   toTextTranscript,
   type ParsedChunk,
 } from "@/lib/agent-core/protocol/text-tools";
-import { dropExhausted, recordSpend as recordLaneSpend } from "@/lib/quota";
-import { askAgain, busyFrom, byPace, noteAnswer, noteTrouble, troubleFrom, troubleWith, type AskedRoute, type Busy } from "./pace";
+import { dropExhausted, isScarce, lanesRunningLow, msUntilReset, noteSpend as recordLaneSpend, noteSpent } from "@/lib/quota";
+import { askAgain, busyFrom, byPace, noteAnswer, noteTrouble, spentFrom, troubleFrom, troubleWith, type AskedRoute, type Busy } from "./pace";
 
 /** A single part of a multimodal message (vision). */
 export type ChatContentPart =
@@ -454,13 +454,49 @@ export function resolveRoute(modelId: string, userKeys?: UserKeys): ResolvedRout
   return resolveCandidates(modelId, userKeys)[0];
 }
 
-/** "45s" / "12m" / "3h" — enough to answer "when", not a duration library. */
+/** "45 seconds", "12 minutes", "3 hours": enough to answer "when". */
 function humanizeMs(ms: number): string {
+  const say = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
   const s = Math.ceil(ms / 1000);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return say(s, "second");
   const m = Math.ceil(s / 60);
-  if (m < 60) return `${m}m`;
-  return `${Math.ceil(m / 60)}h`;
+  if (m < 60) return say(m, "minute");
+  return say(Math.ceil(m / 60), "hour");
+}
+
+/** Nothing is broken: the free requests are used up, and this is when there are new ones. */
+function freeUsedUp(waitMs: number, attempts: RouteAttempt[] = []): RouterError {
+  const err = new RouterError(
+    "quota_exhausted",
+    `The free answers are used up for now. The allowance resets in about ${humanizeMs(waitMs)}. To go on right away, add your own key in Settings.`,
+    429,
+    attempts,
+  );
+  err.retryAfterMs = waitMs;
+  return err;
+}
+
+const isOperators = (c: ResolvedRoute): boolean => c.runtime.credential === "operator";
+
+/** The same route on the person's own key, if they have one for it. */
+function onOwnKey(c: ResolvedRoute, userKeys?: UserKeys): ResolvedRoute | null {
+  const runtime = getProviderRuntime(c.route.provider, userKeys);
+  return runtime?.credential === "user" ? { ...c, runtime } : null;
+}
+
+/** Those a small request on the side may use: none of a daily allowance that is half gone. */
+async function toSpare(candidates: ResolvedRoute[], userKeys?: UserKeys): Promise<ResolvedRoute[]> {
+  const low = await lanesRunningLow(candidates.filter(isOperators).map((c) => c.route.provider).filter(isScarce));
+  if (!low.size) return candidates;
+  const keep = candidates.flatMap((c) => (isOperators(c) && low.has(c.route.provider) ? (onOwnKey(c, userKeys) ?? []) : c));
+  if (!keep.length) throw freeUsedUp(msUntilReset("day", Date.now()));
+  return keep;
+}
+
+/** A provider with few free requests a day is kept for when the others cannot answer. */
+function scarceLast(candidates: ResolvedRoute[]): ResolvedRoute[] {
+  const scarce = (c: ResolvedRoute) => isOperators(c) && isScarce(c.route.provider);
+  return [...candidates.filter((c) => !scarce(c)), ...candidates.filter(scarce)];
 }
 
 /**
@@ -481,7 +517,7 @@ export async function dropExhaustedCandidates(
   userKeys?: UserKeys,
   now: number = Date.now(),
 ): Promise<ResolvedRoute[]> {
-  const { blocked, retryAfterMs } = await dropExhausted(
+  const { blocked, retryAfterMs: waitMs } = await dropExhausted(
     candidates.map((cand) => ({
       cand,
       provider: cand.route.provider,
@@ -505,22 +541,11 @@ export async function dropExhaustedCandidates(
     // can still pay and wrong the moment they cannot: without this the app
     // would tell someone to connect a key they had already connected. Rebuilt
     // in place so failover order is preserved.
-    const runtime = getProviderRuntime(cand.route.provider, userKeys);
-    if (runtime?.credential === "user") keep.push({ ...cand, runtime });
+    const own = onOwnKey(cand, userKeys);
+    if (own) keep.push(own);
   }
   if (keep.length > 0) return keep;
-
-  const model = candidates[0].model;
-  const lanes = blocked.map((id) => PROVIDERS[id].name).join(", ");
-  const err = new RouterError(
-    "quota_exhausted",
-    `${model.name} has used up the free allowance on ${lanes} for now. ` +
-      `It resets in about ${humanizeMs(retryAfterMs)} — or connect your own ` +
-      `key in Settings to keep going straight away.`,
-    429,
-  );
-  err.retryAfterMs = retryAfterMs;
-  throw err;
+  throw freeUsedUp(waitMs);
 }
 
 /** Resolve and filter in one step, for callers that need no other view. */
@@ -594,7 +619,7 @@ function standIns(modelId: string, params: Pick<StreamParams, "messages" | "user
  * this" is still an HTTP error rather than a broken stream.
  */
 export async function candidatesFor(
-  params: Pick<StreamParams, "modelId" | "messages" | "userKeys" | "maxTokens" | "freeSwap" | "except">,
+  params: Pick<StreamParams, "modelId" | "messages" | "userKeys" | "maxTokens" | "freeSwap" | "except" | "aside">,
 ): Promise<ResolvedRoute[]> {
   const auto = params.modelId === AUTO_FREE_MODEL_ID;
   const pictures = holdsPictures(params.messages);
@@ -602,7 +627,8 @@ export async function candidatesFor(
   const able = auto ? routesOf(freeModels(routeEnv(params.userKeys), params.messages, pictures ? MOST_THAT_SEE : TIER_SIZE, (m) => suits(m) && m.id !== params.except), params.userKeys) : [];
   const own = able.length ? able : resolveCandidates(params.modelId, params.userKeys);
   const others = params.freeSwap && !auto ? standIns(params.modelId, params) : [];
-  const servable = await dropExhaustedCandidates([...own, ...others], params.userKeys);
+  const left = await dropExhaustedCandidates(auto ? scarceLast(own) : [...own, ...scarceLast(others)], params.userKeys);
+  const servable = params.aside ? await toSpare(left, params.userKeys) : left;
   const asked = (r: ModelRoute): AskedRoute => (pictures ? { ...r, pictures } : r);
   // The alias has no chosen model, so a slow member simply goes to the back.
   return byPace(servable.map((c) => ({ ...c, route: asked(c.route), chosen: !auto && c.model.id === own[0].model.id })));
@@ -666,6 +692,11 @@ export interface StreamParams {
    * answer is none when it comes from whoever gave it.
    */
   except?: string;
+  /**
+   * A small thing beside the answer, such as a name for the chat. It never
+   * takes a daily allowance that is running low, and asks once.
+   */
+  aside?: boolean;
   signal?: AbortSignal;
   userKeys?: UserKeys;
 }
@@ -873,6 +904,13 @@ const CALM = 0.05;
 
 /** Requests spent on asking busy models again. */
 const MOST_AGAIN = 6;
+
+/**
+ * Requests one question may take from a provider that gives few a day. A
+ * refusal counts there like an answer: without an end, four questions at a
+ * busy hour used up a day's fifty.
+ */
+export const MOST_SCARCE = 4;
 
 /** Rings after `ms`, or as soon as the caller goes away. */
 function alarm(ms: number, signal?: AbortSignal): { rings: Promise<void>; stop: () => void } {
@@ -1180,6 +1218,32 @@ export async function* streamChatEvents(
   const several = freeHere && new Set(candidates.map((c) => c.model.id)).size > 1;
   /** An error a provider sent inside a stream that had said nothing else. */
   let refusal: RouterError | null = null;
+  /** Providers that said, during this request, that the operator's allowance is used up. */
+  const spentLanes = new Map<ProviderId, number>();
+  let scarceAsked = 0;
+
+  /** A refusal counts against the allowance like an answer, and may say that it is used up. */
+  const refusedBy = (cand: ResolvedRoute, status: number | undefined, said: string) => {
+    if (!isOperators(cand)) return;
+    const lane = cand.route.provider;
+    recordLaneSpend(lane, undefined, { requests: 1 });
+    const spent = spentFrom(status, said);
+    if (!spent) return;
+    spentLanes.set(lane, msUntilReset(spent, Date.now()));
+    noteSpent(lane, spent);
+  };
+
+  /** What may still be asked, on whose key; null when it would only be refused, or cost too much. */
+  const allowed = (item: QueueItem): QueueItem | null => {
+    const { cand } = item;
+    if (!isOperators(cand)) return item;
+    if (spentLanes.has(cand.route.provider)) {
+      const own = onOwnKey(cand, params.userKeys);
+      return own && { ...item, cand: own };
+    }
+    if (!freeHere || !isScarce(cand.route.provider)) return item;
+    return scarceAsked++ < (params.aside ? 1 : MOST_SCARCE) ? item : null;
+  };
 
   /** Make one request to one route. */
   const ask = (item: QueueItem): Asked => {
@@ -1268,6 +1332,9 @@ export async function* streamChatEvents(
 
       if (!res.ok || !res.body) {
         const text = await res.text().catch(() => "");
+        refusedBy(cand, res.status, text);
+        const own = isOperators(cand) && spentLanes.has(cand.route.provider) ? onOwnKey(cand, params.userKeys) : null;
+        if (own) return { kind: "requeue", item: { ...item, cand: own } };
         // Retry this same route without `tools` before giving up on it. Without
         // this, a route that rejects tool calling is spent rather than
         // downgraded — and since most NIM-only models have exactly one route, the
@@ -1316,6 +1383,7 @@ export async function* streamChatEvents(
         const trouble = read.refused.status ? troubleFrom(read.refused.status) : undefined;
         if (trouble) noteTrouble(cand.route, trouble);
         const message = scrubSecrets(read.refused.message);
+        refusedBy(cand, read.refused.status, message);
         refusal ??= new RouterError("upstream_error", message, 502, attempts);
         record({ status: res.status, detail: message.slice(0, 200) });
         return { kind: "failed", busy: busyFrom(cand.route, read.refused.status, message) };
@@ -1365,7 +1433,7 @@ export async function* streamChatEvents(
       a.stop();
       // It was asked, so it counts against the operator's allowance all the same.
       if (a.cand.runtime.credential === "operator") {
-        void recordLaneSpend(a.cand.route.provider, undefined, { requests: 1 });
+        recordLaneSpend(a.cand.route.provider, undefined, { requests: 1 });
       }
     }
     asked.clear();
@@ -1392,9 +1460,11 @@ export async function* streamChatEvents(
       if (params.signal?.aborted) throw new DOMException("Aborted", "AbortError");
       const now = Date.now();
       if (![...asked].some((a) => a.fresh)) {
-        const item = queue.shift() ?? again.due(now);
-        if (item) {
-          const second = again.wasRefused(item);
+        const next = queue.shift() ?? again.due(now);
+        const item = next && allowed(next);
+        if (next && !item) continue;
+        if (next && item) {
+          const second = again.wasRefused(next);
           const known = attempts.length > 0 || asked.size > 0;
           asked.add(ask(item));
           if (!second) lastNew = now;
@@ -1443,6 +1513,9 @@ export async function* streamChatEvents(
   };
 
   const nobody = (): RouterError => {
+    // Every provider there was to ask is used up: that has a time when it ends, and "try again" is no help before.
+    const over = candidates.every((c) => isOperators(c) && spentLanes.has(c.route.provider));
+    if (freeHere && over) return freeUsedUp(Math.min(...spentLanes.values()), attempts);
     const verdict = refusal ?? aggregateFailure(model, attempts, params.userKeys);
     // What only the person can put right, or what is wrong with the request, is said as it is.
     if (!several || verdict.code === "provider_key_invalid" || verdict.code === "no_credit" || attempts.some((a) => aboutTheRequest(a.status))) return verdict;
@@ -1818,7 +1891,7 @@ export async function* streamChatEvents(
     // re-enters this loop with a different `committed`, and that second route
     // really was a second request.
     if (committed.operatorFunded) {
-      void recordLaneSpend(committed.provider, committed.responseHeaders, { requests: 1 });
+      recordLaneSpend(committed.provider, committed.responseHeaders, { requests: 1 });
     }
 
     const servedBy = committed.modelId !== params.modelId ? committed.modelId : undefined;
@@ -1859,7 +1932,7 @@ export async function* streamChatEvents(
   // read zero forever, which is worse than reading slightly low.
   const billedTokens = billedPrompt + billedCompletion;
   if (committed.operatorFunded && billedTokens > 0) {
-    void recordLaneSpend(committed.provider, undefined, { requests: 0, tokens: billedTokens });
+    recordLaneSpend(committed.provider, undefined, { requests: 0, tokens: billedTokens });
   }
 }
 

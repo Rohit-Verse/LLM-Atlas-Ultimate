@@ -971,7 +971,8 @@ describe("freeSwap", () => {
 
   it("does not ask again where the day's allowance is used up", async () => {
     const { seen } = scriptFetch([fail(429, "Rate limit exceeded: free-models-per-day"), fail(429, "free-models-per-day")]);
-    await expect(drain(stream("lone", { freeSwap: true }))).rejects.toMatchObject({ code: "nobody_answered" });
+    await expect(drain(stream("lone", { freeSwap: true }))).rejects.toMatchObject({ code: "quota_exhausted", message: expect.stringMatching(/used up.*resets in about \d+ (hour|minute|second)/) });
+    // One on each of the two providers.
     expect(seen).toHaveLength(2);
   });
 

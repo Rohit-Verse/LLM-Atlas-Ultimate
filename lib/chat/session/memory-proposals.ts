@@ -102,6 +102,7 @@ export async function proposeMemories(
       messages: proposalMessages(user, answer, existing),
       thinkingTokens: THINKING.aside,
       maxTokens: 1_500,
+      aside: true,
     })) {
       if (ev.type === "delta") text += ev.text;
       else if (ev.type === "error") return [];

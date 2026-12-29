@@ -109,11 +109,12 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
     keyPrefix: "nvapi-",
     freeTier: {
       scope: { kind: "all" },
-      quota: { kind: "recurring", rpd: 1000 },
+      // Requests a minute, and no number a day: NVIDIA replaced its credits with rate limits.
+      quota: { kind: "recurring", rpm: 40 },
       signupUrl: "https://build.nvidia.com/",
       cardRequired: false,
       dataSharing: "none",
-      note: "Free API credits on signup, no card. Hosts the widest open-model bench.",
+      note: "About 40 requests a minute for trying models out, no card.",
     },
     accent: "ridge",
     billing: "operator-funded",
