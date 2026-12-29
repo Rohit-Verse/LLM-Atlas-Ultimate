@@ -1,6 +1,7 @@
 import { configuredProviderIds, routeEnv } from "@/lib/router";
 import { PROVIDER_LIST } from "@/lib/catalog";
 import { servableModelId } from "@/lib/catalog/defaults";
+import { getCatalogSnapshot } from "@/lib/catalog/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,6 +9,8 @@ export const dynamic = "force-dynamic";
 /** Reports which providers are configured — without ever exposing keys. */
 export async function GET() {
   const configured = configuredProviderIds();
+  // A server that has just started knows only the list it was built with, which has no free model.
+  await getCatalogSnapshot();
 
   // Asked of the catalog, not of a provider list.
   //
